@@ -6,13 +6,13 @@
 //! ./outils/compiler.sh run --release -p interface --example galerie -- --mesure
 //! ```
 //!
-//! F1 à F3 : pages. F4 : ambiance. F5 : clair, sombre, automatique.
+//! F1 à F3, F6 et F7 : pages. F4 : ambiance. F5 : clair, sombre, automatique.
 
 use std::{path::PathBuf, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FontWeight, ImageSource, KeyBinding, ObjectFit, SharedString,
-    Window, WindowBounds, WindowOptions, actions,
+    AnyElement, App, Context, Entity, Focusable as _, FontWeight, ImageSource, KeyBinding,
+    ObjectFit, SharedString, Window, WindowBounds, WindowOptions, actions,
     base::{Button, Root, input::InputState, slider::SliderState},
     div, img,
     prelude::*,
@@ -26,7 +26,10 @@ use interface::{
 };
 use protocole::{Ambiance, CouleurCorps};
 
-actions!(galerie, [Page1, Page2, Page3, AmbianceSuivante, ModeSuivant]);
+#[path = "galerie_pages/discussion.rs"]
+mod discussion;
+
+actions!(galerie, [Page1, Page2, Page3, Page4, Page5, AmbianceSuivante, ModeSuivant]);
 
 const AMBIANCES: [(Ambiance, &str); 4] = [
     (Ambiance::Cassis, "Cassis"),
@@ -57,6 +60,8 @@ struct Galerie {
     champs: [Entity<InputState>; 3],
     ondes: [Entity<Onde>; 2],
     modale: Entity<EtatModale>,
+    saisies: [Entity<Saisie>; 2],
+    listes: [Entity<ListeDeroulante>; 2],
     rendus: usize,
 }
 
@@ -75,6 +80,24 @@ impl Galerie {
         let ondes = [onde(window, cx), onde(window, cx)];
         let curseur = cx.new(|_| SliderState::new().default_value(55.));
         cx.observe(&curseur, |_, _, cx| cx.notify()).detach();
+        let saisies = ["Écrire dans général", "Écrire dans clips"]
+            .map(|indication| cx.new(|cx| Saisie::new(indication, window, cx)));
+        saisies[0].update(cx, |s, cx| s.ecrivent(vec!["Zélie".into()], cx));
+        saisies[1].update(cx, |s, cx| {
+            s.definir_texte(&"une ligne\n".repeat(3), window, cx);
+            s.ecrivent(vec!["Zélie".into(), "Nono".into()], cx);
+        });
+        let micros = ["Interface USB, entrée 1", "Micro du casque", "Webcam"];
+        let listes = [
+            cx.new(|cx| {
+                ListeDeroulante::new("Micro", micros.map(Into::into).to_vec(), Some(0), window, cx)
+            }),
+            cx.new(|cx| {
+                ListeDeroulante::new("Sortie", vec!["Casque USB".into()], Some(0), window, cx)
+                    .icone("speaker-high")
+                    .action("Tester")
+            }),
+        ];
         Self {
             page: 1,
             interrupteurs: [true, false],
@@ -89,6 +112,8 @@ impl Galerie {
             champs,
             ondes,
             modale: cx.new(|cx| EtatModale::new(cx)),
+            saisies,
+            listes,
             rendus: 0,
         }
     }
@@ -401,7 +426,6 @@ impl Galerie {
         let colonne = div()
             .flex()
             .flex_col()
-            .gap(px(2.))
             .flex_none()
             .w(jetons::COLONNE_SALONS)
             .px(e(2.))
@@ -722,6 +746,8 @@ impl Render for Galerie {
         let page = match self.page {
             2 => self.vocal(cx),
             3 => self.formulaires(cx),
+            4 => self.discussion(cx),
+            5 => self.etats(cx),
             _ => self.planche(cx),
         };
         let aller = |page: usize| {
@@ -730,12 +756,14 @@ impl Render for Galerie {
                 cx.notify();
             }
         };
-        let (un, deux, trois) = (aller(1), aller(2), aller(3));
+        let (un, deux, trois, quatre, cinq) = (aller(1), aller(2), aller(3), aller(4), aller(5));
         racine(cx)
             .size_full()
             .on_action(cx.listener(move |g, _: &Page1, _, cx| un(g, cx)))
             .on_action(cx.listener(move |g, _: &Page2, _, cx| deux(g, cx)))
             .on_action(cx.listener(move |g, _: &Page3, _, cx| trois(g, cx)))
+            .on_action(cx.listener(move |g, _: &Page4, _, cx| quatre(g, cx)))
+            .on_action(cx.listener(move |g, _: &Page5, _, cx| cinq(g, cx)))
             .child(page)
     }
 }
@@ -751,6 +779,8 @@ fn preparer(cx: &mut App) {
         KeyBinding::new("f3", Page3, None),
         KeyBinding::new("f4", AmbianceSuivante, None),
         KeyBinding::new("f5", ModeSuivant, None),
+        KeyBinding::new("f6", Page4, None),
+        KeyBinding::new("f7", Page5, None),
     ]);
     cx.on_action(|_: &AmbianceSuivante, cx| {
         let t = *theme::Theme::global(cx);
@@ -870,6 +900,31 @@ async fn mesurer(
         apres.0 - avant.0,
         apres.1 - avant.1
     );
+
+    // La page de discussion, avec ses images, puis avec le curseur dans le champ d'écriture.
+    let _ = fenetre.update(cx, |_, _, cx| {
+        galerie.update(cx, |g, cx| {
+            g.page = 4;
+            cx.notify();
+        })
+    });
+    attendre(cx, 2000).await;
+    for (etat, viser) in [("sans focus", false), ("champ d'écriture visé", true)] {
+        if viser {
+            let _ = fenetre.update(cx, |_, window, cx| {
+                let focus = galerie.read(cx).saisies[0].focus_handle(cx);
+                window.focus(&focus, cx);
+            });
+            attendre(cx, 500).await;
+        }
+        let avant = releve(cx);
+        attendre(cx, 5000).await;
+        let active = fenetre.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false);
+        println!(
+            "discussion {etat}, 5 s : {} rendus de la vue (fenêtre active : {active})",
+            releve(cx).0 - avant.0
+        );
+    }
 }
 
 /// Rend les pages hors écran, sans ouvrir de fenêtre. Linux seulement.
@@ -897,6 +952,10 @@ fn capturer(dossier: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         ("modale", 3, Ambiance::Caramel, Mode::Sombre, true, 0),
         ("focus-clavier", 3, Ambiance::Cassis, Mode::Sombre, false, 2),
         ("focus-rail", 2, Ambiance::Cassis, Mode::Sombre, false, 2),
+        ("discussion", 4, Ambiance::Cassis, Mode::Sombre, false, 0),
+        ("discussion-clair", 4, Ambiance::Cassis, Mode::Clair, false, 0),
+        ("etats", 5, Ambiance::Cassis, Mode::Sombre, false, 0),
+        ("etats-clair", 5, Ambiance::Cassis, Mode::Clair, false, 0),
     ];
     for (nom, page, ambiance, mode, avec_modale, tabulations) in vues {
         cx.update(|cx| theme::choisir(ambiance, mode, cx));
@@ -923,6 +982,23 @@ fn capturer(dossier: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
                 window.draw(cx).clear(cx);
                 window
                     .dispatch_keystroke(gpui_kit::Keystroke::parse("tab").unwrap_or_default(), cx);
+            })?;
+        }
+        if nom.starts_with("etats") {
+            cx.update_window(fenetre, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                if let Some(galerie) = &galerie {
+                    let liste = galerie.read(cx).listes[0].clone();
+                    window.focus(&liste.focus_handle(cx), cx);
+                }
+                window.draw(cx).clear(cx);
+                for touche in ["enter", "down"] {
+                    window.dispatch_keystroke(
+                        gpui_kit::Keystroke::parse(touche).unwrap_or_default(),
+                        cx,
+                    );
+                    window.draw(cx).clear(cx);
+                }
             })?;
         }
         // Les images se chargent en tâche de fond.
