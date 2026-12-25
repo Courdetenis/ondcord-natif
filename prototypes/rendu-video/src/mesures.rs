@@ -130,8 +130,8 @@ impl Releve {
         let source = (fin.source_cpu_us - self.source_cpu_us) as f64 / 1e6 / duree / coeurs * 100.;
         let (resident, propre) = systeme::memoire_mo();
         format!(
-            "{duree:.0} s : CPU {cpu:.2} % (dont source {source:.2} %), RAM {resident:.0} Mo \
-             (propre {propre:.0} Mo), {:.1} images/s générées, {:.1} dessins/s",
+            "{duree:.0} s : CPU {cpu:.2} % (dont source {source:.2} %), RAM {resident:.0} Mio \
+             (propre {propre:.0} Mio), {:.1} images/s générées, {:.1} dessins/s",
             (fin.generees - self.generees) as f64 / duree,
             (fin.dessins - self.dessins) as f64 / duree,
         )
@@ -157,6 +157,10 @@ pub fn rapport(compteurs: &Compteurs) -> String {
         ("latence jusqu'à l'écran", &compteurs.latence),
         ("intervalle entre images montrées", &compteurs.intervalle),
     ] {
+        if h.total() == 0 {
+            let _ = writeln!(texte, "{nom} : aucune mesure");
+            continue;
+        }
         let _ = writeln!(
             texte,
             "{nom} : médiane {:.1} ms, 99 % {:.1} ms, 99,9 % {:.1} ms, max {:.1} ms",
@@ -166,7 +170,9 @@ pub fn rapport(compteurs: &Compteurs) -> String {
             h.centile(100.),
         );
     }
-    let _ = write!(texte, "à-coups de 25 ms ou plus : {}", compteurs.intervalle.au_dela(25));
+    if compteurs.intervalle.total() > 0 {
+        let _ = write!(texte, "à-coups de 25 ms ou plus : {}", compteurs.intervalle.au_dela(25));
+    }
     texte
 }
 
@@ -280,6 +286,18 @@ pub fn maintenant_us() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pas_de_latence_fictive_sans_confirmation() {
+        let compteurs = Compteurs::default();
+        compteurs.generees.store(6, Relaxed);
+        compteurs.remises.store(5, Relaxed);
+        assert_eq!(compteurs.perdues(), 1);
+        assert!(rapport(&compteurs).contains("latence jusqu'à l'écran : aucune mesure"));
+        compteurs.montree(1_000, 6_000);
+        assert_eq!(compteurs.perdues(), 5);
+        assert!(rapport(&compteurs).contains("latence jusqu'à l'écran : médiane 5.0 ms"));
+    }
 
     #[test]
     fn centiles_et_a_coups() {

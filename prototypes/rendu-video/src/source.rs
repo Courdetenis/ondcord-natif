@@ -126,8 +126,10 @@ impl Partage {
     /// Attend la fin de la source : la quitter en plein appel du pilote plante à la sortie.
     pub fn quitter(&self) -> ! {
         self.changer(Etat::Finie);
-        if let Some(fil) = self.fil.lock().unwrap_or_else(PoisonError::into_inner).take() {
-            let _ = fil.join();
+        if let Some(fil) = self.fil.lock().unwrap_or_else(PoisonError::into_inner).take()
+            && fil.join().is_err()
+        {
+            std::process::exit(1);
         }
         std::process::exit(0)
     }
@@ -147,26 +149,20 @@ impl Partage {
 
 pub fn lancer(partage: Arc<Partage>, mut fabrique: Fabrique, mut sortie: Sortie) -> Result<()> {
     let suivi = partage.clone();
-    let boucle = move || {
+    let mut boucle = move || -> Result<()> {
         let periode = Duration::from_secs(1) / IMAGES_PAR_SECONDE;
         let mut echeance = Instant::now();
         let mut numero = 0;
         while partage.attendre_visible() {
             let compteurs = &partage.compteurs;
-            let resultat = match fabrique(numero) {
-                Ok(Some(image)) => {
+            match fabrique(numero)? {
+                Some(image) => {
                     compteurs.generees.fetch_add(1, Relaxed);
-                    sortie(image)
+                    sortie(image)?;
                 }
-                Ok(None) => {
+                None => {
                     compteurs.sautees.fetch_add(1, Relaxed);
-                    Ok(())
                 }
-                Err(erreur) => Err(erreur),
-            };
-            if let Err(erreur) = resultat {
-                eprintln!("source arrêtée : {erreur:#}");
-                return;
             }
             compteurs.source_cpu_us.store(cpu_du_fil().as_micros() as u64, Relaxed);
             numero += 1;
@@ -177,8 +173,14 @@ pub fn lancer(partage: Arc<Partage>, mut fabrique: Fabrique, mut sortie: Sortie)
                 None => echeance = Instant::now(),
             }
         }
+        Ok(())
     };
-    let fil = std::thread::Builder::new().name("source-video".into()).spawn(boucle)?;
+    let fil = std::thread::Builder::new().name("source-video".into()).spawn(move || {
+        if let Err(erreur) = boucle() {
+            eprintln!("source arrêtée : {erreur:#}");
+            std::process::exit(1);
+        }
+    })?;
     *suivi.fil.lock().unwrap_or_else(PoisonError::into_inner) = Some(fil);
     Ok(())
 }
