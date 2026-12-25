@@ -60,6 +60,7 @@ struct DirectXAtlasTexture {
 
 impl DirectXAtlas {
     pub(crate) fn new(device: &ID3D11Device, device_context: &ID3D11DeviceContext) -> Self {
+        crate::external_texture::set_gpu(device, device_context);
         let state = AtlasState::new(DirectXAtlasTextures {
             device: device.clone(),
             device_context: device_context.clone(),
@@ -82,6 +83,9 @@ impl DirectXAtlas {
         &self,
         id: AtlasTextureId,
     ) -> Option<[Option<ID3D11ShaderResourceView>; 1]> {
+        if crate::external_texture::is_external(id) {
+            return crate::external_texture::texture_view(id);
+        }
         let lock = self.state.lock();
         let texture = lock.backend.texture(id)?;
         Some(texture.view.clone())
@@ -92,6 +96,7 @@ impl DirectXAtlas {
         device: &ID3D11Device,
         device_context: &ID3D11DeviceContext,
     ) {
+        crate::external_texture::set_gpu(device, device_context);
         self.state.lock().clear(|textures| {
             textures.device = device.clone();
             textures.device_context = device_context.clone();
@@ -110,6 +115,9 @@ impl PlatformAtlas for DirectXAtlas {
             Option<(Size<DevicePixels>, std::borrow::Cow<'a, [u8]>)>,
         >,
     ) -> anyhow::Result<Option<AtlasTile>> {
+        if let Some(tile) = crate::external_texture::tile(&key) {
+            return Ok(Some(tile));
+        }
         self.state.lock().get_or_insert_with(key, build)
     }
 

@@ -111,6 +111,7 @@ impl WgpuAtlas {
     }
 
     pub fn from_context(context: &WgpuContext) -> Self {
+        crate::external_texture::set_gpu(&context.device, &context.queue);
         Self::new(
             context.device.clone(),
             context.queue.clone(),
@@ -234,6 +235,9 @@ impl WgpuAtlas {
     /// replays a paint from before the image was dropped, so callers must skip
     /// those sprites rather than assume the texture exists.
     pub fn get_texture_info(&self, id: AtlasTextureId) -> Option<WgpuTextureInfo> {
+        if crate::external_texture::is_external(id) {
+            return crate::external_texture::texture_info(id);
+        }
         let lock = self.state.lock();
         let texture = lock.backend.storage.get(id)?;
         Some(WgpuTextureInfo {
@@ -255,6 +259,7 @@ impl WgpuAtlas {
     /// Handles device lost by clearing all textures and cached tiles.
     /// The atlas will lazily recreate textures as needed on subsequent frames.
     pub fn handle_device_lost(&self, context: &WgpuContext) {
+        crate::external_texture::set_gpu(&context.device, &context.queue);
         self.state.lock().clear(|textures| {
             textures.device = context.device.clone();
             textures.queue = context.queue.clone();
@@ -277,6 +282,9 @@ impl PlatformAtlas for WgpuAtlas {
         key: AtlasKey,
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>> {
+        if let Some(tile) = crate::external_texture::tile(&key) {
+            return Ok(Some(tile));
+        }
         self.state.lock().get_or_insert_with(key, build)
     }
 
