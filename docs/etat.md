@@ -79,3 +79,4 @@ Les huit copies étaient propres. Relecture du serveur, de Salon, de l’interfa
 - Rendu, essai court effectué sur les trois pistes. Mesure longue en cours. Le correctif reste isolé dans le banc.
 - Audio, appels synthétiques locaux effectués, vérifications finales en cours.
 - Serveur, 7 tests et Clippy passés après validation de l’origine WebSocket et limitation des journaux de refus. Interface, arrêt de l’onde en arrière-plan vérifié par test.
+- Serveur fusionné localement, formatage, check, Clippy strict et tests de tout l’espace passés. CI à vérifier.

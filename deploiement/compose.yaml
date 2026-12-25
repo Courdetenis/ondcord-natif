@@ -1,11 +1,13 @@
-# Point de depart. Non teste sur le NAS : l'agent serveur le valide.
 # Reseau "host" : LiveKit annonce ainsi les bonnes adresses, et les services se
 # parlent par 127.0.0.1. Seuls 7881/tcp et 7882/udp sont a ouvrir sur la box.
+# Guide d'installation : prototypes/serveur/LISEZ-MOI.md
 name: ondcord
 
 x-commun: &commun
   restart: unless-stopped
   network_mode: host
+  read_only: true
+  cap_drop: ["ALL"]
   security_opt: ["no-new-privileges:true"]
   logging:
     driver: json-file
@@ -15,9 +17,9 @@ services:
   ondcord:
     <<: *commun
     image: ${ONDCORD_IMAGE:?renseigner ONDCORD_IMAGE dans .env}
-    read_only: true
+    # Relaie l'arret : sans cela, chaque "docker compose down" attend 10 secondes.
+    init: true
     tmpfs: ["/tmp"]
-    cap_drop: ["ALL"]
     user: "10001:10001"
     environment:
       ONDCORD_ECOUTE: 127.0.0.1:8080
@@ -27,7 +29,12 @@ services:
       LIVEKIT_URL_INTERNE: http://127.0.0.1:7880
       LIVEKIT_CLE: ondcord
       LIVEKIT_SECRET: ${LIVEKIT_SECRET:?}
-    volumes: ["./donnees:/donnees"]
+    volumes:
+      # Le dossier doit exister et appartenir a 10001 : Docker le creerait pour root.
+      - type: bind
+        source: ./donnees
+        target: /donnees
+        bind: { create_host_path: false }
     healthcheck:
       test: ["CMD", "/ondcord-serveur", "sante"]
       interval: 30s
@@ -38,29 +45,40 @@ services:
   livekit:
     <<: *commun
     image: livekit/livekit-server:v1.14.1
+    user: "10002:10002"
     command: ["--config", "/etc/livekit.yaml"]
     environment:
       LIVEKIT_KEYS: "ondcord: ${LIVEKIT_SECRET:?}"
     volumes: ["./livekit.yaml:/etc/livekit.yaml:ro"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:7880/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   tunnel:
     <<: *commun
     profiles: ["tunnel"]
-    image: cloudflare/cloudflared:${CLOUDFLARED_VERSION:?epingler une version dans .env}
+    image: cloudflare/cloudflared:2026.12.2
     command: ["tunnel", "--no-autoupdate", "run"]
     environment:
+      # Pas de ":?" : Compose l'exigerait aussi avec le profil caddy.
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
 
   caddy:
     <<: *commun
     profiles: ["caddy"]
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine
+    # Seul droit garde : ecouter sur 80 et 443.
+    cap_add: ["NET_BIND_SERVICE"]
     environment:
       DOMAINE_API: ${DOMAINE_API:?}
       DOMAINE_VOIX: ${DOMAINE_VOIX:?}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy:/data
+      - caddy-config:/config
 
 volumes:
   caddy:
+  caddy-config:
