@@ -3,7 +3,7 @@
   1720,
   1280
  ],
- "aide": "x, y : point d'assise en pixels dans le decor. echelle : pixels pour une unite. Dessiner dans l'ordre croissant de 'avant'. Les places 1 a 5 suivent les maquettes, 6 a 10 sont des propositions a valider.",
+ "aide": "x, y : point d'assise en pixels dans le decor. echelle : pixels pour une unite. Dessiner dans l'ordre croissant de 'avant'. Les places 1 a 5 suivent les maquettes, 6 a 10 ont ete ajustees sur les rendus.",
  "teinte_nuit": {
   "salon": "#D9CFC4",
   "campement": "#D2BFC0"
@@ -67,7 +67,7 @@
   },
   {
    "place": 8,
-   "x": 464,
+   "x": 490,
    "y": 1144,
    "echelle": 231.6,
    "angle": "gauche",
@@ -75,7 +75,7 @@
   },
   {
    "place": 9,
-   "x": 1270,
+   "x": 1245,
    "y": 1144,
    "echelle": 231.6,
    "angle": "droite",
@@ -83,8 +83,8 @@
   },
   {
    "place": 10,
-   "x": 733,
-   "y": 552,
+   "x": 715,
+   "y": 602,
    "echelle": 172.8,
    "angle": "face",
    "avant": 8.5
@@ -149,27 +149,27 @@
   },
   {
    "place": 8,
-   "x": 319,
-   "y": 747,
+   "x": 395,
+   "y": 735,
    "echelle": 178.5,
    "angle": "gauche",
-   "avant": 9.25
+   "avant": 9.0
   },
   {
    "place": 9,
-   "x": 1401,
-   "y": 747,
+   "x": 1325,
+   "y": 745,
    "echelle": 178.5,
    "angle": "droite",
-   "avant": 9.25
+   "avant": 9.0
   },
   {
    "place": 10,
-   "x": 731,
-   "y": 589,
+   "x": 715,
+   "y": 628,
    "echelle": 170.0,
    "angle": "face",
-   "avant": 8.4
+   "avant": 8.5
   }
  ]
 }
