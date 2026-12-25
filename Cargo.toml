@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "prototypes/*"]
-exclude = ["prototypes/rendu-video/correctif"]
+exclude = ["prototypes/rendu-video"]
 
 [workspace.package]
 version = "0.1.0"
@@ -40,11 +40,6 @@ tokio = "1.55.0"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 unicode-normalization = "0.1"
-
-# Texture vidéo externe dans GPUI, voir prototypes/rendu-video/LISEZ-MOI.md.
-[patch.crates-io]
-gpui_renderer_wgpu = { path = "prototypes/rendu-video/correctif/gpui_renderer_wgpu" }
-gpui_renderer_d3d11 = { path = "prototypes/rendu-video/correctif/gpui_renderer_d3d11" }
 
 [workspace.lints.rust]
 # Les crates de plateforme l'autorisent dans leur lib.rs, avec un commentaire SAFETY.

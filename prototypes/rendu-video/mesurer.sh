@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Mesure les pistes l'une après l'autre sous Linux, avec une carte NVIDIA et KDE.
 # usage : ./prototypes/rendu-video/mesurer.sh [secondes par essai, 60 par défaut]
-# Compiler d'abord : ./outils/compiler.sh build --release -p proto-rendu-video
+# Compiler d'abord : ./outils/compiler.sh build --release --manifest-path prototypes/rendu-video/Cargo.toml
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-programme=target/release/proto-rendu-video
+programme="${CARGO_TARGET_DIR:-prototypes/rendu-video/target}/release/proto-rendu-video"
 duree="${1:-60}"
 kwin="$(pgrep -x kwin_wayland | head -1)"
 coups="$(getconf CLK_TCK)"
@@ -40,7 +40,7 @@ essai() {
   echo
   echo "=== $*"
   echo "charge avant : $(cut -d' ' -f1-3 /proc/loadavg)"
-  "$programme" "$@" --duree "$duree" --releve "$duree" &
+  "$programme" "$@" --duree "$duree" --releve "${RELEVE:-$duree}" &
   local pid=$!
   sleep 3
   suivre "$pid" "$((duree - 5))"
