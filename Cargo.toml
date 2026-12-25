@@ -1,0 +1,62 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "prototypes/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+protocole = { path = "crates/protocole" }
+media-api = { path = "crates/media-api" }
+audio = { path = "crates/audio" }
+capture-linux = { path = "crates/capture-linux" }
+capture-windows = { path = "crates/capture-windows" }
+video = { path = "crates/video" }
+rendu-video = { path = "crates/rendu-video" }
+salon = { path = "crates/salon" }
+interface = { path = "crates/interface" }
+client-reseau = { path = "crates/client-reseau" }
+
+# Une mise à jour de ces deux-là fait l'objet d'un commit séparé.
+gpui-kit = "=1.1.0"
+livekit = { version = "=0.15.0", features = ["rustls-tls-native-roots"] }
+
+# Même version que GPUI, pour ne pas compiler deux fois la crate `windows`.
+windows = "0.62.2"
+ashpd = "0.14.3"
+pipewire = "0.10.1"
+
+anyhow = "1.0.105"
+axum = "0.8.9"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sqlx = { version = "0.9.1", default-features = false }
+thiserror = "2.0.24"
+tokio = "1.55.0"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+unicode-normalization = "0.1"
+
+[workspace.lints.rust]
+# Les crates de plateforme l'autorisent dans leur lib.rs, avec un commentaire SAFETY.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[profile.dev]
+# Allège les fichiers de compilation : chaque agent a sa copie.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

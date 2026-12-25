@@ -14,6 +14,8 @@ if command -v sccache >/dev/null 2>&1; then
   export CARGO_INCREMENTAL=0
 fi
 export CARGO_BUILD_JOBS="$taches"
+# Sans cuda.h, le SDK LiveKit se compile sans NVENC ni decodage NVIDIA, avec un simple avertissement.
+if [[ -z "${CUDA_HOME:-}" && -f /opt/cuda/include/cuda.h ]]; then export CUDA_HOME=/opt/cuda; fi
 
 annonce=0
 while true; do

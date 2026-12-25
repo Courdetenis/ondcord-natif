@@ -1,0 +1,6 @@
+[toolchain]
+# LiveKit 0.15.0 demande 1.97.1, GPUI est développé avec 1.100.0 : la plus haute des deux.
+channel = "1.100.0"
+profile = "minimal"
+components = ["rustfmt", "clippy", "rust-src"]
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
