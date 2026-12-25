@@ -70,14 +70,16 @@ pub struct Onde {
     pause: Option<Task<()>>,
     rendus: usize,
     _visibilite: Subscription,
+    _activation: Subscription,
 }
 
 impl Onde {
     pub fn new(taille: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let visibilite = cx.observe_window_visibility(window, |onde, visibilite, _, cx| {
-            if visibilite.is_visible() {
-                onde.publier(cx);
-            }
+        let visibilite = cx.observe_window_visibility(window, |onde, etat, window, cx| {
+            onde.actualiser(etat.is_visible() && window.is_window_active(), cx);
+        });
+        let activation = cx.observe_window_activation(window, |onde, window, cx| {
+            onde.actualiser(window.is_visible() && window.is_window_active(), cx);
         });
         Self {
             taille,
@@ -86,6 +88,7 @@ impl Onde {
             pause: None,
             rendus: 0,
             _visibilite: visibilite,
+            _activation: activation,
         }
     }
 
@@ -93,8 +96,14 @@ impl Onde {
     pub fn regler(&mut self, niveau: f32, window: &Window, cx: &mut Context<Self>) {
         // Par quarts d'unité : le bruit d'un niveau stable ne redessine rien.
         self.amplitude = (niveau.clamp(0., 1.) * AMPLITUDE_MAX * 4.).round() / 4.;
-        if window.is_visible() {
+        self.actualiser(window.is_visible() && window.is_window_active(), cx);
+    }
+
+    fn actualiser(&mut self, premier_plan: bool, cx: &mut Context<Self>) {
+        if premier_plan {
             self.publier(cx);
+        } else {
+            self.pause = None;
         }
     }
 

@@ -116,7 +116,11 @@ impl ListeDeroulante {
         choisie: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        self.choisie = choisie.filter(|i| *i < options.len());
+        let choisie = choisie.filter(|i| *i < options.len());
+        if self.choisie == choisie && self.options == options {
+            return;
+        }
+        self.choisie = choisie;
         self.surlignee = self.surlignee.min(options.len().saturating_sub(1));
         self.options = options;
         cx.notify();

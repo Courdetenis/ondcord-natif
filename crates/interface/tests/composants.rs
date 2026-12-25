@@ -216,6 +216,8 @@ fn une_seconde_de_voix(vue: &Entity<Banc>, cx: &mut VisualTestContext) -> usize 
 #[gpui_kit::test]
 fn l_onde_ne_redessine_que_quand_il_faut(cx: &mut TestAppContext) {
     let (vue, cx) = banc(cx);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
     let au_repos = rendus(&vue, cx);
     cx.executor().advance_clock(Duration::from_secs(10));
     cx.run_until_parked();
@@ -241,6 +243,10 @@ fn l_onde_ne_redessine_que_quand_il_faut(cx: &mut TestAppContext) {
     cx.simulate_visibility_change(WindowVisibility::Visible);
     cx.run_until_parked();
     assert!(rendus(&vue, cx) > stable);
+    parler(&vue, 0.3, cx);
+    cx.deactivate_window();
+    cx.run_until_parked();
+    assert_eq!(une_seconde_de_voix(&vue, cx), 0, "arrière-plan");
 }
 
 #[gpui_kit::test]
