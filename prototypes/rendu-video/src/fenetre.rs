@@ -295,30 +295,30 @@ mod tests {
 
     /// Dessine la fenêtre hors écran, avec le vrai moteur de GPUI, et relit ses pixels.
     #[test]
-    fn video_coins_et_bouton() {
-        if let Err(erreur) = current_headless_renderer() {
-            eprintln!("test ignoré, pas de carte graphique : {erreur:#}");
-            return;
-        }
-        let cartes: [(&str, source::Fabrique); 3] =
-            [("nv12", dmabuf(true)), ("bgra", dmabuf(false)), ("nv12 du CPU", source::nv12_cpu())];
-        for (nom, mut fabrique) in cartes {
+    #[ignore = "nécessite un GPU Vulkan avec export DMA-BUF"]
+    fn video_coins_et_bouton() -> Result<()> {
+        current_headless_renderer()?;
+        let cartes = [
+            ("nv12", dmabuf(true)?, Affichage::texture()),
+            ("bgra", dmabuf(false)?, Affichage::texture()),
+            ("nv12 du CPU", source::nv12_cpu(), Affichage::texture()),
+            ("image", source::pixels_cpu(true), Affichage::Image(None)),
+        ];
+        for (nom, mut fabrique, affichage) in cartes {
             let (partage, _reveille) = Partage::new();
             let mut cx = HeadlessAppContext::with_platform(
                 Arc::new(CosmicTextSystem::new("DejaVu Sans")),
                 Arc::new(()),
                 current_headless_renderer,
             );
-            let fenetre = cx
-                .open_window(size(px(1280.), px(720.)), |_, cx| {
-                    cx.new(|cx| Fenetre::new(Affichage::texture(), partage.clone(), None, cx))
-                })
-                .unwrap();
+            let fenetre = cx.open_window(size(px(1280.), px(720.)), |_, cx| {
+                cx.new(|cx| Fenetre::new(affichage, partage.clone(), None, cx))
+            })?;
             let cadre = cadrer(Bounds::new(Point::default(), size(px(1020.), px(720.))));
             for numero in 0..6 {
                 let image = fabrique(numero).unwrap().expect("la place précédente est rendue");
                 partage.deposer(image);
-                let capture = capturer(&mut cx, fenetre);
+                let capture = capturer(&mut cx, fenetre)?;
                 let echelle = capture.width() as f32 / 1280.;
                 let couleur = |x: Pixels, y: Pixels| {
                     let (x, y) = (f32::from(x) * echelle, f32::from(y) * echelle);
@@ -360,35 +360,34 @@ mod tests {
                 assert_ne!(bord, fond, "{nom} : le bord droit, lui, montre la vidéo");
                 assert_eq!(couleur(px(56.), px(550.)), [0x7c, 0x5c, 0xff, 0xff], "{nom} : bouton");
             }
-            cliquer(&mut cx, fenetre, point(px(60.), px(550.)));
+            cliquer(&mut cx, fenetre, point(px(60.), px(550.)))?;
             let clics = cx.update(|cx| {
                 let vue = fenetre.read(cx).unwrap();
                 vue.commandes.read(cx).clics
             });
             assert_eq!(clics, 1, "{nom} : le bouton reçoit le clic au-dessus de la vidéo");
         }
+        Ok(())
     }
 
-    fn dmabuf(nv12: bool) -> source::Fabrique {
-        let mut source = SourceDmaBuf::new(nv12, &[]).unwrap();
-        Box::new(move |numero| Ok(source.produire(numero)?.map(Image::Video)))
+    fn dmabuf(nv12: bool) -> Result<source::Fabrique> {
+        let mut source = SourceDmaBuf::new(nv12, &[])?;
+        Ok(Box::new(move |numero| Ok(source.produire(numero)?.map(Image::Video))))
     }
 
-    fn capturer(cx: &mut HeadlessAppContext, fenetre: WindowHandle<Fenetre>) -> RgbaImage {
+    fn capturer(cx: &mut HeadlessAppContext, fenetre: WindowHandle<Fenetre>) -> Result<RgbaImage> {
         cx.update_window(fenetre.into(), |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
             window.render_to_image()
-        })
-        .unwrap()
-        .unwrap()
+        })?
     }
 
     fn cliquer(
         cx: &mut HeadlessAppContext,
         fenetre: WindowHandle<Fenetre>,
         position: Point<Pixels>,
-    ) {
+    ) -> Result<()> {
         cx.update_window(fenetre.into(), |_, window, cx| {
             let bouton = MouseButton::Left;
             window.dispatch_event(
@@ -409,7 +408,7 @@ mod tests {
                 }),
                 cx,
             );
-        })
-        .unwrap();
+        })?;
+        Ok(())
     }
 }
