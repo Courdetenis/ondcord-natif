@@ -1,0 +1,200 @@
+use crate::*;
+use serde::{Deserialize, Serialize};
+
+/// Ce que le client envoie par le WebSocket.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MessageClient {
+    /// Toujours le premier message. Le jeton n'est jamais dans l'URL.
+    Bonjour {
+        version: u32,
+        jeton: Secret,
+        /// Dernier numéro reçu, pour reprendre après une coupure.
+        dernier_evenement: Option<u64>,
+    },
+    EntrainDEcrire {
+        salon: IdSalon,
+    },
+    EtatVocal {
+        etat: EtatVocal,
+    },
+    JouerSon {
+        son: IdSon,
+    },
+    Activite {
+        activite: Option<String>,
+    },
+}
+
+/// Ce que le serveur envoie par le WebSocket.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MessageServeur {
+    /// La suite des événements arrive juste après.
+    Bienvenue,
+    /// Reprise impossible : redemander l'état complet, puis se reconnecter avec son numéro.
+    Resynchroniser,
+    Evenement(Evenement),
+    Ephemere {
+        contenu: Ephemere,
+    },
+    Erreur {
+        erreur: Erreur,
+    },
+}
+
+/// Conservé par le serveur et renvoyé à la reconnexion.
+///
+/// Les numéros croissent, mais avec des trous : le serveur n'envoie que ce que la personne a le
+/// droit de voir. Un trou n'est donc pas une perte.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Evenement {
+    pub numero: u64,
+    pub contenu: ContenuEvenement,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "genre", rename_all = "snake_case")]
+pub enum ContenuEvenement {
+    MessageCree {
+        message: Message,
+    },
+    /// Texte ou réactions.
+    MessageModifie {
+        message: Message,
+    },
+    MessageSupprime {
+        salon: IdSalon,
+        message: IdMessage,
+    },
+    LectureChangee {
+        lecture: Lecture,
+    },
+    ConversationOuverte {
+        conversation: ConversationPrivee,
+    },
+
+    UtilisateurChange {
+        utilisateur: Utilisateur,
+    },
+    RelationChangee {
+        relation: Relation,
+    },
+    RelationSupprimee {
+        avec: IdUtilisateur,
+    },
+
+    ServeurChange {
+        serveur: Serveur,
+    },
+    /// Supprimé, quitté ou exclu.
+    ServeurRetire {
+        serveur: IdServeur,
+    },
+    MembreChange {
+        membre: Membre,
+    },
+    MembreRetire {
+        serveur: IdServeur,
+        utilisateur: IdUtilisateur,
+    },
+    SalonChange {
+        salon: Salon,
+    },
+    SalonSupprime {
+        serveur: IdServeur,
+        salon: IdSalon,
+    },
+
+    SonChange {
+        son: Son,
+    },
+    SonSupprime {
+        serveur: IdServeur,
+        son: IdSon,
+    },
+
+    VocalRejoint {
+        presence: PresenceVocale,
+    },
+    VocalChange {
+        presence: PresenceVocale,
+    },
+    VocalQuitte {
+        salon: IdSalon,
+        utilisateur: IdUtilisateur,
+    },
+}
+
+/// Sans numéro et jamais renvoyé : périmé après une coupure.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "genre", rename_all = "snake_case")]
+pub enum Ephemere {
+    Ecrit {
+        salon: IdSalon,
+        utilisateur: IdUtilisateur,
+    },
+    /// Chaque client le joue depuis son cache.
+    SonJoue {
+        salon: IdSalon,
+        son: IdSon,
+        par: IdUtilisateur,
+    },
+}
+
+/// Tout ce qu'il faut pour afficher l'application, messages exceptés.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EtatComplet {
+    /// À renvoyer dans [`MessageClient::Bonjour`].
+    pub dernier_evenement: u64,
+    pub moi: IdUtilisateur,
+    pub utilisateurs: Vec<Utilisateur>,
+    pub relations: Vec<Relation>,
+    pub serveurs: Vec<Serveur>,
+    pub membres: Vec<Membre>,
+    pub salons: Vec<Salon>,
+    pub conversations: Vec<ConversationPrivee>,
+    pub lectures: Vec<Lecture>,
+    pub sons: Vec<Son>,
+    pub vocaux: Vec<PresenceVocale>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aller_retour_json() {
+        let evenement = MessageServeur::Evenement(Evenement {
+            numero: 7,
+            contenu: ContenuEvenement::SalonChange {
+                salon: Salon {
+                    id: IdSalon(3),
+                    serveur: IdServeur(1),
+                    nom: "Le Canapé".into(),
+                    genre: GenreSalon::Vocal { decor: Decor::Salon },
+                    position: 0,
+                },
+            },
+        });
+        let json = serde_json::to_string(&evenement).unwrap();
+        assert_eq!(serde_json::from_str::<MessageServeur>(&json).unwrap(), evenement);
+    }
+
+    #[test]
+    fn un_secret_ne_se_journalise_pas() {
+        let bonjour = MessageClient::Bonjour {
+            version: VERSION,
+            jeton: Secret("motsecret".into()),
+            dernier_evenement: None,
+        };
+        assert!(!format!("{bonjour:?}").contains("motsecret"));
+    }
+
+    #[test]
+    fn code_erreur_inconnu() {
+        let erreur: Erreur =
+            serde_json::from_str(r#"{"code":"nouveau_code","message":"x"}"#).unwrap();
+        assert_eq!(erreur.code, CodeErreur::Interne);
+    }
+}
