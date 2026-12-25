@@ -1,38 +1,71 @@
 # État du projet
 
-Mis à jour le 25 décembre 2026.
+Mis à jour le 25 décembre 2026, à l'arrêt de la session Claude Code (quota épuisé). Prompt de reprise : `PROMPT-SUITE.md`.
 
-## Fait
+## En bref
 
-- Phase 0 : espace de travail Cargo, contrats `crates/protocole` et `crates/media-api` avec leurs implémentations factices, intégration continue.
-- Rust 1.100.0 épinglé dans `rust-toolchain.toml`.
+- **Phase 0 : finie.** `main` compile et passe la CI sous Linux et Windows. Dépôt public : https://github.com/Courdetenis/ondcord-natif
+- **Phase 1 : interrompue en cours de route.** Trois branches livrées, quatre prototypes inachevés. Rien n'est fusionné.
+- **Porte 1 : pas encore présentée à Alexis.**
 
-| Vérification | Niveau de preuve |
-|---|---|
-| Clippy et tests sous Linux | testé ici |
-| Le SDK LiveKit contient NVENC et VAAPI sous Linux (`CUDA_HOME` réglé par `outils/compiler.sh`) | compilé seulement |
-| Compilation Windows depuis Linux avec `cargo-xwin` 0.25.0, WebRTC et GPUI compris | compilé seulement |
+## Branches
 
-## En cours
+Chaque branche a sa copie de travail dans `.claude/worktrees/` (`git worktree list`).
 
-Phase 1 : cinq prototypes, plus `interface` (thèmes et composants) et `bonhommes` (vue Salon).
+| Branche | État | Vérifié par le chef de projet |
+|---|---|---|
+| `phase1/interface` | livrée : thèmes, composants, galerie | 23 tests relancés, rendu comparé aux maquettes 01 et 10 |
+| `phase1/salon` | livrée : vue Salon, avatars | 14 tests relancés, 6 rendus regardés, couleurs mesurées |
+| `phase1/serveur` | livrée : jetons, diagnostic, `deploiement/` corrigé, guide NAS | 7 tests relancés, code et configuration relus |
+| `phase1/capture-windows` | presque finie, dernier essai réseau raté | clippy Linux seulement, code non relu |
+| `phase1/rendu-video` | trois pistes codées, aucune mesure rendue | clippy Linux seulement, code non relu |
+| `phase1/audio` | banc hors ligne fait, outil d'appel en cours | clippy Linux seulement, code non relu |
+| `phase1/capture-linux` | très avancée, **le dernier commit ne compile pas** (coupé en pleine modification de `salon.rs` ou `linux.rs`) ; repli : `9dde8fd`, non recompilé | non relu |
 
-## Prochaine étape
+La relecture critique d'`interface`, `salon` et `serveur` avait commencé et n'a rien rendu : elle est à refaire.
 
-Relire et fusionner les branches de la phase 1, puis porte 1.
+## Ce que les prototypes ont montré
 
-## Commandes utiles
+Notes de travail des agents, non revérifiées.
 
-```bash
-./outils/compiler.sh clippy --workspace --all-targets -- -D warnings
-```
+**audio**
+- Réglage retenu sur signaux synthétiques : AEC3 avec `erle 8`, filtre de 30 blocs, masques ×3, réverbération 0,3. Le préfiltre maison ajoute peu et laisse plus d'écho : supprimé.
+- Piège : `libwebrtc.a` contient ses propres fonctions `pw_*`, qui masquent libpipewire tant que WebRTC ne les a pas initialisées. Contourné dans `natif/pipewire.rs`.
+- Reste : essai de l'appel sur nœuds virtuels et LiveKit local, chiffres A contre B, compilation Windows, `LISEZ-MOI.md`.
 
-```bash
-XWIN_ACCEPT_LICENSE=1 CARGO_TARGET_DIR=target/xwin ./outils/compiler.sh xwin build --target x86_64-pc-windows-msvc -p ondcord
-```
+**capture-linux**
+- Mire GPU 1080p60 encodée par NVENC : fonctionne. Exclusion du son d'OndCord : prouvée sur nœuds virtuels.
+- Le décodeur NVIDIA du SDK garde une image de retard (`CUVID_PKT_ENDOFPICTURE` absent). Compensé à l'émission par un délimiteur H.264.
+- Son du partage : la capture est stéréo, mais ce qui est reçu était anormal (tons vers −55 dB) avec le correctif stéréo. Cause non trouvée : c'était le travail en cours.
+- Avec le son, le débit demandé par WebRTC tombe à 1 Mb/s au départ. Non résolu.
+- Reste : mesures finales, essai GlobalShortcuts à confirmer, `LISEZ-MOI.md`.
 
-Docker sans rouvrir la session : `echo 'docker ps' | newgrp docker`.
+**capture-windows**
+- Aucun essai sur un vrai Windows. Sous Wine, avec une vidéo synthétique, un LiveKit local et un récepteur Linux : 1080p60, 6,4 Mb/s, 0 perte.
+- Le tout dernier essai a échoué : 0 image reçue, aller-retour de 4,6 s, 148 images clés demandées. Cause inconnue ; la machine était très chargée, ce qui n'est pas une explication vérifiée.
+- L'exécutable demande `RUSTFLAGS="-C target-feature=+crt-static"`. Sans lui, l'édition de liens avec WebRTC échoue.
+- Le SDK LiveKit 0.15.0 n'annonce pas la stéréo : le son du partage arrive en mono. Une ligne à changer dans le SDK d'après l'agent.
+
+**rendu-video**
+- Trois pistes affichent la vidéo sous Linux. Le correctif de GPUI (source de texture dans les moteurs wgpu et D3D11) est dans `prototypes/rendu-video/correctif` et s'applique par `[patch.crates-io]` dans le `Cargo.toml` racine, commit `8c2fdc6`. Il n'est pas accepté.
+- Reste : `mesurer.sh`, tableau CPU, GPU et RAM, essai de 30 minutes, recommandation, `LISEZ-MOI.md`.
+
+## Mesures
+
+| Quoi | Valeur | Source |
+|---|---|---|
+| Interface au repos | 0 rendu en 5 s (1 à un essai) | agent |
+| Onde, deux personnes parlent | 16 à 28 rendus par seconde | agent |
+| Exemple vue Salon, RAM résidente | 193 Mio à vide, 212 à 5, 220 à 10 | agent |
+| LiveKit, prototype serveur, Caddy au repos | 58, 1,3 et 15 Mo de RAM | agent |
+
+La vue Salon seule consomme déjà le budget de l'application entière (220 Mo en vocal à 5). À réduire en phase 2.
 
 ## Machine
 
-Ryzen 7 5700X, 32 Go, RTX 3060 Ti (pilote 620.85.02), KDE Plasma sous Wayland, PipeWire 1.6.12. Pas de machine virtuelle Windows.
+Ryzen 7 5700X, 32 Go, RTX 3060 Ti (pilote 620.85.02), KDE Plasma sous Wayland, PipeWire 1.6.12. Pas de Windows ici, Wine présent.
+
+- Compiler : `./outils/compiler.sh`, jamais `cargo` directement. `CUDA_HOME` y est réglé.
+- Windows : `XWIN_ACCEPT_LICENSE=1 CARGO_TARGET_DIR=target/xwin ./outils/compiler.sh xwin build --target x86_64-pc-windows-msvc -p ondcord`
+- Docker, si le groupe n'est pas encore actif dans la session : `echo 'docker ps' | newgrp docker`
+- Le zsh d'Alexis a des alias d'une lettre (`g`, `c`) : écrire les scripts dans un fichier lancé avec `bash`.
