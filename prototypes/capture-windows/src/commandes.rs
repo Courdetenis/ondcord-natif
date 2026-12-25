@@ -1,7 +1,7 @@
 //! Ligne de commande.
 
 use crate::{
-    calcul::{Choix, choix, en_tete_wav, taille_sortie, touche},
+    calcul::{Choix, LimiteCles, choix, en_tete_wav, taille_sortie, touche},
     diagnostic,
     encodeur::{Reglages, lister as encodeurs},
     gpu::{Carte, Ecran, Gpu, cartes, ecrans},
@@ -444,11 +444,12 @@ fn rejouer(options: &Options) -> Result<()> {
         let periode = Duration::from_secs(1) / reglages.images_par_seconde;
         let debut = Instant::now();
         let mut position = 0;
+        let mut limite = LimiteCles::new();
         let mut n = 0;
         loop {
             thread::sleep((debut + periode * n).saturating_duration_since(Instant::now()));
             // Le début du fichier est la seule image clé certaine.
-            if sortie.cle_demandee() {
+            if sortie.cle_demandee() && limite.accorder(horloge()) {
                 ajouter(&m.cles_demandees, 1);
                 position = 0;
             }

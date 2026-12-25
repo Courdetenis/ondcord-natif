@@ -1,7 +1,7 @@
 //! De la capture à l'envoi : un fil convertit, encode et distribue les images.
 
 use crate::{
-    calcul::{Cadence, nouveau_debit},
+    calcul::{Cadence, LimiteCles, nouveau_debit},
     conversion::Convertisseur,
     encodeur::{Encodeur, ImageH264, Reglages},
     gpu::Gpu,
@@ -108,6 +108,7 @@ impl Chaine {
                         cadence: Cadence::new(reglages.images_par_seconde),
                         debit_max: reglages.debit,
                         cle: true,
+                        limite: LimiteCles::new(),
                         dernier_envoi: 0,
                         dernier_instant: 0,
                     };
@@ -176,6 +177,7 @@ struct Boucle {
     cadence: Cadence,
     debit_max: u32,
     cle: bool,
+    limite: LimiteCles,
     dernier_envoi: i64,
     dernier_instant: i64,
 }
@@ -234,7 +236,7 @@ impl Boucle {
 
     fn encoder(&mut self) -> Result<()> {
         for sortie in &mut self.sorties {
-            if sortie.cle_demandee() {
+            if sortie.cle_demandee() && self.limite.accorder(horloge()) {
                 ajouter(&self.mesures.cles_demandees, 1);
                 self.cle = true;
             }

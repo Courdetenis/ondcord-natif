@@ -58,6 +58,33 @@ impl Cadence {
     }
 }
 
+/// Limite les images clés sur demande.
+///
+/// Quand WebRTC saute une image, le SDK bloque la suite et redemande une clé à chaque image. Sur un
+/// réseau encombré, répondre à toutes ferait jusqu'à 30 clés par seconde et entretiendrait
+/// l'encombrement. Une demande ignorée revient d'elle-même tant qu'elle est utile.
+pub struct LimiteCles {
+    prochaine: i64,
+}
+
+impl LimiteCles {
+    /// En centaines de ns.
+    const ECART: i64 = 5_000_000;
+
+    pub fn new() -> Self {
+        Self { prochaine: i64::MIN }
+    }
+
+    /// Vrai si une image clé peut partir maintenant.
+    pub fn accorder(&mut self, instant: i64) -> bool {
+        let accordee = instant >= self.prochaine;
+        if accordee {
+            self.prochaine = instant + Self::ECART;
+        }
+        accordee
+    }
+}
+
 /// Débit à appliquer, ou `None` si l'écart avec le débit actuel ne vaut pas un réglage.
 pub fn nouveau_debit(demande: u64, actuel: u32, max: u32) -> Option<u32> {
     let voulu = demande.clamp(300_000, u64::from(max).max(300_000)) as u32;
@@ -208,6 +235,17 @@ mod tests {
             let gardees = simuler(hertz);
             assert!((597..=603).contains(&gardees), "{hertz} Hz : {gardees}");
         }
+    }
+
+    #[test]
+    fn cles_limitees() {
+        let mut limite = LimiteCles::new();
+        // Une demande par image pendant 2 secondes à 60 images par seconde.
+        let accordees = (0..120).filter(|n| limite.accorder(n * 166_667)).count();
+        assert_eq!(accordees, 4);
+        // Après un silence, la réponse est immédiate.
+        assert!(limite.accorder(1_000_000_000));
+        assert!(!limite.accorder(1_000_000_001));
     }
 
     #[test]
