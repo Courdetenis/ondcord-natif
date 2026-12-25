@@ -1,0 +1,16 @@
+port: 7880
+bind_addresses: ["127.0.0.1"]
+rtc:
+  udp_port: 7882
+  tcp_port: 7881
+  use_external_ip: true
+room:
+  auto_create: true
+  empty_timeout: 60
+  max_participants: 12
+webhook:
+  api_key: ondcord
+  urls: ["http://127.0.0.1:8080/webhooks/livekit"]
+logging:
+  level: info
+  json: false

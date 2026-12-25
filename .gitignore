@@ -1,0 +1,12 @@
+/target
+**/target
+.claude/worktrees/
+.claude/settings.local.json
+.env
+deploiement/.env
+deploiement/donnees/
+*.wav
+
+# Rendus Blender de travail
+blender/rendus/
+.venv-blender/

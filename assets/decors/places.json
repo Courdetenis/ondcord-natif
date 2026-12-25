@@ -1,0 +1,175 @@
+{
+ "taille": [
+  1720,
+  1280
+ ],
+ "aide": "x, y : point d'assise en pixels dans le decor. echelle : pixels pour une unite. Dessiner dans l'ordre croissant de 'avant'. Les places 1 a 5 suivent les maquettes, 6 a 10 sont des propositions a valider.",
+ "teinte_nuit": {
+  "salon": "#D9CFC4",
+  "campement": "#D2BFC0"
+ },
+ "salon": [
+  {
+   "place": 1,
+   "x": 860,
+   "y": 737,
+   "echelle": 177.9,
+   "angle": "face",
+   "avant": 9.2
+  },
+  {
+   "place": 2,
+   "x": 585,
+   "y": 738,
+   "echelle": 178.3,
+   "angle": "face",
+   "avant": 9.22
+  },
+  {
+   "place": 3,
+   "x": 1105,
+   "y": 738,
+   "echelle": 178.3,
+   "angle": "face",
+   "avant": 9.22
+  },
+  {
+   "place": 4,
+   "x": 248,
+   "y": 960,
+   "echelle": 214.0,
+   "angle": "gauche",
+   "avant": 11.3
+  },
+  {
+   "place": 5,
+   "x": 1481,
+   "y": 956,
+   "echelle": 212.9,
+   "angle": "droite",
+   "avant": 11.25
+  },
+  {
+   "place": 6,
+   "x": 359,
+   "y": 691,
+   "echelle": 182.8,
+   "angle": "gauche",
+   "avant": 9.38
+  },
+  {
+   "place": 7,
+   "x": 1361,
+   "y": 691,
+   "echelle": 182.8,
+   "angle": "droite",
+   "avant": 9.38
+  },
+  {
+   "place": 8,
+   "x": 464,
+   "y": 1144,
+   "echelle": 231.6,
+   "angle": "gauche",
+   "avant": 12.2
+  },
+  {
+   "place": 9,
+   "x": 1270,
+   "y": 1144,
+   "echelle": 231.6,
+   "angle": "droite",
+   "avant": 12.2
+  },
+  {
+   "place": 10,
+   "x": 733,
+   "y": 552,
+   "echelle": 172.8,
+   "angle": "face",
+   "avant": 8.5
+  }
+ ],
+ "campement": [
+  {
+   "place": 1,
+   "x": 860,
+   "y": 744,
+   "echelle": 177.7,
+   "angle": "face",
+   "avant": 9.2
+  },
+  {
+   "place": 2,
+   "x": 585,
+   "y": 745,
+   "echelle": 178.0,
+   "angle": "face",
+   "avant": 9.22
+  },
+  {
+   "place": 3,
+   "x": 1135,
+   "y": 745,
+   "echelle": 178.0,
+   "angle": "face",
+   "avant": 9.22
+  },
+  {
+   "place": 4,
+   "x": 217,
+   "y": 862,
+   "echelle": 214.4,
+   "angle": "gauche",
+   "avant": 11.15
+  },
+  {
+   "place": 5,
+   "x": 1503,
+   "y": 862,
+   "echelle": 214.4,
+   "angle": "droite",
+   "avant": 11.15
+  },
+  {
+   "place": 6,
+   "x": 440,
+   "y": 1141,
+   "echelle": 230.1,
+   "angle": "gauche",
+   "avant": 12.15
+  },
+  {
+   "place": 7,
+   "x": 1280,
+   "y": 1141,
+   "echelle": 230.1,
+   "angle": "droite",
+   "avant": 12.15
+  },
+  {
+   "place": 8,
+   "x": 319,
+   "y": 747,
+   "echelle": 178.5,
+   "angle": "gauche",
+   "avant": 9.25
+  },
+  {
+   "place": 9,
+   "x": 1401,
+   "y": 747,
+   "echelle": 178.5,
+   "angle": "droite",
+   "avant": 9.25
+  },
+  {
+   "place": 10,
+   "x": 731,
+   "y": 589,
+   "echelle": 170.0,
+   "angle": "face",
+   "avant": 8.4
+  }
+ ]
+}
