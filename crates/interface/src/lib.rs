@@ -5,6 +5,7 @@
 
 pub mod composants;
 pub mod jetons;
+pub mod markdown;
 mod ressources;
 pub mod theme;
 
