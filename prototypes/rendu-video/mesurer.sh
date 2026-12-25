@@ -11,7 +11,8 @@ if [[ ! "$duree" =~ ^[1-9][0-9]*$ ]] || (( duree < 6 )); then
   exit 2
 fi
 [[ -x "$programme" ]] || { echo "Compiler d'abord $programme" >&2; exit 1; }
-kwin="$(pgrep -u "$(id -u)" -x -o kwin_wayland)" || { echo "KWin Wayland absent" >&2; exit 1; }
+kwin="${ONDCORD_KWIN:-$(pgrep -u "$(id -u)" -x -o kwin_wayland)}" || { echo "KWin Wayland absent" >&2; exit 1; }
+[[ "$kwin" =~ ^[0-9]+$ ]] || { echo "PID KWin manquant" >&2; exit 1; }
 coups="$(getconf CLK_TCK)"
 carte="$(mktemp)"
 trap 'rm -f -- "$carte"' EXIT
