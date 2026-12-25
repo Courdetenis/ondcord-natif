@@ -233,7 +233,7 @@ struct Vu {
 struct Controle {
     debut: Option<Instant>,
     vu: Arc<Mutex<Vu>>,
-    fichier: Option<File>,
+    fichier: File,
     cle: bool,
     debit: bool,
 }
@@ -269,9 +269,7 @@ impl Sortie for Controle {
                 *total += image.donnees.len();
             }
         }
-        if let Some(f) = &mut self.fichier {
-            f.write_all(&image.donnees)?;
-        }
+        self.fichier.write_all(&image.donnees)?;
         Ok(())
     }
 
@@ -317,7 +315,8 @@ fn encodage(m: &Machine) -> Result<String> {
 
 fn encoder_synthese(gpu: &Gpu, numero: usize) -> Result<String> {
     let vu = Arc::new(Mutex::new(Vu::default()));
-    let fichier = File::create(format!("synthese-carte{numero}.h264")).ok();
+    let fichier = File::create_new(format!("synthese-carte{numero}.h264"))
+        .context("création de la mire impossible, utiliser un dossier vide")?;
     let controle = Controle { debut: None, vu: vu.clone(), fichier, cle: false, debit: false };
     let mesures = Arc::new(Mesures::default());
     let chaine = Chaine::lancer(gpu, REGLAGES, vec![Box::new(controle)], mesures.clone())?;
@@ -508,7 +507,7 @@ fn publier(m: &Machine, url: &str, jeton: &str) -> Result<String> {
     execution.block_on(publication.fermer());
     essai?;
     Ok(format!(
-        "{} images envoyées, {} blocs de son",
+        "{} images encodées, {} blocs de son captés",
         mesures.encodees.load(Relaxed),
         mesures.son.load(Relaxed)
     ))
@@ -524,10 +523,7 @@ fn diffuser(
     let chaine = Chaine::lancer(gpu, REGLAGES, sorties, mesures.clone())?;
     let source = Source::synthese(gpu, 60, chaine.envoi(), mesures.clone())?;
     let sortie = publication.son().context("piste de son absente")?;
-    let son = publier_son(Mode::Sauf(std::process::id()), sortie, mesures, execution);
-    if let Err(e) = &son {
-        note!("Publication sans son : {e:#}");
-    }
+    let son = publier_son(Mode::Sauf(std::process::id()), sortie, mesures, execution)?;
     execution.block_on(suivre(mesures, Some(Duration::from_secs(10)), || {
         chaine.finie() || publication.coupee()
     }));
@@ -537,6 +533,9 @@ fn diffuser(
     chaine.terminer()?;
     if coupee {
         bail!("le salon a coupé la connexion");
+    }
+    if mesures.encodees.load(Relaxed) == 0 || mesures.son.load(Relaxed) == 0 {
+        bail!("aucune image ou aucun bloc de son produit");
     }
     Ok(())
 }

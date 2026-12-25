@@ -38,7 +38,8 @@ pub fn ouvrir(commande: &str, mut secrets: Vec<String>) -> Result<()> {
         "journal-{commande}-{:04}{:02}{:02}-{:02}{:02}{:02}.txt",
         h.wYear, h.wMonth, h.wDay, h.wHour, h.wMinute, h.wSecond
     );
-    let mut fichier = File::create(&nom).context("création du journal dans le dossier courant")?;
+    let mut fichier =
+        File::create_new(&nom).context("création du journal dans le dossier courant")?;
     // Sans cette marque, PowerShell 5 affiche mal les accents.
     fichier.write_all("\u{feff}".as_bytes())?;
     *JOURNAL.lock().unwrap_or_else(PoisonError::into_inner) = Some(fichier);

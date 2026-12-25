@@ -313,8 +313,10 @@ fn partager(options: &Options) -> Result<()> {
             sorties.push(Box::new(p.sortie()));
         }
         if let Some(nom) = fichier {
-            sorties
-                .push(Box::new(Fichier(File::create(nom).context("création du fichier vidéo")?)));
+            sorties.push(Box::new(Fichier(
+                File::create_new(nom)
+                    .context("création du fichier vidéo (choisir un nom libre)")?,
+            )));
         }
 
         let chaine = Chaine::lancer(&gpu, reglages, sorties, mesures.clone())?;
@@ -408,6 +410,10 @@ fn rejouer(options: &Options) -> Result<()> {
     let (url, jeton) = options.salon()?.context("il manque --url")?;
     let images_par_seconde: u32 = options.nombre("images", 60)?;
     let hauteur: u32 = options.nombre("hauteur", 1080)?;
+    if !(144..=2160).contains(&hauteur) || !(1..=240).contains(&images_par_seconde) {
+        bail!("--hauteur va de 144 à 2160, --images de 1 à 240");
+    }
+    let duree = options.valeur("duree").map(|_| options.duree(0)).transpose()?;
     let images: Vec<_> = h264::images(&std::fs::read(nom).context("lecture de la vidéo")?)
         .into_iter()
         .map(|donnees| (h264::analyser(&donnees), donnees))
@@ -416,31 +422,26 @@ fn rejouer(options: &Options) -> Result<()> {
         bail!("la vidéo doit commencer par une image clé avec SPS et PPS");
     }
     note!("{} images dans le fichier", images.len());
-    let reglages = Reglages {
-        largeur: hauteur * 16 / 9,
-        hauteur,
-        images_par_seconde: images_par_seconde.max(1),
-        debit: 8_000_000,
-    };
+    let reglages =
+        Reglages { largeur: hauteur * 16 / 9, hauteur, images_par_seconde, debit: 8_000_000 };
     let execution = Runtime::new()?;
     let frequence: f32 = options.nombre("ton", 0.0)?;
     let avec_son = frequence > 0.0;
     let publication = execution.block_on(Publication::ouvrir(url, &jeton, reglages, avec_son))?;
     let mut sortie = publication.sortie();
     let mesures = Arc::new(Mesures::default());
-    if let Some(son) = publication.son() {
-        execution.spawn(siffler(son, frequence, mesures.clone()));
-    }
+    let son =
+        publication.son().map(|son| execution.spawn(siffler(son, frequence, mesures.clone())));
     let m = mesures.clone();
-    // Se termine avec le programme.
-    thread::spawn(move || {
+    let (arret, fin) = std::sync::mpsc::channel::<()>();
+    let video = thread::spawn(move || {
         let periode = Duration::from_secs(1) / reglages.images_par_seconde;
-        let debut = Instant::now();
+        let mut prochaine = Instant::now();
         let mut position = 0;
         let mut limite = LimiteCles::new();
-        let mut n = 0;
-        loop {
-            thread::sleep((debut + periode * n).saturating_duration_since(Instant::now()));
+        while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+            fin.recv_timeout(prochaine.saturating_duration_since(Instant::now()))
+        {
             // Le début du fichier est la seule image clé certaine.
             if sortie.cle_demandee() && limite.accorder(horloge()) {
                 ajouter(&m.cles_demandees, 1);
@@ -455,13 +456,19 @@ fn rejouer(options: &Options) -> Result<()> {
             ajouter(&m.octets, donnees.len() as u64);
             ajouter(&m.cles, analyse.cle.into());
             sortie.envoyer(donnees, horloge(), analyse.cle);
-            n += 1;
+            // Ne pas rattraper tout le retard en rafale après un blocage.
+            prochaine = (prochaine + periode).max(Instant::now());
         }
     });
-    let duree = options.valeur("duree").map(|_| options.duree(0)).transpose()?;
-    execution.block_on(suivre(&mesures, duree, || publication.coupee()));
+    execution.block_on(suivre(&mesures, duree, || publication.coupee() || video.is_finished()));
+    let _ = arret.send(());
+    let resultat = video.join();
+    if let Some(son) = son {
+        son.abort();
+        let _ = execution.block_on(son);
+    }
     execution.block_on(publication.fermer());
-    Ok(())
+    resultat.map_err(|_| anyhow::anyhow!("le fil vidéo s’est arrêté"))
 }
 
 /// Un son pur de `frequence` à gauche, du double à droite, pour vérifier la stéréo à l'arrivée.
@@ -493,7 +500,11 @@ fn enregistrer(options: &Options) -> Result<()> {
         processus => Mode::Seulement(processus),
     };
     let duree = options.duree(10)?;
-    let mut fichier = File::create(nom).context("création du fichier son")?;
+    if duree.as_secs() > u64::from(u32::MAX - 36) / 192_000 {
+        bail!("la durée dépasse la capacité du fichier WAV");
+    }
+    let mut fichier =
+        File::create_new(nom).context("création du fichier son (choisir un nom libre)")?;
     fichier.write_all(&en_tete_wav(0))?;
     let (mut envoi, mut reception) = rtrb::RingBuffer::<son::Bloc>::new(100);
     let capture = CaptureSon::demarrer(mode, move |bloc| {
