@@ -36,6 +36,8 @@ pub struct Couleurs {
     /// Réservé à la voix et à la mention de soi.
     pub voix: Hsla,
     pub succes: Hsla,
+    /// Fond d'un message qui mentionne la personne.
+    pub fond_mention: Hsla,
     /// Raccrocher, supprimer.
     pub danger: Hsla,
     pub sur_accent: Hsla,
@@ -109,6 +111,12 @@ impl Couleurs {
             discret: c(8),
             filet: rgba(filet).into(),
             voix: rgb(0xFFE066).into(),
+            // La maquette de Cassis mélange avec une teinte à elle ; les autres avec `b2`.
+            fond_mention: melanger(
+                rgb(0xFFE066).into(),
+                rgb(if ambiance == Ambiance::Cassis { 0x33162E } else { p[2] }).into(),
+                0.20,
+            ),
             succes: rgb(if clair { 0x1B7F58 } else { 0x7BE3B4 }).into(),
             danger: rgb(0xE5484D).into(),
             sur_accent: rgb(0x2B1025).into(),

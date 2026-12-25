@@ -155,6 +155,7 @@ pub struct LigneSalon {
     icone: &'static str,
     tuile: Option<Hsla>,
     selectionnee: bool,
+    vive: bool,
     non_lus: u32,
     action: Option<Action>,
 }
@@ -171,6 +172,7 @@ impl LigneSalon {
             icone,
             tuile: None,
             selectionnee: false,
+            vive: false,
             non_lus: 0,
             action: None,
         }
@@ -192,6 +194,12 @@ impl LigneSalon {
         self
     }
 
+    /// Mise en avant sans compteur : un salon vocal occupé.
+    pub fn vive(mut self, vive: bool) -> Self {
+        self.vive = vive;
+        self
+    }
+
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.action = Some(Rc::new(f));
         self
@@ -202,7 +210,8 @@ impl RenderOnce for LigneSalon {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
         let halo = c.halo(c.b1, c.accent);
-        let marquee = self.selectionnee || self.non_lus > 0;
+        let vive = self.vive || self.non_lus > 0;
+        let marquee = self.selectionnee || vive;
         // En clair, la ligne choisie est blanche et son icône rose soutenu.
         let fond_choisi = if c.clair { c.blanc } else { c.b4 };
         let dessin = match self.tuile {
@@ -231,6 +240,7 @@ impl RenderOnce for LigneSalon {
             .justify_start()
             .gap(e(2.5))
             .w_full()
+            .mb(px(2.))
             .taille(jetons::TEXTE)
             .h(if self.tuile.is_some() { e(9.5) } else { e(8.5) })
             .px(e(3.))
@@ -244,7 +254,7 @@ impl RenderOnce for LigneSalon {
                     b.hover(|s| s.bg(c.b3))
                 }
             })
-            .when(!self.selectionnee && self.non_lus > 0, |b| b.font_weight(FontWeight::SEMIBOLD))
+            .when(!self.selectionnee && vive, |b| b.font_weight(FontWeight::SEMIBOLD))
             .focus_visible(|s| s.shadow(halo))
             .child(dessin)
             .child(div().flex_1().min_w_0().truncate().child(self.nom))

@@ -5,20 +5,31 @@ mod avatar;
 mod bouton;
 mod champ;
 mod commandes;
+mod conteneurs;
+mod liste;
+mod message;
 mod modale;
 mod navigation;
 mod parcours;
+mod saisie;
 
 pub use appel::*;
 pub use avatar::*;
 pub use bouton::*;
 pub use champ::*;
 pub use commandes::*;
+pub use conteneurs::*;
+pub use liste::*;
+pub use message::*;
 pub use modale::*;
 
-pub(crate) use modale::initialiser as initialiser_modale;
+pub(crate) fn initialiser(cx: &mut App) {
+    modale::initialiser(cx);
+    liste::initialiser(cx);
+}
 pub use navigation::*;
 pub use parcours::*;
+pub use saisie::*;
 
 /// Rappel d'un composant quand la personne change sa valeur.
 pub(crate) type Changement<T> = std::rc::Rc<dyn Fn(T, &mut gpui_kit::Window, &mut App)>;

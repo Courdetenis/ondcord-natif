@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyView, App, ClickEvent, ElementId, FontWeight, Render, SharedString, Window, base::Button,
-    div, prelude::*, px,
+    AnyView, App, ClickEvent, ElementId, FontWeight, Pixels, Render, SharedString, Window,
+    base::Button, div, prelude::*, px,
 };
 
 use super::{Typo, icone, icone_pleine};
@@ -123,6 +123,8 @@ pub struct BoutonIcone {
     icone: &'static str,
     nom: SharedString,
     actif: bool,
+    /// Largeur et taille d'icône dans un champ, icône en texte discret.
+    champ: Option<(Pixels, Pixels)>,
     action: Option<Action>,
 }
 
@@ -132,12 +134,17 @@ impl BoutonIcone {
         icone: &'static str,
         nom: impl Into<SharedString>,
     ) -> Self {
-        Self { id: id.into(), icone, nom: nom.into(), actif: false, action: None }
+        Self { id: id.into(), icone, nom: nom.into(), actif: false, champ: None, action: None }
     }
 
     /// Élément sélectionné : fond et icône pleine.
     pub fn actif(mut self, actif: bool) -> Self {
         self.actif = actif;
+        self
+    }
+
+    pub(crate) fn dans_champ(mut self, largeur: Pixels, icone: Pixels) -> Self {
+        self.champ = Some((largeur, icone));
         self
     }
 
@@ -154,25 +161,25 @@ impl RenderOnce for BoutonIcone {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
         let halo = c.focus();
-        let dessin = if self.actif {
-            icone_pleine(self.icone, c.texte)
-        } else {
-            icone(self.icone, c.secondaire)
-        };
+        let repos = if self.champ.is_some() { c.discret } else { c.secondaire };
+        let dessin =
+            if self.actif { icone_pleine(self.icone, c.texte) } else { icone(self.icone, repos) };
+        let (largeur, taille) = self.champ.unwrap_or((jetons::CONTROLE, jetons::ICONE));
         Button::new(self.id)
             .accessibility_label(self.nom.clone())
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
-            .size(jetons::CONTROLE)
+            .w(largeur)
+            .h(jetons::CONTROLE)
             .rounded(jetons::RAYON_LIGNE)
             .cursor_pointer()
             .when(self.actif, |b| b.bg(c.b3))
             .hover(|s| s.bg(c.b3))
             .focus_visible(|s| s.shadow(halo))
             .tooltip(infobulle(self.nom))
-            .child(dessin)
+            .child(dessin.size(taille))
             .when_some(self.action, |b, action| b.on_click(move |ev, w, cx| action(ev, w, cx)))
     }
 }

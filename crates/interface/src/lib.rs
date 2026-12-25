@@ -18,6 +18,6 @@ pub fn initialiser(cx: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     gpui_kit::base::init(cx);
     charger_polices(cx)?;
     theme::initialiser(cx);
-    composants::initialiser_modale(cx);
+    composants::initialiser(cx);
     Ok(())
 }
