@@ -20,7 +20,7 @@ realfft = "3.5.0"
 rtrb = "0.3.6"
 serde_json.workspace = true
 sha2 = "0.11.3"
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 pipewire = { workspace = true, features = ["v0_3_49"] }

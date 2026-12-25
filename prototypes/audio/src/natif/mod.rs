@@ -71,3 +71,8 @@ pub fn choisir(liste: &[Appareil], demande: &Option<String>) -> Result<Option<St
         _ => bail!("plusieurs périphériques correspondent à « {demande} »"),
     }
 }
+
+/// Donne au fil courant la priorité d'un fil audio, si le système le permet.
+pub fn prioriser() {
+    systeme::prioriser();
+}

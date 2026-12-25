@@ -57,6 +57,26 @@ pub const AEC_WEBRTC: ReglageAec = ReglageAec {
     reverberation: 0.83,
 };
 
+/// Pour des enceintes et un micro studio : la voix locale passe bien mieux quand les deux
+/// personnes parlent, contre un écho résiduel un peu plus haut. `banc --reglages` compare chaque
+/// valeur.
+pub const AEC_ENCEINTES: ReglageAec = ReglageAec {
+    // 120 ms de pièce au lieu de 52.
+    filtre_blocs: 30,
+    // Le filtre a le droit d'être bon : 9 dB au lieu de 6. À 16, la voix gagne encore un peu,
+    // mais 2 à 6 dB d'écho en plus reviennent.
+    erle_max_grave: 8.0,
+    erle_max_aigu: 4.0,
+    // Laisse passer la voix locale trois fois plus près de l'écho.
+    voix_transparent_grave: 3.27,
+    voix_supprime_grave: 3.3,
+    voix_transparent_aigu: 0.3,
+    voix_supprime_aigu: 0.9,
+    // Une chambre meublée, pas un hall.
+    reverberation: 0.3,
+    ..AEC_WEBRTC
+};
+
 #[repr(C)]
 struct Brut {
     _prive: [u8; 0],
@@ -110,13 +130,6 @@ impl Apm {
             }
         };
         Self { module, tampon: vec![0; 2 * BLOC] }
-    }
-
-    /// Une indication pour le démarrage : AEC3 mesure ensuite le retard lui-même.
-    pub fn indiquer_retard(&mut self, ms: i32) {
-        if let Module::Sdk(module) = &mut self.module {
-            let _ = module.set_stream_delay_ms(ms);
-        }
     }
 
     /// Retard mesuré par AEC3, si l'APM le dit.

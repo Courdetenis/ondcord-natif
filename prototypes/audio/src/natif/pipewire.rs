@@ -307,3 +307,6 @@ fn ouvrir_flux(
     )?;
     Ok((flux, ecoute))
 }
+
+// shortcut: le fil de traitement garde la priorité normale, passer par rtkit si des blocs tardent
+pub fn prioriser() {}

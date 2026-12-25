@@ -12,6 +12,7 @@ use crate::wav;
 use anyhow::Result;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
 pub const APM: ReglagesApm = ReglagesApm { echo: true, bruit: true, gain: false, aec: None };
@@ -83,21 +84,21 @@ pub fn six_tests() -> Vec<Scene> {
             ..MOYEN
         },
         Scene {
-            nom: "5a. derive de 100 ppm",
+            nom: "5a. dérive de 100 ppm",
             derive: 100.0,
             duree: 40.0,
             mesure: 20.0..40.0,
             ..MOYEN
         },
         Scene {
-            nom: "5b. derive de 300 ppm",
+            nom: "5b. dérive de 300 ppm",
             derive: 300.0,
             duree: 40.0,
             mesure: 20.0..40.0,
             ..MOYEN
         },
         Scene {
-            nom: "6. volume +12 dB a 10 s",
+            nom: "6. volume +12 dB à 10 s",
             volume: Some((10.0, 12.0)),
             mesure: 10.0..20.0,
             ..MOYEN
@@ -218,16 +219,19 @@ pub struct Livraison {
     /// Retard aléatoire de chaque paquet, en ms.
     pub gigue: f32,
     pub montage: Montage,
-    /// Indication de retard donnée à l'APM au départ.
-    pub indication: Option<i32>,
 }
 
 pub const LIVRAISON: Livraison = Livraison {
     paquet_micro: 480,
     paquet_reference: 480,
     gigue: 1.0,
-    montage: Montage { apm: APM, marge_ms: 5.0, compenser: true, prefiltre_ms: 0 },
-    indication: None,
+    montage: Montage { apm: APM, marge_ms: 5.0, compenser: true },
+};
+
+/// B avec l'AEC3 réglé pour des enceintes.
+pub const REGLEE: Livraison = Livraison {
+    montage: Montage { apm: ReglagesApm { aec: Some(AEC_ENCEINTES), ..APM }, ..LIVRAISON.montage },
+    ..LIVRAISON
 };
 
 /// Façon B : la `Chaine` du mode en direct, alimentée paquet par paquet.
@@ -241,9 +245,6 @@ pub fn passer_b(
     let (mut entree_micro, sortie_micro) = file(1, CADENCE);
     let (mut entree_reference, sortie_reference) = file(canaux, CADENCE);
     let mut chaine = Chaine::new(livraison.montage, sortie_micro, sortie_reference);
-    if let Some(ms) = livraison.indication {
-        chaine.retard(ms);
-    }
     let compteurs = Compteurs::default();
     let mut alea = Alea::new(99);
     let mut evenements: Vec<(i64, bool, usize)> = Vec::new();
@@ -272,26 +273,16 @@ pub fn passer_b(
                 break;
             }
             sortie.extend(chaine.bloc_traite.iter().map(|x| *x as f32 / 32768.0));
-            if std::env::var("TRACE").is_ok() && sortie.len() % 24000 == 0 {
-                eprint!(
-                    "{:.0}/{} ",
-                    chaine.ppm(),
-                    compteurs.reference_absente.load(std::sync::atomic::Ordering::Relaxed)
-                );
-            }
         }
-    }
-    if std::env::var("TRACE").is_ok() {
-        eprintln!();
     }
     sortie.resize(micro.len(), 0.0);
     (sortie, chaine.ppm())
 }
 
 /// B avec un réglage changé.
-fn avec(changer: impl FnOnce(&mut Livraison)) -> Livraison {
-    let mut livraison = LIVRAISON;
-    changer(&mut livraison);
+fn avec(base: Livraison, changer: impl FnOnce(&mut Montage)) -> Livraison {
+    let mut livraison = base;
+    changer(&mut livraison.montage);
     livraison
 }
 
@@ -330,12 +321,105 @@ pub fn mesurer(scene: &Scene, prise: &Prise, traite: &[f32]) -> Bilan {
     }
 }
 
-fn ligne(nom: &str, facon: &str, b: Bilan) {
-    let convergence = b.convergence.map_or("jamais".into(), |s| format!("{s:.2} s"));
-    let voix = b.voix.map_or(format!("{:>9}{:>9}", "-", "-"), |v| {
-        format!("{:>6.1} dB{:>7.0} %", v.perte, v.hachee)
+/// Façon de traiter une scène.
+#[derive(Clone, Copy)]
+pub enum Facon {
+    A,
+    B(Livraison),
+}
+
+pub fn passer(facon: Facon, scene: &Scene, prise: &Prise) -> Vec<f32> {
+    match facon {
+        Facon::A => passer_a(&prise.voix, &prise.micro, scene.derive, APM),
+        Facon::B(livraison) => passer_b(&prise.joue, &prise.micro, scene.derive, livraison).0,
+    }
+}
+
+/// Un essai, joué avec plusieurs voix, pièces et retards.
+struct Essai {
+    nom: String,
+    scene: Scene,
+    facon: Facon,
+}
+
+/// Lance `f` sur chaque travail, un fil par coeur, et rend les résultats dans l'ordre.
+fn en_parallele<T: Sync, R: Send>(travaux: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let suivant = AtomicUsize::new(0);
+    let fils = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let mut resultats: Vec<(usize, R)> = std::thread::scope(|portee| {
+        let fils: Vec<_> = (0..fils)
+            .map(|_| {
+                portee.spawn(|| {
+                    let mut faits = Vec::new();
+                    loop {
+                        let rang = suivant.fetch_add(1, Relaxed);
+                        let Some(travail) = travaux.get(rang) else { return faits };
+                        faits.push((rang, f(travail)));
+                    }
+                })
+            })
+            .collect();
+        fils.into_iter().flat_map(|fil| fil.join().unwrap()).collect()
     });
-    println!("{nom:<26}{facon:<4}{:>7.1} dB{:>9.1} dBFS{convergence:>10}{voix}", b.echo, b.reste);
+    resultats.sort_by_key(|(rang, _)| *rang);
+    resultats.into_iter().map(|(_, resultat)| resultat).collect()
+}
+
+/// Médiane et pire valeur. `haut` : une grande valeur est bonne.
+fn resume(valeurs: impl Iterator<Item = f32>, haut: bool) -> (f32, f32) {
+    let mut valeurs: Vec<f32> = valeurs.collect();
+    valeurs.sort_unstable_by(f32::total_cmp);
+    if haut {
+        valeurs.reverse();
+    }
+    (valeurs[valeurs.len() / 2], valeurs[valeurs.len() - 1])
+}
+
+fn entete() {
+    println!(
+        "{:<38}{:>16}{:>18}{:>16}{:>16}{:>14}",
+        "médiane (pire essai)",
+        "écho ôté, dB",
+        "écho resté, dBFS",
+        "s'entend, s",
+        "voix : STOI",
+        "hachée, %"
+    );
+}
+
+/// Joue les essais et écrit une ligne pour chacun.
+fn tableau(essais: &[Essai], voix: &Voix, tirages: u64) {
+    let travaux: Vec<(&Essai, u64)> =
+        essais.iter().flat_map(|e| (0..tirages).map(move |t| (e, t))).collect();
+    let bilans = en_parallele(&travaux, |(essai, tirage)| {
+        let prise = jouer(&essai.scene, voix, *tirage);
+        mesurer(&essai.scene, &prise, &passer(essai.facon, &essai.scene, &prise))
+    });
+    for (essai, bilans) in essais.iter().zip(bilans.chunks(tirages as usize)) {
+        let echo = resume(bilans.iter().map(|b| b.echo), true);
+        let reste = resume(bilans.iter().map(|b| b.reste), false);
+        let duree = resume(bilans.iter().map(|b| b.convergence.unwrap_or(f32::INFINITY)), false);
+        let secondes = |s: f32| if s.is_finite() { format!("{s:.1}") } else { "fin".into() };
+        print!(
+            "{:<38}{:>16}{:>18}{:>16}",
+            essai.nom,
+            format!("{:.0} ({:.0})", echo.0, echo.1),
+            format!("{:.0} ({:.0})", reste.0, reste.1),
+            format!("{} ({})", secondes(duree.0), secondes(duree.1)),
+        );
+        let locales: Vec<VoixLocale> = bilans.iter().filter_map(|b| b.voix).collect();
+        if locales.is_empty() {
+            println!();
+            continue;
+        }
+        let stoi = resume(locales.iter().map(|v| v.intelligible), true);
+        let hachee = resume(locales.iter().map(|v| v.hachee), false);
+        println!(
+            "{:>16}{:>14}",
+            format!("{:.2} ({:.2})", stoi.0, stoi.1),
+            format!("{:.0} ({:.0})", hachee.0, hachee.1)
+        );
+    }
 }
 
 pub struct Options {
@@ -345,40 +429,38 @@ pub struct Options {
 }
 
 pub fn lancer(options: &Options) -> Result<()> {
-    if let Some(dossier) = &options.wav {
-        std::fs::create_dir_all(dossier)?;
-    }
-    println!(
-        "Test                      Facon  Echo ote  Echo reste  Moins 20 dB  Voix locale : perte, hachee"
-    );
-    let mut suivi = 0.0;
-    for scene in six_tests() {
-        let prise = jouer(&scene, &options.voix, 0);
-        let a = passer_a(&prise.voix, &prise.micro, scene.derive, APM);
-        let (b, ppm) = passer_b(&prise.joue, &prise.micro, scene.derive, LIVRAISON);
-        ligne(scene.nom, "A", mesurer(&scene, &prise, &a));
-        ligne("", "B", mesurer(&scene, &prise, &b));
-        let filtree = avec(|l| l.montage.prefiltre_ms = 200);
-        let (c, _) = passer_b(&prise.joue, &prise.micro, scene.derive, filtree);
-        ligne("", "B+", mesurer(&scene, &prise, &c));
-        if scene.derive > 200.0 {
-            suivi = ppm;
-        }
-        if let Some(dossier) = &options.wav {
-            enregistrer(dossier, scene.nom, &prise, &a, &b)?;
-        }
-    }
-    println!("\nDerive de 300 ppm retrouvee par B : {suivi:.0} ppm");
+    let facons = [("A", Facon::A), ("B", Facon::B(LIVRAISON)), ("B réglé", Facon::B(REGLEE))];
+    let essais: Vec<Essai> = six_tests()
+        .into_iter()
+        .flat_map(|scene| {
+            facons.map(|(nom, facon)| Essai {
+                nom: format!("{:<27}{nom}", scene.nom),
+                scene: scene.clone(),
+                facon,
+            })
+        })
+        .collect();
+    entete();
+    tableau(&essais, &options.voix, 8);
+    println!();
     cout("B", LIVRAISON.montage);
-    cout("B+", avec(|l| l.montage.prefiltre_ms = 200).montage);
+    cout("B réglé", REGLEE.montage);
     if options.reglages {
         reglages(&options.voix);
+    }
+    if let Some(dossier) = &options.wav {
+        std::fs::create_dir_all(dossier)?;
+        for scene in six_tests() {
+            enregistrer(dossier, &scene, &jouer(&scene, &options.voix, 0))?;
+        }
+        println!("\nWAV dans {}", dossier.display());
     }
     Ok(())
 }
 
-fn enregistrer(dossier: &Path, nom: &str, prise: &Prise, a: &[f32], b: &[f32]) -> Result<()> {
-    let nom: String = nom
+fn enregistrer(dossier: &Path, scene: &Scene, prise: &Prise) -> Result<()> {
+    let nom: String = scene
+        .nom
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect::<String>()
@@ -386,8 +468,9 @@ fn enregistrer(dossier: &Path, nom: &str, prise: &Prise, a: &[f32], b: &[f32]) -
     let chemin = |quoi: &str| dossier.join(format!("{}_{quoi}.wav", nom.trim_matches('-')));
     wav::ecrire(&chemin("1-micro"), 1, &prise.micro)?;
     wav::ecrire(&chemin("2-reference"), 2, &prise.joue)?;
-    wav::ecrire(&chemin("3-traite-A"), 1, a)?;
-    wav::ecrire(&chemin("4-traite-B"), 1, b)
+    wav::ecrire(&chemin("3-traite-A"), 1, &passer(Facon::A, scene, prise))?;
+    wav::ecrire(&chemin("4-traite-B"), 1, &passer(Facon::B(LIVRAISON), scene, prise))?;
+    wav::ecrire(&chemin("5-traite-B-regle"), 1, &passer(Facon::B(REGLEE), scene, prise))
 }
 
 /// Temps de calcul par bloc de 10 ms, sur la scène la plus chargée.
@@ -417,86 +500,133 @@ fn cout(nom: &str, montage: Montage) {
     let centile = |p: usize| temps[(temps.len() * p / 1000).min(temps.len() - 1)];
     println!(
         "{nom}, calcul par bloc de 10 ms : moyenne {moyenne:.0} us, 99 % sous {:.0} us, \
-         pire {:.0} us, soit {:.2} % d'un coeur",
+         pire {:.0} us, soit {:.2} % d'un cœur",
         centile(990),
         centile(1000),
         moyenne / 100.0
     );
 }
 
-/// Chaque réglage de B, avec et sans.
+/// Chaque réglage, avec et sans.
 fn reglages(voix: &Voix) {
-    let essai = |scene: &Scene, livraison: Livraison| {
-        let prise = jouer(scene, voix, 0);
-        let (b, _) = passer_b(&prise.joue, &prise.micro, scene.derive, livraison);
-        mesurer(scene, &prise, &b)
+    let six = six_tests();
+    let (double_moyen, double_fort, volume) = (&six[2], &six[3], &six[8]);
+    let essai = |nom: &str, scene: &Scene, livraison: Livraison| Essai {
+        nom: format!("  {nom}"),
+        scene: scene.clone(),
+        facon: Facon::B(livraison),
     };
-    println!("\nRetard entre la reference et l'echo");
-    for retard in [2.0, 8.0, 20.0, 60.0, 120.0, 250.0, 400.0, 500.0, 600.0] {
-        ligne(&format!("  {retard} ms"), "B", essai(&Scene { retard, ..MOYEN }, LIVRAISON));
+    let montrer = |titre: &str, essais: Vec<Essai>| {
+        println!("\n{titre}");
+        tableau(&essais, voix, 5);
+    };
+
+    montrer(
+        "Retard entre la référence et l'écho",
+        [2.0, 8.0, 20.0, 60.0, 120.0, 250.0, 400.0, 500.0, 600.0]
+            .map(|retard| essai(&format!("{retard} ms"), &Scene { retard, ..MOYEN }, REGLEE))
+            .into(),
+    );
+    montrer(
+        "Dérive d'horloge",
+        [100.0, 300.0]
+            .into_iter()
+            .flat_map(|derive| {
+                let scene = Scene { derive, duree: 40.0, mesure: 20.0..40.0, ..MOYEN };
+                let brute = avec(REGLEE, |m| m.compenser = false);
+                [
+                    essai(&format!("{derive} ppm, rattrapée"), &scene, REGLEE),
+                    essai(&format!("{derive} ppm, brute"), &scene, brute),
+                ]
+            })
+            .collect(),
+    );
+    montrer(
+        "Taille et gigue des paquets",
+        [(480, 0.0), (480, 4.0), (1024, 1.0), (2048, 1.0)]
+            .map(|(paquet, gigue)| {
+                let livraison =
+                    Livraison { paquet_micro: paquet, paquet_reference: paquet, gigue, ..REGLEE };
+                essai(&format!("{paquet} trames, {gigue} ms"), &MOYEN, livraison)
+            })
+            .into(),
+    );
+    montrer(
+        "Avance laissée à la référence",
+        [0.0, 2.0, 5.0, 10.0]
+            .map(|ms| essai(&format!("{ms} ms"), &MOYEN, avec(REGLEE, |m| m.marge_ms = ms)))
+            .into(),
+    );
+    montrer(
+        "Réverbération de la pièce, volume fort",
+        [0.15, 0.3, 0.6, 1.0]
+            .map(|reverberation| {
+                let scene = Scene { reverberation, ..FORT };
+                essai(&format!("{reverberation} s"), &scene, REGLEE)
+            })
+            .into(),
+    );
+
+    // Chaque valeur d'AEC_ENCEINTES, retirée seule.
+    let sans = |changer: fn(&mut ReglageAec)| {
+        let mut aec = AEC_ENCEINTES;
+        changer(&mut aec);
+        avec(REGLEE, |m| m.apm.aec = Some(aec))
+    };
+    let variantes = [
+        ("réglages de WebRTC", LIVRAISON),
+        ("réglages enceintes", REGLEE),
+        ("sans le filtre long", sans(|a| a.filtre_blocs = AEC_WEBRTC.filtre_blocs)),
+        (
+            "sans la confiance au filtre",
+            sans(|a| {
+                a.erle_max_grave = AEC_WEBRTC.erle_max_grave;
+                a.erle_max_aigu = AEC_WEBRTC.erle_max_aigu;
+            }),
+        ),
+        (
+            "sans les masques larges",
+            sans(|a| {
+                a.voix_transparent_grave = AEC_WEBRTC.voix_transparent_grave;
+                a.voix_supprime_grave = AEC_WEBRTC.voix_supprime_grave;
+                a.voix_transparent_aigu = AEC_WEBRTC.voix_transparent_aigu;
+                a.voix_supprime_aigu = AEC_WEBRTC.voix_supprime_aigu;
+            }),
+        ),
+        ("sans la pièce courte", sans(|a| a.reverberation = AEC_WEBRTC.reverberation)),
+        ("réduction de bruit forte", sans(|a| a.niveau_bruit = 2)),
+        ("sans réduction de bruit", avec(REGLEE, |m| m.apm.bruit = false)),
+        ("avec gain automatique", avec(REGLEE, |m| m.apm.gain = true)),
+    ];
+    for scene in [double_moyen, double_fort, volume] {
+        montrer(
+            &format!("AEC3, {}", scene.nom),
+            variantes.iter().map(|(nom, livraison)| essai(nom, scene, *livraison)).collect(),
+        );
     }
-    println!("\nDerive : B avec et sans rattrapage");
-    for derive in [20.0, 100.0, 300.0] {
-        let scene = Scene { derive, duree: 40.0, mesure: 20.0..40.0, ..MOYEN };
-        ligne(&format!("  {derive} ppm, rattrapee"), "B", essai(&scene, LIVRAISON));
-        let sans = avec(|l| l.montage.compenser = false);
-        ligne(&format!("  {derive} ppm, brute"), "B", essai(&scene, sans));
-    }
-    println!("\nGigue et taille des paquets");
-    for (paquet, gigue) in [(480, 0.0), (480, 4.0), (1024, 1.0), (2048, 1.0)] {
-        let livraison =
-            Livraison { paquet_micro: paquet, paquet_reference: paquet, gigue, ..LIVRAISON };
-        ligne(&format!("  {paquet} trames, {gigue} ms"), "B", essai(&MOYEN, livraison));
-    }
-    println!("\nIndication de retard au depart");
-    for indication in [None, Some(45)] {
-        let livraison = Livraison { indication, ..LIVRAISON };
-        ligne(&format!("  {indication:?}"), "B", essai(&MOYEN, livraison));
-    }
-    println!("\nMusique : reference stereo ou ramenee en mono");
-    let scene = &six_tests()[4];
-    let prise = jouer(scene, voix, 0);
-    let mono: Vec<f32> = prise.joue.chunks_exact(2).map(|t| (t[0] + t[1]) / 2.0).collect();
-    for (nom, reference) in [("  stereo", &prise.joue), ("  mono", &mono)] {
-        let (b, _) = passer_b(reference, &prise.micro, scene.derive, LIVRAISON);
-        ligne(nom, "B", mesurer(scene, &prise, &b));
-    }
-    println!("\nReverberation de la piece (volume fort)");
-    for reverberation in [0.15, 0.3, 0.6, 1.0] {
-        let scene = Scene { reverberation, ..FORT };
-        ligne(&format!("  {reverberation} s"), "B", essai(&scene, LIVRAISON));
-    }
-    println!("\nDouble parole : reduction de bruit et gain automatique");
-    for (nom, apm) in [
-        ("  echo seul", ReglagesApm { bruit: false, ..APM }),
-        ("  echo et bruit", APM),
-        ("  echo, bruit et gain", ReglagesApm { gain: true, ..APM }),
-    ] {
-        ligne(nom, "B", essai(&six_tests()[2], avec(|l| l.montage.apm = apm)));
-    }
+
     println!("\nVoix locale seule, sans aucun son dans les enceintes");
     let seule = Scene { distante: false, locale: Some(0.0..20.0), ..MOYEN };
-    for (nom, apm) in [
-        (
-            "  chaine sans echo ni bruit",
-            ReglagesApm { echo: false, bruit: false, gain: false, aec: None },
-        ),
-        ("  echo seul", ReglagesApm { bruit: false, ..APM }),
-        ("  echo et bruit", APM),
+    let prise = jouer(&seule, voix, 0);
+    for (nom, livraison) in [
+        ("ni écho ni bruit", avec(LIVRAISON, |m| (m.apm.echo, m.apm.bruit) = (false, false))),
+        ("écho seul", avec(REGLEE, |m| m.apm.bruit = false)),
+        ("écho et bruit", REGLEE),
     ] {
-        let v = essai(&seule, avec(|l| l.montage.apm = apm)).voix;
-        let v = v.map_or((0.0, 0.0), |v| (v.perte, v.hachee));
-        println!("{nom:<30} perte {:.1} dB, hachee {:.0} %", v.0, v.1);
+        let traite = passer(Facon::B(livraison), &seule, &prise);
+        if let Some(v) = mesurer(&seule, &prise, &traite).voix {
+            println!(
+                "  {nom:<20} STOI {:.2}, perte {:.1} dB, hachée {:.0} %",
+                v.intelligible, v.perte, v.hachee
+            );
+        }
     }
     let blanc = bruit_de_fond(77, -30.0, 4 * CADENCE);
     let silence = vec![0.0; 2 * blanc.len()];
-    for (nom, echo) in [("sans", false), ("avec", true)] {
-        let apm = ReglagesApm { echo, bruit: false, gain: false, aec: None };
-        let sortie = passer_a(&silence, &blanc, 0.0, apm);
-        println!(
-            "Au-dessus de 16 kHz, APM {nom} anti-echo : {:.0} dB en entree, {:.0} dB en sortie",
-            part_aigue(&blanc[CADENCE..], 16_500.0),
-            part_aigue(&sortie[CADENCE..], 16_500.0)
-        );
-    }
+    let sortie = passer_a(&silence, &blanc, 0.0, ReglagesApm { bruit: false, ..APM });
+    println!(
+        "\nAu-dessus de 16 kHz : {:.0} dB avant l'APM, {:.0} dB après",
+        part_aigue(&blanc[CADENCE..], 16_500.0),
+        part_aigue(&sortie[CADENCE..], 16_500.0)
+    );
 }

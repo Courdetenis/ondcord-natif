@@ -2,12 +2,15 @@
 #![allow(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::undocumented_unsafe_blocks)]
 
 mod apm;
+mod appel;
 mod banc;
 mod chaine;
-mod explorer;
+mod magnetophone;
 mod mesures;
 mod natif;
-mod prefiltre;
+mod piece;
+mod robot;
+mod salon;
 mod signaux;
 mod wav;
 
@@ -26,6 +29,12 @@ struct Arguments {
 enum Commande {
     /// Liste les micros et les sorties vus par la chaîne maison et par `PlatformAudio`.
     Peripheriques,
+    /// Appelle avec le micro et les enceintes, et enregistre les WAV.
+    Appel(appel::Options),
+    /// Joue l'autre personne : diffuse un fichier et enregistre ce qu'elle reçoit.
+    Robot(robot::Options),
+    /// Pièce virtuelle entre deux sorties, pour essayer sans vrais appareils.
+    Piece(piece::Options),
     /// Compare A et B hors ligne, sans toucher au son de la machine.
     Banc {
         /// Écrit les WAV de chaque test dans ce dossier.
@@ -49,14 +58,17 @@ fn main() -> Result<()> {
             println!("{:#?}", natif::lister()?);
             Ok(())
         }
+        Commande::Appel(options) => executer(appel::lancer(options)),
+        Commande::Robot(options) => executer(robot::lancer(options)),
+        Commande::Piece(options) => piece::lancer(options),
         Commande::Banc { wav, reglages, voix_distante, voix_locale } => {
             let lire = |chemin: Option<PathBuf>| chemin.map(|c| wav::lire_mono(&c)).transpose();
             let voix = banc::Voix { distante: lire(voix_distante)?, locale: lire(voix_locale)? };
-            if std::env::var("CAS").is_ok() {
-                explorer::lancer(voix);
-                return Ok(());
-            }
             banc::lancer(&banc::Options { wav, voix, reglages })
         }
     }
+}
+
+fn executer(tache: impl Future<Output = Result<()>>) -> Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(tache)
 }

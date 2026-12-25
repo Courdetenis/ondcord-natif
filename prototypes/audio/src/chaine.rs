@@ -2,7 +2,6 @@
 //! Le banc hors ligne et l'appel en direct passent par ce même code.
 
 use crate::apm::{Apm, ReglagesApm};
-use crate::prefiltre::Prefiltre;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -313,21 +312,17 @@ pub struct Montage {
     /// Avance laissée à la référence pour absorber la gigue.
     pub marge_ms: f64,
     pub compenser: bool,
-    /// Longueur de pièce retirée avant l'APM. 0 : APM seul.
-    pub prefiltre_ms: usize,
 }
 
 /// Micro et référence, chacun sur son horloge, vers une voix nettoyée.
 pub struct Chaine {
     apm: Apm,
-    prefiltre: Option<Prefiltre>,
     micro: Sortie,
     reference: Sortie,
     compensateur: Compensateur,
     marge: f64,
     calee: bool,
     pub bloc_micro: Vec<f32>,
-    bloc_filtre: Vec<f32>,
     pub bloc_reference: Vec<f32>,
     pub bloc_traite: Vec<i16>,
 }
@@ -337,15 +332,12 @@ impl Chaine {
         let canaux = reference.canaux;
         Self {
             apm: Apm::new(montage.apm),
-            prefiltre: (montage.prefiltre_ms > 0)
-                .then(|| Prefiltre::new(canaux, montage.prefiltre_ms)),
             micro,
             reference,
             compensateur: Compensateur::new(canaux, montage.compenser),
             marge: montage.marge_ms * CADENCE as f64 / 1000.0,
             calee: false,
             bloc_micro: vec![0.0; BLOC],
-            bloc_filtre: vec![0.0; BLOC],
             bloc_reference: vec![0.0; BLOC * canaux],
             bloc_traite: vec![0; BLOC],
         }
@@ -355,8 +347,14 @@ impl Chaine {
         self.compensateur.ppm()
     }
 
-    pub fn retard(&mut self, ms: i32) {
-        self.apm.indiquer_retard(ms);
+    /// Faux quand le dernier bloc a dû se passer de référence.
+    pub fn reference_presente(&self) -> bool {
+        self.calee
+    }
+
+    /// Retard de l'écho mesuré par AEC3, en ms.
+    pub fn retard_mesure(&self) -> Option<i32> {
+        self.apm.retard()
     }
 
     /// Traite 10 ms si le micro les a. `forcer` : ne plus attendre une référence en retard.
@@ -397,12 +395,8 @@ impl Chaine {
             }
         }
         self.micro.lire(&mut self.bloc_micro);
-        self.bloc_filtre.copy_from_slice(&self.bloc_micro);
-        if let Some(prefiltre) = &mut self.prefiltre {
-            prefiltre.passer(&self.bloc_reference, &mut self.bloc_filtre);
-        }
         self.apm.reference(&self.bloc_reference);
-        self.apm.micro(&self.bloc_filtre, &mut self.bloc_traite);
+        self.apm.micro(&self.bloc_micro, &mut self.bloc_traite);
         compteurs.blocs.fetch_add(1, Ordering::Relaxed);
         Etat::Fait
     }
