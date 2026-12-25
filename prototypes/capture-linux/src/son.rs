@@ -15,7 +15,7 @@ use anyhow::Result;
 use pipewire::{
     self as pw,
     link::Link,
-    node::{Node, NodeListener},
+    node::{Node, NodeChangeMask, NodeListener},
     properties::properties,
     registry::{GlobalObject, RegistryRc},
     spa::{
@@ -85,11 +85,11 @@ struct Etat {
 
 fn verdict(mode: &Mode, prefixe: Option<&str>, p: &Dictionnaire) -> Verdict {
     let lire = |cle: &str| p.get(cle).map_or("", String::as_str);
-    if prefixe.is_some_and(|debut| !lire("node.name").starts_with(debut)) {
-        return Verdict::Ignorer("hors de l'essai");
-    }
     if p.contains_key(MARQUE) {
         return Verdict::Ignorer("OndCord");
+    }
+    if prefixe.is_some_and(|debut| !lire("node.name").starts_with(debut)) {
+        return Verdict::Ignorer("hors de l'essai");
     }
     // Sortie d'un effet ou d'une boucle : son entrée a déjà été prise à la source. La relier
     // doublerait le son, et ferait revenir nos voix sans leur marque.
@@ -316,6 +316,11 @@ fn apparition(etat: &Rc<RefCell<Etat>>, registre: &RegistryRc, objet: &GlobalObj
                 .info({
                     let etat = Rc::downgrade(etat);
                     move |infos| {
+                        // Un simple changement d'état arrive avec une fiche vide : la juger
+                        // relierait nos propres voix, faute d'y voir la marque.
+                        if !infos.change_mask().contains(NodeChangeMask::PROPS) {
+                            return;
+                        }
                         let (Some(etat), Some(p)) = (etat.upgrade(), infos.props()) else { return };
                         juger(&mut etat.borrow_mut(), id, &copier(p));
                     }
