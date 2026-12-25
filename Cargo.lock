@@ -5989,6 +5989,13 @@ version = "0.1.0"
 [[package]]
 name = "proto-capture-windows"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "livekit",
+ "tokio",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
 
 [[package]]
 name = "proto-rendu-video"
