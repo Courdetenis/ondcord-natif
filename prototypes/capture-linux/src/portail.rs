@@ -55,6 +55,9 @@ pub async fn raccourcis(app: Option<&str>, demander: bool, duree: Duration) -> R
     }
     let portail = GlobalShortcuts::new().await.context("portail GlobalShortcuts absent")?;
     println!("GlobalShortcuts version {}", portail.version());
+    if !demander && app.is_none() {
+        return Ok(());
+    }
     let session = portail.create_session(Default::default()).await?;
     let connus = portail.list_shortcuts(&session, Default::default()).await?.response()?;
     println!("session ouverte, raccourcis déjà connus : {:?}", connus.shortcuts());

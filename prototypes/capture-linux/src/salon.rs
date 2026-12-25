@@ -48,7 +48,11 @@ pub struct Acces {
 }
 
 impl Acces {
-    async fn entrer(&self, nom: &str) -> Result<(Room, UnboundedReceiver<RoomEvent>)> {
+    async fn entrer(
+        &self,
+        nom: &str,
+        pistes: Vec<(LocalTrack, TrackPublishOptions)>,
+    ) -> Result<(Room, UnboundedReceiver<RoomEvent>)> {
         let url = self.url.as_deref().context("--url manque")?;
         let jeton = match &self.jeton {
             Some(jeton) => jeton.clone(),
@@ -61,7 +65,12 @@ impl Acces {
                 })
                 .to_jwt()?,
         };
-        Room::connect(url, &jeton, RoomOptions::default()).await.context("connexion à LiveKit")
+        let mut options = RoomOptions::default();
+        // Deux connexions en émission évitent les collisions SDP observées avec H.264.
+        // En réception, seule la connexion unique négocie ici la stéréo Opus.
+        options.single_peer_connection = pistes.is_empty();
+        options.publish_tracks = pistes;
+        Room::connect(url, &jeton, options).await.context("connexion à LiveKit")
     }
 }
 
@@ -76,9 +85,27 @@ pub async fn publier(
     video: Option<(&NativeVideoSource, u32, u32)>,
     son: bool,
 ) -> Result<Emission> {
-    let (salon, mut evenements) = acces.entrer("emetteur").await?;
-    tokio::spawn(async move { while evenements.recv().await.is_some() {} });
-    let local = salon.local_participant();
+    // Confier les deux publications au SDK pour fermer la salle si une piste échoue.
+    let mut pistes = Vec::new();
+    let son = if son {
+        // Tout à faux : aucun traitement de voix sur un son de jeu.
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), CADENCE, 2, 0);
+        let piste = LocalAudioTrack::create_audio_track(
+            "ecran-son",
+            RtcAudioSource::Native(source.clone()),
+        );
+        let options = TrackPublishOptions {
+            audio_encoding: Some(AudioEncoding { max_bitrate: 128_000 }),
+            dtx: false,
+            red: false,
+            source: TrackSource::ScreenshareAudio,
+            ..Default::default()
+        };
+        pistes.push((LocalTrack::Audio(piste), options));
+        Some(source)
+    } else {
+        None
+    };
 
     let video = if let Some((source, ips, debit)) = video {
         let source = RtcVideoSource::Native(source.clone());
@@ -97,31 +124,14 @@ pub async fn publier(
             frame_metadata_features: metadonnees,
             ..Default::default()
         };
-        local.publish_track(LocalTrack::Video(piste.clone()), options).await?;
+        pistes.push((LocalTrack::Video(piste.clone()), options));
         Some(piste)
     } else {
         None
     };
 
-    let son = if son {
-        // Tout à faux : aucun traitement de voix sur un son de jeu.
-        let source = NativeAudioSource::new(AudioSourceOptions::default(), CADENCE, 2, 0);
-        let piste = LocalAudioTrack::create_audio_track(
-            "ecran-son",
-            RtcAudioSource::Native(source.clone()),
-        );
-        let options = TrackPublishOptions {
-            audio_encoding: Some(AudioEncoding { max_bitrate: 128_000 }),
-            dtx: false,
-            red: false,
-            source: TrackSource::ScreenshareAudio,
-            ..Default::default()
-        };
-        local.publish_track(LocalTrack::Audio(piste), options).await?;
-        Some(source)
-    } else {
-        None
-    };
+    let (salon, mut evenements) = acces.entrer("emetteur", pistes).await?;
+    tokio::spawn(async move { while evenements.recv().await.is_some() {} });
     eprintln!("salon : publié");
     Ok(Emission { _salon: salon, video, son })
 }
@@ -174,11 +184,14 @@ pub fn niveaux(bloc: &[f32], frequences: &[f32]) -> String {
 }
 
 /// Second client : compte ce qui arrive vraiment, décodé.
-pub async fn recevoir(acces: &Acces, duree: Duration, frequences: Vec<f32>
+pub async fn recevoir(
+    acces: &Acces,
+    duree: Duration,
+    frequences: Vec<f32>,
     mut garder: impl FnMut(&[f32]),
 ) -> Result<()> {
     let entree = Instant::now();
-    let (_salon, mut evenements) = acces.entrer("recepteur").await?;
+    let (_salon, mut evenements) = acces.entrer("recepteur", Vec::new()).await?;
     println!("connecté en {} ms", entree.elapsed().as_millis());
     let (images_tx, mut images) = tokio::sync::mpsc::unbounded_channel::<(u32, u32, Option<u64>)>();
     let (son_tx, mut sons) = tokio::sync::mpsc::unbounded_channel::<Vec<i16>>();
@@ -277,6 +290,7 @@ pub async fn recevoir(acces: &Acces, duree: Duration, frequences: Vec<f32>
                 son.clear();
             }
             () = &mut fin => return Ok(()),
+            r = tokio::signal::ctrl_c() => return Ok(r?),
         }
     }
 }

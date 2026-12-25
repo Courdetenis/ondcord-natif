@@ -68,7 +68,7 @@ enum Commande {
         nom: String,
         #[arg(long, default_value = "2560x1440", value_parser = taille)]
         taille: (u32, u32),
-        #[arg(long, default_value_t = 60)]
+        #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=240))]
         ips: u32,
     },
     /// Raccourcis globaux du bureau : appui et relâchement.
@@ -94,7 +94,7 @@ struct Partager {
     fichier: Option<PathBuf>,
     #[arg(long, default_value = "1920x1080", value_parser = taille)]
     taille: (u32, u32),
-    #[arg(long, default_value_t = 60)]
+    #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=240))]
     ips: u32,
     /// En Mb/s.
     #[arg(long, default_value_t = 8.0)]
@@ -198,6 +198,9 @@ async fn lancer(o: Options) -> Result<()> {
 }
 
 async fn partager(p: Partager, duree: Duration) -> Result<()> {
+    if !(0.2..=100.0).contains(&p.debit) {
+        bail!("débit attendu entre 0,2 et 100 Mb/s");
+    }
     let debit = (p.debit * 1e6) as u32;
     let reglages = Reglages { largeur: p.taille.0, hauteur: p.taille.1, ips: p.ips, debit };
     if p.acces.url.is_none() && p.fichier.is_none() {
@@ -220,6 +223,7 @@ async fn partager(p: Partager, duree: Duration) -> Result<()> {
     let cible = partage.as_mut().and_then(|partage| {
         Some(Cible::Portail { acces: partage.acces.take()?, noeud: partage.noeud })
     });
+    let audio = p.avec_son.then(|| lancer_son(p.choix)).transpose()?;
     let video = std::thread::Builder::new().name("ecran".into()).spawn({
         let mesures = mesures.clone();
         move || {
@@ -237,12 +241,13 @@ async fn partager(p: Partager, duree: Duration) -> Result<()> {
 
     let piste = emission.as_ref().and_then(|e| e.video.clone());
     let sortie_son = emission.as_ref().and_then(|e| e.son.clone());
+    let anneau = audio.map(|(fil, anneau)| {
+        fils.push(fil);
+        anneau
+    });
     let son = async {
-        if p.avec_son {
-            let (fil, anneau) = lancer_son(p.choix)?;
-            let r = salon::envoyer_son(anneau, sortie_son, |_| {}).await;
-            finir(fil)?;
-            r
+        if let Some(anneau) = anneau {
+            salon::envoyer_son(anneau, sortie_son, |_| {}).await
         } else {
             std::future::pending().await
         }
@@ -270,9 +275,13 @@ async fn partager(p: Partager, duree: Duration) -> Result<()> {
         Ok(())
     };
     let refs: Vec<_> = fils.iter().collect();
-    attendre(duree, &refs, async { tokio::try_join!(son, affichage).map(|_: ((), ())| ()) })
-        .await?;
-    finir(fils.remove(0))
+    let mut resultat =
+        attendre(duree, &refs, async { tokio::try_join!(son, affichage).map(|_: ((), ())| ()) })
+            .await;
+    for fil in fils {
+        resultat = resultat.and(finir(fil));
+    }
+    resultat
 }
 
 type Fil = JoinHandle<Result<()>>;

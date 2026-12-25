@@ -375,19 +375,33 @@ pub fn mire(
         },
     )?;
     let toiles: Rc<RefCell<HashMap<usize, (Toile, OwnedFd)>>> = Rc::default();
+    let erreur = Rc::new(RefCell::new(None));
     let _ecoute = flux
-        .add_local_listener_with_user_data(())
+        .add_local_listener_with_user_data((erreur.clone(), boucle.clone()))
         .state_changed(|_, _, ancien, nouveau| eprintln!("mire : {ancien:?} -> {nouveau:?}"))
-        .param_changed(|flux, _, id, param| {
-            if param.is_some() && id == ParamType::Format.as_raw() {
-                let tampons = parametres_tampons(3).unwrap();
-                flux.update_params(&mut [pod(&tampons).unwrap()]).unwrap();
+        .param_changed(|flux, (erreur, boucle), id, param| {
+            if param.is_some()
+                && id == ParamType::Format.as_raw()
+                && let Err(e) = parametres_tampons(3).and_then(|tampons| {
+                    flux.update_params(&mut [pod(&tampons)?])?;
+                    Ok(())
+                })
+            {
+                *erreur.borrow_mut() = Some(e);
+                boucle.quit();
             }
         })
         .add_buffer({
             let (gpu, toiles) = (gpu.clone(), toiles.clone());
-            move |_, _, tampon| {
-                let (toile, fd, t) = gpu.exporter(largeur, hauteur).unwrap();
+            move |_, (erreur, boucle), tampon| {
+                let (toile, fd, t) = match gpu.exporter(largeur, hauteur) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        *erreur.borrow_mut() = Some(e);
+                        boucle.quit();
+                        return;
+                    }
+                };
                 // SAFETY: PipeWire vient de créer ce tampon et attend que nous le remplissions.
                 unsafe {
                     let donnee = &mut *(*(*tampon).buffer).datas;
@@ -480,7 +494,7 @@ pub fn mire(
     minuterie.update_timer(pas, pas).into_result()?;
     boucle.run();
     flux.disconnect()?;
-    Ok(())
+    erreur.borrow_mut().take().map_or(Ok(()), Err)
 }
 
 fn parametres_tampons(nombre: i32) -> Result<Vec<u8>> {

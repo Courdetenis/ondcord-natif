@@ -141,7 +141,10 @@ impl Gpu {
             Ok(Self {
                 nom: format!("{} ({nom})", gl.get_parameter_string(glow::RENDERER)),
                 priorite_haute: priorite == Ok(CONTEXT_PRIORITY_HIGH),
-                cible: std::mem::transmute::<extern "system" fn(), _>(cible),
+                cible: std::mem::transmute::<
+                    extern "system" fn(),
+                    unsafe extern "system" fn(u32, *const c_void),
+                >(cible),
                 egl,
                 affichage,
                 contexte,
