@@ -60,8 +60,16 @@ impl Reglages {
             "LIVEKIT_SECRET : {SECRET_MIN} caractères au minimum"
         );
         ensure!(
-            reglages.url_livekit.starts_with("ws"),
-            "LIVEKIT_URL_PUBLIQUE commence par wss:// (ou ws:// pour un essai local)"
+            ["wss://", "ws://"].iter().any(|prefixe| {
+                let Some(hote) = reglages.url_livekit.strip_prefix(prefixe) else { return false };
+                hote.parse::<axum::http::uri::Authority>().is_ok_and(|a| {
+                    !a.host().is_empty()
+                        && !hote.contains('@')
+                        && hote.bytes().all(|c| c.is_ascii_alphanumeric() || b".-:[]".contains(&c))
+                        && (hote == a.host() || a.port_u16().is_some())
+                })
+            }),
+            "LIVEKIT_URL_PUBLIQUE doit être une origine wss:// (ou ws:// pour un essai local), sans chemin"
         );
         Ok(reglages)
     }
@@ -126,7 +134,6 @@ async fn rejoindre_vocal(
     match etat.verifier_code(&entetes) {
         Ok(()) => {}
         Err(code @ CodeErreur::TropRapide) => {
-            tracing::warn!("trop de codes refusés, délivrance bloquée");
             return echec(code, "Trop d'essais. Réessaie dans une minute.");
         }
         Err(code) => return echec(code, "Code d'accès refusé."),
@@ -164,10 +171,7 @@ async fn webhook(State(etat): State<Arc<Etat>>, entetes: HeaderMap, corps: Strin
             tracing::warn!(%erreur, "webhook signé mais illisible");
             StatusCode::OK
         }
-        Err(erreur) => {
-            tracing::warn!(%erreur, "webhook refusé");
-            StatusCode::UNAUTHORIZED
-        }
+        Err(_) => StatusCode::UNAUTHORIZED,
     }
 }
 
@@ -319,6 +323,10 @@ mod tests {
             ("ONDCORD_CODE_ACCES", Some("court")),
             ("LIVEKIT_SECRET", Some("court")),
             ("LIVEKIT_URL_PUBLIQUE", Some("https://voix.exemple.fr")),
+            ("LIVEKIT_URL_PUBLIQUE", Some("ws")),
+            ("LIVEKIT_URL_PUBLIQUE", Some("wss://a@b")),
+            ("LIVEKIT_URL_PUBLIQUE", Some("wss://a; script-src *")),
+            ("LIVEKIT_URL_PUBLIQUE", Some("wss://a?access_token=test")),
         ] {
             let lu =
                 Reglages::lire(|n| if n == nom { valeur.map(str::to_owned) } else { variable(n) });
