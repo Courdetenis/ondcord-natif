@@ -2,7 +2,23 @@
 
 Question : peut-on publier un écran ou un jeu en 1080p60, encodé par la carte graphique, avec le son du PC mais sans celui d'OndCord ?
 
-Le code n'a jamais tourné sous Windows avec une vraie carte graphique. Le diagnostic est fait pour tout révéler en une fois.
+## Résultats du 25 décembre 2026
+
+**Testé ici.** Sous Linux, les 15 tests de calcul et de lecture H.264 passent. Sous Wine, `rejouer` envoie au serveur LiveKit 1.14.1 local une mire H.264 de 600 images déjà encodée, en boucle. Un second client Linux décode les images et mesure le son, sans le jouer.
+
+| Essai | Images envoyées | Réception stabilisée | Débit moyen de la mire | Aller-retour | Pertes | Demandes PLI |
+|---|---:|---|---:|---:|---:|---:|
+| Avant corrections, 15 s, tons 440 et 880 Hz | 897 | 1080p60 | 6,3 Mb/s | 1 ms | 0 % | 1 |
+| Après corrections, même essai | 897 | 1080p60 | 6,3 Mb/s | 1 ms | 0 % | 2 |
+| Après corrections, annonce stéréo, 15 s | 896 | 1080p60 | 6,3 Mb/s | 1 ms | 0 % | 2 |
+
+Un autre essai sans son a repris la durée de 14 s et la même mire que le test interrompu. Les deux exécutables (ancien, puis corrigé) ont envoyé 835 puis 837 images, sans perte signalée, pour un aller-retour de 5 puis 1 ms.
+
+Le premier essai du tableau a démarré avec une charge moyenne sur une minute de 3,29 pour 16 fils. La panne précédente (aucune image reçue, aller-retour de 4,6 s) ne s’est pas reproduite. Sa cause reste inconnue. Avec le SDK d’origine, les deux tons arrivent au même niveau à gauche et à droite (−32 dB). Avec l’annonce stéréo, à la 14e seconde, le 440 Hz arrive à −26 dB à gauche et −106 dB à droite, le 880 Hz à −109 dB à gauche et −26 dB à droite. La mire ne passe ni par WASAPI ni par l’encodeur matériel.
+
+**Compilé seulement.** L’exécutable x86-64 inclut la capture Windows Graphics Capture, la conversion D3D11, l’encodage Media Foundation, les files audio WASAPI sans verrou et les raccourcis Raw Input.
+
+**À tester par Alexis.** Sous Windows 11, vérifier en jeu la fluidité, la charge de la carte, le son par processus et les raccourcis.
 
 ## Essai
 
@@ -11,10 +27,10 @@ Le code n'a jamais tourné sous Windows avec une vraie carte graphique. Le diagn
 1. Copier `proto-capture-windows.exe` dans un dossier vide, puis ouvrir PowerShell dans ce dossier.
 
    ```powershell
-   Unblock-File .\proto-capture-windows.exe
+   .\proto-capture-windows.exe aide
    ```
 
-2. Mettre la fenêtre PowerShell sur l'écran principal, bien visible, et le son du PC à un niveau faible. Deux sons de test vont jouer.
+2. Mettre la fenêtre PowerShell sur l'écran principal, bien visible, et le son du PC à un niveau faible. Deux sons de test vont jouer. Le diagnostic capture temporairement l’écran principal et le son du PC en local. Fermer les contenus privés avant de commencer. Utiliser un dossier vide pour chaque essai, les fichiers existants sont protégés.
 
    ```powershell
    .\proto-capture-windows.exe diagnostic
@@ -28,7 +44,9 @@ Le code n'a jamais tourné sous Windows avec une vraie carte graphique. Le diagn
 
    ```powershell
    $url = Read-Host "Adresse, par exemple wss://livekit.exemple.fr"
-   $env:ONDCORD_JETON = Read-Host "Jeton"
+   $jeton = Read-Host "Jeton" -AsSecureString
+   $env:ONDCORD_JETON = [System.Net.NetworkCredential]::new("", $jeton).Password
+   $jeton.Dispose()
    ```
 
 5. Partager l'écran pendant une minute, avec une vidéo et de la musique. Quelqu'un regarde depuis un autre PC.
@@ -54,7 +72,11 @@ Le code n'a jamais tourné sous Windows avec une vraie carte graphique. Le diagn
    .\proto-capture-windows.exe raccourci --touche F8 --duree 30
    ```
 
-8. Renvoyer tous les fichiers `journal-*.txt` et les notes. Ils ne contiennent ni jeton, ni adresse du salon, ni nom d'utilisateur, ni titre de fenêtre.
+8. Effacer le jeton de la session, relire les journaux `journal-*.txt` et retirer toute information privée avant de transmettre les résultats.
+
+   ```powershell
+   Remove-Item Env:ONDCORD_JETON
+   ```
 
 ## Lire les mesures
 
@@ -80,12 +102,21 @@ Le code n'a jamais tourné sous Windows avec une vraie carte graphique. Le diagn
 
 ## Limites connues
 
-- Le son du partage arrive en mono. Le SDK LiveKit 0.15.0 n'annonce pas la stéréo au serveur. Une ligne à ajouter dans le SDK suffit, vérifié avec `rejouer --ton 440`.
+- Le SDK LiveKit 0.15.0 d’origine n’annonce pas la stéréo au serveur. La variante expérimentale renseigne `AddTrackRequest.stereo` seulement pour la piste audio du partage.
 - La taille de la vidéo est fixée au démarrage. Une fenêtre agrandie ensuite garde cette taille.
 
 Autres options : `.\proto-capture-windows.exe aide`.
 
 ## Construire depuis Linux
+
+Version expérimentale stéréo avec le script de `main`. Le script utilise une copie de LiveKit 0.15.0 et ne modifie pas le registre Cargo.
+
+```sh
+XWIN_ACCEPT_LICENSE=1 CARGO_TARGET_DIR=target/xwin RUSTFLAGS="-C target-feature=+crt-static" \
+  ./outils/stereo.sh xwin build --release --target x86_64-pc-windows-msvc -p proto-capture-windows
+```
+
+Version de référence avec le SDK d’origine (réception en mono). Les deux commandes écrivent au même emplacement.
 
 ```sh
 XWIN_ACCEPT_LICENSE=1 CARGO_TARGET_DIR=target/xwin RUSTFLAGS="-C target-feature=+crt-static" \
