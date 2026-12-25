@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnostic vocal OndCord</title>
+<style>
+  body { font: 1rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; color-scheme: light dark; }
+  label { display: block; margin-top: 1rem; }
+  input, button { font: inherit; padding: .5rem; margin-top: .25rem; }
+  input { width: 100%; box-sizing: border-box; }
+  li { margin: .75rem 0; overflow-wrap: anywhere; }
+</style>
+<h1>Diagnostic vocal</h1>
+<p>À lancer deux fois : depuis la maison, puis en 4G/5G avec le Wi-Fi coupé.</p>
+<form id="formulaire">
+  <label>Code d'accès
+    <input id="code" type="password" autocomplete="off" required>
+  </label>
+  <button id="lancer">Tester la connexion</button>
+</form>
+<ol id="resultats" aria-live="polite"></ol>
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.26.3/dist/livekit-client.umd.js"
+  integrity="sha384-g+JnYDMRw2v8aUuqGfwPsYxX6Zm+G0OyBebeLZJV60vNdvpbiNvrywpMOVpM5j0b"
+  crossorigin="anonymous"></script>
+<script src="/diagnostic.js"></script>
+</html>

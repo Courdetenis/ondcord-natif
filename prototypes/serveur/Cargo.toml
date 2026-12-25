@@ -9,3 +9,19 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+anyhow.workspace = true
+axum.workspace = true
+# Bibliothèque officielle de LiveKit, sans WebRTC : seulement les jetons et les webhooks.
+livekit-api = { version = "=0.12.3", default-features = false, features = ["webhooks"] }
+protocole.workspace = true
+subtle = "2.6.1"
+tokio = { workspace = true, features = ["macros", "net", "rt", "signal"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+base64 = "0.22"
+hmac = "0.13"
+serde_json.workspace = true
+sha2 = "0.11"
+tower = { version = "0.5", features = ["util"] }
