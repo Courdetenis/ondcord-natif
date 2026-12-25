@@ -65,7 +65,7 @@ const REPETITION: i64 = 2_500_000;
 
 pub struct Chaine {
     envoi: Sender<Message>,
-    fil: JoinHandle<Result<()>>,
+    fil: Option<JoinHandle<Result<()>>>,
 }
 
 impl Chaine {
@@ -132,7 +132,7 @@ impl Chaine {
             reglages.images_par_seconde,
             f64::from(reglages.debit) / 1e6
         );
-        Ok(Self { envoi, fil })
+        Ok(Self { envoi, fil: Some(fil) })
     }
 
     /// Pour les sources.
@@ -142,12 +142,24 @@ impl Chaine {
 
     /// La source est partie, ou une erreur est survenue : voir [`Self::terminer`].
     pub fn finie(&self) -> bool {
-        self.fil.is_finished()
+        self.fil.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
-    pub fn terminer(self) -> Result<()> {
+    pub fn terminer(mut self) -> Result<()> {
+        self.arreter()
+    }
+
+    fn arreter(&mut self) -> Result<()> {
         let _ = self.envoi.send(Message::Arret);
-        self.fil.join().map_err(|_| anyhow!("le fil d'encodage a paniqué"))?
+        let Some(fil) = self.fil.take() else { return Ok(()) };
+        fil.join().map_err(|_| anyhow!("le fil d'encodage a paniqué"))?
+    }
+}
+
+impl Drop for Chaine {
+    /// Libère l'encodeur même quand la source n'a pas démarré.
+    fn drop(&mut self) {
+        let _ = self.arreter();
     }
 }
 

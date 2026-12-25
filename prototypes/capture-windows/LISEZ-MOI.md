@@ -78,6 +78,11 @@ Le code n'a jamais tourné sous Windows avec une vraie carte graphique. Le diagn
 - **Images perdues pendant un jeu** : relancer avec `--priorite 7`, puis limiter les images par seconde du jeu. Noter la différence.
 - **HDR actif** : les couleurs partagées seront délavées. Ce prototype ne convertit pas le HDR.
 
+## Limites connues
+
+- Le son du partage arrive en mono. Le SDK LiveKit 0.15.0 n'annonce pas la stéréo au serveur. Une ligne à ajouter dans le SDK suffit, vérifié avec `rejouer --ton 440`.
+- La taille de la vidéo est fixée au démarrage. Une fenêtre agrandie ensuite garde cette taille.
+
 Autres options : `.\proto-capture-windows.exe aide`.
 
 ## Construire depuis Linux

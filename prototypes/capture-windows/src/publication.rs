@@ -86,6 +86,8 @@ impl Publication {
 
         let mut son = None;
         if avec_son {
+            // shortcut: reçu en mono, car le SDK 0.15.0 n'annonce pas la stéréo au serveur. Avec
+            // TF_STEREO dans AddTrackRequest.audio_features, les deux voies arrivent séparées.
             // Tout à faux : aucun traitement de voix. File nulle : la capture donne le rythme.
             let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 2, 0);
             let piste = LocalAudioTrack::create_audio_track(

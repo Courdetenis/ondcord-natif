@@ -23,6 +23,7 @@ use std::{
     str::FromStr,
     sync::{
         Arc,
+        atomic::Ordering::Relaxed,
         mpsc::{Sender, sync_channel},
     },
     thread,
@@ -52,6 +53,7 @@ Prototype de partage d'écran d'OndCord.
                  --duree S   --hauteur 1080   --images 60   --debit 8
                  --carte N   --priorite -7 à 7
   rejouer      Publie un fichier H.264 en boucle : --fichier x.h264 --url wss://… --duree S
+                 --ton 440            ajoute un son pur, à l'octave au-dessus à droite
   son          Enregistre un WAV : --fichier x.wav --duree 10 [--processus N]
   raccourci    Affiche l'appui et le relâchement : --touche F8 --duree 30
 
@@ -78,7 +80,7 @@ fn executer(commande: &str, arguments: impl Iterator<Item = String>) -> Result<(
             "source", "url", "fichier", "son", "duree", "hauteur", "images", "debit", "carte",
             "priorite",
         ],
-        "rejouer" => &["fichier", "url", "duree", "images", "hauteur"],
+        "rejouer" => &["fichier", "url", "duree", "images", "hauteur", "ton"],
         "son" => &["fichier", "duree", "processus"],
         "raccourci" => &["touche", "duree"],
         "ton" => &["frequence", "duree"],
@@ -309,40 +311,47 @@ fn partager(options: &Options) -> Result<()> {
             execution.block_on(Publication::ouvrir(url, &jeton, reglages, mode.is_some()))
         })
         .transpose()?;
-    let mut sorties: Vec<Box<dyn Sortie>> = vec![];
-    if let Some(p) = &publication {
-        sorties.push(Box::new(p.sortie()));
-    }
-    if let Some(nom) = fichier {
-        sorties.push(Box::new(Fichier(File::create(nom).context("création du fichier vidéo")?)));
-    }
+    let partage = || {
+        let mut sorties: Vec<Box<dyn Sortie>> = vec![];
+        if let Some(p) = &publication {
+            sorties.push(Box::new(p.sortie()));
+        }
+        if let Some(nom) = fichier {
+            sorties
+                .push(Box::new(Fichier(File::create(nom).context("création du fichier vidéo")?)));
+        }
 
-    let chaine = Chaine::lancer(&gpu, reglages, sorties, mesures.clone())?;
-    let source = match cible {
-        Some(element) => Capture::demarrer(&gpu, element, images, chaine.envoi(), mesures.clone())
-            .map(|c| Source::Capture { _capture: c }),
-        None => Source::synthese(&gpu, images, chaine.envoi(), mesures.clone()),
-    }?;
-    let son = match (mode, publication.as_ref().and_then(Publication::son)) {
-        (Some(mode), Some(sortie)) => match publier_son(mode, sortie, &mesures, &execution) {
-            Ok(son) => Some(son),
-            // La vidéo continue : une panne du son ne doit pas cacher le reste de l'essai.
-            Err(e) => {
-                note!("Partage sans son : {e:#}");
-                None
+        let chaine = Chaine::lancer(&gpu, reglages, sorties, mesures.clone())?;
+        let source = match cible {
+            Some(element) => {
+                Capture::demarrer(&gpu, element, images, chaine.envoi(), mesures.clone())
+                    .map(|c| Source::Capture { _capture: c })
             }
-        },
-        _ => None,
-    };
+            None => Source::synthese(&gpu, images, chaine.envoi(), mesures.clone()),
+        }?;
+        let son = match (mode, publication.as_ref().and_then(Publication::son)) {
+            (Some(mode), Some(sortie)) => match publier_son(mode, sortie, &mesures, &execution) {
+                Ok(son) => Some(son),
+                // La vidéo continue : une panne du son ne doit pas cacher le reste de l'essai.
+                Err(e) => {
+                    note!("Partage sans son : {e:#}");
+                    None
+                }
+            },
+            _ => None,
+        };
 
-    note!("Partage en cours, Ctrl+C pour arrêter");
-    let duree = options.valeur("duree").map(|_| options.duree(0)).transpose()?;
-    execution.block_on(suivre(&mesures, duree, || {
-        chaine.finie() || publication.as_ref().is_some_and(Publication::coupee)
-    }));
-    drop(son);
-    drop(source);
-    let fin = chaine.terminer();
+        note!("Partage en cours, Ctrl+C pour arrêter");
+        let duree = options.valeur("duree").map(|_| options.duree(0)).transpose()?;
+        execution.block_on(suivre(&mesures, duree, || {
+            chaine.finie() || publication.as_ref().is_some_and(Publication::coupee)
+        }));
+        drop(son);
+        drop(source);
+        chaine.terminer()
+    };
+    let fin = partage();
+    // Même après un échec : le SDK panique si la connexion est abandonnée.
     if let Some(p) = publication {
         execution.block_on(p.fermer());
     }
@@ -379,6 +388,8 @@ pub fn publier_son(
 ) -> Result<CaptureSon> {
     // La file est allouée ici : le fil audio ne fait que copier ses blocs. Une demi-seconde de
     // réserve, puis les blocs sont perdus plutôt que mis en retard.
+    // shortcut: réveiller le lecteur prend un verrou très court, un anneau sans verrou fera mieux
+    // dans la crate finale.
     let (envoi, reception) = sync_channel::<son::Bloc>(50);
     let execution = execution.handle().clone();
     thread::spawn(move || {
@@ -419,9 +430,14 @@ fn rejouer(options: &Options) -> Result<()> {
         debit: 8_000_000,
     };
     let execution = Runtime::new()?;
-    let publication = execution.block_on(Publication::ouvrir(url, &jeton, reglages, false))?;
+    let frequence: f32 = options.nombre("ton", 0.0)?;
+    let avec_son = frequence > 0.0;
+    let publication = execution.block_on(Publication::ouvrir(url, &jeton, reglages, avec_son))?;
     let mut sortie = publication.sortie();
     let mesures = Arc::new(Mesures::default());
+    if let Some(son) = publication.son() {
+        execution.spawn(siffler(son, frequence, mesures.clone()));
+    }
     let m = mesures.clone();
     // Se termine avec le programme.
     thread::spawn(move || {
@@ -436,6 +452,9 @@ fn rejouer(options: &Options) -> Result<()> {
                 ajouter(&m.cles_demandees, 1);
                 position = 0;
             }
+            if let Some(debit) = sortie.debit_demande() {
+                m.debit_vise.store(debit, Relaxed);
+            }
             let (analyse, donnees) = &images[position];
             position = (position + 1) % images.len();
             ajouter(&m.encodees, 1);
@@ -449,6 +468,28 @@ fn rejouer(options: &Options) -> Result<()> {
     execution.block_on(suivre(&mesures, duree, || publication.coupee()));
     execution.block_on(publication.fermer());
     Ok(())
+}
+
+/// Un son pur de `frequence` à gauche, du double à droite, pour vérifier la stéréo à l'arrivée.
+async fn siffler(sortie: NativeAudioSource, frequence: f32, mesures: Arc<Mesures>) {
+    let mut horloge = tokio::time::interval(Duration::from_millis(10));
+    let pas = std::f64::consts::TAU * f64::from(frequence) / 48_000.0;
+    let mut n = 0u32;
+    loop {
+        horloge.tick().await;
+        let mut bloc = [0i16; son::VALEURS];
+        for trame in bloc.as_chunks_mut::<2>().0 {
+            for (voie, v) in trame.iter_mut().enumerate() {
+                *v = ((pas * f64::from(n) * (voie + 1) as f64).sin() * 1600.0) as i16;
+            }
+            n = (n + 1) % 48_000;
+        }
+        if let Err(e) = envoyer_son(&sortie, &bloc).await {
+            note!("Son arrêté : {e:#}");
+            return;
+        }
+        ajouter(&mesures.son, 1);
+    }
 }
 
 fn enregistrer(options: &Options) -> Result<()> {

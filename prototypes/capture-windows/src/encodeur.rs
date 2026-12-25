@@ -239,7 +239,6 @@ impl Encodeur {
 
         let generateur: IMFMediaEventGenerator =
             transformation.cast().context("IMFMediaEventGenerator")?;
-        let evenements = ecouter(generateur, envoi.clone());
         // SAFETY: les types sont choisis. L'encodeur ne réclame rien avant START_OF_STREAM.
         unsafe {
             transformation
@@ -249,6 +248,9 @@ impl Encodeur {
                 .ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)
                 .context("START_OF_STREAM")?;
         }
+        // Après les étapes qui peuvent échouer : le canal sert aussi à l'encodeur suivant. Les
+        // événements déjà partis attendent dans la file de l'encodeur.
+        let evenements = ecouter(generateur, envoi.clone());
         let (activation, _) = fermeture.annuler().context("activation perdue")?;
         Ok(Self {
             nom,

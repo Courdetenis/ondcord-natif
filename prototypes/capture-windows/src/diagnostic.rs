@@ -504,29 +504,40 @@ fn publier(m: &Machine, url: &str, jeton: &str) -> Result<String> {
     let execution = Runtime::new()?;
     let mesures = Arc::new(Mesures::default());
     let publication = execution.block_on(Publication::ouvrir(url, jeton, REGLAGES, true))?;
-    let sorties: Vec<Box<dyn Sortie>> = vec![Box::new(publication.sortie())];
-    let chaine = Chaine::lancer(gpu, REGLAGES, sorties, mesures.clone())?;
-    let source = Source::synthese(gpu, 60, chaine.envoi(), mesures.clone())?;
-    let sortie = publication.son().context("piste de son absente")?;
-    let son = publier_son(Mode::Sauf(std::process::id()), sortie, &mesures, &execution);
-    if let Err(e) = &son {
-        note!("Publication sans son : {e:#}");
-    }
-    execution.block_on(suivre(&mesures, Some(Duration::from_secs(10)), || {
-        chaine.finie() || publication.coupee()
-    }));
-    let coupee = publication.coupee();
-    drop(son);
-    drop(source);
-    let fin = chaine.terminer();
+    let essai = diffuser(gpu, &publication, &execution, &mesures);
+    // Même après un échec : le SDK panique si la connexion est abandonnée.
     execution.block_on(publication.fermer());
-    fin?;
-    if coupee {
-        bail!("le salon a coupé la connexion");
-    }
+    essai?;
     Ok(format!(
         "{} images envoyées, {} blocs de son",
         mesures.encodees.load(Relaxed),
         mesures.son.load(Relaxed)
     ))
+}
+
+fn diffuser(
+    gpu: &Gpu,
+    publication: &Publication,
+    execution: &Runtime,
+    mesures: &Arc<Mesures>,
+) -> Result<()> {
+    let sorties: Vec<Box<dyn Sortie>> = vec![Box::new(publication.sortie())];
+    let chaine = Chaine::lancer(gpu, REGLAGES, sorties, mesures.clone())?;
+    let source = Source::synthese(gpu, 60, chaine.envoi(), mesures.clone())?;
+    let sortie = publication.son().context("piste de son absente")?;
+    let son = publier_son(Mode::Sauf(std::process::id()), sortie, mesures, execution);
+    if let Err(e) = &son {
+        note!("Publication sans son : {e:#}");
+    }
+    execution.block_on(suivre(mesures, Some(Duration::from_secs(10)), || {
+        chaine.finie() || publication.coupee()
+    }));
+    let coupee = publication.coupee();
+    drop(son);
+    drop(source);
+    chaine.terminer()?;
+    if coupee {
+        bail!("le salon a coupé la connexion");
+    }
+    Ok(())
 }
