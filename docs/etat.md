@@ -69,3 +69,13 @@ Ryzen 7 5700X, 32 Go, RTX 3060 Ti (pilote 620.85.02), KDE Plasma sous Wayland, P
 - Windows : `XWIN_ACCEPT_LICENSE=1 CARGO_TARGET_DIR=target/xwin ./outils/compiler.sh xwin build --target x86_64-pc-windows-msvc -p ondcord`
 - Docker, si le groupe n'est pas encore actif dans la session : `echo 'docker ps' | newgrp docker`
 - Le zsh d'Alexis a des alias d'une lettre (`g`, `c`) : écrire les scripts dans un fichier lancé avec `bash`.
+
+## Reprise du 25 décembre, 20 h 57
+
+Les huit copies étaient propres. Relecture du serveur, de Salon, de l’interface et des prototypes en cours. Les relevés ci-dessous remplacent les notes initiales quand ils portent sur le même essai.
+
+- Linux, testé ici sur deux clients locaux, PipeWire privé sans matériel et mire NVENC. Compilation rétablie. Le SDK 0.15.0 mélange les tons 440 et 880 Hz à −18 dB sur les deux canaux. Avec l’annonce stéréo, chacun revient à −12 dB sur sa voie. À 1 s, demande de 5,17 Mb/s sans son et 4,89 avec son, puis environ 8 Mb/s. Les valeurs anciennes de −55 dB et 1 Mb/s ne sont pas reproduites. GlobalShortcuts v2 annoncé, session refusée sans identifiant.
+- Windows, testé sous Wine sur mire et LiveKit local. L’échec à zéro image ne se reproduit pas. Windows 11 reste à tester.
+- Rendu, essai court effectué sur les trois pistes. Mesure longue en cours. Le correctif reste isolé dans le banc.
+- Audio, appels synthétiques locaux effectués, vérifications finales en cours.
+- Serveur, 7 tests et Clippy passés après validation de l’origine WebSocket et limitation des journaux de refus. Interface, arrêt de l’onde en arrière-plan vérifié par test.
