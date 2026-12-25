@@ -148,7 +148,7 @@ pub fn jouer(scene: &Scene, voix_fournies: &Voix, tirage: u64) -> Prise {
             None => voix(11 + tirage, 105.0 + 12.0 * tirage as f32, scene.duree),
         };
         niveau(&mut distante, -20.0);
-        for (trame, x) in voix_stereo.chunks_exact_mut(2).zip(&distante) {
+        for (trame, x) in voix_stereo.as_chunks_mut::<2>().0.iter_mut().zip(&distante) {
             trame.fill(*x);
         }
     }
@@ -162,7 +162,7 @@ pub fn jouer(scene: &Scene, voix_fournies: &Voix, tirage: u64) -> Prise {
     niveau(&mut son, -16.0);
     for depart in scene.sons {
         let debut = 2 * echantillons(*depart);
-        for (trame, x) in joue[debut..].chunks_exact_mut(2).zip(&son) {
+        for (trame, x) in joue[debut..].as_chunks_mut::<2>().0.iter_mut().zip(&son) {
             trame.iter_mut().for_each(|y| *y += x);
         }
     }
@@ -197,10 +197,10 @@ pub fn jouer(scene: &Scene, voix_fournies: &Voix, tirage: u64) -> Prise {
 /// Façon A : chaque appareil appelle l'APM à son rythme.
 pub fn passer_a(reference: &[f32], micro: &[f32], derive: f64, reglages: ReglagesApm) -> Vec<f32> {
     let mut apm = Apm::new(reglages);
-    let mut blocs_reference = reference.chunks_exact(2 * BLOC).enumerate().peekable();
+    let mut blocs_reference = reference.as_chunks::<{ 2 * BLOC }>().0.iter().enumerate().peekable();
     let mut traite = [0i16; BLOC];
     let mut sortie = Vec::with_capacity(micro.len());
-    for (j, bloc) in micro.chunks_exact(BLOC).enumerate() {
+    for (j, bloc) in micro.as_chunks::<BLOC>().0.iter().enumerate() {
         let instant = (j + 1) as f64 / (1.0 + derive * 1e-6);
         while let Some((_, r)) = blocs_reference.next_if(|(k, _)| (*k + 1) as f64 <= instant) {
             apm.reference(r);
@@ -359,7 +359,9 @@ fn en_parallele<T: Sync, R: Send>(travaux: &[T], f: impl Fn(&T) -> R + Sync) -> 
                 })
             })
             .collect();
-        fils.into_iter().flat_map(|fil| fil.join().unwrap()).collect()
+        fils.into_iter()
+            .flat_map(|fil| fil.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
     });
     resultats.sort_by_key(|(rang, _)| *rang);
     resultats.into_iter().map(|(_, resultat)| resultat).collect()
@@ -483,8 +485,10 @@ fn cout(nom: &str, montage: Montage) {
     let compteurs = Compteurs::default();
     let mut temps: Vec<f32> = prise
         .micro
-        .chunks_exact(BLOC)
-        .zip(prise.joue.chunks_exact(2 * BLOC))
+        .as_chunks::<BLOC>()
+        .0
+        .iter()
+        .zip(prise.joue.as_chunks::<{ 2 * BLOC }>().0.iter())
         .enumerate()
         .map(|(k, (m, r))| {
             let ns = (k as i64 + 1) * 10_000_000;
@@ -629,4 +633,25 @@ fn reglages(voix: &Voix) {
         part_aigue(&blanc[CADENCE..], 16_500.0),
         part_aigue(&sortie[CADENCE..], 16_500.0)
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn echo_retarde_et_double_parole() {
+        let scene = Scene {
+            duree: 14.0,
+            retard: 50.0,
+            mesure: 6.0..10.0,
+            locale: Some(10.0..14.0),
+            ..MOYEN
+        };
+        let prise = jouer(&scene, &Voix::default(), 0);
+        let traite = passer(Facon::B(REGLEE), &scene, &prise);
+        let bilan = mesurer(&scene, &prise, &traite);
+        assert!(bilan.echo > 15., "{bilan:?}");
+        assert!(bilan.voix.is_some_and(|v| v.intelligible > 0.7), "{bilan:?}");
+    }
 }

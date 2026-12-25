@@ -6,7 +6,7 @@ use crate::chaine::*;
 use crate::magnetophone::enregistrer;
 use crate::natif::{self, Plan};
 use crate::{signaux, wav};
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use clap::Args;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -44,6 +44,17 @@ fn intervalle(texte: &str) -> Result<(f32, f32)> {
 }
 
 pub fn lancer(options: Options) -> Result<()> {
+    ensure!(
+        options.duree.is_finite() && options.duree > 0. && options.duree <= 7200.,
+        "durée hors limites (0 à 7200 secondes)"
+    );
+    if let Some((debut, fin)) = options.locale {
+        ensure!(
+            0. <= debut && debut < fin && fin <= options.duree,
+            "intervalle de parole hors de la pièce"
+        );
+    }
+    std::fs::create_dir_all(&options.dossier)?;
     let appareils = natif::lister()?;
     let enceintes = natif::choisir(&appareils.sorties, &Some(options.enceintes))?;
     let vers = natif::choisir(&appareils.sorties, &Some(options.vers))?;
@@ -87,7 +98,9 @@ pub fn lancer(options: Options) -> Result<()> {
                     if !lecteur.rendre(joue, ns, &compteurs_audio) {
                         joue.fill(0.0);
                     }
-                    for (trame, x) in morceau.chunks_exact_mut(2).zip(joue.chunks_exact(2)) {
+                    for (trame, x) in
+                        morceau.as_chunks_mut::<2>().0.iter_mut().zip(joue.as_chunks::<2>().0)
+                    {
                         let g = if n >= plus_fort { 3.98 } else { 1.0 };
                         let voix = locale.get(n).copied().unwrap_or(0.0);
                         let echo = gain * piece.passer(g * x[0], g * x[1]);

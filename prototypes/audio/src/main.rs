@@ -1,5 +1,5 @@
 //! Prototype jetable de la phase 1 : l'anti-écho tient-il sur des enceintes ?
-#![allow(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::undocumented_unsafe_blocks)]
+#![allow(unsafe_code)]
 
 mod apm;
 mod appel;
@@ -27,7 +27,7 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Commande {
-    /// Liste les micros et les sorties vus par la chaîne maison et par `PlatformAudio`.
+    /// Liste les micros et les sorties du système.
     Peripheriques,
     /// Appelle avec le micro et les enceintes, et enregistre les WAV.
     Appel(appel::Options),
@@ -55,7 +55,14 @@ enum Commande {
 fn main() -> Result<()> {
     match Arguments::parse().commande {
         Commande::Peripheriques => {
-            println!("{:#?}", natif::lister()?);
+            let appareils = natif::lister()?;
+            for (titre, liste) in [("Micros", appareils.micros), ("Sorties", appareils.sorties)] {
+                println!("{titre} :");
+                for appareil in liste {
+                    let defaut = if appareil.defaut { " (par défaut)" } else { "" };
+                    println!("  {} — {}{defaut}", appareil.id, appareil.nom);
+                }
+            }
             Ok(())
         }
         Commande::Appel(options) => executer(appel::lancer(options)),

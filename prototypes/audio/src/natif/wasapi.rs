@@ -115,10 +115,10 @@ pub fn ouvrir(plan: Plan) -> Result<Flux> {
             move || {
                 if let Err(erreur) = tourner(id, role, &arret, &pret) {
                     // Pendant l'ouverture, l'erreur remonte ; ensuite, elle s'affiche.
-                    if let Err(perdue) = pret.send(Err(erreur)) {
-                        if let Err(erreur) = perdue.0 {
-                            eprintln!("flux « {nom} » arrêté : {erreur:#}");
-                        }
+                    if let Err(perdue) = pret.send(Err(erreur))
+                        && let Err(erreur) = perdue.0
+                    {
+                        eprintln!("flux « {nom} » arrêté : {erreur:#}");
                     }
                 }
             },

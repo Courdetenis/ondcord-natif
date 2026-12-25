@@ -126,7 +126,10 @@ impl Apm {
                 };
                 // SAFETY: `aec` a la même disposition que la structure C et vit pendant l'appel.
                 let brut = unsafe { ondcord_apm_creer(&aec) };
-                Module::Regle(NonNull::new(brut).expect("réglage d'AEC3 hors limites"))
+                let Some(brut) = NonNull::new(brut) else {
+                    panic!("échec de l’initialisation d’AEC3");
+                };
+                Module::Regle(brut)
             }
         };
         Self { module, tampon: vec![0; 2 * BLOC] }
@@ -136,8 +139,8 @@ impl Apm {
     pub fn retard(&self) -> Option<i32> {
         match self.module {
             Module::Sdk(_) => None,
-            // SAFETY: pointeur valide tant que `self` vit.
             Module::Regle(brut) => {
+                // SAFETY: pointeur valide tant que self vit.
                 Some(unsafe { ondcord_apm_retard(brut.as_ptr()) }).filter(|ms| *ms >= 0)
             }
         }

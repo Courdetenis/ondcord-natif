@@ -13,10 +13,12 @@ use livekit::prelude::*;
 use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::{AudioSourceOptions, native::NativeAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio::sync::oneshot;
 
 #[derive(Clone, Copy, ValueEnum, PartialEq)]
 enum Facon {
@@ -105,12 +107,12 @@ impl Mixage {
             let trames = morceau.len() / 2;
             for voix in &mut self.voix {
                 if voix.rendre(&mut self.tampon[..trames], ns, &self.compteurs) {
-                    for (trame, x) in morceau.chunks_exact_mut(2).zip(&self.tampon) {
+                    for (trame, x) in morceau.as_chunks_mut::<2>().0.iter_mut().zip(&self.tampon) {
                         trame.iter_mut().for_each(|y| *y += x);
                     }
                 }
             }
-            for trame in morceau.chunks_exact_mut(2) {
+            for trame in morceau.as_chunks_mut::<2>().0 {
                 let son = self.son.get(self.lecture).copied().unwrap_or(0.0);
                 self.lecture = self.lecture.saturating_add(1);
                 trame.iter_mut().for_each(|y| *y = (*y + son).clamp(-1.0, 1.0));
@@ -208,6 +210,9 @@ impl Drop for Moteur {
 }
 
 pub async fn lancer(options: Options) -> Result<()> {
+    if !options.sans_temoin && (options.acces.cle.is_none() || options.acces.secret.is_none()) {
+        bail!("avec un jeton seul, ajouter --sans-temoin");
+    }
     std::fs::create_dir_all(&options.dossier)?;
     let appareils = natif::lister()?;
     let micro = natif::choisir(&appareils.micros, &options.micro).context("--micro")?;
@@ -236,7 +241,8 @@ pub async fn lancer(options: Options) -> Result<()> {
     let fichier = |nom: &str| options.dossier.join(nom);
     let fichiers = vec![(fichier("1-micro.wav"), 1), (fichier("2-reference.wav"), 2)];
 
-    let places: Arc<Mutex<Vec<Entree>>> = Arc::default();
+    let mut places = Vec::new();
+    let mut receptions = HashMap::new();
     let mut plateforme = None;
     let (moteur, source) = match options.facon {
         Facon::A => {
@@ -286,7 +292,7 @@ pub async fn lancer(options: Options) -> Result<()> {
             let mut voix = Vec::new();
             for _ in 0..VOIX_MAX {
                 let (entree, sortie) = file(1, CADENCE);
-                places.lock().unwrap().push(entree);
+                places.push(entree);
                 voix.push(LecteurVoix::new(sortie, RESERVE_VOIX));
             }
             let (mut entree_micro, sortie_micro) = file(1, CADENCE);
@@ -308,6 +314,8 @@ pub async fn lancer(options: Options) -> Result<()> {
             let source =
                 NativeAudioSource::new(AudioSourceOptions::default(), CADENCE as u32, 1, 0);
             let arret = Arc::new(AtomicBool::new(false));
+            // Le flux peut échouer à l'ouverture. Garder la propriété du fil dès son départ
+            // pour que Drop l'arrête aussi sur ce chemin d'erreur.
             let fil = std::thread::Builder::new().name("ondcord-traitement".into()).spawn({
                 let (source, direct, arret) = (source.clone(), direct.clone(), arret.clone());
                 move || traiter(chaine, source, pistes, &direct, &arret)
@@ -330,7 +338,14 @@ pub async fn lancer(options: Options) -> Result<()> {
                 mixage(voix, None)
             };
             plan.sortie = Some((sortie, Box::new(move |s, ns| mixage.remplir(s, ns))));
-            let flux = natif::ouvrir(plan)?;
+            let flux = match natif::ouvrir(plan) {
+                Ok(flux) => flux,
+                Err(erreur) => {
+                    arret.store(true, Relaxed);
+                    let _ = fil.join();
+                    return Err(erreur);
+                }
+            };
             let moteur = Moteur { _flux: flux, arret, fil: Some(fil), _magnetophone: magnetophone };
             (moteur, RtcAudioSource::Native(source))
         }
@@ -387,8 +402,16 @@ pub async fn lancer(options: Options) -> Result<()> {
                     println!("{} parle dans le salon", participant.identity());
                     // Façon A : le SDK joue la piste lui-même.
                     if options.facon == Facon::B {
-                        let Some(entree) = places.lock().unwrap().pop() else { continue };
-                        tokio::spawn(recevoir(piste, entree, places.clone()));
+                        let Some(entree) = places.pop() else { continue };
+                        let (fin, arret) = oneshot::channel();
+                        receptions.insert(piste.sid(), (fin, tokio::spawn(recevoir(piste, entree, arret))));
+                    }
+                }
+                Some(RoomEvent::TrackUnsubscribed { track: RemoteTrack::Audio(piste), .. }) => {
+                    // Le flux du SDK ne se ferme pas au simple départ d'un participant.
+                    if let Some((fin, reception)) = receptions.remove(&piste.sid()) {
+                        let _ = fin.send(());
+                        places.push(reception.await?);
                     }
                 }
                 _ => {}
@@ -399,8 +422,7 @@ pub async fn lancer(options: Options) -> Result<()> {
     drop(moteur);
     drop(plateforme);
     if let Some(temoin) = &mut temoin {
-        // Il part de lui-même quand la personne qu'il écoute quitte le salon.
-        let _ = temoin.wait();
+        temoin.attendre().await?;
     }
     println!("WAV dans {}", options.dossier.display());
     Ok(())
@@ -410,19 +432,50 @@ fn nom_de<'a>(liste: &'a [natif::Appareil], id: &str) -> &'a str {
     liste.iter().find(|a| a.id == id).map_or("", |a| &a.nom)
 }
 
-async fn recevoir(piste: RemoteAudioTrack, mut entree: Entree, places: Arc<Mutex<Vec<Entree>>>) {
+async fn recevoir(
+    piste: RemoteAudioTrack,
+    mut entree: Entree,
+    mut arret: oneshot::Receiver<()>,
+) -> Entree {
     let mut flux = NativeAudioStream::new(piste.rtc_track(), CADENCE as i32, 1);
     let mut bloc = Vec::with_capacity(BLOC);
-    while let Some(trame) = flux.next().await {
+    loop {
+        let trame = tokio::select! {
+            _ = &mut arret => break,
+            Some(trame) = flux.next() => trame,
+        };
         bloc.clear();
         bloc.extend(trame.data.iter().map(|x| *x as f32 / 32768.0));
         entree.deposer(&bloc, maintenant());
     }
-    places.lock().unwrap().push(entree);
+    entree
 }
 
 /// Un second processus reçoit la voix comme les autres personnes et l'enregistre.
-fn lancer_temoin(options: &Options) -> Result<std::process::Child> {
+struct Temoin(std::process::Child);
+
+impl Temoin {
+    async fn attendre(&mut self) -> Result<()> {
+        let depart = Instant::now();
+        while depart.elapsed() < Duration::from_secs(5) {
+            if let Some(statut) = self.0.try_wait()? {
+                anyhow::ensure!(statut.success(), "le témoin a échoué ({statut})");
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        bail!("le témoin ne répond plus, enregistrement peut-être incomplet")
+    }
+}
+
+impl Drop for Temoin {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn lancer_temoin(options: &Options) -> Result<Temoin> {
     let nom = format!("temoin-{}", options.acces.identite);
     let jeton = options.acces.jeton_pour(&nom).context(
         "le témoin demande --cle et --secret ; avec un jeton seul, ajouter --sans-temoin",
@@ -431,10 +484,12 @@ fn lancer_temoin(options: &Options) -> Result<std::process::Child> {
         .args(["robot", "--muet", "--url", &options.acces.url, "--salon", &options.acces.salon])
         .args(["--identite", &nom, "--ecoute", &options.acces.identite, "--dossier"])
         .arg(&options.dossier)
+        .env_remove("LIVEKIT_API_SECRET")
+        .env_remove("LIVEKIT_API_KEY")
         .env("LIVEKIT_TOKEN", jeton)
         .stdin(std::process::Stdio::null())
         .spawn()?;
-    Ok(temoin)
+    Ok(Temoin(temoin))
 }
 
 fn afficher(t: f32, direct: &Direct) {

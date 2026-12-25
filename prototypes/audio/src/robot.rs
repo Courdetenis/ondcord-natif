@@ -4,7 +4,7 @@
 use crate::chaine::{BLOC, CADENCE, vers_i16};
 use crate::salon::{Acces, publication};
 use crate::{signaux, wav};
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use clap::Args;
 use futures_util::StreamExt;
 use livekit::prelude::*;
@@ -27,7 +27,7 @@ pub struct Options {
     /// N'enregistre que cette personne.
     #[arg(long)]
     ecoute: Option<String>,
-    /// Où écrire `recu-<nom>.wav`.
+    /// Où écrire `recu-<nom>-<prise>.wav`.
     #[arg(long, default_value = ".")]
     dossier: PathBuf,
     /// Durée en secondes.
@@ -45,6 +45,7 @@ pub async fn lancer(options: Options) -> Result<()> {
             Some(chemin) => wav::lire_mono(chemin)?,
             None => signaux::voix(11, 120.0, 30.0),
         };
+        ensure!(voix.len() >= BLOC, "le fichier doit durer au moins 10 ms");
         signaux::niveau(&mut voix, -20.0);
         let source = NativeAudioSource::new(AudioSourceOptions::default(), CADENCE as u32, 1, 100);
         let piste =
@@ -53,9 +54,9 @@ pub async fn lancer(options: Options) -> Result<()> {
         tokio::spawn(async move {
             let voix: Vec<i16> = voix.into_iter().map(vers_i16).collect();
             loop {
-                for bloc in voix.chunks_exact(BLOC) {
+                for bloc in voix.as_chunks::<BLOC>().0 {
                     let trame = AudioFrame {
-                        data: bloc.into(),
+                        data: bloc.as_slice().into(),
                         sample_rate: CADENCE as u32,
                         num_channels: 1,
                         samples_per_channel: BLOC as u32,
@@ -69,7 +70,8 @@ pub async fn lancer(options: Options) -> Result<()> {
     }
     let fin = tokio::time::sleep(Duration::from_secs(options.duree));
     tokio::pin!(fin);
-    let mut enregistrements = Vec::new();
+    let mut enregistrements = std::collections::HashMap::new();
+    let mut prises = 0;
     loop {
         tokio::select! {
             () = &mut fin => break,
@@ -81,12 +83,19 @@ pub async fn lancer(options: Options) -> Result<()> {
                     if options.ecoute.as_ref().is_some_and(|e| *e != autre) {
                         continue;
                     }
-                    let chemin = options.dossier.join(format!("recu-{autre}.wav"));
+                    prises += 1;
+                    let chemin = options.dossier.join(fichier_recu(&autre, prises));
                     let mut fichier = wav::creer(&chemin, 1)?;
-                    enregistrements.push(tokio::spawn(async move {
+                    let (arret, mut ordre) = tokio::sync::oneshot::channel();
+                    let sid = piste.sid();
+                    let tache = tokio::spawn(async move {
                         let mut flux =
                             NativeAudioStream::new(piste.rtc_track(), CADENCE as i32, 1);
-                        while let Some(trame) = flux.next().await {
+                        loop {
+                            let trame = tokio::select! {
+                                _ = &mut ordre => break,
+                                Some(trame) = flux.next() => trame,
+                            };
                             for x in trame.data.iter() {
                                 fichier.write_sample(*x)?;
                             }
@@ -96,8 +105,15 @@ pub async fn lancer(options: Options) -> Result<()> {
                             }
                         }
                         anyhow::Ok(fichier.finalize()?)
-                    }));
+                    });
+                    enregistrements.insert(sid, (arret, tache));
                     println!("{nom} : enregistre {autre} dans {}", chemin.display());
+                }
+                Some(RoomEvent::TrackUnsubscribed { track: RemoteTrack::Audio(piste), .. }) => {
+                    if let Some((arret, tache)) = enregistrements.remove(&piste.sid()) {
+                        let _ = arret.send(());
+                        tache.await??;
+                    }
                 }
                 Some(RoomEvent::ParticipantDisconnected(qui))
                     if options.ecoute.as_deref() == Some(qui.identity().as_str()) => break,
@@ -106,8 +122,31 @@ pub async fn lancer(options: Options) -> Result<()> {
         }
     }
     salon.close().await?;
-    for tache in enregistrements {
-        tache.abort();
+    for (arret, tache) in enregistrements.into_values() {
+        let _ = arret.send(());
+        tache.await??;
     }
+    ensure!(options.ecoute.is_none() || prises > 0, "aucune piste reçue par le témoin");
     Ok(())
+}
+
+// Les identités distantes ne doivent jamais pouvoir désigner un chemin.
+fn fichier_recu(identite: &str, prise: usize) -> String {
+    let nom: String = identite
+        .chars()
+        .take(48)
+        .map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' })
+        .collect();
+    format!("recu-{nom}-{prise}.wav")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn un_participant_ne_choisit_pas_le_dossier() {
+        let nom = fichier_recu("../a/b:c", 1);
+        assert_eq!(nom, "recu-___a_b_c-1.wav");
+        assert_ne!(nom, fichier_recu("../a/b:c", 2));
+    }
 }

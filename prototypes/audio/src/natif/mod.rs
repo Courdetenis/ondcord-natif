@@ -48,6 +48,8 @@ pub fn lister() -> Result<Appareils> {
 }
 
 pub fn ouvrir(plan: Plan) -> Result<Flux> {
+    // Initialise l’horloge avant les rappels temps réel.
+    crate::chaine::maintenant();
     Ok(Flux(systeme::ouvrir(plan)?))
 }
 

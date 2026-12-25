@@ -31,8 +31,7 @@ pub fn convergence(micro: &[f32], traite: &[f32], plage: Range<usize>) -> Option
         .clone()
         .step_by(pas)
         .map(|n| n..(n + pas).min(plage.end))
-        .filter(|t| dbfs(&traite[t.clone()]) > -55.0 && erle(micro, traite, t.clone()) < 20.0)
-        .last();
+        .rfind(|t| dbfs(&traite[t.clone()]) > -55.0 && erle(micro, traite, t.clone()) < 20.0);
     let duree = fuite.map_or(0.0, |t| (t.end - plage.start) as f32 / CADENCE as f32);
     (duree < 0.9 * plage.len() as f32 / CADENCE as f32).then_some(duree)
 }

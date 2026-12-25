@@ -19,6 +19,10 @@ pub fn lire_mono(chemin: &Path) -> Result<Vec<f32>> {
         }
     };
     let canaux = format.channels as usize;
+    ensure!(
+        canaux > 0 && brut.len() >= canaux && brut.iter().all(|x| x.is_finite()),
+        "WAV vide ou invalide"
+    );
     let mono: Vec<f32> =
         brut.chunks_exact(canaux).map(|t| t.iter().sum::<f32>() / canaux as f32).collect();
     if format.sample_rate as usize == CADENCE {
@@ -39,7 +43,9 @@ pub fn creer(chemin: &Path, canaux: u16) -> Result<Ecrivain> {
         bits_per_sample: 16,
         sample_format: hound::SampleFormat::Int,
     };
-    hound::WavWriter::create(chemin, format)
+    let fichier = std::fs::File::create_new(chemin)
+        .with_context(|| format!("création de {} (choisir un dossier neuf)", chemin.display()))?;
+    hound::WavWriter::new(std::io::BufWriter::new(fichier), format)
         .with_context(|| format!("écriture de {}", chemin.display()))
 }
 

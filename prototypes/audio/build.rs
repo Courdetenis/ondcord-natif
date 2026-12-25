@@ -1,11 +1,11 @@
 //! Compile `apm_regle.cpp` avec les options de `webrtc-sys`, contre la même libwebrtc.
 use std::env;
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=src/apm_regle.cpp");
     let webrtc = webrtc_sys_build::webrtc_dir();
     if !webrtc.exists() {
-        webrtc_sys_build::download_webrtc().expect("téléchargement de libwebrtc");
+        webrtc_sys_build::download_webrtc()?;
     }
     let entetes = webrtc.join("include");
     let mut compilation = cc::Build::new();
@@ -37,4 +37,5 @@ fn main() {
             .cpp_link_stdlib(None);
     }
     compilation.compile("ondcord_apm_regle");
+    Ok(())
 }
