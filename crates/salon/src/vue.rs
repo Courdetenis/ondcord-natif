@@ -1,0 +1,423 @@
+//! La vue Salon. Elle ne se redessine que sur un changement : aucune animation permanente.
+
+use std::sync::Arc;
+
+use gpui_kit::{prelude::FluentBuilder, *};
+use protocole::{Bonhomme, Decor, IdUtilisateur};
+
+use crate::{
+    bouche::Voix,
+    cache::Cache,
+    images::{self, Cle, OMBRE, Sprite},
+    places::{self, PLACES, Place, Rect},
+};
+
+/// Une personne présente dans le salon vocal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Personne {
+    pub id: IdUtilisateur,
+    pub nom: SharedString,
+    pub bonhomme: Bonhomme,
+    pub micro_coupe: bool,
+    /// Sur enceintes plutôt qu'au casque.
+    pub enceinte: bool,
+}
+
+struct Present {
+    personne: Personne,
+    /// Indice dans `places.json`, gardé tant que la personne reste.
+    place: usize,
+    voix: Voix,
+}
+
+type Fond = ((Decor, bool), Option<Arc<RenderImage>>);
+
+pub struct VueSalon {
+    decor: Decor,
+    nuit: bool,
+    presents: Vec<Present>,
+    /// Un seul décor en mémoire.
+    fond: Option<Fond>,
+    /// `None` : fusion impossible, inutile de réessayer.
+    sprites: Cache<Cle, Option<Arc<Sprite>>>,
+    ombre: Arc<RenderImage>,
+    chargement: Option<Task<()>>,
+    rendus: u64,
+}
+
+/// Chacun garde sa place ; les nouveaux prennent la première libre.
+fn attribuer(
+    occupees: &[(IdUtilisateur, usize)],
+    arrivants: &[IdUtilisateur],
+) -> Vec<Option<usize>> {
+    let garde = |id| occupees.iter().find(|(i, _)| *i == id).map(|(_, p)| *p);
+    let mut prises = [false; PLACES];
+    for id in arrivants {
+        if let Some(p) = garde(*id) {
+            prises[p] = true;
+        }
+    }
+    arrivants
+        .iter()
+        .map(|id| {
+            garde(*id).or_else(|| {
+                let libre = prises.iter().position(|p| !p)?;
+                prises[libre] = true;
+                Some(libre)
+            })
+        })
+        .collect()
+}
+
+impl VueSalon {
+    pub fn new(decor: Decor, nuit: bool, cx: &mut Context<Self>) -> Self {
+        let mut vue = Self {
+            decor,
+            nuit,
+            presents: Vec::new(),
+            fond: None,
+            // Dix personnes au plus, plus quelques départs récents.
+            sprites: Cache::new(16),
+            ombre: images::ombre(),
+            chargement: None,
+            rendus: 0,
+        };
+        vue.charger(cx);
+        vue
+    }
+
+    /// Nombre d'appels à `render`, pour vérifier que rien ne bouge au repos.
+    pub fn rendus(&self) -> u64 {
+        self.rendus
+    }
+
+    /// Faux tant qu'une image est en cours de préparation.
+    pub fn pret(&self) -> bool {
+        self.chargement.is_none()
+    }
+
+    pub fn set_decor(&mut self, decor: Decor, nuit: bool, cx: &mut Context<Self>) {
+        if (decor, nuit) == (self.decor, self.nuit) {
+            return;
+        }
+        (self.decor, self.nuit) = (decor, nuit);
+        self.fond = None;
+        self.charger(cx);
+        cx.notify();
+    }
+
+    /// La liste complète des présents. Au-delà de dix, les derniers ne sont pas assis.
+    pub fn set_personnes(&mut self, mut personnes: Vec<Personne>, cx: &mut Context<Self>) {
+        // Un même identifiant ne peut pas occuper deux fauteuils lors d'une reconnexion.
+        let mut ids = Vec::with_capacity(PLACES);
+        personnes.retain(|p| {
+            if ids.len() == PLACES || ids.contains(&p.id) {
+                return false;
+            }
+            ids.push(p.id);
+            true
+        });
+        let meme = personnes.len() == self.presents.len()
+            && personnes.iter().zip(&self.presents).all(|(a, b)| *a == b.personne);
+        if meme {
+            return;
+        }
+        let occupees: Vec<_> = self.presents.iter().map(|p| (p.personne.id, p.place)).collect();
+        let anciens = std::mem::take(&mut self.presents);
+        self.presents = personnes
+            .into_iter()
+            .zip(attribuer(&occupees, &ids))
+            .filter_map(|(personne, place)| {
+                let voix = anciens
+                    .iter()
+                    .find(|a| a.personne.id == personne.id && !personne.micro_coupe)
+                    .map(|a| a.voix)
+                    .unwrap_or_default();
+                Some(Present { personne, place: place?, voix })
+            })
+            .collect();
+        self.charger(cx);
+        cx.notify();
+    }
+
+    /// Niveau de voix de 0 à 1. À appeler à chaque mesure, silences compris.
+    /// Ne recompose rien et ne redessine que si la bouche ou l'étiquette change.
+    pub fn niveau(&mut self, id: IdUtilisateur, niveau: f32, cx: &mut Context<Self>) {
+        let maintenant = cx.background_executor().now();
+        if let Some(p) = self.presents.iter_mut().find(|p| p.personne.id == id)
+            && !p.personne.micro_coupe
+            && p.voix.niveau(niveau, maintenant)
+        {
+            cx.notify();
+        }
+    }
+
+    fn cle(&self, present: &Present) -> Option<(Cle, &'static Place)> {
+        let place = places::places(self.decor).get(present.place)?;
+        let cle = Cle {
+            bonhomme: present.personne.bonhomme,
+            angle: place.angle,
+            teinte: places::teinte_nuit(self.decor).filter(|_| self.nuit),
+        };
+        Some((cle, place))
+    }
+
+    /// Prépare hors du fil d'affichage ce qui manque, une tâche à la fois.
+    fn charger(&mut self, cx: &mut Context<Self>) {
+        if self.chargement.is_some() {
+            return;
+        }
+        let voulu = (self.decor, self.nuit);
+        let fond = self.fond.as_ref().is_none_or(|(k, _)| *k != voulu);
+        let mut cles: Vec<Cle> = Vec::new();
+        let assis: Vec<Cle> = self.presents.iter().filter_map(|p| Some(self.cle(p)?.0)).collect();
+        for cle in assis {
+            if self.sprites.servir(&cle).is_none() && !cles.contains(&cle) {
+                cles.push(cle);
+            }
+        }
+        if !fond && cles.is_empty() {
+            return;
+        }
+        let travail = cx.background_executor().spawn(async move {
+            let decor = fond.then(|| images::decor(voulu.0, voulu.1));
+            let sprites: Vec<_> =
+                cles.into_iter().map(|cle| (cle, images::sprite(cle).map(Arc::new))).collect();
+            (decor, sprites)
+        });
+        self.chargement = Some(cx.spawn(async move |vue, cx| {
+            let (decor, sprites) = travail.await;
+            // La vue a pu être fermée entre-temps.
+            let _ = vue.update(cx, |vue, cx| {
+                vue.chargement = None;
+                if let Some(image) = decor
+                    && voulu == (vue.decor, vue.nuit)
+                {
+                    vue.fond = Some((voulu, image));
+                }
+                for (cle, sprite) in sprites {
+                    vue.sprites.ranger(cle, sprite);
+                }
+                vue.charger(cx);
+                cx.notify();
+            });
+        }));
+    }
+}
+
+/// Une image prête, posée dans la vue.
+fn poser(image: &Arc<RenderImage>, r: Rect) -> impl IntoElement {
+    img(image.clone())
+        .absolute()
+        .left(px(r.x))
+        .top(px(r.y))
+        .w(px(r.l))
+        .h(px(r.h))
+        .object_fit(ObjectFit::Fill)
+}
+
+/// Les cinq petites barres de l'étiquette, figées (maquettes, fonction `onde`).
+fn barres(graine: usize) -> impl IntoElement {
+    let graine = graine as f32;
+    div().flex().items_center().gap(px(2.)).h(px(14.)).children((0..5).map(move |i| {
+        let i = i as f32;
+        let v = ((i * 1.3 + graine).sin() * (i * 0.5 + graine).cos()).abs();
+        div().w(px(2.)).h(px(14. * (0.25 + 0.75 * v))).rounded(px(1.)).bg(rgb(0x2B1025))
+    }))
+}
+
+fn icone(chemin: &'static str, couleur: Rgba) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bornes, (), fenetre, cx| {
+            // Icône intégrée : un échec ne laisse qu'un vide.
+            let _ = fenetre.paint_svg(
+                bornes,
+                chemin.into(),
+                crate::fichier(chemin),
+                TransformationMatrix::default(),
+                couleur.into(),
+                cx,
+            );
+        },
+    )
+    .size(px(16.))
+    .flex_none()
+}
+
+struct Etiquette {
+    /// Centre et bas, en pixels de la vue.
+    x: f32,
+    y: f32,
+    nom: SharedString,
+    parle: bool,
+    micro_coupe: bool,
+    enceinte: bool,
+}
+
+/// Largeur de la zone où centrer une étiquette.
+const ZONE: f32 = 240.;
+
+fn dessiner_etiquette(e: Etiquette, largeur: f32) -> impl IntoElement {
+    let (fond, texte) =
+        if e.parle { (rgb(0xFFE066), rgb(0x2B1025)) } else { (rgb(0x2B1427), rgb(0xFDF4F9)) };
+    // Près d'un bord, l'étiquette reste entière.
+    let bord = 48_f32.min(largeur / 2.);
+    let x = e.x.clamp(bord, largeur - bord);
+    let y = e.y.max(36.);
+    div()
+        .absolute()
+        .left(px(x - ZONE / 2.))
+        .top(px(y - 30.))
+        .w(px(ZONE))
+        .flex()
+        .justify_center()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(30.))
+                .px(px(10.))
+                .rounded(px(10.))
+                .bg(fond)
+                .text_color(texte)
+                .shadow(vec![BoxShadow {
+                    color: rgb(0xFFFFFF).into(),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(2.5),
+                    inset: false,
+                }])
+                .font_family("Figtree")
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(14.))
+                .whitespace_nowrap()
+                .when(!e.parle, |d| {
+                    d.child(e.nom.clone())
+                        .when(e.enceinte, |d| {
+                            d.child(icone("icones/fill/speaker-hifi-fill.svg", texte))
+                        })
+                        .when(e.micro_coupe, |d| {
+                            d.child(icone("icones/fill/microphone-slash-fill.svg", texte))
+                        })
+                })
+                .when(e.parle, |d| d.child(e.nom.clone()).child(barres(e.nom.chars().count()))),
+        )
+}
+
+impl Render for VueSalon {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.rendus += 1;
+        let decor = self.decor;
+        let fond = self.fond.as_ref().and_then(|(_, image)| image.clone());
+        let ombre = self.ombre.clone();
+        // Du fond vers l'avant.
+        let mut assis: Vec<_> = self
+            .presents
+            .iter()
+            .filter_map(|p| {
+                let (cle, place) = self.cle(p)?;
+                let sprite = self.sprites.lire(&cle)?.clone()?;
+                Some((place, sprite, p.personne.clone(), p.voix))
+            })
+            .collect();
+        assis.sort_by(|a, b| a.0.avant.total_cmp(&b.0.avant));
+
+        div().size_full().overflow_hidden().child(container_query(move |taille, _, _| {
+            let (largeur, hauteur) = (f32::from(taille.width), f32::from(taille.height));
+            let cadre = places::recadrer(decor, largeur, hauteur);
+            let mut scene = div().relative().size_full().overflow_hidden();
+            if let Some(image) = &fond {
+                scene = scene.child(poser(image, cadre.decor()));
+            }
+            let mut etiquettes = Vec::with_capacity(assis.len());
+            for (place, sprite, personne, voix) in &assis {
+                let (l, h) = (OMBRE.0 * place.echelle, OMBRE.1 * place.echelle);
+                scene = scene.child(poser(
+                    &ombre,
+                    cadre.appliquer(Rect { x: place.x - l / 2., y: place.y - h / 2., l, h }),
+                ));
+                let boite = places::boite(place);
+                let [x, y, l, h] = sprite.cadre;
+                let ouverte = voix.bouche_ouverte && personne.bonhomme.bouche_animee;
+                scene = scene.child(poser(
+                    &sprite.images[usize::from(ouverte)],
+                    cadre.appliquer(Rect {
+                        x: boite.x + x * boite.l,
+                        y: boite.y + y * boite.h,
+                        l: l * boite.l,
+                        h: h * boite.h,
+                    }),
+                ));
+                let (x, y) = places::etiquette(decor, place);
+                etiquettes.push(Etiquette {
+                    x: cadre.x + x * cadre.echelle,
+                    y: cadre.y + y * cadre.echelle + 4.,
+                    nom: personne.nom.clone(),
+                    parle: voix.parle,
+                    micro_coupe: personne.micro_coupe,
+                    enceinte: personne.enceinte,
+                });
+            }
+            // Les noms passent devant tout le monde.
+            scene.children(etiquettes.into_iter().map(|e| dessiner_etiquette(e, largeur)))
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc};
+
+    // Pas de `super::*` : `gpui_kit::test` masquerait `#[test]`.
+    use super::{Personne, VueSalon, attribuer};
+    use gpui_kit::{AppContext, TestAppContext};
+    use protocole::{Bonhomme, Decor, IdUtilisateur};
+
+    /// La bouche ne fait que changer de texture : aucune fusion relancée, et
+    /// rien n'est signalé quand rien ne change.
+    #[test]
+    fn une_bouche_ne_recompose_rien() {
+        let mut cx = TestAppContext::single();
+        let vue = cx.new(|cx| VueSalon::new(Decor::Salon, false, cx));
+        let id = IdUtilisateur(1);
+        let personne = Personne {
+            id,
+            nom: "Alexis".into(),
+            bonhomme: Bonhomme::default(),
+            micro_coupe: false,
+            enceinte: false,
+        };
+        vue.update(&mut cx, |v, cx| v.set_personnes(vec![personne.clone()], cx));
+        cx.run_until_parked();
+        assert!(vue.read_with(&cx, |v, _| v.pret()));
+
+        let signaux = Rc::new(Cell::new(0));
+        let compte = signaux.clone();
+        let _abonnement =
+            cx.update(|cx| cx.observe(&vue, move |_, _| compte.set(compte.get() + 1)));
+        for niveau in [0., 0., 0.5, 0.5, 0.5] {
+            vue.update(&mut cx, |v, cx| v.niveau(id, niveau, cx));
+        }
+        cx.run_until_parked();
+        assert_eq!(signaux.get(), 1, "seule l'ouverture se signale");
+        assert!(vue.read_with(&cx, |v, _| v.pret()), "aucune tâche relancée");
+
+        vue.update(&mut cx, |v, cx| v.set_personnes(vec![personne.clone(), personne], cx));
+        cx.run_until_parked();
+        assert_eq!(signaux.get(), 1, "doublon ignoré, aucun nouveau rendu");
+    }
+
+    #[test]
+    fn chacun_garde_sa_place() {
+        let id = IdUtilisateur;
+        let debut = attribuer(&[], &[id(1), id(2), id(3)]);
+        assert_eq!(debut, [Some(0), Some(1), Some(2)]);
+        // 2 part, 4 arrive avant 3 dans la liste.
+        let suite = attribuer(&[(id(1), 0), (id(2), 1), (id(3), 2)], &[id(1), id(4), id(3)]);
+        assert_eq!(suite, [Some(0), Some(1), Some(2)]);
+        let onze: Vec<_> = (0..11).map(id).collect();
+        assert_eq!(attribuer(&[], &onze).last(), Some(&None));
+    }
+}

@@ -1,1 +1,20 @@
 //! Bonshommes, décors, vue Salon et créateur.
+//!
+//! Tout est prérendu : les calques de `assets/bonhommes/` sont fusionnés une
+//! fois par bonhomme, gardés en cache, puis posés sur un décor. Les images
+//! sont intégrées au binaire.
+//!
+//! L'application doit enregistrer la police Figtree (`assets/polices/`) pour
+//! les étiquettes de nom.
+
+mod bouche;
+mod cache;
+mod images;
+mod places;
+mod vue;
+
+pub use bouche::Voix;
+pub use images::Avatars;
+pub use vue::{Personne, VueSalon};
+
+include!(concat!(env!("OUT_DIR"), "/fichiers.rs"));
