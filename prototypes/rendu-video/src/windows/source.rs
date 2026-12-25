@@ -15,7 +15,7 @@ use windows::{
     Win32::{
         Foundation::{HMODULE, RECT},
         Graphics::{
-            Direct3D::D3D_DRIVER_TYPE_HARDWARE,
+            Direct3D::D3D_DRIVER_TYPE_UNKNOWN,
             Direct3D11::{
                 D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_RENDER_TARGET_VIEW_DESC,
@@ -29,8 +29,8 @@ use windows::{
                     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12,
                     DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM, DXGI_SAMPLE_DESC,
                 },
-                DXGI_SHARED_RESOURCE_READ, DXGI_SHARED_RESOURCE_WRITE, IDXGIKeyedMutex,
-                IDXGIResource1,
+                DXGI_SHARED_RESOURCE_READ, DXGI_SHARED_RESOURCE_WRITE, IDXGIDevice,
+                IDXGIKeyedMutex, IDXGIResource1,
             },
         },
     },
@@ -74,12 +74,16 @@ pub struct SourceD3d11 {
 
 impl SourceD3d11 {
     pub fn new(nv12: bool) -> Result<Self> {
+        // Un PC portable a souvent deux cartes, et une texture partagée ne passe pas de l'une à
+        // l'autre : prendre celle de GPUI.
+        let (gpui, _) = gpui_renderer_d3d11::gpu().context("aucune fenêtre ouverte")?;
         let (mut appareil, mut contexte) = (None, None);
         // SAFETY: les adresses de sortie sont valides pendant l'appel.
         unsafe {
+            let carte = gpui.cast::<IDXGIDevice>()?.GetAdapter()?;
             D3D11CreateDevice(
-                None,
-                D3D_DRIVER_TYPE_HARDWARE,
+                &carte,
+                D3D_DRIVER_TYPE_UNKNOWN,
                 HMODULE::default(),
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                 None,

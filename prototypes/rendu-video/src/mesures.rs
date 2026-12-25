@@ -193,7 +193,8 @@ mod systeme {
         horloge(libc::CLOCK_THREAD_CPUTIME_ID)
     }
 
-    /// Résidente, puis propre au processus (sans les bibliothèques partagées).
+    /// Résidente, puis propre au processus : sans les bibliothèques partagées, mais avec ce que
+    /// le système a mis de côté dans le swap.
     pub fn memoire_mo() -> (f64, f64) {
         let texte = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
         let lire = |nom: &str| {
@@ -201,7 +202,7 @@ mod systeme {
             let valeur = ligne.and_then(|ligne| ligne.split_whitespace().next()?.parse().ok());
             valeur.unwrap_or(0.) / 1024.
         };
-        (lire("VmRSS:"), lire("RssAnon:"))
+        (lire("VmRSS:"), lire("RssAnon:") + lire("VmSwap:"))
     }
 }
 
