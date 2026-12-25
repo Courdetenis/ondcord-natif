@@ -49,6 +49,9 @@ enum Commande {
         /// Fréquences à chercher dans le son reçu, pour les essais.
         #[arg(long, value_delimiter = ',')]
         frequences: Vec<f32>,
+        /// Écrit le son reçu dans ce fichier, pour l'écouter ensuite.
+        #[arg(long)]
+        wav: Option<PathBuf>,
     },
     /// Capture le son seul et l'écrit dans un fichier WAV.
     Son {
@@ -147,8 +150,15 @@ async fn lancer(o: Options) -> Result<()> {
     let duree = Duration::from_secs(o.duree.unwrap_or(u64::MAX / 4));
     match o.commande {
         Commande::Partager(p) => partager(p, duree).await,
-        Commande::Recevoir { acces, frequences } => {
-            salon::recevoir(&acces, duree, frequences).await
+        Commande::Recevoir { acces, frequences, wav } => {
+            let mut tout = Vec::new();
+            let garder = |bloc: &[f32]| {
+                if wav.is_some() {
+                    tout.extend_from_slice(bloc);
+                }
+            };
+            salon::recevoir(&acces, duree, frequences, garder).await?;
+            wav.map_or(Ok(()), |chemin| ecrire_wav(&chemin, &tout))
         }
         Commande::Son { choix, wav, frequences } => {
             let (fil, anneau) = lancer_son(choix)?;

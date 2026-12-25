@@ -174,7 +174,9 @@ pub fn niveaux(bloc: &[f32], frequences: &[f32]) -> String {
 }
 
 /// Second client : compte ce qui arrive vraiment, décodé.
-pub async fn recevoir(acces: &Acces, duree: Duration, frequences: Vec<f32>) -> Result<()> {
+pub async fn recevoir(acces: &Acces, duree: Duration, frequences: Vec<f32>
+    mut garder: impl FnMut(&[f32]),
+) -> Result<()> {
     let entree = Instant::now();
     let (_salon, mut evenements) = acces.entrer("recepteur").await?;
     println!("connecté en {} ms", entree.elapsed().as_millis());
@@ -233,7 +235,11 @@ pub async fn recevoir(acces: &Acces, duree: Duration, frequences: Vec<f32>) -> R
                     latences.push((ici - date as f64) / 1000.0);
                 }
             }
-            Some(bloc) = sons.recv() => son.extend(bloc.iter().map(|v| f32::from(*v) / 32768.0)),
+            Some(bloc) = sons.recv() => {
+                let debut = son.len();
+                son.extend(bloc.iter().map(|v| f32::from(*v) / 32768.0));
+                garder(&son[debut..]);
+            }
             _ = seconde.tick() => {
                 let (cpu, ram) = processus.relever();
                 latences.sort_by(f64::total_cmp);
