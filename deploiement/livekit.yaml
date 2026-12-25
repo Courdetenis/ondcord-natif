@@ -1,9 +1,23 @@
+# Vérifié avec livekit-server v1.14.1, qui refuse de démarrer si une option est inconnue.
 port: 7880
+# Signalisation et API : jamais exposées directement, seulement par le tunnel ou Caddy.
 bind_addresses: ["127.0.0.1"]
 rtc:
+  # Tout le média par ces deux ports, ouverts sur la box vers le NAS.
   udp_port: 7882
   tcp_port: 7881
+  # Adresse publique demandée à un serveur STUN, au démarrage seulement : si l'adresse de la box
+  # change, relancer LiveKit.
   use_external_ip: true
+  # Annonce aussi l'adresse locale du NAS : à la maison, le média reste sur le réseau local, même
+  # si la box ne renvoie pas le trafic destiné à sa propre adresse publique.
+  advertise_internal_ip: true
+  # Sinon LiveKit s'envoie un paquet par l'adresse publique, et attend 8 s de trop au démarrage
+  # quand la box ne le renvoie pas.
+  skip_external_ip_validation: true
+  # Ponts de Docker : inutile de les annoncer. À retirer si le réseau de la maison est en 172.16 à 172.31.
+  ips:
+    excludes: ["172.16.0.0/12"]
 room:
   auto_create: true
   empty_timeout: 60

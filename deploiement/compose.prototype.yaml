@@ -1,0 +1,5 @@
+# Phase 1 : reglage propre au prototype. A supprimer avec lui.
+services:
+  ondcord:
+    environment:
+      ONDCORD_CODE_ACCES: ${ONDCORD_CODE_ACCES:?renseigner ONDCORD_CODE_ACCES dans .env}

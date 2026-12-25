@@ -1,6 +1,20 @@
+{
+	# Sans cela, l'administration de Caddy ecoute sur 127.0.0.1:2019.
+	admin off
+}
 {$DOMAINE_API} {
+	# LiveKit appelle le serveur en local : rien d'exterieur n'a besoin de cette route.
+	respond /webhooks/* 404
 	reverse_proxy 127.0.0.1:8080
 }
 {$DOMAINE_VOIX} {
-	reverse_proxy 127.0.0.1:7880
+	# Les clients n'utilisent que /rtc. L'API d'administration (/twirp) reste fermee.
+	@client path /rtc /rtc/*
+	handle @client {
+		reverse_proxy 127.0.0.1:7880
+	}
+	# "handle" est necessaire : Caddy executerait un "respond" seul avant "reverse_proxy".
+	handle {
+		respond 404
+	}
 }
