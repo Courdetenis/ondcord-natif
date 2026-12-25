@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use gpui_kit::{App, AssetSource, Result, SharedString};
+use gpui_kit::{App, AssetSource, Global, Result, SharedString};
 
 pub(crate) const TEXTE: &str = "OndCord Figtree";
 pub(crate) const TITRE: &str = "OndCord Bricolage";
@@ -40,6 +40,25 @@ pub fn charger_polices(cx: &mut App) -> Result<()> {
         Cow::Borrowed(include_bytes!("../polices/figtree-400.ttf").as_slice()),
         Cow::Borrowed(include_bytes!("../polices/figtree-500.ttf").as_slice()),
         Cow::Borrowed(include_bytes!("../polices/figtree-600.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../polices/figtree-400-italique.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../polices/figtree-600-italique.ttf").as_slice()),
         Cow::Borrowed(include_bytes!("../polices/bricolage-600.ttf").as_slice()),
-    ])
+    ])?;
+    // Aucune police à chasse fixe n'est embarquée : celle du système sert pour le code.
+    let installees = cx.text_system().all_font_names();
+    let code =
+        ["Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono"]
+            .into_iter()
+            .find(|nom| installees.iter().any(|i| i == nom))
+            .unwrap_or(TEXTE);
+    cx.set_global(PoliceCode(code.into()));
+    Ok(())
+}
+
+struct PoliceCode(SharedString);
+
+impl Global for PoliceCode {}
+
+pub(crate) fn police_code(cx: &App) -> SharedString {
+    cx.try_global::<PoliceCode>().map_or_else(|| TEXTE.into(), |p| p.0.clone())
 }
