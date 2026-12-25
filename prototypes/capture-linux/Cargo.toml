@@ -11,7 +11,7 @@ workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 anyhow.workspace = true
 ashpd = { workspace = true, features = ["global_shortcuts", "screencast"] }
-clap = { version = "4.6", features = ["derive"] }
+clap = { version = "4.6", features = ["derive", "env"] }
 futures-util = "0.3"
 glow = "0.18"
 khronos-egl = { version = "6.0", features = ["dynamic"] }
