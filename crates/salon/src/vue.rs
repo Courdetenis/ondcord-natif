@@ -107,14 +107,22 @@ impl VueSalon {
     }
 
     /// La liste complète des présents. Au-delà de dix, les derniers ne sont pas assis.
-    pub fn set_personnes(&mut self, personnes: Vec<Personne>, cx: &mut Context<Self>) {
+    pub fn set_personnes(&mut self, mut personnes: Vec<Personne>, cx: &mut Context<Self>) {
+        // Un même identifiant ne peut pas occuper deux fauteuils lors d'une reconnexion.
+        let mut ids = Vec::with_capacity(PLACES);
+        personnes.retain(|p| {
+            if ids.len() == PLACES || ids.contains(&p.id) {
+                return false;
+            }
+            ids.push(p.id);
+            true
+        });
         let meme = personnes.len() == self.presents.len()
             && personnes.iter().zip(&self.presents).all(|(a, b)| *a == b.personne);
         if meme {
             return;
         }
         let occupees: Vec<_> = self.presents.iter().map(|p| (p.personne.id, p.place)).collect();
-        let ids: Vec<_> = personnes.iter().map(|p| p.id).collect();
         let anciens = std::mem::take(&mut self.presents);
         self.presents = personnes
             .into_iter()
@@ -396,9 +404,9 @@ mod tests {
         assert_eq!(signaux.get(), 1, "seule l'ouverture se signale");
         assert!(vue.read_with(&cx, |v, _| v.pret()), "aucune tâche relancée");
 
-        vue.update(&mut cx, |v, cx| v.set_personnes(vec![personne], cx));
+        vue.update(&mut cx, |v, cx| v.set_personnes(vec![personne.clone(), personne], cx));
         cx.run_until_parked();
-        assert_eq!(signaux.get(), 1, "même liste : rien");
+        assert_eq!(signaux.get(), 1, "doublon ignoré, aucun nouveau rendu");
     }
 
     #[test]
