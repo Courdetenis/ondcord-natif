@@ -81,3 +81,23 @@ Les huit copies étaient propres. Relecture du serveur, de Salon, de l’interfa
 - Serveur, 7 tests et Clippy passés après validation de l’origine WebSocket et limitation des journaux de refus. Interface, arrêt de l’onde en arrière-plan vérifié par test.
 - Serveur fusionné localement, formatage, check, Clippy strict et tests de tout l’espace passés. CI à vérifier.
 - Salon, 14 tests passés, un banc ignoré. Les identifiants en double ne prennent plus deux places. Fusion vérifiée localement avec formatage, check, Clippy strict et tests. Passer à Figtree fixe lors de la fusion interface.
+
+## Point de reprise Codex du 25 décembre à 21 h 01
+
+Passation demandée à l'approche du seuil de quota. Lire **PROMPT-PASSATION-OPUS-5.6.md**. Phase 1 en cours, porte 1 non franchie. Les sept copies sont conservées. Aucune modification des contrats. Les résultats suivants remplacent les notes de la première session.
+
+| Branche et dernier commit local | Testé ici | Reste à faire |
+|---|---|---|
+| serveur a096526 | 7 tests, fusion c4a9c95, CI lancée sur 4dd534f | Vérifier CI, NAS et connexions réelles |
+| salon f9fcc8a | 14 tests, fusion 525a1b2 poussée | Vérifier CI et polices avec interface |
+| interface ecc1e97 | 23 tests et Clippy strict, onde arrêtée en arrière-plan | Prochaine fusion, mettre alors Figtree fixe dans Salon |
+| capture-linux ce80744 | 3 tests, Clippy strict, NVENC, PipeWire privé, LiveKit local | Portail du jeu, raccourcis, mémoire, débit initial |
+| capture-windows 590c8b0 | 15 tests, Clippy, Wine avec serveur local, 896 images envoyées en 15 s, 6,3 Mb/s et 0 % de pertes | Windows 11 matériel, panne antérieure non reproduite |
+| rendu-video 28e39c4 | 4 tests, 3 pistes sur Wayland, texture à 0,31 % CPU global et 195 Mio sur 20 s | Reprendre les 30 min interrompues. Correctif GPUI isolé, aucun accord pour l’intégrer à l’application |
+| audio 0689cd7 | 6 tests, 4 appels virtuels, 8 tirages par scène. Double parole simulée, voix hachée 26 % A contre 5 % B réglé | B conseillé, contrôler l’écho après hausse de volume et les enceintes réelles |
+
+**Compilé seulement** sur cible Windows pour les fonctions matérielles. Les exécutables sont dans les copies respectives sous target/xwin/x86_64-pc-windows-msvc, en release pour capture-windows et debug pour audio. Les guides détaillent les essais. Aucun test natif Windows réalisé.
+
+Sur Linux, deux connexions WebRTC en émission et une à la réception éliminent les collisions SDP observées et gardent la stéréo avec outils/stereo.sh. Deux essais de 12 s avec son, à la dixième seconde 60 puis 56 images décodées, 8,11 puis 7,28 Mb/s, zéro paquet perdu. Stéréo confirmée également sous Wine. Ni le débit de 1 Mb/s ni les −55 dB historiques ne sont expliqués. Les budgets RAM ne sont pas tenus. Aucune capture personnelle. Essais locaux arrêtés.
+
+Les trois exécutables Windows sont aussi regroupés localement dans `target/passation-opus-5.6/` avec SHA256SUMS. Dernier état GitHub observé avant la passation, [serveur](https://github.com/Courdetenis/ondcord-natif/actions/runs/51840111838) et [Salon](https://github.com/Courdetenis/ondcord-natif/actions/runs/51840335891) en cours. Les cinq branches non fusionnées sont enregistrées localement. Reprendre par l'interface, aucune fusion laissée ouverte.
