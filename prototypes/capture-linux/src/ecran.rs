@@ -54,6 +54,9 @@ struct Etat {
     imports: HashMap<usize, Import>,
     periode: Duration,
     prochaine: Instant,
+    /// Dernière image arrivée trop tôt. Si rien ne la remplace, elle est encodée au repos suivant :
+    /// sinon, un écran qui s'immobilise resterait affiché avec une image de retard.
+    attente: Option<*mut pw::sys::pw_buffer>,
     fin: Option<Result<()>>,
 }
 
@@ -105,6 +108,7 @@ pub fn capturer(cible: Cible, chaine: Chaine, ips: u32, arret: &'static AtomicBo
         imports: HashMap::new(),
         periode: Duration::from_secs(1) / ips,
         prochaine: Instant::now(),
+        attente: None,
         fin: None,
     }));
 
@@ -134,6 +138,7 @@ pub fn capturer(cible: Cible, chaine: Chaine, ips: u32, arret: &'static AtomicBo
         })
         .remove_buffer(|_, etat, tampon| {
             let mut etat = etat.borrow_mut();
+            etat.attente.take_if(|t| *t == tampon);
             if let Some(import) = etat.imports.remove(&(tampon as usize)) {
                 etat.chaine.gpu.liberer(import);
             }
@@ -157,12 +162,16 @@ pub fn capturer(cible: Cible, chaine: Chaine, ips: u32, arret: &'static AtomicBo
                     ajouter(&etat.chaine.mesures.perdues, 1);
                     recent = suivant;
                 }
-                if let Err(e) = traiter(&mut etat, recent) {
-                    ajouter(&etat.chaine.mesures.perdues, 1);
-                    etat.fin.get_or_insert(Err(e));
+                if let Some(ancien) = etat.attente.take() {
+                    flux.queue_raw_buffer(ancien);
+                    ajouter(&etat.chaine.mesures.ecartees, 1);
                 }
-                // L'encodage est terminé : le compositeur peut redessiner dans ce tampon.
-                flux.queue_raw_buffer(recent);
+                // Un bureau qui ignore la cadence maximale enverrait 144 ou 280 images par seconde.
+                if Instant::now() + Duration::from_millis(2) < etat.prochaine {
+                    etat.attente = Some(recent);
+                    return;
+                }
+                encoder_et_rendre(flux, &mut etat, recent);
             }
         })
         .register()?;
@@ -176,9 +185,13 @@ pub fn capturer(cible: Cible, chaine: Chaine, ips: u32, arret: &'static AtomicBo
     )?;
 
     let minuterie = boucle.loop_().add_timer({
-        let (etat, boucle) = (etat.clone(), boucle.clone());
+        let (etat, boucle, flux) = (etat.clone(), boucle.clone(), flux.clone());
         move |_| {
             let mut etat = etat.borrow_mut();
+            if let Some(tampon) = etat.attente.take() {
+                // SAFETY: tampon pris dans `process` et pas encore rendu.
+                unsafe { encoder_et_rendre(&flux, &mut etat, tampon) };
+            }
             if let Err(e) = etat.chaine.repos() {
                 etat.fin.get_or_insert(Err(e));
             }
@@ -279,14 +292,19 @@ fn format_choisi(flux: &Stream, etat: &mut Etat, param: &Pod) -> Result<()> {
     Ok(())
 }
 
-unsafe fn traiter(etat: &mut Etat, tampon: *mut pw::sys::pw_buffer) -> Result<()> {
-    let arrivee = Instant::now();
-    // Un bureau qui ignore la cadence maximale enverrait 144 ou 280 images par seconde.
-    if arrivee + Duration::from_millis(2) < etat.prochaine {
-        ajouter(&etat.chaine.mesures.ecartees, 1);
-        return Ok(());
+unsafe fn encoder_et_rendre(flux: &Stream, etat: &mut Etat, tampon: *mut pw::sys::pw_buffer) {
+    unsafe {
+        if let Err(e) = traiter(etat, tampon) {
+            ajouter(&etat.chaine.mesures.perdues, 1);
+            etat.fin.get_or_insert(Err(e));
+        }
+        // L'encodage est terminé : le compositeur peut redessiner dans ce tampon.
+        flux.queue_raw_buffer(tampon);
     }
-    etat.prochaine = (etat.prochaine + etat.periode).max(arrivee);
+}
+
+unsafe fn traiter(etat: &mut Etat, tampon: *mut pw::sys::pw_buffer) -> Result<()> {
+    etat.prochaine = (etat.prochaine + etat.periode).max(Instant::now());
 
     let (donnee, morceau, date) = unsafe {
         let brut = &*(*tampon).buffer;

@@ -27,6 +27,12 @@ use crate::{
 /// d'image clé que quand une image lui arrive ; sans cela, un nouveau spectateur ne verrait rien.
 const REPETITION: Duration = Duration::from_millis(200);
 
+/// Deux délimiteurs H.264, ajoutés à la fin de chaque image envoyée. Le décodeur NVIDIA du SDK
+/// n'indique pas à NVDEC où finit une image : sans eux, il attend la suivante, soit une image de
+/// retard, et 200 ms quand l'écran est immobile. Un seul ne suffit pas : NVDEC ne lit une unité que
+/// quand la suivante commence. Les autres décodeurs les ignorent.
+const FIN_IMAGE: [u8; 12] = [0, 0, 0, 1, 0x09, 0xF0, 0, 0, 0, 1, 0x09, 0xF0];
+
 pub struct Chaine {
     // L'encodeur est détruit avant le contexte OpenGL qu'il utilise.
     encodeur: Encodeur,
@@ -36,6 +42,7 @@ pub struct Chaine {
     fichier: Option<File>,
     source: Option<NativeVideoSource>,
     pub mesures: Arc<Mesures>,
+    paquet: Vec<u8>,
     cle: bool,
     debit: u32,
     derniere: Instant,
@@ -71,6 +78,7 @@ impl Chaine {
             fichier,
             source,
             mesures,
+            paquet: Vec::new(),
             cle: true,
             derniere: Instant::now(),
             commencee: false,
@@ -110,6 +118,7 @@ impl Chaine {
         let horodatage = SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros() as u64
             - debut.elapsed().as_micros() as u64;
         let (fichier, source, m) = (&mut self.fichier, &self.source, &self.mesures);
+        let paquet = &mut self.paquet;
         let (largeur, hauteur) = (self.reglages.largeur, self.reglages.hauteur);
         let accepte = self.encodeur.encoder(self.cle, |octets, cle| -> Result<bool> {
             let duree = debut.elapsed().as_micros() as u64;
@@ -123,10 +132,13 @@ impl Chaine {
             if let Some(f) = fichier {
                 f.write_all(octets).context("écriture du fichier H.264")?;
             }
+            paquet.clear();
+            paquet.extend_from_slice(octets);
+            paquet.extend(FIN_IMAGE);
             Ok(source.as_ref().is_none_or(|s| {
                 s.capture_encoded_frame(&EncodedVideoFrame {
                     codec: EncodedVideoCodec::H264,
-                    payload: octets,
+                    payload: paquet,
                     timestamp_us: horodatage as i64,
                     frame_type: if cle { EncodedFrameType::Key } else { EncodedFrameType::Delta },
                     resolution: VideoResolution { width: largeur, height: hauteur },
