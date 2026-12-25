@@ -355,10 +355,12 @@ pub async fn suivre(mesures: &Mesures, duree: Option<Duration>, finie: impl Fn()
     let debut = Instant::now();
     let mut seconde = tokio::time::interval(Duration::from_secs(1));
     seconde.tick().await;
+    let arret = tokio::signal::ctrl_c();
+    tokio::pin!(arret);
     loop {
         tokio::select! {
             _ = seconde.tick() => rapport.ligne(),
-            _ = tokio::signal::ctrl_c() => break,
+            _ = &mut arret => break,
         }
         // Marge : la dernière seconde peut tomber un peu avant la durée demandée.
         let ecoulee = debut.elapsed() + Duration::from_millis(100);

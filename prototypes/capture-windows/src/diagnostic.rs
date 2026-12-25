@@ -306,6 +306,9 @@ fn encodage(m: &Machine) -> Result<String> {
         note!("{bilan}");
         bilans.push(bilan);
     }
+    if bilans.is_empty() {
+        bail!("aucune carte graphique");
+    }
     if !reussie {
         bail!("{}", bilans.join(" ; "));
     }

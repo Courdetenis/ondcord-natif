@@ -102,25 +102,25 @@ impl Convertisseur {
         self.preparer((description.Width, description.Height))?;
         let etage = self.etage.as_ref().context("processeur vidéo absent")?;
 
-        let entree = match (&self.relais, self.vue_entree(etage, &image.texture)) {
-            (None, Ok(vue)) => vue,
-            (relais, essai) => {
-                let relais = match (relais, essai) {
-                    (Some(relais), _) => relais.clone(),
-                    (None, erreur) => {
-                        note!(
-                            "Le processeur vidéo refuse la texture de la capture, copie par la \
-                             carte graphique ajoutée : {:#}",
-                            erreur.err().context("sans erreur")?
-                        );
-                        creer_texture(&self.gpu, description.Width, description.Height)?
-                    }
-                };
+        let directe = match self.relais {
+            None => Some(self.vue_entree(etage, &image.texture)),
+            Some(_) => None,
+        };
+        let entree = match directe {
+            Some(Ok(vue)) => vue,
+            refus => {
+                if let Some(Err(e)) = refus {
+                    note!(
+                        "Le processeur vidéo refuse la texture de la capture, copie par la carte \
+                         graphique ajoutée : {e:#}"
+                    );
+                    let relais = creer_texture(&self.gpu, description.Width, description.Height)?;
+                    self.relais = Some(relais);
+                }
+                let relais = self.relais.as_ref().context("copie intermédiaire absente")?;
                 // SAFETY: mêmes format et taille, `preparer` jette le relais quand la taille change.
-                unsafe { self.gpu.contexte.CopyResource(&relais, &image.texture) };
-                let vue = self.vue_entree(etage, &relais)?;
-                self.relais = Some(relais);
-                vue
+                unsafe { self.gpu.contexte.CopyResource(relais, &image.texture) };
+                self.vue_entree(etage, relais)?
             }
         };
         let sortie = self.vue_sortie(&cible, tranche)?;

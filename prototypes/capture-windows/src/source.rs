@@ -203,7 +203,13 @@ impl Capture {
                 move |reserve, _| {
                     let Some(reserve) = reserve.as_ref() else { return Ok(()) };
                     let Ok(capture) = reserve.TryGetNextFrame() else { return Ok(()) };
-                    let (image, taille) = convertir(capture)?;
+                    let (image, taille) = match convertir(capture) {
+                        Ok(i) => i,
+                        Err(e) => {
+                            note!("Image captée illisible : {e}");
+                            return Ok(());
+                        }
+                    };
                     ajouter(&mesures.capturees, 1);
                     // Échoue seulement quand le partage s'arrête.
                     let _ = envoi.send(Message::Image(image));

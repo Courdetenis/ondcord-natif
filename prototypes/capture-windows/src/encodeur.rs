@@ -315,7 +315,7 @@ impl Encodeur {
         match resultat {
             Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
                 note!("L'encodeur change de format de sortie, nouvelle négociation");
-                negocier(&self.transformation, self.sortie, &self.reglages)?;
+                renegocier(&self.transformation, self.sortie, &self.reglages)?;
                 return Ok(None);
             }
             autre => autre.context("ProcessOutput")?,
@@ -438,7 +438,7 @@ fn ecouter(generateur: IMFMediaEventGenerator, envoi: Sender<Message>) -> JoinHa
                 Ok(METransformHaveOutput) => Message::Sortie,
                 Ok(METransformDrainComplete) => Message::Vide,
                 Ok(_) => continue,
-                Err(e) if e.code() == MF_E_SHUTDOWN => return,
+                // Après un arrêt voulu, plus personne ne lit ce message.
                 Err(e) => {
                     let _ = envoi.send(Message::Panne(e));
                     return;
@@ -485,6 +485,20 @@ fn regler(codec: &ICodecAPI, (_, cle, valeur): &Propriete) -> windows::core::Res
     };
     // SAFETY: la clé et la valeur vivent pendant l'appel.
     unsafe { codec.SetValue(cle, &valeur) }
+}
+
+/// L'encodeur propose lui-même son nouveau format.
+fn renegocier(transformation: &IMFTransform, sortie: u32, r: &Reglages) -> Result<()> {
+    // SAFETY: la transformation est valide, le type rendu vit pendant le second appel.
+    let propose = unsafe {
+        transformation
+            .GetOutputAvailableType(sortie, 0)
+            .and_then(|t| transformation.SetOutputType(sortie, &t, 0))
+    };
+    propose.or_else(|e| {
+        note!("  Format proposé inutilisable : {e}");
+        negocier(transformation, sortie, r)
+    })
 }
 
 fn negocier(transformation: &IMFTransform, sortie: u32, r: &Reglages) -> Result<()> {

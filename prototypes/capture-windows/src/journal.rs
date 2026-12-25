@@ -51,7 +51,8 @@ pub fn ouvrir(commande: &str, mut secrets: Vec<String>) -> Result<()> {
 pub fn noter(texte: &str) {
     let secrets: Vec<&str> = SECRETS.get().into_iter().flatten().map(String::as_str).collect();
     let texte = masquer(texte, &secrets);
-    let _ = writeln!(std::io::stdout(), "{texte}");
+    // Efface l'animation du diagnostic sur la même ligne.
+    let _ = writeln!(std::io::stdout(), "\r{texte:<62}");
     if let Some(f) = JOURNAL.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
         let _ = write!(f, "{texte}\r\n");
         let _ = f.flush();

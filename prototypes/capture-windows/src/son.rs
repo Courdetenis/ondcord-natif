@@ -280,9 +280,8 @@ fn activer(mode: Mode) -> Result<IAudioClient> {
         )
     }
     .context("ActivateAudioInterfaceAsync")?;
-    let Activation(client) = attente
-        .recv_timeout(Duration::from_secs(5))
-        .context("ActivateAudioInterfaceAsync n'a pas répondu en 5 s")?;
+    // Sans délai maximal : Windows lit peut-être encore `parametres` avant sa réponse.
+    let Activation(client) = attente.recv().context("activation du loopback sans réponse")?;
     client.context("activation du loopback par processus")
 }
 
