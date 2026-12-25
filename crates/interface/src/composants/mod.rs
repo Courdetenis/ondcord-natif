@@ -1,0 +1,71 @@
+//! Composants communs : comportement de `gpui-base`, apparence des maquettes.
+
+mod appel;
+mod avatar;
+mod bouton;
+mod champ;
+mod commandes;
+mod modale;
+mod navigation;
+mod parcours;
+
+pub use appel::*;
+pub use avatar::*;
+pub use bouton::*;
+pub use champ::*;
+pub use commandes::*;
+pub use modale::*;
+
+pub(crate) use modale::initialiser as initialiser_modale;
+pub use navigation::*;
+pub use parcours::*;
+
+/// Rappel d'un composant quand la personne change sa valeur.
+pub(crate) type Changement<T> = std::rc::Rc<dyn Fn(T, &mut gpui_kit::Window, &mut App)>;
+
+use gpui_kit::{App, Div, FontFeatures, FontWeight, Hsla, Pixels, Styled as _, Svg, div, svg};
+
+use crate::{jetons, ressources, theme::couleurs};
+
+/// Styles de texte des maquettes.
+pub trait Typo: gpui_kit::Styled + Sized {
+    /// Taille et interligne, par exemple [`jetons::TEXTE_SECONDAIRE`].
+    fn taille(self, (taille, ligne): (Pixels, Pixels)) -> Self {
+        self.text_size(taille).line_height(ligne)
+    }
+
+    /// Bricolage Grotesque 600 : titres, pseudos, noms de serveur.
+    fn titre(self, taille: (Pixels, Pixels)) -> Self {
+        self.font_family(ressources::TITRE).font_weight(FontWeight::SEMIBOLD).taille(taille)
+    }
+}
+
+impl<T: gpui_kit::Styled> Typo for T {}
+
+/// Racine d'un écran : police, taille, couleur et chiffres à largeur fixe.
+pub fn racine(cx: &App) -> Div {
+    div()
+        .font_family(ressources::TEXTE)
+        .font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
+        .taille(jetons::TEXTE)
+        .text_color(couleurs(cx).texte)
+}
+
+/// Icône Phosphor `regular`, 18 px. La couleur ne s'hérite pas : elle est toujours donnée.
+pub fn icone(nom: &str, couleur: Hsla) -> Svg {
+    dessin(format!("icones/regular/{nom}.svg"), couleur)
+}
+
+/// Version `fill`, pour l'élément sélectionné.
+pub fn icone_pleine(nom: &str, couleur: Hsla) -> Svg {
+    dessin(format!("icones/fill/{nom}-fill.svg"), couleur)
+}
+
+/// L'onde du logo.
+pub fn logo(taille: Pixels, couleur: Hsla) -> Svg {
+    dessin("logo/onde.svg".into(), couleur).size(taille)
+}
+
+fn dessin(chemin: String, couleur: Hsla) -> Svg {
+    svg().path(chemin).size(jetons::ICONE).flex_none().text_color(couleur)
+}

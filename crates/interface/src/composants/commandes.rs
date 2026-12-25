@@ -1,0 +1,279 @@
+//! Interrupteur, case à cocher, sélecteur segmenté et curseur.
+
+use std::rc::Rc;
+
+use super::Changement;
+
+use gpui_kit::{
+    AnyElement, App, Axis, ElementId, Entity, FontWeight, SharedString, Window,
+    base::{
+        Checkbox, Radio, RadioGroup, Slider, SliderIndicator, SliderThumb, SliderTrack, Switch,
+        slider::SliderState,
+    },
+    div,
+    prelude::*,
+    px, relative,
+};
+
+use super::icone;
+use crate::{
+    jetons::{self, e},
+    theme::{contour, couleurs, filet_interieur},
+};
+
+#[derive(IntoElement)]
+pub struct Interrupteur {
+    id: ElementId,
+    nom: SharedString,
+    actif: bool,
+    desactive: bool,
+    changement: Option<Changement<bool>>,
+}
+
+impl Interrupteur {
+    /// Le nom est lu par les lecteurs d'écran.
+    pub fn new(id: impl Into<ElementId>, nom: impl Into<SharedString>, actif: bool) -> Self {
+        Self { id: id.into(), nom: nom.into(), actif, desactive: false, changement: None }
+    }
+
+    pub fn desactive(mut self, desactive: bool) -> Self {
+        self.desactive = desactive;
+        self
+    }
+
+    pub fn on_change(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.changement = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Interrupteur {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = couleurs(cx);
+        let halo = c.focus();
+        Switch::new(self.id)
+            .checked(self.actif)
+            .disabled(self.desactive)
+            .accessibility_label(self.nom)
+            .relative()
+            .flex_none()
+            .w(e(10.))
+            .h(e(6.))
+            .rounded(e(3.))
+            .bg(if self.actif { c.succes } else { c.b4 })
+            .when(!self.desactive, |s| s.cursor_pointer())
+            .when(self.desactive, |s| s.opacity(0.45))
+            .focus_visible(|s| s.shadow(halo))
+            .child(
+                div()
+                    .absolute()
+                    .top(e(0.75))
+                    .left(if self.actif { e(4.75) } else { e(0.75) })
+                    .size(e(4.5))
+                    .rounded_full()
+                    .bg(c.blanc),
+            )
+            .when_some(self.changement, |s, f| s.on_change(move |v, _, w, cx| f(v, w, cx)))
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Case {
+    id: ElementId,
+    nom: SharedString,
+    cochee: bool,
+    contenu: Option<AnyElement>,
+    changement: Option<Changement<bool>>,
+}
+
+impl Case {
+    pub fn new(id: impl Into<ElementId>, nom: impl Into<SharedString>, cochee: bool) -> Self {
+        Self { id: id.into(), nom: nom.into(), cochee, contenu: None, changement: None }
+    }
+
+    /// Contenu à gauche de la case : toute la ligne coche.
+    pub fn ligne(mut self, contenu: impl IntoElement) -> Self {
+        self.contenu = Some(contenu.into_any_element());
+        self
+    }
+
+    pub fn on_change(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.changement = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Case {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = couleurs(cx);
+        let halo = c.focus();
+        let carre = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(e(5.5))
+            .rounded(e(1.5))
+            .map(|d| {
+                if self.cochee {
+                    d.bg(c.accent).child(icone("check", c.sur_accent).size(e(3.5)))
+                } else {
+                    d.shadow(filet_interieur(c.discret, px(1.5)))
+                }
+            });
+        Checkbox::new(self.id)
+            .checked(self.cochee)
+            .accessibility_label(self.nom)
+            .flex()
+            .items_center()
+            .gap(e(3.))
+            .rounded(e(1.5))
+            .cursor_pointer()
+            .focus_visible(|s| s.shadow(halo))
+            .when_some(self.contenu, |b, contenu| {
+                b.w_full().h(jetons::CHAMP).child(div().flex_1().child(contenu))
+            })
+            .child(carre)
+            .when_some(self.changement, |b, f| {
+                b.on_change(move |etat, _, w, cx| {
+                    f(etat == gpui_kit::base::CheckboxState::Checked, w, cx)
+                })
+            })
+    }
+}
+
+/// Sélecteur segmenté. Les flèches changent le choix.
+#[derive(IntoElement)]
+pub struct Segmente {
+    id: SharedString,
+    choix: Vec<SharedString>,
+    choisi: usize,
+    changement: Option<Changement<usize>>,
+}
+
+impl Segmente {
+    pub fn new(
+        id: impl Into<SharedString>,
+        choix: impl IntoIterator<Item = impl Into<SharedString>>,
+        choisi: usize,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            choix: choix.into_iter().map(Into::into).collect(),
+            choisi,
+            changement: None,
+        }
+    }
+
+    pub fn on_change(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.changement = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Segmente {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = couleurs(cx);
+        let id = self.id;
+        let total = self.choix.len();
+        RadioGroup::new(id.clone())
+            .axis(Axis::Horizontal)
+            .flex()
+            .p(e(0.75))
+            .rounded(jetons::RAYON_SEGMENT)
+            .bg(c.b0)
+            .children(self.choix.into_iter().enumerate().map(|(i, texte)| {
+                let choisi = i == self.choisi;
+                let halo = c.halo(c.b0, c.accent);
+                let f = self.changement.clone();
+                Radio::new((ElementId::from(id.clone()), i.to_string()))
+                    .checked(choisi)
+                    .accessibility_label(texte.clone())
+                    .set_position(i + 1, total)
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .h(e(8.))
+                    .px(e(3.5))
+                    .rounded(jetons::RAYON_PETIT)
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .map(|r| {
+                        if choisi {
+                            r.bg(c.accent)
+                                .text_color(c.sur_accent)
+                                .font_weight(FontWeight::SEMIBOLD)
+                        } else {
+                            r.text_color(c.secondaire).font_weight(FontWeight::MEDIUM)
+                        }
+                    })
+                    .focus_visible(|s| s.shadow(halo))
+                    .child(texte)
+                    .when_some(f, |r, f| r.on_change(move |_, _, w, cx| f(i, w, cx)))
+            }))
+    }
+}
+
+/// Curseur horizontal. Flèches, Début, Fin, Page haut et Page bas au clavier.
+/// La valeur vit dans `SliderState` : s'y abonner pour la suivre.
+#[derive(IntoElement)]
+pub struct Curseur {
+    etat: Entity<SliderState>,
+    nom: SharedString,
+}
+
+impl Curseur {
+    pub fn new(etat: &Entity<SliderState>, nom: impl Into<SharedString>) -> Self {
+        Self { etat: etat.clone(), nom: nom.into() }
+    }
+}
+
+impl RenderOnce for Curseur {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = couleurs(cx);
+        let id = self.etat.entity_id();
+        let focus = window
+            .use_keyed_state(("curseur", id), cx, |_, cx| cx.focus_handle().tab_stop(true))
+            .read(cx)
+            .clone();
+        let part = self.etat.read(cx).percentage().end;
+        let visible = focus.is_focused(window) && window.last_input_was_keyboard();
+        Slider::new(&self.etat)
+            .accessibility_label(self.nom)
+            .track_focus(&focus)
+            .flex_1()
+            .min_w_0()
+            .child(
+                SliderTrack::new(&self.etat).h(e(4.5)).w_full().relative().cursor_pointer().child(
+                    SliderIndicator::new(&self.etat)
+                        .absolute()
+                        .top(e(1.75))
+                        .left_0()
+                        .w_full()
+                        .h(e(1.))
+                        .rounded(e(0.5))
+                        .bg(c.b4)
+                        .child(div().h_full().w(relative(part)).rounded(e(0.5)).bg(c.accent))
+                        .child(
+                            SliderThumb::new(&self.etat)
+                                .absolute()
+                                .top(-e(1.75))
+                                .left(relative(part))
+                                .ml(-e(2.25))
+                                .size(e(4.5))
+                                .rounded_full()
+                                .bg(c.blanc)
+                                .shadow(if visible {
+                                    c.focus()
+                                } else {
+                                    let mut ombre = contour(c.ombre, px(0.));
+                                    ombre.offset.y = px(1.);
+                                    ombre.blur_radius = px(3.);
+                                    vec![ombre]
+                                }),
+                        ),
+                ),
+            )
+    }
+}
