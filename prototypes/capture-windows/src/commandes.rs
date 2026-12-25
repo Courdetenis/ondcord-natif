@@ -21,11 +21,7 @@ use std::{
     io::{Seek, Write},
     process::ExitCode,
     str::FromStr,
-    sync::{
-        Arc,
-        atomic::Ordering::Relaxed,
-        mpsc::{Sender, sync_channel},
-    },
+    sync::{Arc, atomic::Ordering::Relaxed, mpsc::Sender},
     thread,
     time::{Duration, Instant},
 };
@@ -386,14 +382,11 @@ pub fn publier_son(
     mesures: &Arc<Mesures>,
     execution: &Runtime,
 ) -> Result<CaptureSon> {
-    // La file est allouée ici : le fil audio ne fait que copier ses blocs. Une demi-seconde de
-    // réserve, puis les blocs sont perdus plutôt que mis en retard.
-    // shortcut: réveiller le lecteur prend un verrou très court, un anneau sans verrou fera mieux
-    // dans la crate finale.
-    let (envoi, reception) = sync_channel::<son::Bloc>(50);
+    // Demi-seconde de réserve. Le producteur WASAPI ne réveille aucun lecteur.
+    let (mut envoi, mut reception) = rtrb::RingBuffer::<son::Bloc>::new(50);
     let execution = execution.handle().clone();
     thread::spawn(move || {
-        while let Ok(bloc) = reception.recv() {
+        while let Some(bloc) = son::attendre(&mut reception, None) {
             if let Err(e) = execution.block_on(envoyer_son(&sortie, &bloc)) {
                 note!("Son arrêté : {e:#}");
                 break;
@@ -401,7 +394,7 @@ pub fn publier_son(
         }
     });
     let mesures = mesures.clone();
-    let capture = CaptureSon::demarrer(mode, move |bloc| match envoi.try_send(*bloc) {
+    let capture = CaptureSon::demarrer(mode, move |bloc| match envoi.push(*bloc) {
         Ok(()) => ajouter(&mesures.son, 1),
         Err(_) => ajouter(&mesures.son_perdu, 1),
     })?;
@@ -502,14 +495,14 @@ fn enregistrer(options: &Options) -> Result<()> {
     let duree = options.duree(10)?;
     let mut fichier = File::create(nom).context("création du fichier son")?;
     fichier.write_all(&en_tete_wav(0))?;
-    let (envoi, reception) = sync_channel::<son::Bloc>(100);
+    let (mut envoi, mut reception) = rtrb::RingBuffer::<son::Bloc>::new(100);
     let capture = CaptureSon::demarrer(mode, move |bloc| {
-        let _ = envoi.try_send(*bloc);
+        let _ = envoi.push(*bloc);
     })?;
     note!("Enregistrement de {} s : {mode:?}", duree.as_secs());
     let fin = Instant::now() + duree;
     let (mut octets, mut maximum) = (0u32, 0u16);
-    while let Ok(bloc) = reception.recv_timeout(fin.saturating_duration_since(Instant::now())) {
+    while let Some(bloc) = son::attendre(&mut reception, Some(fin)) {
         maximum = bloc.iter().fold(maximum, |m, v| m.max(v.unsigned_abs()));
         let brut: Vec<u8> = bloc.iter().flat_map(|v| v.to_le_bytes()).collect();
         fichier.write_all(&brut)?;

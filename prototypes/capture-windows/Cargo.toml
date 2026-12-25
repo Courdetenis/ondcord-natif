@@ -10,6 +10,7 @@ workspace = true
 
 [target.'cfg(windows)'.dependencies]
 anyhow.workspace = true
+rtrb = "=0.3.6"
 livekit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time"] }
 # Le code produit par `#[implement]` nomme cette crate.

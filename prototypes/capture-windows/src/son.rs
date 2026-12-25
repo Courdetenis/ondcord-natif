@@ -41,6 +41,23 @@ pub const BUILD_MINIMAL: u32 = 20348;
 pub const VALEURS: usize = 960;
 pub type Bloc = [i16; VALEURS];
 
+/// Seul le lecteur attend. Le producteur temps réel ne prend aucun verrou.
+pub fn attendre(file: &mut rtrb::Consumer<Bloc>, fin: Option<Instant>) -> Option<Bloc> {
+    loop {
+        if let Ok(bloc) = file.pop() {
+            return Some(bloc);
+        }
+        if file.is_abandoned() {
+            std::sync::atomic::fence(std::sync::atomic::Ordering::Acquire);
+            return file.pop().ok();
+        }
+        if fin.is_some_and(|limite| Instant::now() >= limite) {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
 const FORMAT: WAVEFORMATEX = WAVEFORMATEX {
     wFormatTag: WAVE_FORMAT_PCM as u16,
     nChannels: 2,

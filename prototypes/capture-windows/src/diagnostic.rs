@@ -462,14 +462,13 @@ fn sons() -> Result<String> {
 
 /// Niveaux de notre son et de l'autre, de 0 à 1.
 fn ecouter(mode: Mode) -> Result<(f32, f32)> {
-    let (envoi, reception) = mpsc::sync_channel::<son::Bloc>(400);
+    let (mut envoi, mut reception) = rtrb::RingBuffer::<son::Bloc>::new(400);
     let capture = CaptureSon::demarrer(mode, move |bloc| {
-        let _ = envoi.try_send(*bloc);
+        let _ = envoi.push(*bloc);
     })?;
     thread::sleep(Duration::from_millis(2500));
     drop(capture);
-    let gauche: Vec<f32> = reception
-        .iter()
+    let gauche: Vec<f32> = std::iter::from_fn(|| reception.pop().ok())
         .flat_map(|b| b.into_iter().step_by(2))
         .map(|v| f32::from(v) / 32_768.0)
         .collect();
