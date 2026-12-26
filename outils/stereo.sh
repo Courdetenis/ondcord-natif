@@ -13,4 +13,6 @@ cp -R "$original" "$travail/livekit"
 source_rs="$travail/livekit/src/room/participant/local_participant.rs"
 sed -i '/disable_dtx: !options.dtx,/a\        stereo: options.source == crate::prelude::TrackSource::ScreenshareAudio,' "$source_rs"
 grep -q 'stereo: options.source ==' "$source_rs"
-./outils/compiler.sh "$@" --locked --config "paths=['$travail/livekit']"
+# Git Bash : cargo veut un chemin Windows.
+if command -v cygpath >/dev/null 2>&1; then travail_cargo=$(cygpath -m "$travail"); else travail_cargo=$travail; fi
+./outils/compiler.sh "$@" --locked --config "paths=['$travail_cargo/livekit']"

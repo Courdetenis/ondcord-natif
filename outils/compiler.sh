@@ -17,6 +17,9 @@ export CARGO_BUILD_JOBS="$taches"
 # Sans cuda.h, le SDK LiveKit se compile sans NVENC ni decodage NVIDIA, avec un simple avertissement.
 if [[ -z "${CUDA_HOME:-}" && -f /opt/cuda/include/cuda.h ]]; then export CUDA_HOME=/opt/cuda; fi
 
+# Git Bash sous Windows n'a pas flock : une seule personne y compile, sans file d'attente.
+if ! command -v flock >/dev/null 2>&1; then exec "${CARGO:-cargo}" "$@"; fi
+
 annonce=0
 while true; do
   for ((i = 1; i <= max; i++)); do

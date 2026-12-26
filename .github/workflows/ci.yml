@@ -47,6 +47,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          workspaces: |
+            .
+            prototypes/rendu-video
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Mise en forme
@@ -58,3 +61,53 @@ jobs:
 
       - name: Tests
         run: cargo test --workspace --locked
+
+      # Espace Cargo à part, absent de --workspace : lui seul applique le correctif de GPUI.
+      - name: Banc de rendu
+        run: |
+          cargo clippy --manifest-path prototypes/rendu-video/Cargo.toml --all-targets --locked -- -D warnings
+          cargo test --manifest-path prototypes/rendu-video/Cargo.toml --locked
+
+  executables:
+    name: Exécutables Windows
+    needs: verifier
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+            prototypes/rendu-video
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Script des jetons lisible par Windows PowerShell
+        shell: powershell
+        run: |
+          $erreurs = $null
+          [void][Management.Automation.Language.Parser]::ParseFile("$PWD\prototypes\jeton.ps1", [ref]$null, [ref]$erreurs)
+          if ($erreurs) { $erreurs; exit 1 }
+
+      - name: Construction
+        run: |
+          ./outils/stereo.sh build --release -p proto-capture-windows
+          ./outils/compiler.sh build --release --locked -p proto-audio
+          ./outils/compiler.sh build --release --locked --manifest-path prototypes/rendu-video/Cargo.toml
+          mkdir essais
+          cp target/release/proto-{capture-windows,audio}.exe prototypes/rendu-video/target/release/proto-rendu-video.exe prototypes/jeton.ps1 essais/
+          (cd essais && sha256sum * > SHA256SUMS)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ondcord-essais-windows
+          path: essais/
+          if-no-files-found: error
