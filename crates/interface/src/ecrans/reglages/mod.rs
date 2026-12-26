@@ -1,41 +1,418 @@
 //! Réglages de l'application (maquettes 07 et 20).
+//!
+//! Les valeurs vivent dans la vue tant que rien ne les enregistre.
 
-use gpui_kit::{Context, Entity, Window, prelude::*};
+mod apparence;
+mod communs;
+mod exemple;
+mod pages;
+mod voix;
+
+use std::path::PathBuf;
+
+use gpui_kit::{
+    AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, SharedString, Subscription,
+    Window,
+    base::{input::InputState, slider::SliderState},
+    div,
+    prelude::*,
+};
 
 use crate::{
-    ecrans::{Scene, a_faire},
-    etat::{Ecran, Etat, PageReglages},
+    application::pied,
+    composants::*,
+    ecrans::Scene,
+    etat::{Ecran, Etat, PageReglages, Superposition, image_serveur},
+    jetons::e,
+    theme::{CouleurPad, couleurs},
+};
+
+/// Une entrée de la colonne. La soundboard n'a pas de [`PageReglages`] : la vue s'en souvient.
+type Entree = (Option<PageReglages>, &'static str, &'static str, CouleurPad);
+
+/// Dans l'ordre de la maquette ; le second groupe est séparé par un blanc.
+const PAGES: [&[Entree]; 2] = {
+    use CouleurPad::{Ciel, Lavande, Menthe, Rose, Saumon, Soleil};
+    use PageReglages as P;
+    [
+        &[
+            (Some(P::Profil), "user-circle", "Profil", Ciel),
+            (Some(P::Bonhomme), "cat", "Mon bonhomme", Rose),
+            (Some(P::VoixEtSon), "microphone", "Voix et son", Soleil),
+            (Some(P::Webcam), "video-camera", "Webcam", Lavande),
+            (Some(P::Partage), "screencast", "Partage d'écran", Menthe),
+            (None, "music-notes", "Soundboard", Rose),
+        ],
+        &[
+            (Some(P::Apparence), "palette", "Apparence", Saumon),
+            (Some(P::Raccourcis), "keyboard", "Raccourcis", Lavande),
+            (Some(P::Performances), "gauge", "Performances", Ciel),
+            (Some(P::Notifications), "bell", "Notifications", Soleil),
+            (Some(P::Confidentialite), "lock", "Confidentialité", Menthe),
+        ],
+    ]
 };
 
 pub struct Reglages {
-    _etat: Entity<Etat>,
+    etat: Entity<Etat>,
+    focus: FocusHandle,
+    soundboard: bool,
+
+    // Voix et son
+    micro: Entity<ListeDeroulante>,
+    sortie: Entity<ListeDeroulante>,
+    /// Niveau d'entrée, voix des amis, soundboard, partages d'écran.
+    volumes: [Entity<SliderState>; 4],
+    enceintes: usize,
+    bruit: usize,
+    ouverture: usize,
+    gain_auto: bool,
+    test: bool,
+
+    // Apparence
+    /// Taille du texte, contraste.
+    lecture: [Entity<SliderState>; 2],
+    decors_assortis: bool,
+    decors_animes: bool,
+    pause_en_jeu: bool,
+
+    // Profil
+    pseudo: Entity<InputState>,
+    description: Entity<InputState>,
+    /// Actuel, nouveau.
+    mots_de_passe: [Entity<InputState>; 2],
+    photo: Option<PathBuf>,
+    avis_photo: Option<SharedString>,
+    avis_profil: Option<Result<SharedString, SharedString>>,
+    avis_mot_de_passe: Option<Result<SharedString, SharedString>>,
+
+    // Webcam et partage
+    camera: Entity<ListeDeroulante>,
+    camera_coupee: bool,
+    flou: bool,
+    apercu: bool,
+    definition: usize,
+    cadence: usize,
+    encodeur: usize,
+    son_du_jeu: bool,
+    sans_voix: bool,
+
+    // Raccourcis
+    raccourcis: Vec<(&'static str, Option<SharedString>)>,
+    /// Ligne en cours d'enregistrement, et l'écoute du clavier.
+    enregistre: Option<(usize, Subscription)>,
+    conflit: Option<SharedString>,
+
+    // Notifications
+    notifier_messages: bool,
+    notifier_mentions: bool,
+    notifier_arrivees: bool,
+    sons: bool,
+
+    bloques: Vec<protocole::IdUtilisateur>,
 }
 
 impl Reglages {
-    pub fn new(etat: Entity<Etat>, _: &mut Window, _: &mut Context<Self>) -> Self {
-        Self { _etat: etat }
+    pub fn new(etat: Entity<Etat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe(&etat, |_, _, cx| cx.notify()).detach();
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+
+        let mut liste = |nom: &'static str, options: &[&'static str], cx: &mut Context<Self>| {
+            let options = options.iter().map(|o| SharedString::from(*o)).collect();
+            cx.new(|cx| ListeDeroulante::new(nom, options, Some(0), window, cx))
+        };
+        let micro = liste("Micro", &exemple::MICROS, cx);
+        let sortie = liste("Sortie", &exemple::SORTIES, cx);
+        let camera = liste("Caméra", &exemple::CAMERAS, cx);
+
+        let curseur = |valeur: f32, cx: &mut Context<Self>| {
+            let s = cx.new(|_| SliderState::new().max(100.).step(1.).default_value(valeur));
+            cx.observe(&s, |_, _, cx| cx.notify()).detach();
+            s
+        };
+        let volumes = [78., 82., 55., 70.].map(|v| curseur(v, cx));
+        let lecture = [50., 60.].map(|v| curseur(v, cx));
+
+        let (pseudo, description) = {
+            let etat = etat.read(cx);
+            let moi = etat.utilisateur(etat.moi);
+            moi.map(|u| (u.pseudo.clone(), u.description.clone())).unwrap_or_default()
+        };
+        let mut champ =
+            |valeur: String, indication: &'static str, masque, cx: &mut Context<Self>| {
+                let champ = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder(indication)
+                        .masked(masque)
+                        .default_value(valeur)
+                });
+                cx.observe(&champ, |_, _, cx| cx.notify()).detach();
+                champ
+            };
+        let pseudo = champ(pseudo, "Ton pseudo", false, cx);
+        let description = champ(description, "Quelques mots sur toi", false, cx);
+        let mots_de_passe = [
+            champ(String::new(), "Mot de passe actuel", true, cx),
+            champ(String::new(), "Nouveau mot de passe", true, cx),
+        ];
+
+        Self {
+            etat,
+            focus,
+            soundboard: false,
+            micro,
+            sortie,
+            volumes,
+            enceintes: 1,
+            bruit: 1,
+            ouverture: 0,
+            gain_auto: false,
+            test: true,
+            lecture,
+            decors_assortis: true,
+            decors_animes: true,
+            pause_en_jeu: true,
+            pseudo,
+            description,
+            mots_de_passe,
+            photo: None,
+            avis_photo: None,
+            avis_profil: None,
+            avis_mot_de_passe: None,
+            camera,
+            camera_coupee: true,
+            flou: false,
+            apercu: false,
+            definition: 1,
+            cadence: 1,
+            encodeur: 0,
+            son_du_jeu: true,
+            sans_voix: true,
+            raccourcis: exemple::RACCOURCIS
+                .iter()
+                .map(|(nom, touches)| (*nom, touches.map(SharedString::from)))
+                .collect(),
+            enregistre: None,
+            conflit: None,
+            notifier_messages: true,
+            notifier_mentions: true,
+            notifier_arrivees: false,
+            sons: true,
+            bloques: exemple::BLOQUES.to_vec(),
+        }
+    }
+
+    fn page(&self, cx: &Context<Self>) -> Option<PageReglages> {
+        match self.etat.read(cx).ecran {
+            _ if self.soundboard => None,
+            Ecran::Reglages(page) => Some(page),
+            _ => Some(PageReglages::default()),
+        }
+    }
+
+    fn choisir_page(&mut self, page: Option<PageReglages>, cx: &mut Context<Self>) {
+        self.soundboard = page.is_none();
+        self.enregistre = None;
+        self.conflit = None;
+        if let Some(page) = page {
+            self.etat.update(cx, |etat, cx| etat.aller(Ecran::Reglages(page), cx));
+        }
+        cx.notify();
+    }
+
+    fn fermer(&mut self, cx: &mut Context<Self>) {
+        self.etat.update(cx, Etat::revenir);
+    }
+
+    /// Le rail des maquettes : la fenêtre ne le dessine pas sur les réglages.
+    fn rail(&self, cx: &Context<Self>) -> impl IntoElement {
+        let etat = self.etat.read(cx);
+        let ajout = self.etat.clone();
+        let prives = self.etat.clone();
+        RailServeurs::default()
+            .child(
+                PastilleServeur::new("prives", "Messages privés")
+                    .icone("chats-circle")
+                    .selectionnee(true)
+                    .on_click(move |_, _, cx| {
+                        prives.update(cx, |etat, cx| etat.aller(Ecran::Amis, cx));
+                    }),
+            )
+            .child(separateur_rail(cx))
+            .children(etat.serveurs.iter().map(|s| {
+                let non_lus = etat.salons_de(s.id, false).map(|salon| etat.non_lus(salon.id)).sum();
+                let premier = etat.salons_de(s.id, false).next().map(|s| s.id);
+                let aller = self.etat.clone();
+                PastilleServeur::new(("serveur", s.id.0 as usize), s.nom.clone())
+                    .image(image_serveur(&s.image, cx))
+                    .non_lus(non_lus)
+                    .when_some(premier, |p, id| {
+                        p.on_click(move |_, _, cx| {
+                            aller.update(cx, |etat, cx| etat.aller(Ecran::Texte(id), cx));
+                        })
+                    })
+            }))
+            .child(PastilleServeur::new("ajouter", "Créer ou rejoindre un serveur").on_click(
+                move |_, _, cx| {
+                    ajout.update(cx, |e, cx| e.ouvrir(Superposition::CreerServeur, cx));
+                },
+            ))
+    }
+
+    fn colonne(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let choisie = self.page(cx);
+        let vue = cx.entity();
+        let mut lignes = Vec::new();
+        for (groupe, entrees) in PAGES.iter().enumerate() {
+            if groupe > 0 {
+                lignes.push(div().flex_none().h(e(4.)).into_any_element());
+            }
+            for &(page, icone, nom, couleur) in *entrees {
+                let vue = vue.clone();
+                lignes.push(
+                    LigneSalon::new(nom, icone, nom)
+                        .tuile(couleur.couleur())
+                        .selectionnee(page == choisie)
+                        .on_click(move |_, _, cx| vue.update(cx, |v, cx| v.choisir_page(page, cx)))
+                        .into_any_element(),
+                );
+            }
+        }
+        ColonneSalons::new("Réglages").children(lignes).pied(pied(&self.etat, window, cx))
     }
 }
 
 impl Render for Reglages {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        a_faire("Reglages", cx)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use PageReglages as P;
+        let c = couleurs(cx);
+        let page = self.page(cx);
+        let contenu = match page {
+            Some(P::Profil) => self.profil(window, cx),
+            Some(P::Bonhomme) => self.bonhomme(window, cx),
+            Some(P::VoixEtSon) => self.voix_et_son(cx),
+            Some(P::Webcam) => self.webcam(cx),
+            Some(P::Partage) => self.partage(cx),
+            Some(P::Apparence) => self.apparence(cx),
+            Some(P::Raccourcis) => self.raccourcis(cx),
+            Some(P::Notifications) => self.notifications(cx),
+            Some(P::Performances) => self.performances(cx),
+            Some(P::Confidentialite) => self.confidentialite(window, cx),
+            None => self.soundboard(cx),
+        };
+        let vue = cx.entity();
+        div()
+            .flex()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|v, ev: &KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    v.fermer(cx);
+                }
+            }))
+            .child(self.rail(cx))
+            .child(self.colonne(window, cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .bg(c.b2)
+                    .child(
+                        // Un identifiant par page : chacune reprend en haut.
+                        div()
+                            .id(("page", page.map_or(0, |p| p as usize + 1)))
+                            .size_full()
+                            .overflow_y_scroll()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .w_full()
+                                    .max_w(e(280.))
+                                    .pt(e(7.))
+                                    .pb(e(12.))
+                                    .pl(e(12.))
+                                    .pr(e(18.))
+                                    .child(contenu),
+                            ),
+                    )
+                    .child(
+                        div().absolute().top(e(7.)).right(e(6.)).child(
+                            BoutonIcone::new("fermer-reglages", "x", "Fermer les réglages (Échap)")
+                                .on_click(move |_, _, cx| vue.update(cx, |v, cx| v.fermer(cx))),
+                        ),
+                    ),
+            )
     }
+}
+
+/// Une scène sur la page donnée, rangée comme les maquettes : hors vocal, sans non-lus voisins.
+macro_rules! scene {
+    ($nom:literal, $clair:literal, $page:ident, $clics:expr) => {
+        Scene {
+            nom: $nom,
+            clair: $clair,
+            preparer: |etat, cx| {
+                etat.vocal = None;
+                etat.non_lus.retain(|(salon, _)| salon.0 == 8);
+                etat.aller(Ecran::Reglages(PageReglages::$page), cx);
+            },
+            clics: $clics,
+        }
+    };
 }
 
 pub fn scenes() -> Vec<Scene> {
     vec![
-        Scene {
-            nom: "07-voix",
-            clair: false,
-            preparer: |etat, cx| etat.aller(Ecran::Reglages(PageReglages::VoixEtSon), cx),
-            clics: &[],
-        },
-        Scene {
-            nom: "20-apparence",
-            clair: false,
-            preparer: |etat, cx| etat.aller(Ecran::Reglages(PageReglages::Apparence), cx),
-            clics: &[],
-        },
+        scene!("07-voix", false, VoixEtSon, &[]),
+        scene!("07-voix-clair", true, VoixEtSon, &[]),
+        scene!("07-voix-test-arrete", false, VoixEtSon, &[(1263., 172.)]),
+        scene!("07-voix-micros", false, VoixEtSon, &[(812., 572.)]),
+        scene!("20-apparence", false, Apparence, &[]),
+        scene!("20-apparence-clair", true, Apparence, &[]),
+        scene!("20-apparence-choix-clair", false, Apparence, &[(526., 232.)]),
+        scene!("reglages-profil", false, Profil, &[]),
+        scene!("reglages-profil-clair", true, Profil, &[]),
+        scene!("reglages-profil-erreurs", false, Profil, &[(420., 460.), (468., 793.)]),
+        scene!("reglages-bonhomme", false, Bonhomme, &[]),
+        scene!("reglages-webcam", false, Webcam, &[]),
+        scene!("reglages-partage", false, Partage, &[]),
+        scene!("reglages-soundboard", false, Profil, &[(196., 307.)]),
+        scene!("reglages-raccourcis", false, Raccourcis, &[]),
+        scene!("reglages-raccourcis-ecoute", false, Raccourcis, &[(906., 148.)]),
+        scene!("reglages-notifications", false, Notifications, &[]),
+        scene!("reglages-performances", false, Performances, &[]),
+        scene!("reglages-confidentialite", false, Confidentialite, &[]),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{TestAppContext, base::Root};
+
+    use super::*;
+    use crate::application::Application;
+
+    #[gpui_kit::test]
+    fn echap_rend_l_ecran_precedent(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).expect("initialisation"));
+        let mut etat = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let vue = cx.new(Application::exemple);
+            etat = Some(vue.read(cx).etat.clone());
+            Root::new(vue, window, cx)
+        });
+        let etat = etat.expect("état");
+        etat.update(cx, |etat, cx| {
+            etat.aller(Ecran::Amis, cx);
+            etat.aller(Ecran::Reglages(PageReglages::Raccourcis), cx);
+        });
+        cx.run_until_parked();
+        // Échap quitte les réglages et rend l'écran d'avant.
+        cx.simulate_keystrokes("escape");
+        assert_eq!(etat.read_with(cx, |e, _| e.ecran), Ecran::Amis);
+    }
 }
