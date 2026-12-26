@@ -501,7 +501,7 @@ impl Discussion {
             let etat = self.etat.clone();
             div().flex_none().mb(e(5.)).child(
                 CarteSalonVocal::new("salon-vocal", nom, presents)
-                    .visuel(exemple::carte_salon(campement))
+                    .visuel(exemple::carte_salon(campement, presents == 0))
                     .on_ouvrir(move |_, _, cx| etat.update(cx, |e, cx| e.rejoindre(id, cx))),
             )
         });

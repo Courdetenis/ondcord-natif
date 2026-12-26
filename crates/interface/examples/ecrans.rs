@@ -29,13 +29,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("initialisation : {erreur}");
         }
     });
+    // `TAILLE=960x600` photographie une autre fenêtre ; les clics visent toujours 1440 × 900.
+    let taille = std::env::var("TAILLE").ok();
+    let taille = taille.as_deref().and_then(|t| t.split_once('x'));
+    let (l, h) = taille.unwrap_or(("1440", "900"));
+    let taille = size(px(l.parse()?), px(h.parse()?));
     for scene in ecrans::scenes() {
         if !filtres.is_empty() && !filtres.iter().any(|f| scene.nom.starts_with(f.as_str())) {
             continue;
         }
         let mode = if scene.clair { theme::Mode::Clair } else { theme::Mode::Sombre };
         cx.update(|cx| theme::choisir(Ambiance::Cassis, mode, cx));
-        let fenetre = cx.open_window(size(px(1440.), px(900.)), |window, cx| {
+        let fenetre = cx.open_window(taille, |window, cx| {
             let vue = cx.new(Application::exemple);
             vue.read(cx).etat.clone().update(cx, scene.preparer);
             cx.new(|cx| Root::new(vue, window, cx))
@@ -80,6 +85,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let chemin = dossier.join(format!("{}.png", scene.nom));
         cx.capture_screenshot(fenetre)?.save(&chemin)?;
         println!("{}", chemin.display());
+        // Une carte graphique ne garde pas cent fenêtres de cette taille.
+        cx.update_window(fenetre, |_, window, _| window.remove_window())?;
+        cx.run_until_parked();
     }
     Ok(())
 }

@@ -364,7 +364,12 @@ impl Discussion {
                     let piece = Piece {
                         octets: image.bytes.len() as u64,
                         source: Some(std::sync::Arc::new(image).into()),
-                        ..exemple::image("image collée.png", exemple::carte_salon(false), 0, 0)
+                        ..exemple::image(
+                            "image collée.png",
+                            exemple::carte_salon(false, false),
+                            0,
+                            0,
+                        )
                     };
                     let salon = self.salon;
                     self.depot.update(cx, |d, cx| {

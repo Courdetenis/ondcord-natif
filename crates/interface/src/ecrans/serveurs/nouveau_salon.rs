@@ -20,7 +20,7 @@ use crate::{
     composants::*,
     etat::{Ecran, Etat},
     jetons::{self, e},
-    theme::{contour, couleurs},
+    theme::couleurs,
 };
 
 pub struct CreerSalon {
@@ -90,6 +90,7 @@ impl CreerSalon {
         Button::new(nom)
             .accessibility_label(nom)
             .selected(choisi)
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -97,7 +98,7 @@ impl CreerSalon {
             .bg(c.b1)
             .cursor_pointer()
             .when(choisi, |b| {
-                b.shadow(vec![contour(c.accent, px(6.)), contour(c.b2, px(3.))])
+                b.child(cerne(jetons::RAYON_IMAGE, px(3.), px(3.), c.accent))
                     .font_weight(FontWeight::SEMIBOLD)
             })
             .when(!choisi, |b| b.text_color(c.secondaire))

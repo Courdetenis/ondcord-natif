@@ -10,10 +10,10 @@ use gpui_kit::{
     px,
 };
 
-use super::{Changement, Typo};
+use super::{Changement, Typo, cerne};
 use crate::{
     jetons::{self, e},
-    theme::{contour, couleurs},
+    theme::couleurs,
 };
 
 /// « Bonhomme, Micro, Webcam, Prêt ». Les étapes passées et l'étape en cours sont marquées.
@@ -89,13 +89,13 @@ impl RenderOnce for CartesOption {
             self.cartes.into_iter().enumerate().map(|(i, (nom, image))| {
                 let choisie = i == self.choisie;
                 // Choisie : anneau d'accent. Focus sans choix : anneau de couleur texte.
-                let halo = |couleur| vec![contour(couleur, px(6.)), contour(c.b0, px(3.))];
-                let focus = halo(if choisie { c.accent } else { c.texte });
+                let focus = c.halo(c.b0, c.texte);
                 let f = self.changement.clone();
                 Radio::new((ElementId::from(id.clone()), i.to_string()))
                     .checked(choisie)
                     .accessibility_label(nom.clone())
                     .set_position(i + 1, total)
+                    .relative()
                     .flex()
                     .flex_col()
                     .flex_none()
@@ -106,8 +106,15 @@ impl RenderOnce for CartesOption {
                     .text_center()
                     .cursor_pointer()
                     .text_color(if choisie { c.texte } else { c.secondaire })
-                    .when(choisie, |r| r.font_weight(FontWeight::SEMIBOLD).shadow(halo(c.accent)))
-                    .focus_visible(|s| s.shadow(focus))
+                    .when(choisie, |r| {
+                        r.font_weight(FontWeight::SEMIBOLD).child(cerne(
+                            jetons::RAYON_IMAGE,
+                            px(3.),
+                            px(3.),
+                            c.accent,
+                        ))
+                    })
+                    .when(!choisie, |r| r.focus_visible(|s| s.shadow(focus)))
                     // GPUI ne découpe pas les enfants selon les coins du parent.
                     .child(img(image).size(largeur).rounded_t(jetons::RAYON_IMAGE))
                     .child(div().pt(e(1.5)).pb(e(2.)).child(nom))

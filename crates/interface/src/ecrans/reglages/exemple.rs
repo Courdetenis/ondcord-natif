@@ -7,7 +7,7 @@ pub(super) const MICROS: [&str; 3] =
 pub(super) const SORTIES: [&str; 3] = ["Casque USB", "Enceintes du bureau", "Sortie HDMI"];
 pub(super) const CAMERAS: [&str; 2] = ["Webcam HD USB, 1080p", "Caméra virtuelle"];
 pub(super) const BLOQUES: [IdUtilisateur; 1] = [crate::exemple::TIM];
-pub(super) const SONS: usize = 12;
+pub(super) const SONS: usize = 21;
 /// Consommation relevée dans la page Performances.
 pub(super) const MESURES: [(&str, &str); 5] = [
     ("Processeur", "3 %"),

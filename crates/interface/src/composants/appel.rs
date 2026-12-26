@@ -10,7 +10,7 @@ use gpui_kit::{
     px, size,
 };
 
-use super::{Changement, Typo, bouton::Action, icone, icone_pleine, infobulle};
+use super::{Changement, Typo, bouton::Action, cerne, icone, icone_pleine, infobulle};
 use crate::{
     jetons::{self, e},
     theme::{CouleurPad, contour, couleurs, filet_interieur},
@@ -47,6 +47,7 @@ impl RenderOnce for EtiquetteNom {
         let (fond, texte) =
             if self.parle { (c.voix, c.sur_accent) } else { (c.bulle, c.sur_bulle) };
         div()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -59,7 +60,7 @@ impl RenderOnce for EtiquetteNom {
             .taille(jetons::TEXTE_PASTILLE)
             .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
-            .shadow(vec![contour(c.blanc, px(2.5))])
+            .child(cerne(jetons::RAYON_SEGMENT, px(0.), px(2.5), c.blanc))
             .child(self.nom)
             .when(self.parle, |d| {
                 let barres = [0.5, 0.9, 0.65, 1.].map(|n| Barre { niveau: n, couleur: texte });
@@ -279,13 +280,15 @@ impl RenderOnce for BarreAppel {
         ombre.offset.y = e(2.);
         ombre.blur_radius = e(6.);
         div()
+            .relative()
             .flex()
             .flex_none()
             .gap(e(1.))
             .p(e(1.5))
             .rounded(jetons::RAYON_IMAGE)
             .bg(c.bulle)
-            .shadow(vec![ombre, contour(c.blanc, px(2.5))])
+            .shadow(vec![ombre])
+            .child(cerne(jetons::RAYON_IMAGE, px(0.), px(2.5), c.blanc))
             .child(bouton(
                 ActionAppel::Micro,
                 if s.micro_coupe { "Réactiver le micro" } else { "Couper le micro" },

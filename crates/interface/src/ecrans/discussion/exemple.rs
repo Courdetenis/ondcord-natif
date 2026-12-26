@@ -84,8 +84,12 @@ pub fn autocollants() -> Vec<Piece> {
     ]
 }
 
-pub fn carte_salon(campement: bool) -> ImageSource {
-    if campement {
+pub fn carte_salon(campement: bool, vide: bool) -> ImageSource {
+    if vide && campement {
+        image!(Png, "serveurs/decor-campement.png")
+    } else if vide {
+        image!(Png, "serveurs/decor-salon.png")
+    } else if campement {
         image!(Png, "discussion/carte-campement.png")
     } else {
         image!(Png, "discussion/carte-salon.png")

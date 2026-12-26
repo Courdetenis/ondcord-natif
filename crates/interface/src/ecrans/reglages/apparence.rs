@@ -18,7 +18,7 @@ use super::{
 use crate::{
     composants::*,
     jetons::{self, e},
-    theme::{self, Mode, Theme, contour, couleurs},
+    theme::{self, Mode, Theme, couleurs},
 };
 
 /// `crate::etat::png!` résout son chemin depuis le fichier appelant : trop court d'ici.
@@ -67,9 +67,7 @@ impl Reglages {
                     .w_full()
                     .rounded(rayon)
                     .cursor_pointer()
-                    .when(choisi, |b| {
-                        b.shadow(vec![contour(c.accent, px(7.)), contour(c.b2, px(4.))])
-                    })
+                    .when(choisi, |b| b.child(cerne(rayon, px(4.), px(3.), c.accent)))
                     .focus_visible(|s| s.shadow(halo))
                     .child(
                         div()

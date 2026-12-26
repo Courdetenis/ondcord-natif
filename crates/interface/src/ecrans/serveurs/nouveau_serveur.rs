@@ -369,10 +369,18 @@ impl Render for CreerServeur {
                     .when(self.rejoindre, |d| d.child(self.onglet("Créer le mien", false, cx))),
             )
             .child(
-                div().id("corps").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().child(
-                    // La marge garde les anneaux de focus entiers.
-                    corps.flex_none().p(px(6.)).m(-px(6.)),
-                ),
+                div()
+                    .id("corps")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .m(-px(6.))
+                    .overflow_y_scroll()
+                    .child(
+                        // La marge garde les anneaux de focus entiers.
+                        corps.flex_none().p(px(6.)),
+                    ),
             )
             .child(
                 div()

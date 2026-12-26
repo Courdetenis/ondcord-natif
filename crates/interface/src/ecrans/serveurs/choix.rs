@@ -13,7 +13,7 @@ use protocole::{Ambiance, IdFichier, ImageServeur};
 
 use super::operations::lire_image;
 use crate::{
-    composants::{icone, icone_pleine, infobulle},
+    composants::{cerne, icone, icone_pleine, infobulle},
     etat::image_serveur,
     jetons::{self, e},
     theme::{Couleurs, contour, couleurs},
@@ -103,20 +103,6 @@ const IMAGES: [(ImageServeur, &str); 4] = [
     (ImageServeur::Clap, "Clap de cinéma"),
 ];
 
-/// Anneau de sélection de 2 px, détaché de 3 px. Une ombre étalée garderait le rayon de
-/// l'élément : un cercle aurait un anneau carré.
-fn anneau_choix(rayon: gpui_kit::Pixels, c: Couleurs) -> gpui_kit::Div {
-    div()
-        .absolute()
-        .top(-px(5.))
-        .left(-px(5.))
-        .right(-px(5.))
-        .bottom(-px(5.))
-        .rounded(rayon + px(5.))
-        .border_2()
-        .border_color(c.accent)
-}
-
 /// Les quatre images fournies et l'envoi personnel.
 pub(super) fn images<V: 'static>(
     choix: &ImageChoisie,
@@ -137,7 +123,7 @@ pub(super) fn images<V: 'static>(
             .cursor_pointer()
             .tooltip(infobulle(nom))
             .relative()
-            .when(choisie, |b| b.child(anneau_choix(jetons::RAYON_IMAGE, c)))
+            .when(choisie, |b| b.child(cerne(jetons::RAYON_IMAGE, px(3.), px(2.), c.accent)))
             .focus_visible(|s| s.shadow(c.focus()))
     };
     let mut rangee = div().flex().flex_none().gap(e(3.));
@@ -214,7 +200,7 @@ pub(super) fn ambiances<V: 'static>(
                 .rounded_full()
                 .bg(teintes.b2)
                 .when(!choisi, |b| b.shadow(vec![contour(c.filet, px(1.))]))
-                .when(choisi, |b| b.child(anneau_choix(e(5.5), c)))
+                .when(choisi, |b| b.child(cerne(e(5.5), px(3.), px(2.), c.accent)))
                 .cursor_pointer()
                 .tooltip(infobulle(nom))
                 .focus_visible(|s| s.shadow(c.focus()))

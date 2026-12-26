@@ -3,8 +3,9 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, ImageSource, MouseButton, ObjectFit,
-    SharedString, Window, WindowControlArea, base::Button, div, img, prelude::*, px,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, ImageSource, MouseButton,
+    ObjectFit, Pixels, SharedString, Window, WindowControlArea, base::Button, div, img, prelude::*,
+    px,
 };
 
 use super::{Bouton, Typo, bouton::Action, icone, logo};
@@ -207,7 +208,7 @@ impl RenderOnce for ColonneSalons {
             .w(jetons::COLONNE_SALONS)
             .h_full()
             .px(e(2.))
-            .pb(e(2.))
+            .pb(px(2.))
             .rounded_tl(jetons::RAYON_CONTROLE)
             .bg(c.b1)
             .child(div().flex().flex_none().items_center().h(jetons::ENTETE).child(entete))
@@ -353,4 +354,19 @@ impl RenderOnce for CarteSalonVocal {
                     }),
             )
     }
+}
+
+/// Contour rond autour d'un élément `relative` de ce rayon, détaché de `ecart`.
+/// Une ombre étalée garderait le rayon de l'élément : un cercle aurait un anneau carré.
+pub fn cerne(rayon: Pixels, ecart: Pixels, epaisseur: Pixels, couleur: Hsla) -> Div {
+    let debord = ecart + epaisseur;
+    div()
+        .absolute()
+        .top(-debord)
+        .left(-debord)
+        .right(-debord)
+        .bottom(-debord)
+        .rounded(rayon + debord)
+        .border(epaisseur)
+        .border_color(couleur)
 }

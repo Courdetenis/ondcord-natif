@@ -158,12 +158,13 @@ impl Application {
         lignes.push(TitreSection::new("Vocaux").into_any_element());
         for salon in salons(true, cx) {
             let presents: Vec<_> = self.etat.read(cx).presents_dans(salon.id).copied().collect();
+            let vide = presents.is_empty();
             let etat = self.etat.clone();
             let id = salon.id;
             lignes.push(
                 LigneSalon::new(("salon", id.0 as usize), icone_vocal(&salon), salon.nom.clone())
                     .selectionnee(choisi(id))
-                    .vive(!presents.is_empty())
+                    .vive(!vide)
                     .on_click(move |_, _, cx| etat.update(cx, |e, cx| e.rejoindre(id, cx)))
                     .into_any_element(),
             );
@@ -184,6 +185,9 @@ impl Application {
                         })
                         .into_any_element(),
                 );
+            }
+            if !vide {
+                lignes.push(div().h(e(1.5)).flex_none().into_any_element());
             }
         }
         ColonneSalons::new(nom)
