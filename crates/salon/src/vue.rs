@@ -289,7 +289,7 @@ fn dessiner_etiquette(e: Etiquette, largeur: f32) -> impl IntoElement {
                     spread_radius: px(2.5),
                     inset: false,
                 }])
-                .font_family("Figtree")
+                .font_family("OndCord Figtree")
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(14.))
                 .whitespace_nowrap()

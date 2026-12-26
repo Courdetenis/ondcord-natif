@@ -4,8 +4,8 @@
 //! fois par bonhomme, gardés en cache, puis posés sur un décor. Les images
 //! sont intégrées au binaire.
 //!
-//! L'application doit enregistrer la police Figtree (`assets/polices/`) pour
-//! les étiquettes de nom.
+//! L'application doit enregistrer la police « OndCord Figtree »
+//! (`interface::charger_polices`) pour les étiquettes de nom.
 
 mod bouche;
 mod cache;

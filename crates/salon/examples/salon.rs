@@ -96,7 +96,7 @@ fn options() -> Result<Options, Box<dyn Error>> {
 }
 
 fn polices() -> Vec<Cow<'static, [u8]>> {
-    vec![Cow::Borrowed(include_bytes!("../../../assets/polices/Figtree.ttf"))]
+    vec![Cow::Borrowed(include_bytes!("../../interface/polices/figtree-600.ttf"))]
 }
 
 fn faire_parler(vue: &mut VueSalon, parle: &BTreeSet<usize>, cx: &mut Context<VueSalon>) {

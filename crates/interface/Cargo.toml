@@ -12,3 +12,6 @@ workspace = true
 gpui-kit.workspace = true
 media-api.workspace = true
 protocole.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }

@@ -101,3 +101,8 @@ Passation demandée à l'approche du seuil de quota. Lire **PROMPT-PASSATION-OPU
 Sur Linux, deux connexions WebRTC en émission et une à la réception éliminent les collisions SDP observées et gardent la stéréo avec outils/stereo.sh. Deux essais de 12 s avec son, à la dixième seconde 60 puis 56 images décodées, 8,11 puis 7,28 Mb/s, zéro paquet perdu. Stéréo confirmée également sous Wine. Ni le débit de 1 Mb/s ni les −55 dB historiques ne sont expliqués. Les budgets RAM ne sont pas tenus. Aucune capture personnelle. Essais locaux arrêtés.
 
 Les trois exécutables Windows sont aussi regroupés localement dans `target/passation-opus-5.6/` avec SHA256SUMS. Dernier état GitHub observé avant la passation, [serveur](https://github.com/Courdetenis/ondcord-natif/actions/runs/51840111838) et [Salon](https://github.com/Courdetenis/ondcord-natif/actions/runs/51840335891) en cours. Les cinq branches non fusionnées sont enregistrées localement. Reprendre par l'interface, aucune fusion laissée ouverte.
+
+## Reprise Claude Code du 26 décembre 2026
+
+- CI verte sous Linux et Windows pour 4dd534f (serveur) et 525a1b2 (Salon).
+- Interface fusionnée, avec les polices fixes « OndCord Figtree » dans Salon. Testé ici : formatage, Clippy strict, tests de tout l'espace, rendu de Salon comparé à la maquette 19.

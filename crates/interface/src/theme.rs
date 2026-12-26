@@ -1,0 +1,358 @@
+//! Jetons de couleur des quatre ambiances, modes clair, sombre et automatique.
+
+use gpui_kit::{
+    App, BoxShadow, Global, Hsla, Pixels, Rgba, Window, WindowAppearance, point, px, rgb, rgba,
+};
+use protocole::{Ambiance, CouleurCorps};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    Clair,
+    #[default]
+    Sombre,
+    /// Suit Windows ou Linux.
+    Automatique,
+}
+
+/// Jetons résolus pour l'ambiance et le mode en cours.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Couleurs {
+    pub clair: bool,
+    /// Fond de fenêtre.
+    pub b0: Hsla,
+    /// Panneaux latéraux.
+    pub b1: Hsla,
+    /// Contenu.
+    pub b2: Hsla,
+    /// Contrôles.
+    pub b3: Hsla,
+    /// État actif.
+    pub b4: Hsla,
+    pub accent: Hsla,
+    pub texte: Hsla,
+    pub secondaire: Hsla,
+    pub discret: Hsla,
+    pub filet: Hsla,
+    /// Réservé à la voix et à la mention de soi.
+    pub voix: Hsla,
+    pub succes: Hsla,
+    /// Fond d'un message qui mentionne la personne.
+    pub fond_mention: Hsla,
+    /// Raccrocher, supprimer.
+    pub danger: Hsla,
+    pub sur_accent: Hsla,
+    pub sur_danger: Hsla,
+    /// Boutons d'interrupteur, curseur, contour des éléments posés sur un décor.
+    pub blanc: Hsla,
+    /// Fond des étiquettes de nom et de la barre d'appel, identique partout.
+    pub bulle: Hsla,
+    pub sur_bulle: Hsla,
+    /// Texte et icône d'un pad qui joue.
+    pub sur_pad: Hsla,
+    /// Voile derrière une fenêtre modale.
+    pub voile: Hsla,
+    /// Ombres portées.
+    pub ombre: Hsla,
+}
+
+impl Couleurs {
+    /// Le mode clair utilise toujours Lait fraise. Lait fraise n'ayant pas de version sombre,
+    /// il y prend Cassis (à valider par Alexis).
+    pub fn resoudre(ambiance: Ambiance, clair: bool) -> Self {
+        let ambiance = match (clair, ambiance) {
+            (true, _) => Ambiance::LaitFraise,
+            (false, Ambiance::LaitFraise) => Ambiance::Cassis,
+            (false, autre) => autre,
+        };
+        // b0, b1, b2, b3, b4, accent, texte, secondaire, discret, filet
+        let p: [u32; 9];
+        let filet: u32;
+        (p, filet) = match ambiance {
+            Ambiance::Cassis => (
+                [
+                    0x210F1E, 0x2B1427, 0x371B33, 0x4F2A49, 0x6C3D64, 0xFF9CC9, 0xFDF4F9, 0xE6CBDC,
+                    0xC3A0B7,
+                ],
+                0xFFDCF01F,
+            ),
+            Ambiance::LaitFraise => (
+                [
+                    0xFFCFE1, 0xFFE6EF, 0xFFFAFC, 0xFFE1EB, 0xF4BCD1, 0xFF7FB2, 0x3B1530, 0x6B3E5C,
+                    0x82556F,
+                ],
+                0x5A123A1F,
+            ),
+            Ambiance::Caramel => (
+                [
+                    0x23140B, 0x2E1B10, 0x3D2516, 0x573722, 0x765035, 0xFFC861, 0xFDF6EE, 0xE6D2BE,
+                    0xC2A78E,
+                ],
+                0xFFECD01F,
+            ),
+            Ambiance::BleuNuit => (
+                [
+                    0x0C1628, 0x111E36, 0x172744, 0x22375C, 0x314B78, 0x79C6FF, 0xF1F5FB, 0xBBC9DF,
+                    0x93A6C4,
+                ],
+                0xD8E8FF1C,
+            ),
+        };
+        let c = |i: usize| Hsla::from(rgb(p[i]));
+        Self {
+            clair,
+            b0: c(0),
+            b1: c(1),
+            b2: c(2),
+            b3: c(3),
+            b4: c(4),
+            accent: c(5),
+            texte: c(6),
+            secondaire: c(7),
+            discret: c(8),
+            filet: rgba(filet).into(),
+            voix: rgb(0xFFE066).into(),
+            // La maquette de Cassis mélange avec une teinte à elle ; les autres avec `b2`.
+            fond_mention: melanger(
+                rgb(0xFFE066).into(),
+                rgb(if ambiance == Ambiance::Cassis { 0x33162E } else { p[2] }).into(),
+                0.20,
+            ),
+            succes: rgb(if clair { 0x1B7F58 } else { 0x7BE3B4 }).into(),
+            danger: rgb(0xE5484D).into(),
+            sur_accent: rgb(0x2B1025).into(),
+            sur_danger: rgb(0xFFFFFF).into(),
+            blanc: rgb(0xFFFFFF).into(),
+            bulle: rgb(0x2B1427).into(),
+            sur_bulle: rgb(0xFDF4F9).into(),
+            sur_pad: rgb(0x17171A).into(),
+            voile: rgba(0x0A0A0BC7).into(),
+            ombre: rgba(0x00000066).into(),
+        }
+    }
+
+    /// Couleur du pseudo, celle du bonhomme. En clair : 42 % de la couleur, le reste en texte.
+    pub fn pseudo(&self, corps: CouleurCorps) -> Hsla {
+        let couleur = Hsla::from(rgb(match corps {
+            CouleurCorps::Corail => 0xFFA19C,
+            CouleurCorps::Ciel => 0x8FD3FF,
+            CouleurCorps::Soleil => 0xFFDD7E,
+            CouleurCorps::Menthe => 0xA5EBCB,
+            CouleurCorps::Bonbon => 0xFFB6D6,
+            CouleurCorps::Creme => 0xFFF0D6,
+            CouleurCorps::Pomme => 0xCDEB9B,
+            CouleurCorps::Lavande => 0xC9B0FF,
+        }));
+        if self.clair { melanger(couleur, self.texte, 0.42) } else { couleur }
+    }
+
+    /// Fond d'un pad au repos.
+    pub fn fond_pad(&self, pad: CouleurPad) -> Hsla {
+        if self.clair {
+            melanger(pad.couleur(), self.blanc, 0.62)
+        } else {
+            melanger(pad.couleur(), rgb(0x12151B).into(), 0.40)
+        }
+    }
+
+    /// Anneau de 4 px séparé de l'élément par 2 px de fond : focus clavier et sélection.
+    pub fn halo(&self, fond: Hsla, couleur: Hsla) -> Vec<BoxShadow> {
+        // GPUI peint dans l'ordre : le dernier est au-dessus.
+        vec![contour(couleur, px(4.)), contour(fond, px(2.))]
+    }
+
+    /// Icône de la ligne choisie sur fond blanc, en mode clair.
+    pub fn accent_fort(&self) -> Hsla {
+        rgb(0xD63C7E).into()
+    }
+
+    /// Anneau de focus clavier posé sur le contenu.
+    pub fn focus(&self) -> Vec<BoxShadow> {
+        self.halo(self.b2, self.accent)
+    }
+}
+
+/// Contour plein autour d'un élément, comme `box-shadow: 0 0 0 Npx` en CSS.
+pub fn contour(couleur: Hsla, epaisseur: Pixels) -> BoxShadow {
+    BoxShadow {
+        color: couleur,
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: epaisseur,
+        inset: false,
+    }
+}
+
+/// Contour intérieur, comme `box-shadow: inset 0 0 0 Npx` en CSS.
+pub fn filet_interieur(couleur: Hsla, epaisseur: Pixels) -> Vec<BoxShadow> {
+    vec![contour(couleur, epaisseur).inset()]
+}
+
+/// Couleurs des six pads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CouleurPad {
+    Ciel,
+    Soleil,
+    Rose,
+    Menthe,
+    Saumon,
+    Lavande,
+}
+
+impl CouleurPad {
+    pub fn couleur(self) -> Hsla {
+        rgb(match self {
+            Self::Ciel => 0x8FD3FF,
+            Self::Soleil => 0xFFDD7E,
+            Self::Rose => 0xFFA3CF,
+            Self::Menthe => 0x8FE8C2,
+            Self::Saumon => 0xFFA08F,
+            Self::Lavande => 0xC9B0FF,
+        })
+        .into()
+    }
+}
+
+/// `color-mix(in oklab, a p, b)` pour deux couleurs opaques.
+pub fn melanger(a: Hsla, b: Hsla, p: f32) -> Hsla {
+    let (a, b) = (vers_oklab(a.into()), vers_oklab(b.into()));
+    let m: [f32; 3] = std::array::from_fn(|i| a[i] * p + b[i] * (1. - p));
+    depuis_oklab(m).into()
+}
+
+fn vers_oklab(c: Rgba) -> [f32; 3] {
+    let lineaire = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let (r, g, b) = (lineaire(c.r), lineaire(c.g), lineaire(c.b));
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
+fn depuis_oklab([l_, a, b]: [f32; 3]) -> Rgba {
+    let l = (l_ + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let m = (l_ - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let s = (l_ - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    let gamma = |v: f32| {
+        let v = v.clamp(0., 1.);
+        if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 }
+    };
+    Rgba {
+        r: gamma(4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s),
+        g: gamma(-1.268_438 * l + 2.609_757_4 * m - 0.341_319_38 * s),
+        b: gamma(-0.0041960863 * l - 0.703_418_6 * m + 1.707_614_7 * s),
+        a: 1.,
+    }
+}
+
+/// Le choix de la personne et l'état du système.
+#[derive(Debug, Clone, Copy)]
+pub struct Theme {
+    ambiance: Ambiance,
+    mode: Mode,
+    systeme_clair: bool,
+    couleurs: Couleurs,
+}
+
+impl Global for Theme {}
+
+impl Theme {
+    pub fn global(cx: &App) -> &Self {
+        cx.global::<Self>()
+    }
+
+    pub fn ambiance(&self) -> Ambiance {
+        self.ambiance
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+}
+
+/// Les jetons en cours. [`crate::initialiser`] doit avoir été appelé.
+pub fn couleurs(cx: &App) -> Couleurs {
+    Theme::global(cx).couleurs
+}
+
+pub fn initialiser(cx: &mut App) {
+    cx.set_global(Theme {
+        ambiance: Ambiance::default(),
+        mode: Mode::default(),
+        systeme_clair: false,
+        couleurs: Couleurs::resoudre(Ambiance::default(), false),
+    });
+}
+
+/// Change d'ambiance ou de mode sans redémarrer. Sans effet si rien ne change.
+pub fn choisir(ambiance: Ambiance, mode: Mode, cx: &mut App) {
+    appliquer(cx, |theme| {
+        theme.ambiance = ambiance;
+        theme.mode = mode;
+    });
+}
+
+fn systeme(apparence: WindowAppearance, cx: &mut App) {
+    let clair = matches!(apparence, WindowAppearance::Light | WindowAppearance::VibrantLight);
+    appliquer(cx, |theme| theme.systeme_clair = clair);
+}
+
+/// Suit l'apparence du système pour le mode automatique.
+pub fn suivre_systeme(window: &mut Window, cx: &mut App) {
+    systeme(window.appearance(), cx);
+    window.observe_window_appearance(|window, cx| systeme(window.appearance(), cx)).detach();
+}
+
+fn appliquer(cx: &mut App, changer: impl FnOnce(&mut Theme)) {
+    let mut theme = *Theme::global(cx);
+    changer(&mut theme);
+    let clair = match theme.mode {
+        Mode::Clair => true,
+        Mode::Sombre => false,
+        Mode::Automatique => theme.systeme_clair,
+    };
+    let couleurs = Couleurs::resoudre(theme.ambiance, clair);
+    let redessiner = couleurs != theme.couleurs
+        || theme.mode != Theme::global(cx).mode
+        || theme.ambiance != Theme::global(cx).ambiance;
+    theme.couleurs = couleurs;
+    cx.set_global(theme);
+    if redessiner {
+        cx.refresh_windows();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hexa(couleur: Hsla) -> u32 {
+        let c = Rgba::from(couleur);
+        let o = |v: f32| (v * 255.).round() as u32;
+        o(c.r) << 16 | o(c.g) << 8 | o(c.b)
+    }
+
+    #[test]
+    fn le_clair_prend_toujours_lait_fraise() {
+        for ambiance in [Ambiance::Cassis, Ambiance::Caramel, Ambiance::BleuNuit] {
+            assert_eq!(hexa(Couleurs::resoudre(ambiance, true).b0), 0xFFCFE1);
+            assert_ne!(hexa(Couleurs::resoudre(ambiance, false).b0), 0xFFCFE1);
+        }
+        assert_eq!(hexa(Couleurs::resoudre(Ambiance::LaitFraise, false).b0), 0x210F1E);
+    }
+
+    #[test]
+    fn le_melange_oklab_suit_le_css() {
+        assert_eq!(hexa(melanger(rgb(0x8FD3FF).into(), rgb(0x8FD3FF).into(), 0.4)), 0x8FD3FF);
+        // Valeur relevée sur le pad « Décollage » de la maquette 10.
+        let fond = Couleurs::resoudre(Ambiance::Cassis, false).fond_pad(CouleurPad::Ciel);
+        let (obtenu, attendu) = (hexa(fond), 0x40586D);
+        for decalage in [16, 8, 0] {
+            let ecart = ((obtenu >> decalage) & 0xFF).abs_diff((attendu >> decalage) & 0xFF);
+            assert!(ecart <= 3, "{obtenu:06X} au lieu de {attendu:06X}");
+        }
+    }
+}

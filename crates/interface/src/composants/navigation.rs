@@ -1,0 +1,342 @@
+//! Pastille de serveur, ligne de salon, membre en vocal.
+
+use std::rc::Rc;
+
+use gpui_kit::{
+    App, ClickEvent, ElementId, FontWeight, Hsla, ImageSource, SharedString, Window, base::Button,
+    div, img, prelude::*, px,
+};
+
+use super::{Avatar, Typo, anneau, bouton::Action, icone, icone_pleine, infobulle};
+use crate::{
+    jetons::{self, e},
+    theme::{contour, couleurs},
+};
+
+/// Pastille du rail : image de serveur ou icône (conversations, ajout).
+#[derive(IntoElement)]
+pub struct PastilleServeur {
+    id: ElementId,
+    nom: SharedString,
+    image: Option<ImageSource>,
+    icone: &'static str,
+    selectionnee: bool,
+    non_lus: u32,
+    action: Option<Action>,
+}
+
+impl PastilleServeur {
+    pub fn new(id: impl Into<ElementId>, nom: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            nom: nom.into(),
+            image: None,
+            icone: "plus",
+            selectionnee: false,
+            non_lus: 0,
+            action: None,
+        }
+    }
+
+    pub fn image(mut self, image: impl Into<ImageSource>) -> Self {
+        self.image = Some(image.into());
+        self
+    }
+
+    pub fn icone(mut self, nom: &'static str) -> Self {
+        self.icone = nom;
+        self
+    }
+
+    pub fn selectionnee(mut self, selectionnee: bool) -> Self {
+        self.selectionnee = selectionnee;
+        self
+    }
+
+    pub fn non_lus(mut self, non_lus: u32) -> Self {
+        self.non_lus = non_lus;
+        self
+    }
+
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.action = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for PastilleServeur {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = couleurs(cx);
+        let halo = c.halo(c.b0, c.accent);
+        // Le halo suit la forme de la vignette.
+        let rayon = if self.image.is_some() { jetons::RAYON_IMAGE } else { jetons::RAYON_CONTROLE };
+        let vignette = match self.image {
+            Some(source) => {
+                img(source).size(e(11.)).rounded(jetons::RAYON_IMAGE).into_any_element()
+            }
+            None => {
+                let (fond, couleur) =
+                    if self.selectionnee { (c.b4, c.texte) } else { (c.b3, c.secondaire) };
+                let dessin = if self.selectionnee {
+                    icone_pleine(self.icone, couleur)
+                } else {
+                    icone(self.icone, couleur)
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(e(11.))
+                    .rounded(jetons::RAYON_CONTROLE)
+                    .bg(fond)
+                    .child(dessin.size(e(5.5)))
+                    .into_any_element()
+            }
+        };
+        let halo_survol = halo.clone();
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(jetons::RAIL)
+            .h(e(12.))
+            .child(
+                Button::new(self.id)
+                    .accessibility_label(self.nom.clone())
+                    .size(e(11.))
+                    .rounded(rayon)
+                    .cursor_pointer()
+                    .tooltip(infobulle(self.nom))
+                    .hover(|s| s.shadow(halo_survol))
+                    .focus_visible(|s| s.shadow(halo))
+                    .when_some(self.action, |b, f| b.on_click(move |e, w, cx| f(e, w, cx)))
+                    .child(vignette),
+            )
+            .when(self.selectionnee, |b| {
+                b.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(e(2.5))
+                        .w(px(5.))
+                        .h(e(7.))
+                        .rounded_r(e(1.))
+                        .bg(c.accent),
+                )
+            })
+            .when(self.non_lus > 0, |b| {
+                b.child(
+                    div()
+                        .absolute()
+                        .right(e(2.))
+                        .bottom(-px(2.))
+                        .min_w(e(5.))
+                        .h(e(5.))
+                        .rounded(e(2.5))
+                        .bg(c.accent)
+                        .text_color(c.sur_accent)
+                        .text_center()
+                        .taille((jetons::TEXTE_SECONDAIRE.0, e(5.)))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .shadow(vec![contour(c.b0, px(3.))])
+                        .child(self.non_lus.to_string()),
+                )
+            })
+    }
+}
+
+/// Ligne de la colonne des salons ou des réglages.
+#[derive(IntoElement)]
+pub struct LigneSalon {
+    id: ElementId,
+    nom: SharedString,
+    icone: &'static str,
+    tuile: Option<Hsla>,
+    selectionnee: bool,
+    vive: bool,
+    non_lus: u32,
+    action: Option<Action>,
+}
+
+impl LigneSalon {
+    pub fn new(
+        id: impl Into<ElementId>,
+        icone: &'static str,
+        nom: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            nom: nom.into(),
+            icone,
+            tuile: None,
+            selectionnee: false,
+            vive: false,
+            non_lus: 0,
+            action: None,
+        }
+    }
+
+    /// Icône dans un carré de couleur, comme dans les réglages.
+    pub fn tuile(mut self, couleur: Hsla) -> Self {
+        self.tuile = Some(couleur);
+        self
+    }
+
+    pub fn selectionnee(mut self, selectionnee: bool) -> Self {
+        self.selectionnee = selectionnee;
+        self
+    }
+
+    pub fn non_lus(mut self, non_lus: u32) -> Self {
+        self.non_lus = non_lus;
+        self
+    }
+
+    /// Mise en avant sans compteur : un salon vocal occupé.
+    pub fn vive(mut self, vive: bool) -> Self {
+        self.vive = vive;
+        self
+    }
+
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.action = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for LigneSalon {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = couleurs(cx);
+        let halo = c.halo(c.b1, c.accent);
+        let vive = self.vive || self.non_lus > 0;
+        let marquee = self.selectionnee || vive;
+        // En clair, la ligne choisie est blanche et son icône rose soutenu.
+        let fond_choisi = if c.clair { c.blanc } else { c.b4 };
+        let dessin = match self.tuile {
+            Some(couleur) => div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(e(6.))
+                .rounded(jetons::RAYON_PETIT)
+                .bg(couleur)
+                .child(icone_pleine(self.icone, c.sur_pad).size(e(4.)))
+                .into_any_element(),
+            None if self.selectionnee => {
+                icone_pleine(self.icone, if c.clair { c.accent_fort() } else { c.accent })
+                    .into_any_element()
+            }
+            None => {
+                icone(self.icone, if marquee { c.texte } else { c.secondaire }).into_any_element()
+            }
+        };
+        Button::new(self.id)
+            .accessibility_label(self.nom.clone())
+            .selected(self.selectionnee)
+            .flex_none()
+            .justify_start()
+            .gap(e(2.5))
+            .w_full()
+            .mb(px(2.))
+            .taille(jetons::TEXTE)
+            .h(if self.tuile.is_some() { e(9.5) } else { e(8.5) })
+            .px(e(3.))
+            .rounded(jetons::RAYON_LIGNE)
+            .cursor_pointer()
+            .text_color(if marquee { c.texte } else { c.secondaire })
+            .map(|b| {
+                if self.selectionnee {
+                    b.bg(fond_choisi).font_weight(FontWeight::MEDIUM)
+                } else {
+                    b.hover(|s| s.bg(c.b3))
+                }
+            })
+            .when(!self.selectionnee && vive, |b| b.font_weight(FontWeight::SEMIBOLD))
+            .focus_visible(|s| s.shadow(halo))
+            .child(dessin)
+            .child(div().flex_1().min_w_0().truncate().child(self.nom))
+            .when(self.non_lus > 0, |b| {
+                b.child(
+                    div()
+                        .px(e(1.75))
+                        .rounded(e(2.25))
+                        .bg(c.accent)
+                        .text_color(c.sur_accent)
+                        .taille((jetons::TEXTE_SECONDAIRE.0, e(4.5)))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.non_lus.to_string()),
+                )
+            })
+            .when_some(self.action, |b, f| b.on_click(move |ev, w, cx| f(ev, w, cx)))
+    }
+}
+
+/// Personne présente dans un salon vocal, sous la ligne du salon.
+#[derive(IntoElement)]
+pub struct LigneMembreVocal {
+    id: ElementId,
+    nom: SharedString,
+    image: Option<ImageSource>,
+    niveau: f32,
+    icones: Vec<&'static str>,
+    action: Option<Action>,
+}
+
+impl LigneMembreVocal {
+    pub fn new(
+        id: impl Into<ElementId>,
+        nom: impl Into<SharedString>,
+        image: Option<ImageSource>,
+    ) -> Self {
+        Self { id: id.into(), nom: nom.into(), image, niveau: 0., icones: Vec::new(), action: None }
+    }
+
+    /// Niveau de voix de 0 à 1 ; 0 : silence.
+    pub fn parle(mut self, niveau: f32) -> Self {
+        self.niveau = niveau;
+        self
+    }
+
+    /// Icône d'état à droite : partage, enceintes, micro coupé.
+    pub fn etat(mut self, icone: &'static str) -> Self {
+        self.icones.push(icone);
+        self
+    }
+
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.action = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for LigneMembreVocal {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = couleurs(cx);
+        let halo = c.halo(c.b1, c.accent);
+        let parle = self.niveau > 0.;
+        let avatar = Avatar::new(e(6.), self.image)
+            .when(parle, |a| a.anneau(anneau(e(6.), self.niveau * 7., c.voix)));
+        Button::new(self.id)
+            .accessibility_label(self.nom.clone())
+            .flex_none()
+            .justify_start()
+            .gap(e(2.5))
+            .w_full()
+            .taille(jetons::TEXTE)
+            .h(e(8.))
+            .pl(e(10.))
+            .pr(e(3.))
+            .rounded(jetons::RAYON_LIGNE)
+            .cursor_pointer()
+            .text_color(if parle { c.texte } else { c.secondaire })
+            .hover(|s| s.bg(c.b3))
+            .focus_visible(|s| s.shadow(halo))
+            .child(avatar)
+            .child(div().flex_1().min_w_0().truncate().child(self.nom))
+            .children(self.icones.into_iter().map(|nom| icone(nom, c.discret)))
+            .when_some(self.action, |b, f| b.on_click(move |ev, w, cx| f(ev, w, cx)))
+    }
+}
