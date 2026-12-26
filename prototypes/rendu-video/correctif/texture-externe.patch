@@ -1,0 +1,291 @@
+diff --git a/gpui_renderer_d3d11/src/directx_atlas.rs b/gpui_renderer_d3d11/src/directx_atlas.rs
+index 0bb1efb..f54e44f 100644
+--- a/gpui_renderer_d3d11/src/directx_atlas.rs
++++ b/gpui_renderer_d3d11/src/directx_atlas.rs
+@@ -60,6 +60,7 @@ struct DirectXAtlasTexture {
+ 
+ impl DirectXAtlas {
+     pub(crate) fn new(device: &ID3D11Device, device_context: &ID3D11DeviceContext) -> Self {
++        crate::external_texture::set_gpu(device, device_context);
+         let state = AtlasState::new(DirectXAtlasTextures {
+             device: device.clone(),
+             device_context: device_context.clone(),
+@@ -82,6 +83,9 @@ impl DirectXAtlas {
+         &self,
+         id: AtlasTextureId,
+     ) -> Option<[Option<ID3D11ShaderResourceView>; 1]> {
++        if crate::external_texture::is_external(id) {
++            return crate::external_texture::texture_view(id);
++        }
+         let lock = self.state.lock();
+         let texture = lock.backend.texture(id)?;
+         Some(texture.view.clone())
+@@ -92,6 +96,7 @@ impl DirectXAtlas {
+         device: &ID3D11Device,
+         device_context: &ID3D11DeviceContext,
+     ) {
++        crate::external_texture::set_gpu(device, device_context);
+         self.state.lock().clear(|textures| {
+             textures.device = device.clone();
+             textures.device_context = device_context.clone();
+@@ -110,6 +115,9 @@ impl PlatformAtlas for DirectXAtlas {
+             Option<(Size<DevicePixels>, std::borrow::Cow<'a, [u8]>)>,
+         >,
+     ) -> anyhow::Result<Option<AtlasTile>> {
++        if let Some(tile) = crate::external_texture::tile(&key) {
++            return Ok(Some(tile));
++        }
+         self.state.lock().get_or_insert_with(key, build)
+     }
+ 
+diff --git a/gpui_renderer_d3d11/src/external_texture.rs b/gpui_renderer_d3d11/src/external_texture.rs
+new file mode 100644
+index 0000000..d089f30
+--- /dev/null
++++ b/gpui_renderer_d3d11/src/external_texture.rs
+@@ -0,0 +1,80 @@
++//! Correctif OndCord : `Window::paint_image` peut montrer une texture fournie par l'application,
++//! sans copie. Le reste de GPUI (coins arrondis, découpe, opacité, superposition) ne change pas.
++
++use std::collections::BTreeMap;
++
++use anyhow::Result;
++use gpui::{
++    AtlasKey, AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, DevicePixels, ImageId, Point,
++    Size, TileId,
++};
++use parking_lot::Mutex;
++use windows::Win32::Graphics::Direct3D11::{
++    D3D11_TEXTURE2D_DESC, ID3D11Device, ID3D11DeviceContext, ID3D11ShaderResourceView,
++    ID3D11Texture2D,
++};
++use windows::core::Interface as _;
++
++/// Distingue ces textures de celles de l'atlas, numérotées à partir de zéro.
++const EXTERNAL_BIT: u32 = 1 << 31;
++
++type Gpu = (ID3D11Device, ID3D11DeviceContext);
++
++static GPU: Mutex<Option<Gpu>> = Mutex::new(None);
++static TEXTURES: Mutex<BTreeMap<u32, (ID3D11ShaderResourceView, Size<DevicePixels>)>> =
++    Mutex::new(BTreeMap::new());
++
++fn index(image: ImageId) -> u32 {
++    EXTERNAL_BIT | image.0 as u32
++}
++
++pub(crate) fn set_gpu(device: &ID3D11Device, context: &ID3D11DeviceContext) {
++    let previous = GPU.lock().replace((device.clone(), context.clone()));
++    if previous.is_some_and(|(previous, _)| previous != *device) {
++        // Ces textures appartiennent à la carte perdue.
++        TEXTURES.lock().clear();
++    }
++}
++
++/// Carte graphique des fenêtres. Après une perte du pilote, elle change et les textures sont oubliées.
++/// Le contexte ne s'utilise que depuis le fil de l'interface.
++pub fn gpu() -> Option<Gpu> {
++    GPU.lock().clone()
++}
++
++/// `paint_image` montrera `view` à la place des pixels de `image`, jusqu'au prochain appel.
++/// `None` rend à l'image ses propres pixels.
++pub fn set_external_texture(image: ImageId, view: Option<ID3D11ShaderResourceView>) -> Result<()> {
++    let Some(view) = view else {
++        TEXTURES.lock().remove(&index(image));
++        return Ok(());
++    };
++    let mut desc = D3D11_TEXTURE2D_DESC::default();
++    unsafe { view.GetResource()?.cast::<ID3D11Texture2D>()?.GetDesc(&mut desc) };
++    let size =
++        Size { width: DevicePixels(desc.Width as i32), height: DevicePixels(desc.Height as i32) };
++    TEXTURES.lock().insert(index(image), (view, size));
++    Ok(())
++}
++
++pub(crate) fn tile(key: &AtlasKey) -> Option<AtlasTile> {
++    let AtlasKey::Image(params) = key else {
++        return None;
++    };
++    let index = index(params.image_id);
++    let size = TEXTURES.lock().get(&index)?.1;
++    Some(AtlasTile {
++        texture_id: AtlasTextureId { index, kind: AtlasTextureKind::Polychrome },
++        tile_id: TileId(0),
++        padding: 0,
++        bounds: Bounds { origin: Point::default(), size },
++    })
++}
++
++pub(crate) fn texture_view(id: AtlasTextureId) -> Option<[Option<ID3D11ShaderResourceView>; 1]> {
++    TEXTURES.lock().get(&id.index).map(|(view, _)| [Some(view.clone())])
++}
++
++pub(crate) fn is_external(id: AtlasTextureId) -> bool {
++    id.index & EXTERNAL_BIT != 0
++}
+diff --git a/gpui_renderer_d3d11/src/gpui_renderer_d3d11.rs b/gpui_renderer_d3d11/src/gpui_renderer_d3d11.rs
+index ae8cac6..24bb255 100644
+--- a/gpui_renderer_d3d11/src/gpui_renderer_d3d11.rs
++++ b/gpui_renderer_d3d11/src/gpui_renderer_d3d11.rs
+@@ -3,6 +3,7 @@
+ mod directx_atlas;
+ mod directx_devices;
+ mod directx_renderer;
++mod external_texture;
+ 
+ use std::sync::{
+     Arc,
+@@ -15,6 +16,7 @@ use windows::Win32::Foundation::HWND;
+ 
+ use directx_devices::{DirectXDevices, try_to_recover_from_device_lost};
+ pub use directx_renderer::D3D11Renderer;
++pub use external_texture::{gpu, set_external_texture};
+ 
+ /// Text rendering preferences used by the D3D11 glyph shaders.
+ #[derive(Clone, Copy)]
+diff --git a/gpui_renderer_wgpu/src/external_texture.rs b/gpui_renderer_wgpu/src/external_texture.rs
+new file mode 100644
+index 0000000..9155dc9
+--- /dev/null
++++ b/gpui_renderer_wgpu/src/external_texture.rs
+@@ -0,0 +1,83 @@
++//! Correctif OndCord : `Window::paint_image` peut montrer une texture fournie par l'application,
++//! sans copie. Le reste de GPUI (coins arrondis, découpe, opacité, superposition) ne change pas.
++
++use std::collections::BTreeMap;
++use std::sync::Arc;
++
++use gpui::{
++    AtlasKey, AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, DevicePixels, ImageId, Point,
++    Size, TileId,
++};
++use parking_lot::Mutex;
++
++use crate::WgpuTextureInfo;
++
++/// Distingue ces textures de celles de l'atlas, numérotées à partir de zéro.
++const EXTERNAL_BIT: u32 = 1 << 31;
++
++type Gpu = (Arc<wgpu::Device>, Arc<wgpu::Queue>);
++
++static GPU: Mutex<Option<Gpu>> = Mutex::new(None);
++/// Le premier champ numérote chaque remplacement, pour que le moteur recrée son `BindGroup`.
++static TEXTURES: Mutex<(u64, BTreeMap<u32, WgpuTextureInfo>)> = Mutex::new((0, BTreeMap::new()));
++
++fn index(image: ImageId) -> u32 {
++    EXTERNAL_BIT | image.0 as u32
++}
++
++pub(crate) fn set_gpu(device: &Arc<wgpu::Device>, queue: &Arc<wgpu::Queue>) {
++    let previous = GPU.lock().replace((device.clone(), queue.clone()));
++    if previous.is_some_and(|(previous, _)| !Arc::ptr_eq(&previous, device)) {
++        // Ces textures appartiennent à la carte perdue.
++        TEXTURES.lock().1.clear();
++    }
++}
++
++/// Carte graphique des fenêtres. Après une perte du pilote, elle change et les textures sont oubliées :
++/// comparer avec `Arc::ptr_eq`.
++pub fn gpu() -> Option<Gpu> {
++    GPU.lock().clone()
++}
++
++/// `paint_image` montrera `view` à la place des pixels de `image`, jusqu'au prochain appel.
++/// `None` rend à l'image ses propres pixels.
++pub fn set_external_texture(image: ImageId, view: Option<wgpu::TextureView>) {
++    let (generation, textures) = &mut *TEXTURES.lock();
++    *generation += 1;
++    match view {
++        Some(view) => {
++            textures.insert(index(image), WgpuTextureInfo { view, generation: *generation })
++        }
++        None => textures.remove(&index(image)),
++    };
++}
++
++pub(crate) fn tile(key: &AtlasKey) -> Option<AtlasTile> {
++    let AtlasKey::Image(params) = key else {
++        return None;
++    };
++    let index = index(params.image_id);
++    let size = TEXTURES.lock().1.get(&index)?.view.texture().size();
++    Some(AtlasTile {
++        texture_id: AtlasTextureId { index, kind: AtlasTextureKind::Polychrome },
++        tile_id: TileId(0),
++        padding: 0,
++        bounds: Bounds {
++            origin: Point::default(),
++            size: Size {
++                width: DevicePixels(size.width as i32),
++                height: DevicePixels(size.height as i32),
++            },
++        },
++    })
++}
++
++pub(crate) fn texture_info(id: AtlasTextureId) -> Option<WgpuTextureInfo> {
++    let textures = TEXTURES.lock();
++    let info = textures.1.get(&id.index)?;
++    Some(WgpuTextureInfo { view: info.view.clone(), generation: info.generation })
++}
++
++pub(crate) fn is_external(id: AtlasTextureId) -> bool {
++    id.index & EXTERNAL_BIT != 0
++}
+diff --git a/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs b/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
+index 29a79af..b6ff63c 100644
+--- a/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
++++ b/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
+@@ -1,9 +1,11 @@
+ mod cosmic_text_system;
++mod external_texture;
+ mod wgpu_atlas;
+ mod wgpu_context;
+ mod wgpu_renderer;
+ 
+ pub use cosmic_text_system::*;
++pub use external_texture::{gpu, set_external_texture};
+ pub use wgpu;
+ pub use wgpu_atlas::*;
+ pub use wgpu_context::*;
+diff --git a/gpui_renderer_wgpu/src/wgpu_atlas.rs b/gpui_renderer_wgpu/src/wgpu_atlas.rs
+index 29fe202..a5031fd 100644
+--- a/gpui_renderer_wgpu/src/wgpu_atlas.rs
++++ b/gpui_renderer_wgpu/src/wgpu_atlas.rs
+@@ -111,6 +111,7 @@ impl WgpuAtlas {
+     }
+ 
+     pub fn from_context(context: &WgpuContext) -> Self {
++        crate::external_texture::set_gpu(&context.device, &context.queue);
+         Self::new(
+             context.device.clone(),
+             context.queue.clone(),
+@@ -234,6 +235,9 @@ impl WgpuAtlas {
+     /// replays a paint from before the image was dropped, so callers must skip
+     /// those sprites rather than assume the texture exists.
+     pub fn get_texture_info(&self, id: AtlasTextureId) -> Option<WgpuTextureInfo> {
++        if crate::external_texture::is_external(id) {
++            return crate::external_texture::texture_info(id);
++        }
+         let lock = self.state.lock();
+         let texture = lock.backend.storage.get(id)?;
+         Some(WgpuTextureInfo {
+@@ -255,6 +259,7 @@ impl WgpuAtlas {
+     /// Handles device lost by clearing all textures and cached tiles.
+     /// The atlas will lazily recreate textures as needed on subsequent frames.
+     pub fn handle_device_lost(&self, context: &WgpuContext) {
++        crate::external_texture::set_gpu(&context.device, &context.queue);
+         self.state.lock().clear(|textures| {
+             textures.device = context.device.clone();
+             textures.queue = context.queue.clone();
+@@ -277,6 +282,9 @@ impl PlatformAtlas for WgpuAtlas {
+         key: AtlasKey,
+         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
+     ) -> Result<Option<AtlasTile>> {
++        if let Some(tile) = crate::external_texture::tile(&key) {
++            return Ok(Some(tile));
++        }
+         self.state.lock().get_or_insert_with(key, build)
+     }
+ 

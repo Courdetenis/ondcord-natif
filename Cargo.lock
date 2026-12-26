@@ -6722,10 +6722,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "proto-rendu-video"
-version = "0.1.0"
-
-[[package]]
 name = "proto-serveur"
 version = "0.1.0"
 dependencies = [
