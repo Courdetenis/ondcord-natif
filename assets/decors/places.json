@@ -3,10 +3,10 @@
   1720,
   1280
  ],
- "aide": "x, y : point d'assise en pixels dans le decor. echelle : pixels pour une unite. Dessiner dans l'ordre croissant de 'avant'. Les places 1 a 5 suivent les maquettes, 6 a 10 ont ete ajustees sur les rendus.",
+ "aide": "x, y : point d'assise en pixels dans le decor. echelle : pixels pour une unite. Dessiner dans l'ordre croissant de 'avant'. Les places 1 a 5 suivent les maquettes, 6 a 10 ont ete ajustees sur les rendus. teinte_nuit : sortie = matrice x calque^gamma, canaux de 0 a 1.",
  "teinte_nuit": {
-  "salon": "#D9CFC4",
-  "campement": "#D2BFC0"
+  "salon": {"gamma": [1.29, 1.56, 1.31], "matrice": [[1.0, 0.0, 0.0], [0.0, 1.11, 0.0], [0.0, 0.0, 1.005]]},
+  "campement": {"gamma": [1.0, 1.0, 1.0], "matrice": [[1.27, -0.351, 0.146], [0.305, 0.548, 0.182], [0.304, -0.147, 0.845]]}
  },
  "salon": [
   {

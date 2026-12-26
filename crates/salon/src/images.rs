@@ -6,7 +6,10 @@ use gpui_kit::RenderImage;
 use image::{Frame, GrayImage, Luma, Rgba, RgbaImage, imageops};
 use protocole::{Accessoire, Bonhomme, CouleurAccessoire, CouleurCorps, Decor};
 
-use crate::{cache::Cache, places::Angle};
+use crate::{
+    cache::Cache,
+    places::{Angle, Teinte},
+};
 
 fn charger(chemin: &str) -> Option<RgbaImage> {
     let octets = crate::fichier(chemin)?;
@@ -154,7 +157,7 @@ pub(crate) struct Sprite {
 pub(crate) struct Cle {
     pub bonhomme: Bonhomme,
     pub angle: Angle,
-    pub teinte: Option<[u8; 3]>,
+    pub teinte: Option<Teinte>,
 }
 
 /// Rectangle (x, y, l, h) des pixels visibles.
@@ -166,6 +169,19 @@ fn contour(image: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
         }
     }
     (d > 0).then(|| (g, h, d - g, b - h))
+}
+
+fn teinter(image: &mut RgbaImage, teinte: Teinte) {
+    let courbes = teinte
+        .gamma
+        .map(|g| std::array::from_fn::<f32, 256, _>(|i| (i as f32 / 255.).powf(g) * 255.));
+    for pixel in image.pixels_mut() {
+        let entree: [f32; 3] = std::array::from_fn(|c| courbes[c][usize::from(pixel.0[c])]);
+        for (canal, ligne) in pixel.0.iter_mut().zip(teinte.matrice) {
+            let somme: f32 = ligne.iter().zip(entree).map(|(m, e)| m * e).sum();
+            *canal = somme.round().clamp(0., 255.) as u8;
+        }
+    }
 }
 
 pub(crate) fn sprite(cle: Cle) -> Option<Sprite> {
@@ -180,11 +196,7 @@ pub(crate) fn sprite(cle: Cle) -> Option<Sprite> {
     let images = images.map(|image| {
         let mut rognee = imageops::crop_imm(&image, x, y, l, h).to_image();
         if let Some(teinte) = cle.teinte {
-            for pixel in rognee.pixels_mut() {
-                for (canal, t) in pixel.0.iter_mut().zip(teinte) {
-                    *canal = ((u16::from(*canal) * u16::from(t) + 127) / 255) as u8;
-                }
-            }
+            teinter(&mut rognee, teinte);
         }
         texture(rognee)
     });
@@ -324,6 +336,7 @@ impl Avatars {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::places::teinte_nuit;
 
     fn tous() -> impl Iterator<Item = Bonhomme> {
         std::iter::once(None)
@@ -335,7 +348,7 @@ mod tests {
     fn chaque_accessoire_se_fusionne_sous_les_trois_angles() {
         for bonhomme in tous() {
             for angle in [Angle::Face, Angle::Gauche, Angle::Droite] {
-                let cle = Cle { bonhomme, angle, teinte: Some([0xD9, 0xCF, 0xC4]) };
+                let cle = Cle { bonhomme, angle, teinte: Some(teinte_nuit(Decor::Salon)) };
                 let s = sprite(cle);
                 assert!(s.is_some(), "{bonhomme:?} {angle:?}");
                 let [x, y, l, h] = s.map(|s| s.cadre).unwrap_or_default();
@@ -351,7 +364,11 @@ mod tests {
         let depart = std::time::Instant::now();
         let octets: usize = tous()
             .filter_map(|bonhomme| {
-                sprite(Cle { bonhomme, angle: Angle::Face, teinte: Some([0xD9, 0xCF, 0xC4]) })
+                sprite(Cle {
+                    bonhomme,
+                    angle: Angle::Face,
+                    teinte: Some(teinte_nuit(Decor::Salon)),
+                })
             })
             .flat_map(|s| s.images.map(|i| i.as_bytes(0).map_or(0, <[u8]>::len)))
             .sum();

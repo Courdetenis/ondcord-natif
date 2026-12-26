@@ -38,10 +38,18 @@ pub(crate) struct Place {
     pub avant: f32,
 }
 
+/// Teinte de nuit : `matrice × calque^gamma`, canaux de 0 à 1.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+pub(crate) struct Teinte {
+    pub gamma: [f32; 3],
+    /// Une ligne par canal de sortie.
+    pub matrice: [[f32; 3]; 3],
+}
+
 #[derive(Default, Deserialize)]
 struct Teintes {
-    salon: String,
-    campement: String,
+    salon: Teinte,
+    campement: Teinte,
 }
 
 #[derive(Default, Deserialize)]
@@ -74,13 +82,11 @@ pub(crate) fn places(decor: Decor) -> &'static [Place] {
     }
 }
 
-pub(crate) fn teinte_nuit(decor: Decor) -> Option<[u8; 3]> {
-    let hexa = match decor {
-        Decor::Salon => &DECORS.teinte_nuit.salon,
-        Decor::Campement => &DECORS.teinte_nuit.campement,
-    };
-    let [_, r, v, b] = u32::from_str_radix(hexa.strip_prefix('#')?, 16).ok()?.to_be_bytes();
-    Some([r, v, b])
+pub(crate) fn teinte_nuit(decor: Decor) -> Teinte {
+    match decor {
+        Decor::Salon => DECORS.teinte_nuit.salon,
+        Decor::Campement => DECORS.teinte_nuit.campement,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -163,9 +169,8 @@ mod tests {
     fn dix_places_par_decor() {
         for decor in [Decor::Salon, Decor::Campement] {
             assert_eq!(places(decor).len(), PLACES);
-            assert!(teinte_nuit(decor).is_some());
+            assert!(teinte_nuit(decor).gamma.iter().all(|g| *g > 0.));
         }
-        assert_eq!(teinte_nuit(Decor::Salon), Some([0xD9, 0xCF, 0xC4]));
         assert!(CADRAGE.unite > 0.);
     }
 

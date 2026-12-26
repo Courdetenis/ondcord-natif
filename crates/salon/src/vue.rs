@@ -157,7 +157,7 @@ impl VueSalon {
         let cle = Cle {
             bonhomme: present.personne.bonhomme,
             angle: place.angle,
-            teinte: places::teinte_nuit(self.decor).filter(|_| self.nuit),
+            teinte: self.nuit.then(|| places::teinte_nuit(self.decor)),
         };
         Some((cle, place))
     }
