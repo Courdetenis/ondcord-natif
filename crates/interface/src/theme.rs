@@ -255,6 +255,8 @@ fn depuis_oklab([l_, a, b]: [f32; 3]) -> Rgba {
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
     ambiance: Ambiance,
+    /// Ambiance du serveur ouvert, qui passe avant celle de la personne.
+    serveur: Option<Ambiance>,
     mode: Mode,
     systeme_clair: bool,
     couleurs: Couleurs,
@@ -284,6 +286,7 @@ pub fn couleurs(cx: &App) -> Couleurs {
 pub fn initialiser(cx: &mut App) {
     cx.set_global(Theme {
         ambiance: Ambiance::default(),
+        serveur: None,
         mode: Mode::default(),
         systeme_clair: false,
         couleurs: Couleurs::resoudre(Ambiance::default(), false),
@@ -296,6 +299,11 @@ pub fn choisir(ambiance: Ambiance, mode: Mode, cx: &mut App) {
         theme.ambiance = ambiance;
         theme.mode = mode;
     });
+}
+
+/// Prend l'ambiance du serveur ouvert, ou rend la sienne à la personne.
+pub fn pour_serveur(ambiance: Option<Ambiance>, cx: &mut App) {
+    appliquer(cx, |theme| theme.serveur = ambiance);
 }
 
 fn systeme(apparence: WindowAppearance, cx: &mut App) {
@@ -317,7 +325,7 @@ fn appliquer(cx: &mut App, changer: impl FnOnce(&mut Theme)) {
         Mode::Sombre => false,
         Mode::Automatique => theme.systeme_clair,
     };
-    let couleurs = Couleurs::resoudre(theme.ambiance, clair);
+    let couleurs = Couleurs::resoudre(theme.serveur.unwrap_or(theme.ambiance), clair);
     let redessiner = couleurs != theme.couleurs
         || theme.mode != Theme::global(cx).mode
         || theme.ambiance != Theme::global(cx).ambiance;

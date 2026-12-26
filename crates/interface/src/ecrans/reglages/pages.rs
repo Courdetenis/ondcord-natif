@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     composants::*,
-    etat::{Ecran, Etape, Superposition},
+    etat::{Ecran, Superposition},
     jetons::{self, e},
     theme::couleurs,
 };
@@ -268,33 +268,19 @@ impl Reglages {
     }
 
     pub(super) fn bonhomme(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let image = self.etat.update(cx, |etat, _| etat.avatar(etat.moi, e(60.), false, window));
-        let etat = self.etat.clone();
+        let image = self.etat.update(cx, |etat, _| etat.avatar(etat.moi, e(44.), false, window));
         page("Mon bonhomme")
             .child(
                 div()
                     .flex()
                     .justify_center()
-                    .py(e(8.))
+                    .py(e(6.))
+                    .mb(e(6.))
                     .rounded(jetons::RAYON_MODALE)
                     .bg(couleurs(cx).b1)
-                    .child(Avatar::new(e(60.), image)),
+                    .child(Avatar::new(e(44.), image)),
             )
-            .child(
-                ligne(
-                    "Couleur, visage et accessoires",
-                    "C'est lui que tes amis voient dans les salons vocaux",
-                    Bouton::new("modifier", "Modifier mon bonhomme").principal().on_click(
-                        move |_, _, cx| {
-                            etat.update(cx, |etat, cx| {
-                                etat.aller(Ecran::Bienvenue(Etape::Couleur), cx);
-                            });
-                        },
-                    ),
-                    cx,
-                )
-                .mt(e(4.)),
-            )
+            .child(self.choix.clone())
             .into_any_element()
     }
 

@@ -55,7 +55,11 @@ pub fn lancer() {
 impl Application {
     pub fn exemple(cx: &mut Context<Self>) -> Self {
         let etat = cx.new(|_| exemple::etat());
-        cx.observe(&etat, |_, _, cx| cx.notify()).detach();
+        cx.observe(&etat, |_, etat, cx| {
+            accorder(&etat, cx);
+            cx.notify();
+        })
+        .detach();
         Self { etat, courante: None, superposee: None }
     }
 
@@ -201,6 +205,21 @@ fn icone_vocal(salon: &protocole::Salon) -> &'static str {
         ("AFK", _) => "moon",
         (_, GenreSalon::Vocal { .. } | GenreSalon::Texte) => icone_salon(salon),
     }
+}
+
+/// Donne à la fenêtre l'ambiance du serveur montré.
+pub(crate) fn accorder(etat: &Entity<Etat>, cx: &mut App) {
+    let etat = etat.read(cx);
+    if etat.superposition == Some(Superposition::CreerServeur) {
+        return; // Cette fenêtre fait essayer les ambiances.
+    }
+    let serveur = match etat.ecran {
+        Ecran::Texte(_) | Ecran::Vocal(_) | Ecran::Partage(..) => Some(etat.serveur),
+        Ecran::ReglagesServeur(id) => Some(id),
+        _ => None,
+    };
+    let ambiance = serveur.and_then(|id| etat.serveur(id)).map(|s| s.ambiance);
+    theme::pour_serveur(ambiance, cx);
 }
 
 /// Bas de la colonne de gauche, commun aux serveurs et aux messages privés.

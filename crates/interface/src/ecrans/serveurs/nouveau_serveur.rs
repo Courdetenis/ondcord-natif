@@ -41,7 +41,8 @@ pub struct CreerServeur {
 /// L'ambiance essayée change toute l'application le temps du choix.
 fn essayer(ambiance: Ambiance, cx: &mut gpui_kit::App) {
     let mode = if ambiance == Ambiance::LaitFraise { Mode::Clair } else { Mode::Sombre };
-    theme::choisir(ambiance, mode, cx);
+    theme::choisir(theme::Theme::global(cx).ambiance(), mode, cx);
+    theme::pour_serveur(Some(ambiance), cx);
 }
 
 impl CreerServeur {
@@ -53,7 +54,11 @@ impl CreerServeur {
         window.focus(&gpui_kit::Focusable::focus_handle(&nom, cx), cx);
         // En mode clair, rien ne change tant qu'aucune ambiance n'est choisie.
         let (avant, mode) = (theme::Theme::global(cx).ambiance(), theme::Theme::global(cx).mode());
-        cx.on_release(move |_, cx| theme::choisir(avant, mode, cx)).detach();
+        cx.on_release(move |vue: &mut Self, cx| {
+            theme::choisir(avant, mode, cx);
+            crate::application::accorder(&vue.etat, cx);
+        })
+        .detach();
         if !couleurs(cx).clair {
             essayer(Ambiance::Caramel, cx);
         }

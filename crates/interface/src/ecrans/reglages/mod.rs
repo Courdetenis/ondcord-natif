@@ -57,6 +57,7 @@ pub struct Reglages {
     etat: Entity<Etat>,
     focus: FocusHandle,
     soundboard: bool,
+    choix: Entity<crate::ecrans::createur::Choix>,
 
     // Voix et son
     micro: Entity<ListeDeroulante>,
@@ -157,7 +158,9 @@ impl Reglages {
             champ(String::new(), "Nouveau mot de passe", true, cx),
         ];
 
+        let choix = cx.new(|cx| crate::ecrans::createur::Choix::new(etat.clone(), window, cx));
         Self {
+            choix,
             etat,
             focus,
             soundboard: false,

@@ -128,15 +128,3 @@ pub(crate) fn superposition(
         }
     }
 }
-
-/// Écran pas encore construit.
-pub(crate) fn a_faire(nom: &'static str, cx: &App) -> impl IntoElement + use<> {
-    let c = couleurs(cx);
-    racine(cx)
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(c.b2)
-        .child(div().titre(jetons::TITRE_20).text_color(c.discret).child(nom))
-}
