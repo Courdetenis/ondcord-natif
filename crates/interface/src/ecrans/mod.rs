@@ -57,9 +57,9 @@ pub(crate) fn avec_rail(ecran: Ecran) -> bool {
     )
 }
 
-/// Les amis et les réglages dessinent leur propre colonne.
+/// Les amis et les réglages dessinent leur propre colonne ; un partage prend toute la place.
 pub(crate) fn avec_colonne(ecran: Ecran) -> bool {
-    matches!(ecran, Ecran::Texte(_) | Ecran::Vocal(_) | Ecran::Partage(..))
+    matches!(ecran, Ecran::Texte(_) | Ecran::Vocal(_))
 }
 
 fn createur(etape: Etape) -> bool {
