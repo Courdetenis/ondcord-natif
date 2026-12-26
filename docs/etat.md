@@ -51,6 +51,15 @@ Ryzen 7 5700X, RTX 3060 Ti. CPU en part de la machine entière.
 - capture-windows : un essai du 25 décembre n'a reçu aucune image. Jamais reproduit.
 - capture-linux : une chute ancienne à 1 Mb/s et un son à −55 dB. Jamais reproduits.
 
+## Défauts connus sous Windows
+
+Vus sur la photo prise par la CI (Windows Server 2025, sans carte graphique) :
+
+- la barre de titre du système s'affiche au-dessus de celle d'OndCord ;
+- les titres ne prennent pas la police Bricolage Grotesque.
+
+La CI ouvre la fenêtre et lit la liste des écrans et des fenêtres. Elle n'essaie ni le son, ni la capture, ni la réception.
+
 ## Machine
 
 - Compiler : `./outils/compiler.sh`, jamais `cargo` directement. Si sccache échoue : `RUSTC_WRAPPER=/usr/bin/env`.
