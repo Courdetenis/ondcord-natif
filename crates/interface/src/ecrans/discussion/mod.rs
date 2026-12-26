@@ -1,35 +1,623 @@
 //! Salon texte (maquette 01).
 
-use gpui_kit::{Context, Entity, Window, prelude::*};
+mod exemple;
+mod fil;
+mod panneaux;
+mod rangee;
+
+use std::{collections::HashMap, path::PathBuf, time::Duration};
+
+use gpui_kit::{
+    AppContext as _, ClipboardEntry, Context, Entity, ExternalPaths, FocusHandle, Focusable as _,
+    ListAlignment, ListOffset, ListState, PathPromptOptions, SharedString, Window,
+    base::input::{Enter, InputEvent, InputState, Paste},
+    div, list,
+    prelude::*,
+    px,
+};
 use protocole::IdSalon;
 
+use self::{
+    fil::{Charge, Depot, Envoi, Genre, Piece},
+    panneaux::{Droite, Fenetre, Panneau},
+};
 use crate::{
-    ecrans::{Scene, a_faire},
+    composants::*,
+    ecrans::Scene,
     etat::{Ecran, Etat},
     exemple::GENERAL,
+    theme::couleurs,
 };
 
+/// Délais qui imitent le serveur.
+const ENVOI: Duration = Duration::from_millis(600);
+const LECTURE: Duration = Duration::from_millis(900);
+/// En dessous, le panneau de droite ne s'ouvre que sur demande.
+const LARGEUR_AVEC_MEMBRES: f32 = 1200.;
+
 pub struct Discussion {
-    _etat: Entity<Etat>,
+    etat: Entity<Etat>,
+    salon: IdSalon,
+    nom: SharedString,
+    depot: Entity<Depot>,
+    saisie: Entity<Saisie>,
+    liste: ListState,
+    /// Ce que la liste connaît, pour ne lui signaler que les changements.
+    ids: Vec<u32>,
+    survole: Option<u32>,
+    focus: HashMap<u32, FocusHandle>,
+    panneau: Option<Panneau>,
+    /// `None` : les membres si la fenêtre est assez large.
+    droite: Option<Droite>,
+    reagir: Option<u32>,
+    reponse: Option<u32>,
+    edition: Option<u32>,
+    surligne: Option<u32>,
+    enregistres: Vec<(u32, usize)>,
+    erreur: Option<SharedString>,
+    modale: Entity<EtatModale>,
+    fenetre: Option<Fenetre>,
+    recherche: Entity<InputState>,
 }
 
 impl Discussion {
-    pub fn new(etat: Entity<Etat>, _salon: IdSalon, _: &mut Window, _: &mut Context<Self>) -> Self {
-        Self { _etat: etat }
+    pub fn new(
+        etat: Entity<Etat>,
+        salon: IdSalon,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let nom: SharedString =
+            etat.read(cx).salon(salon).map(|s| s.nom.clone()).unwrap_or_default().into();
+        let depot = Depot::de(&etat, cx);
+        let saisie = cx.new(|cx| Saisie::new(format!("Écrire dans {nom}"), window, cx));
+        let brouillon = depot.update(cx, |d, _| d.fil(salon).brouillon.clone());
+        saisie.update(cx, |s, cx| {
+            if !brouillon.is_empty() {
+                s.definir_texte(&brouillon, window, cx);
+            }
+            s.ecrivent(exemple::ecrivent(salon), cx);
+        });
+        let recherche = cx.new(|cx| InputState::new(window, cx).placeholder("Chercher un mot"));
+        let modale = cx.new(|cx| EtatModale::new(cx));
+        cx.observe(&etat, |_, _, cx| cx.notify()).detach();
+        cx.observe(&depot, |vue, _, cx| {
+            vue.accorder(cx);
+            cx.notify();
+        })
+        .detach();
+        cx.observe(&modale, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&recherche, |_, _, evenement, cx| {
+            if matches!(evenement, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe_in(&saisie, window, |vue, _, evenement, window, cx| {
+            vue.sur_saisie(evenement, window, cx);
+        })
+        .detach();
+        // Le texte en cours attend qu'on revienne dans le salon.
+        cx.on_release(|vue, cx| {
+            let texte = vue.saisie.read(cx).texte(cx).to_string();
+            let (salon, edition) = (vue.salon, vue.edition);
+            vue.depot.update(cx, |d, _| {
+                if edition.is_none() {
+                    d.fil(salon).brouillon = texte;
+                }
+            });
+        })
+        .detach();
+
+        let mut vue = Self {
+            etat,
+            salon,
+            nom,
+            depot,
+            saisie,
+            liste: ListState::new(0, ListAlignment::Bottom, px(400.)),
+            ids: Vec::new(),
+            survole: None,
+            focus: HashMap::new(),
+            panneau: None,
+            droite: None,
+            reagir: None,
+            reponse: None,
+            edition: None,
+            surligne: None,
+            enregistres: Vec::new(),
+            erreur: None,
+            modale,
+            fenetre: None,
+            recherche,
+        };
+        vue.accorder(cx);
+        if vue.charge(cx) == Charge::EnCours {
+            vue.lire(cx);
+        }
+        vue
+    }
+
+    fn charge(&self, cx: &Context<Self>) -> Charge {
+        self.depot.read(cx).fils.get(&self.salon).map_or(Charge::Pret, |f| f.charge)
+    }
+
+    /// Signale à la liste les messages ajoutés ou retirés.
+    fn accorder(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<u32> = self
+            .depot
+            .read(cx)
+            .fils
+            .get(&self.salon)
+            .map(|f| f.messages.iter().map(|m| m.id).collect())
+            .unwrap_or_default();
+        if ids == self.ids {
+            return;
+        }
+        let debut = self.ids.iter().zip(&ids).take_while(|(a, b)| a == b).count();
+        let fin = self.ids[debut..]
+            .iter()
+            .rev()
+            .zip(ids[debut..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        self.liste.splice(debut..self.ids.len() - fin, ids.len() - fin - debut);
+        self.ids = ids;
+    }
+
+    /// Imite la lecture des messages sur le serveur.
+    fn lire(&mut self, cx: &mut Context<Self>) {
+        let salon = self.salon;
+        let depot = self.depot.clone();
+        depot.update(cx, |d, cx| {
+            d.fil(salon).charge = Charge::EnCours;
+            cx.notify();
+        });
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(LECTURE).await;
+            depot.update(cx, |d, cx| {
+                let fil = d.fil(salon);
+                fil.charge = Charge::Pret;
+                if fil.messages.is_empty() && salon == IdSalon(10) {
+                    fil.messages.push(fil::Message::new(
+                        41,
+                        crate::exemple::NONO,
+                        "Hier",
+                        "22:40",
+                        "séance vendredi, je m'occupe du pop-corn",
+                    ));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Imite la réponse du serveur à un envoi.
+    fn confirmer(&self, id: u32, cx: &mut Context<Self>) {
+        let salon = self.salon;
+        let depot = self.depot.clone();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(ENVOI).await;
+            depot.update(cx, |d, cx| {
+                if let Some(message) = d.message(salon, id) {
+                    message.envoi = Envoi::Recu;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn envoyer(&mut self, texte: &str, pieces: Vec<Piece>, cx: &mut Context<Self>) {
+        let salon = self.salon;
+        let moi = self.etat.read(cx).moi;
+        let reponse = self.reponse.take();
+        let id = self.depot.update(cx, |d, cx| {
+            cx.notify();
+            d.envoyer(salon, moi, texte, reponse, pieces)
+        });
+        self.accorder(cx);
+        self.liste.scroll_to(ListOffset { item_ix: self.ids.len(), offset_in_item: px(0.) });
+        self.surligne = None;
+        self.confirmer(id, cx);
+        cx.notify();
+    }
+
+    /// Envoie ce qui est écrit avec les pièces en attente, ou termine la modification.
+    fn valider(&mut self, texte: String, window: &mut Window, cx: &mut Context<Self>) {
+        let salon = self.salon;
+        if let Some(id) = self.edition.take() {
+            self.depot.update(cx, |d, cx| {
+                if let Some(m) = d.message(salon, id)
+                    && m.texte != texte
+                {
+                    (m.texte, m.blocs, m.modifie) = (texte, None, true);
+                }
+                cx.notify();
+            });
+            self.liste.remeasure();
+            self.reprendre_brouillon(window, cx);
+            return;
+        }
+        let pieces = self.depot.update(cx, |d, _| {
+            let fil = d.fil(salon);
+            fil.brouillon.clear();
+            std::mem::take(&mut fil.pieces)
+        });
+        self.erreur = None;
+        window.focus(&self.saisie.focus_handle(cx), cx);
+        self.envoyer(&texte, pieces, cx);
+    }
+
+    fn reprendre_brouillon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let salon = self.salon;
+        let brouillon = self.depot.update(cx, |d, _| d.fil(salon).brouillon.clone());
+        self.saisie.update(cx, |s, cx| s.definir_texte(&brouillon, window, cx));
+    }
+
+    fn sur_saisie(
+        &mut self,
+        evenement: &EvenementSaisie,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match evenement {
+            EvenementSaisie::Envoyer(texte) => self.valider(texte.clone(), window, cx),
+            EvenementSaisie::Joindre => self.basculer(Panneau::Plus, cx),
+            EvenementSaisie::Gif => self.basculer(Panneau::Gif, cx),
+            EvenementSaisie::Autocollant => self.basculer(Panneau::Autocollant, cx),
+            EvenementSaisie::Emoji => self.basculer(Panneau::Emoji, cx),
+            EvenementSaisie::Ecrit => {}
+        }
+    }
+
+    fn basculer(&mut self, panneau: Panneau, cx: &mut Context<Self>) {
+        self.panneau = (self.panneau != Some(panneau)).then_some(panneau);
+        cx.notify();
+    }
+
+    fn joindre(&mut self, chemins: &[PathBuf], cx: &mut Context<Self>) {
+        let salon = self.salon;
+        let mut erreur = None;
+        let pieces: Vec<Piece> = chemins
+            .iter()
+            .filter_map(|c| Piece::depuis(c.clone()).map_err(|e| erreur = Some(e)).ok())
+            .collect();
+        self.erreur = erreur;
+        self.depot.update(cx, |d, cx| {
+            d.fil(salon).pieces.extend(pieces);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    /// Fenêtre de choix du système.
+    fn choisir(&mut self, pour: Panneau, window: &mut Window, cx: &mut Context<Self>) {
+        self.panneau = None;
+        let choix = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: pour == Panneau::Plus,
+            prompt: Some("Choisir".into()),
+        });
+        cx.spawn_in(window, async move |vue, cx| {
+            let choisi = choix.await;
+            // La vue peut avoir disparu entre-temps.
+            let _ = vue.update(cx, |vue, cx| match choisi {
+                Ok(Ok(Some(chemins))) => vue.choisis(pour, &chemins, cx),
+                Ok(Err(_)) => {
+                    vue.erreur = Some(
+                        "Impossible d'ouvrir le choix de fichier. Glisse le fichier ici.".into(),
+                    );
+                    cx.notify();
+                }
+                _ => {}
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn choisis(&mut self, pour: Panneau, chemins: &[PathBuf], cx: &mut Context<Self>) {
+        match (pour, chemins.first().map(|c| Piece::depuis(c.clone()))) {
+            (Panneau::Plus, _) => self.joindre(chemins, cx),
+            (Panneau::Autocollant, Some(Ok(mut piece))) if piece.genre == Genre::Image => {
+                piece.genre = Genre::Autocollant;
+                (piece.largeur, piece.hauteur) = (160, 160);
+                self.depot.update(cx, |d, cx| {
+                    d.autocollants.push(piece);
+                    cx.notify();
+                });
+                self.panneau = Some(Panneau::Autocollant);
+                cx.notify();
+            }
+            (Panneau::Gif, Some(Ok(piece))) if piece.nom.to_lowercase().ends_with(".gif") => {
+                self.envoyer("", vec![piece], cx);
+            }
+            (_, Some(Err(erreur))) => {
+                self.erreur = Some(erreur);
+                cx.notify();
+            }
+            _ => {
+                self.erreur = Some(if pour == Panneau::Gif {
+                    "Ce n'est pas un GIF. Choisis un fichier .gif.".into()
+                } else {
+                    "Ce n'est pas une image. Choisis un PNG, un JPEG ou un WebP.".into()
+                });
+                cx.notify();
+            }
+        }
+    }
+
+    /// Ctrl+V d'une image ou de fichiers. Le texte reste au champ.
+    fn coller(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(presse_papiers) = cx.read_from_clipboard() else { return false };
+        let mut pris = false;
+        for entree in presse_papiers.into_entries() {
+            match entree {
+                ClipboardEntry::ExternalPaths(chemins) => {
+                    self.joindre(chemins.paths(), cx);
+                    pris = true;
+                }
+                ClipboardEntry::Image(image) => {
+                    let piece = Piece {
+                        octets: image.bytes.len() as u64,
+                        source: Some(std::sync::Arc::new(image).into()),
+                        ..exemple::image("image collée.png", exemple::carte_salon(false), 0, 0)
+                    };
+                    let salon = self.salon;
+                    self.depot.update(cx, |d, cx| {
+                        d.fil(salon).pieces.push(piece);
+                        cx.notify();
+                    });
+                    pris = true;
+                }
+                ClipboardEntry::String(_) => {}
+            }
+        }
+        pris
+    }
+
+    /// Échap : ferme ce qui est ouvert, du plus proche au plus lointain.
+    fn echapper(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panneau.take().is_some()
+            || self.reagir.take().is_some()
+            || self.reponse.take().is_some()
+            || self.erreur.take().is_some()
+        {
+        } else if self.edition.take().is_some() {
+            self.reprendre_brouillon(window, cx);
+        } else if matches!(self.droite, Some(Droite::Recherche | Droite::Epingles)) {
+            self.droite = None;
+        } else {
+            cx.propagate();
+            return;
+        }
+        cx.notify();
+    }
+
+    fn droite(&self, window: &Window) -> Droite {
+        self.droite.unwrap_or(if f32::from(window.viewport_size().width) < LARGEUR_AVEC_MEMBRES {
+            Droite::Rien
+        } else {
+            Droite::Membres
+        })
+    }
+
+    fn montrer(&mut self, droite: Droite, window: &mut Window, cx: &mut Context<Self>) {
+        let ouvert = self.droite(window) == droite;
+        self.droite = Some(if ouvert { Droite::Rien } else { droite });
+        if !ouvert && droite == Droite::Recherche {
+            window.focus(&self.recherche.focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    fn aller_au_message(&mut self, id: u32, cx: &mut Context<Self>) {
+        if let Some(rang) = self.ids.iter().position(|i| *i == id) {
+            self.liste.scroll_to_reveal_item(rang);
+            self.surligne = Some(id);
+            cx.notify();
+        }
+    }
+
+    fn entete(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let droite = self.droite(window);
+        let bouton = |cible: Droite, icone, nom| {
+            let vue = cx.entity();
+            BoutonIcone::new(nom, icone, nom).actif(droite == cible).on_click(
+                move |_, window, cx| {
+                    vue.update(cx, |vue, cx| vue.montrer(cible, window, cx));
+                },
+            )
+        };
+        EnTete::new(Some("hash"), self.nom.clone())
+            .child(bouton(Droite::Epingles, "push-pin", "Messages épinglés"))
+            .child(bouton(Droite::Recherche, "magnifying-glass", "Rechercher"))
+            .child(bouton(Droite::Membres, "users-three", "Membres"))
+    }
+
+    fn contenu(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        match self.charge(cx) {
+            Charge::EnCours => panneaux::chargement(cx),
+            Charge::Echec => {
+                let vue = cx.entity();
+                panneaux::annonce(
+                    "warning",
+                    "Les messages ne sont pas arrivés",
+                    "Vérifie ta connexion, puis réessaie.".into(),
+                    cx,
+                )
+                .child(
+                    Bouton::new("relire", "Réessayer")
+                        .principal()
+                        .on_click(move |_, _, cx| vue.update(cx, Self::lire)),
+                )
+                .into_any_element()
+            }
+            Charge::Pret if self.ids.is_empty() => panneaux::annonce(
+                "hash",
+                "C'est calme ici",
+                format!("Écris le premier message dans {}.", self.nom).into(),
+                cx,
+            )
+            .into_any_element(),
+            Charge::Pret => {
+                let vue = cx.entity();
+                list(self.liste.clone(), move |rang, window, cx| {
+                    vue.update(cx, |vue, cx| vue.rangee(rang, window, cx))
+                })
+                .size_full()
+                .into_any_element()
+            }
+        }
     }
 }
 
 impl Render for Discussion {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        a_faire("Discussion", cx)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = couleurs(cx);
+        let vue = cx.entity();
+        let fermer_panneau = cx.listener(|vue, _: &gpui_kit::MouseDownEvent, _, cx| {
+            if vue.panneau.take().is_some() {
+                cx.notify();
+            }
+        });
+        let haut = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .on_any_mouse_down(fermer_panneau)
+            .child(self.entete(window, cx))
+            .child(div().flex_1().min_h_0().child(self.contenu(cx)));
+
+        let bas = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .children(self.bandeaux(cx))
+            // Entrée envoie aussi des pièces sans texte, que le champ garderait pour lui.
+            .capture_action(cx.listener(|vue, entree: &Enter, window, cx| {
+                let vide = vue.saisie.read(cx).texte(cx).trim().is_empty();
+                let salon = vue.salon;
+                let pieces =
+                    vue.depot.read(cx).fils.get(&salon).is_some_and(|f| !f.pieces.is_empty());
+                if vide && pieces && !entree.shift {
+                    vue.valider(String::new(), window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|vue, _: &Paste, _, cx| {
+                if vue.coller(cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(self.saisie.clone())
+            .children(self.panneau.map(|p| self.panneau_saisie(p, cx)));
+
+        let centre = div()
+            .group("centre")
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .bg(c.b2)
+            .on_drop(move |chemins: &ExternalPaths, _, cx| {
+                vue.update(cx, |vue, cx| vue.joindre(chemins.paths(), cx));
+            })
+            .child(haut)
+            .child(bas)
+            .child(panneaux::depose(&self.nom, cx));
+
+        div()
+            .flex()
+            .size_full()
+            .on_action(cx.listener(|vue, _: &gpui_kit::base::actions::Cancel, window, cx| {
+                vue.echapper(window, cx);
+            }))
+            .on_key_down(cx.listener(|vue, touche: &gpui_kit::KeyDownEvent, window, cx| {
+                if touche.keystroke.key == "escape" {
+                    vue.echapper(window, cx);
+                }
+            }))
+            .child(centre)
+            .children(self.panneau_droit(window, cx))
+            .children(self.fenetre_ouverte(window, cx))
     }
 }
 
 pub fn scenes() -> Vec<Scene> {
-    vec![Scene {
-        nom: "01-chat",
-        clair: false,
-        preparer: |etat, cx| etat.aller(Ecran::Texte(GENERAL), cx),
-        clics: &[],
-    }]
+    macro_rules! scene {
+        ($nom:literal, $salon:expr, $clair:literal, $clics:expr) => {
+            Scene {
+                nom: $nom,
+                clair: $clair,
+                preparer: |etat, cx| etat.aller(Ecran::Texte($salon), cx),
+                clics: $clics,
+            }
+        };
+    }
+    vec![
+        scene!("01-chat", GENERAL, false, &[]),
+        scene!("01-chat-clair", GENERAL, true, &[]),
+        scene!("01-medias", IdSalon(2), false, &[]),
+        scene!("01-medias-clair", IdSalon(2), true, &[]),
+        scene!("01-brouillon", IdSalon(3), false, &[]),
+        scene!("01-vide", IdSalon(4), false, &[]),
+        scene!("01-vide-clair", IdSalon(4), true, &[]),
+        scene!("01-chargement", IdSalon(8), false, &[]),
+        scene!("01-erreur", IdSalon(10), false, &[]),
+        scene!("01-plus", GENERAL, false, &[(368., 852.)]),
+        scene!("01-gif", GENERAL, false, &[(1061., 852.)]),
+        scene!("01-autocollants", GENERAL, false, &[(1091., 852.)]),
+        scene!("01-emojis", GENERAL, false, &[(1121., 852.)]),
+        scene!("01-emojis-clair", GENERAL, true, &[(1121., 852.)]),
+        scene!("01-actions", GENERAL, false, &[(700., 185.)]),
+        scene!("01-reactions", GENERAL, false, &[(700., 185.), (1030., 152.)]),
+        scene!("01-recherche", GENERAL, false, &[(1090., 62.)]),
+        scene!("01-epingles", IdSalon(2), false, &[(1042., 62.)]),
+        scene!("01-image", GENERAL, false, &[(688., 530.)]),
+        scene!("01-sans-membres", GENERAL, false, &[(1138., 62.)]),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{TestAppContext, base::Root};
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn ecrire_envoyer_et_echap(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).unwrap());
+        let mut vue = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let etat = cx.new(|_| crate::exemple::etat());
+            let discussion = cx.new(|cx| Discussion::new(etat, GENERAL, window, cx));
+            vue = Some(discussion.clone());
+            Root::new(discussion, window, cx)
+        });
+        let vue = vue.unwrap();
+        vue.update_in(cx, |v, window, cx| window.focus(&v.saisie.focus_handle(cx), cx));
+
+        cx.simulate_input("salut");
+        cx.simulate_keystrokes("enter");
+        let dernier = |v: &Discussion, cx: &gpui_kit::App| {
+            let m = v.depot.read(cx).fils[&GENERAL].messages.last().unwrap();
+            (m.texte.clone(), m.envoi, v.ids.len())
+        };
+        assert_eq!(vue.read_with(cx, dernier), ("salut".into(), Envoi::EnCours, 5));
+        cx.executor().advance_clock(ENVOI);
+        cx.run_until_parked();
+        assert_eq!(vue.read_with(cx, dernier).1, Envoi::Recu);
+
+        vue.update(cx, |v, cx| v.basculer(Panneau::Emoji, cx));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(vue.read_with(cx, |v, _| v.panneau), None);
+    }
 }
