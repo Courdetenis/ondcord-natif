@@ -105,6 +105,18 @@ fn faire_parler(vue: &mut VueSalon, parle: &BTreeSet<usize>, cx: &mut Context<Vu
     }
 }
 
+/// Les pixels d'une image de GPUI, remis en RGBA.
+fn lire(image: Option<Arc<RenderImage>>) -> Result<image::RgbaImage, Box<dyn Error>> {
+    let image = image.ok_or("image impossible")?;
+    let taille = image.size(0);
+    let (l, h) = (i32::from(taille.width) as u32, i32::from(taille.height) as u32);
+    let mut octets = image.as_bytes(0).ok_or("image vide")?.to_vec();
+    for pixel in octets.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Ok(image::RgbaImage::from_raw(l, h, octets).ok_or("taille")?)
+}
+
 /// Rend hors écran, sans ouvrir de fenêtre.
 fn capturer(o: &Options, dossier: &str) -> Result<(), Box<dyn Error>> {
     std::fs::create_dir_all(dossier)?;
@@ -153,10 +165,11 @@ fn capturer(o: &Options, dossier: &str) -> Result<(), Box<dyn Error>> {
     }
     planche.save(format!("{dossier}/avatars.png"))?;
 
-    // Planche des portraits : chaque accessoire dans sa couleur d'origine puis les huit autres.
-    let mut planche = image::RgbaImage::from_pixel(155 * 9, 240 * 9, [95, 70, 140, 255].into());
+    // Planche des cartes du créateur, chaque accessoire dans sa couleur d'origine puis les
+    // huit autres ; puis les grands aperçus et les profils des dix.
     let couleurs: Vec<_> =
         std::iter::once(None).chain(CouleurAccessoire::TOUS.iter().copied().map(Some)).collect();
+    let mut planche = image::RgbaImage::new(260 * 9, 260 * 9);
     for (y, a) in A::TOUS.iter().enumerate() {
         for (x, couleur_accessoire) in couleurs.iter().enumerate() {
             let b = Bonhomme {
@@ -164,17 +177,23 @@ fn capturer(o: &Options, dossier: &str) -> Result<(), Box<dyn Error>> {
                 couleur_accessoire: *couleur_accessoire,
                 ..Bonhomme::default()
             };
-            let portrait = salon::portrait(&b, false, 240).ok_or("portrait impossible")?;
-            let mut octets = portrait.as_bytes(0).ok_or("portrait vide")?.to_vec();
-            for pixel in octets.as_chunks_mut::<4>().0 {
-                pixel.swap(0, 2);
-            }
-            let largeur = octets.len() as u32 / (240 * 4);
-            let portrait = image::RgbaImage::from_raw(largeur, 240, octets).ok_or("taille")?;
-            image::imageops::overlay(&mut planche, &portrait, 155 * x as i64, 240 * y as i64);
+            let carte = lire(salon::vignette(&b))?;
+            image::imageops::overlay(&mut planche, &carte, 260 * x as i64, 260 * y as i64);
         }
     }
-    planche.save(format!("{dossier}/portraits.png"))?;
+    planche.save(format!("{dossier}/vignettes.png"))?;
+    let mut grands = image::RgbaImage::new(432 * 5, 540 * 2);
+    let mut profils = image::RgbaImage::new(352 * 5, 352 * 2);
+    for (i, p) in personnes(10).iter().enumerate() {
+        let b = p.bonhomme;
+        let grand = lire(salon::debout(&b, i % 2 == 1))?;
+        let grand = image::imageops::thumbnail(&grand, 432, 540);
+        let (x, y) = ((i % 5) as i64, (i / 5) as i64);
+        image::imageops::overlay(&mut grands, &grand, 432 * x, 540 * y);
+        image::imageops::overlay(&mut profils, &lire(salon::profil(&b, 352))?, 352 * x, 352 * y);
+    }
+    grands.save(format!("{dossier}/debout.png"))?;
+    profils.save(format!("{dossier}/profils.png"))?;
     Ok(())
 }
 

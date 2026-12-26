@@ -3,21 +3,35 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, ElementId, Entity, FontWeight, SharedString,
+    AnyElement, AppContext as _, Context, ElementId, Entity, FontWeight, ImageSource, SharedString,
     Subscription, Task, Window,
     base::{Radio, RadioGroup},
     div, img,
     prelude::*,
     px,
 };
+use protocole::{Accessoire, Bonhomme};
 
 use super::{Bienvenue, Choix, Situation, choisir, choix, commun::*, exemple};
 use crate::{
     composants::*,
-    etat::Etape,
+    ecrans::createur::calques,
+    etat::{Etape, Etat},
     jetons::{self, e},
     theme::{contour, couleurs, filet_interieur},
 };
+
+/// Le bonhomme de la personne connectée.
+fn moi(etat: &Etat) -> Bonhomme {
+    etat.utilisateur(etat.moi).map(|u| u.bonhomme).unwrap_or_default()
+}
+
+/// Le bonhomme sur son pouf, à gauche des étapes 15 et 16. Vide s'il ne se dessine pas.
+fn grand_apercu(b: &Bonhomme, bouche_ouverte: bool, cx: &mut gpui_kit::App) -> ImageSource {
+    calques::debout(b, bouche_ouverte, cx)
+        .map(ImageSource::Render)
+        .unwrap_or_else(|| image!("createur/fond.png"))
+}
 
 /// Un essai dure 5 secondes, avancé par pas de 100 ms.
 const PAS: u8 = 50;
@@ -404,7 +418,14 @@ impl Bienvenue {
             ));
         let parle = choix.situation == Situation::Normale;
         let nom = self.nom_sur_image(parle, cx);
-        deux_colonnes(image!("bienvenue/bigC.png"), Some(nom), false, formulaire, cx)
+        // Le bonhomme met son casque et répète.
+        let b = Bonhomme {
+            accessoire: Some(Accessoire::Casque),
+            couleur_accessoire: None,
+            ..moi(self.etat.read(cx))
+        };
+        let image = grand_apercu(&b, parle && b.bouche_animee, cx);
+        deux_colonnes(image, Some(nom), false, formulaire, cx)
     }
 
     /// Les deux cartes « Mon bonhomme » et « Ma webcam ».
@@ -460,20 +481,16 @@ impl Bienvenue {
                 .child(dessin)
                 .on_change(move |_, _, _, cx| choisir(cx, |c| c.webcam = i == 1))
         };
+        let b = moi(self.etat.read(cx));
+        let apercu = calques::profil(&b, 88, cx)
+            .map(|i| img(ImageSource::Render(i)).size(e(11.)).rounded(jetons::RAYON_CONTROLE));
+        let apercu = div().flex_none().size(e(11.)).children(apercu).into_any_element();
         RadioGroup::new("source")
             .flex()
             .flex_col()
             .flex_none()
             .gap(e(2.))
-            .child(carte(
-                0,
-                "Mon bonhomme",
-                "Il bouge et parle avec ta voix",
-                img(image!("bienvenue/apercu-bonhomme.png"))
-                    .size(e(11.))
-                    .rounded(jetons::RAYON_CONTROLE)
-                    .into_any_element(),
-            ))
+            .child(carte(0, "Mon bonhomme", "Il bouge et parle avec ta voix", apercu))
             .child(carte(
                 1,
                 "Ma webcam",
@@ -599,7 +616,8 @@ impl Bienvenue {
             .child(self.nom_sur_image(false, cx))
             .when(self.appareils.apercu, |d| d.child(self.apercu(cx)))
             .into_any_element();
-        deux_colonnes(image!("bienvenue/bigB.png"), Some(sur_image), false, formulaire, cx)
+        let image = grand_apercu(&moi(self.etat.read(cx)), false, cx);
+        deux_colonnes(image, Some(sur_image), false, formulaire, cx)
     }
 }
 

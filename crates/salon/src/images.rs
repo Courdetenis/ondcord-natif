@@ -11,7 +11,7 @@ use crate::{
     places::{Angle, Teinte},
 };
 
-fn charger(chemin: &str) -> Option<RgbaImage> {
+pub(crate) fn charger(chemin: &str) -> Option<RgbaImage> {
     let octets = crate::fichier(chemin)?;
     image::load_from_memory_with_format(octets, image::ImageFormat::Png)
         .ok()
@@ -22,7 +22,7 @@ fn calque(angle: Angle, nom: &str) -> Option<RgbaImage> {
     charger(&format!("bonhommes/{}/{nom}.png", angle.nom()))
 }
 
-fn nom_accessoire(a: Accessoire, corps: CouleurCorps) -> String {
+pub(crate) fn nom_accessoire(a: Accessoire, corps: CouleurCorps) -> String {
     if a.suit_le_corps() {
         format!("accessoire-{}-{}", a.calque(), corps.calque())
     } else {
@@ -70,7 +70,7 @@ fn matiere_principale(a: Accessoire, [r, v, b]: [u8; 3]) -> bool {
 
 /// Change la couleur en gardant le modelé du rendu : la luminance médiane donne
 /// la pastille, plus sombre va vers le noir, plus clair vers le blanc.
-fn recolorer(image: &mut RgbaImage, a: Accessoire, couleur: CouleurAccessoire) {
+pub(crate) fn recolorer(image: &mut RgbaImage, a: Accessoire, couleur: CouleurAccessoire) {
     let luminance = |[r, v, b, _]: [u8; 4]| {
         (0.299 * f32::from(r) + 0.587 * f32::from(v) + 0.114 * f32::from(b)) / 255.
     };
@@ -240,31 +240,6 @@ pub(crate) fn ombre() -> Arc<RenderImage> {
     texture(RgbaImage::from_fn(l, h, |x, y| Rgba([0x1C, 0x0E, 0x18, flou.get_pixel(x, y).0[0]])))
 }
 
-/// Le bonhomme entier, de face, fond transparent, haut de `pixels`. Le cadre
-/// est le même pour tous : changer d'accessoire ne fait ni sauter ni grandir
-/// le corps. Recompose à chaque appel, à garder par l'appelant.
-pub fn portrait(
-    bonhomme: &Bonhomme,
-    bouche_ouverte: bool,
-    pixels: u32,
-) -> Option<Arc<RenderImage>> {
-    let [ferme, ouvert] = composer(bonhomme, Angle::Face)?;
-    let image = if bouche_ouverte { ouvert } else { ferme };
-    // Sur 512 : des antennes (haut) aux pieds (bas), tous accessoires compris.
-    let echelle = |v: u32| v * image.width() / 512;
-    let (x, y, l, h) = (echelle(103), echelle(37), echelle(306), echelle(475));
-    let entier = imageops::crop_imm(&image, x, y, l, h).to_image();
-    let hauteur = pixels.clamp(1, 4096);
-    let largeur = (hauteur * l / h).max(1);
-    Some(texture(imageops::resize(&entier, largeur, hauteur, imageops::FilterType::Lanczos3)))
-}
-
-/// Le bonhomme de face dans le carré d'origine des calques, non rogné. À garder par l'appelant.
-pub fn face(bonhomme: &Bonhomme, bouche_ouverte: bool) -> Option<Arc<RenderImage>> {
-    let [ferme, ouvert] = composer(bonhomme, Angle::Face)?;
-    Some(texture(if bouche_ouverte { ouvert } else { ferme }))
-}
-
 /// Fond du rond, relevé sur `maquettes/html/r/av-*.png`.
 const fn fond_avatar(c: CouleurCorps) -> [u8; 3] {
     match c {
@@ -417,24 +392,6 @@ mod tests {
         assert_eq!(filtre_maquettes([128, 128, 128]), [128, 128, 128]);
         assert_eq!(filtre_maquettes([200, 100, 50]), [220, 95, 33]);
         assert_eq!(filtre_maquettes([255, 0, 0]), [255, 0, 0]);
-    }
-
-    #[test]
-    fn seule_la_matiere_principale_change_de_couleur() {
-        for accessoire in Accessoire::TOUS.iter().copied() {
-            let de = |couleur_accessoire| {
-                let b = Bonhomme {
-                    accessoire: Some(accessoire),
-                    couleur_accessoire,
-                    ..Bonhomme::default()
-                };
-                portrait(&b, false, 475).and_then(|i| i.as_bytes(0).map(<[u8]>::to_vec))
-            };
-            let origine = de(None).unwrap();
-            let brique = de(Some(CouleurAccessoire::Brique)).unwrap();
-            assert_eq!(origine.len(), 306 * 475 * 4);
-            assert_eq!(origine != brique, !accessoire.suit_le_corps(), "{accessoire:?}");
-        }
     }
 
     #[test]

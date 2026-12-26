@@ -84,9 +84,11 @@ Tout est prérendu : aucun moteur 3D dans l'application.
 
 Trois angles : `face`, `gauche` (tourné vers la droite de l'écran), `droite`. `cadrage.json` donne le point d'assise et l'échelle.
 
-Fusionner les calques une fois par bonhomme et par état, garder la texture en cache, ne recomposer que si le bonhomme change. De nuit, multiplier l'image par la teinte donnée dans `places.json`.
+Fusionner les calques une fois par bonhomme et par état, garder la texture en cache, ne recomposer que si le bonhomme change. De nuit, appliquer au bonhomme la teinte `teinte_nuit` de `places.json` : une courbe (`gamma`) puis une matrice de couleur, propres au salon et au campement.
 
-La couleur personnalisée d'un accessoire (image 14) n'est pas encore rendue : l'agent `bonhommes` ajoute ces variantes avec `blender/calques.py`.
+La couleur d'un accessoire (image 14) n'est pas rendue à part : `crates/salon` recolore la matière principale du calque à l'exécution. Les oreilles et les antennes gardent la couleur du corps.
+
+**Grand aperçu et vignettes** (`assets/bonhommes/debout/`, script `blender/debout.py`) : le bonhomme debout qui salue, sur le pouf (images 12 à 16), et de face sans bras (vignettes du créateur, profil de l'image 06). Le décor vide est `assets/createur/fond.png`.
 
 **Avatar :** le bonhomme cadré sur le visage, dans un cercle. Les images de référence sont dans `maquettes/html/r/av-*.png`.
 
