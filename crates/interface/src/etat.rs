@@ -2,9 +2,7 @@
 //!
 //! Rempli par [`crate::exemple`] tant que `client-reseau` n'existe pas.
 
-use std::sync::Arc;
-
-use gpui_kit::{App, Context, Image, ImageFormat, ImageSource, Pixels, SharedString, Window};
+use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Window};
 use protocole::{
     Decor, GenreSalon, IdSalon, IdServeur, IdUtilisateur, ImageServeur, Presence, Salon, Serveur,
     Utilisateur,
@@ -269,13 +267,15 @@ pub fn icone_salon(salon: &Salon) -> &'static str {
 
 macro_rules! png {
     ($chemin:literal) => {{
-        static IMAGE: std::sync::LazyLock<Arc<Image>> = std::sync::LazyLock::new(|| {
-            Arc::new(Image::from_bytes(
-                ImageFormat::Png,
-                include_bytes!(concat!("../../../assets/", $chemin)).to_vec(),
-            ))
-        });
-        ImageSource::Image(IMAGE.clone())
+        static IMAGE: std::sync::LazyLock<std::sync::Arc<gpui_kit::Image>> =
+            std::sync::LazyLock::new(|| {
+                std::sync::Arc::new(gpui_kit::Image::from_bytes(
+                    gpui_kit::ImageFormat::Png,
+                    include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/", $chemin))
+                        .to_vec(),
+                ))
+            });
+        gpui_kit::ImageSource::Image(IMAGE.clone())
     }};
 }
 #[allow(unused_imports, reason = "les écrans intègrent ainsi leurs images")]
