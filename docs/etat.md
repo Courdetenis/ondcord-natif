@@ -29,6 +29,7 @@ Ryzen 7 5700X, RTX 3060 Ti. CPU en part de la machine entière.
 | Partage émis, mire 1080p60, son exclu, après fusion | 60 i/s, 8 Mb/s, 0,4 % CPU, **476 Mio** | 5 %, 350 Mo |
 | Partage reçu et décodé, sans affichage | 60 i/s, 0 perte, latence médiane 18 ms, 0,4 % CPU, **574 Mio** | 8 %, 350 Mo avec affichage |
 | Affichage par texture, 30 min, KWin privé | 60 i/s, 0,2 à 0,3 % CPU, 0,7 % d'images perdues, 252 Mio dont 56 propres (constants) | sans fuite en 30 min : tenu |
+| Partage reçu, décodé et affiché par le logiciel d'essais, mire 1080p60 | 60 i/s, 0,9 % CPU, **711 Mio** dont 113 propres | 8 %, 350 Mo |
 | Vue Salon seule à 5 | **212 Mio** | 220 Mo pour toute l'application |
 | Double parole simulée, voix coupée de plus de 10 dB | façon A 26 %, B réglé 5 % du temps | |
 | Écho après une hausse de volume de 12 dB, simulé | B réglé 5,7 s, B standard 0,7 s | |
@@ -56,4 +57,6 @@ Ryzen 7 5700X, RTX 3060 Ti. CPU en part de la machine entière.
 - Exécutables Windows : artefact `ondcord-essais-windows` de la CI de `main`. En local : `XWIN_ACCEPT_LICENSE=1 CARGO_TARGET_DIR=target/xwin ./outils/compiler.sh xwin build ...`.
 - Docker, si le groupe n'est pas actif : `echo 'docker ps' | newgrp docker`.
 - Le zsh d'Alexis a des alias d'une lettre : écrire les scripts dans un fichier lancé avec `bash`.
-- `prototypes/jeton.sh` et `jeton.ps1` donnent un jeton aux prototypes sans l'afficher. Le premier est testé ici, le second est seulement analysé par la CI.
+- Logiciel des essais : `prototypes/rendu-video/src/essais.rs` et `reception.rs`. Il lance `proto-audio` et `proto-capture-*` placés à côté de lui. `./outils/essais-linux.sh` pour Linux, la CI pour Windows.
+- Paquet du NAS : `./outils/paquet-nas.sh`, installé par `deploiement/installer.sh`. Essayé dans une Debian 13 jetable avec DuckDNS simulé ; ni le vrai DuckDNS, ni un certificat, ni Cloudflare n'ont été essayés.
+- `prototypes/jeton.sh` donne un jeton à un prototype lancé en ligne de commande.

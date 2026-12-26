@@ -18,106 +18,11 @@ curl -4 https://www.cloudflare.com/cdn-cgi/trace | grep ^ip=
 - Différentes, ou adresse de box en `100.64` à `100.127` : tu es derrière un CGNAT. Aucun port ne s'ouvrira. Demande une IPv4 publique à ton opérateur avant de continuer.
 - Chez Free, les adresses peuvent être identiques et l'IPv4 quand même partagée entre abonnés. La box n'accepte alors qu'une plage de ports, sans 7881 ni 7882. Demande l'« IP fixe V4 full-stack » dans ton espace abonné.
 
-## 1. Construire l'image
+## 1. Choisir une adresse
 
-**PC** :
+**Sans nom de domaine : DuckDNS, gratuit.** Connecte-toi sur duckdns.org, crée un nom, garde la page ouverte : elle montre le jeton (`token`). Il faudra ouvrir 80 et 443 sur la box.
 
-```bash
-docker build --build-arg CARGO_BUILD_JOBS=5 -f prototypes/serveur/Dockerfile -t ondcord-serveur:proto .
-docker images ondcord-serveur
-```
-
-**Vérification :** une image `ondcord-serveur:proto` de moins de 10 Mo.
-
-## 2. Installer Docker sur le NAS
-
-**NAS** (inutile si `docker compose version` répond déjà) :
-
-```bash
-sudo apt update
-sudo apt install -y docker.io docker-cli docker-compose curl iproute2 openssl
-```
-
-**Vérification :**
-
-```bash
-sudo docker compose version
-sudo docker run --rm hello-world
-```
-
-Agrandis aussi les tampons réseau. Ceux de Debian sont trop petits pour la vidéo, et LiveKit le signale au démarrage :
-
-```bash
-printf 'net.core.rmem_max=5000000\nnet.core.wmem_max=5000000\n' | sudo tee /etc/sysctl.d/90-ondcord.conf
-sudo sysctl --system
-```
-
-**Vérification :** `sysctl net.core.rmem_max` affiche `5000000`.
-
-## 3. Copier l'image et la configuration, sans registre
-
-**NAS** :
-
-```bash
-sudo install -d -o "$USER" /opt/ondcord
-```
-
-**PC** :
-
-```bash
-docker save -o /tmp/ondcord-serveur.tar ondcord-serveur:proto
-scp /tmp/ondcord-serveur.tar deploiement/{compose.yaml,compose.prototype.yaml,livekit.yaml,Caddyfile,.env.exemple,diagnostic.sh} utilisateur@nas:/opt/ondcord/
-```
-
-**NAS** :
-
-```bash
-cd /opt/ondcord
-sudo docker load -i ondcord-serveur.tar && rm ondcord-serveur.tar
-chmod 644 livekit.yaml Caddyfile
-sudo install -d -o 10001 -g 10001 donnees
-```
-
-Le `chmod` compte : LiveKit et Caddy tournent sans droits particuliers et doivent pouvoir lire ces fichiers.
-
-**Vérification :** `sudo docker images ondcord-serveur` montre l'image.
-
-## 4. Remplir `.env`
-
-**NAS**, dans `/opt/ondcord` :
-
-```bash
-cp .env.exemple .env
-chmod 600 .env
-sed -i "s/^LIVEKIT_SECRET=.*/LIVEKIT_SECRET=$(openssl rand -hex 32)/; s/^ONDCORD_CODE_ACCES=.*/ONDCORD_CODE_ACCES=$(openssl rand -hex 8)/" .env
-nano .env
-```
-
-Renseigne `COMPOSE_PROFILES`, `DOMAINE_API` et `DOMAINE_VOIX`. Le jeton du tunnel vient à l'étape 6A. `ONDCORD_CODE_ACCES` est le code à taper dans la page de diagnostic.
-
-**Vérification :** `sudo docker compose config --quiet` n'affiche rien.
-
-## 5. Régler la box
-
-1. Bail DHCP fixe pour le NAS, pour que son adresse locale ne change pas.
-2. Deux redirections vers le NAS :
-
-| Port externe | Port interne | Protocole |
-|---|---|---|
-| 7881 | 7881 | TCP |
-| 7882 | 7882 | UDP |
-
-Ne redirige jamais 7880 ni 8080.
-
-Si le NAS a un pare-feu `ufw` actif : `sudo ufw allow 7881/tcp && sudo ufw allow 7882/udp`.
-
-**Vérification :** à l'étape 8, une fois LiveKit démarré.
-
-## 6A. Profil `tunnel` : un domaine déjà géré par Cloudflare
-
-Dans le tableau de bord Cloudflare, Zero Trust, crée un tunnel de type « Cloudflared ». Copie seulement le jeton (la longue suite après `--token`) dans `TUNNEL_TOKEN` du `.env`. N'exécute pas la commande proposée.
-
-Ajoute deux noms publics au tunnel :
+**Avec un domaine déjà géré par Cloudflare.** Dans Zero Trust, crée un tunnel de type « Cloudflared ». Garde seulement le jeton (la longue suite après `--token`), n'exécute pas la commande proposée. Ajoute deux noms publics au tunnel :
 
 | Nom | Chemin | Service |
 |---|---|---|
@@ -126,51 +31,64 @@ Ajoute deux noms publics au tunnel :
 
 Le chemin `^/rtc` laisse fermée l'API d'administration de LiveKit. Reste sur un seul niveau de sous-domaine : le certificat gratuit ne couvre pas `voix.ondcord.ton-domaine.fr`.
 
-## 6B. Profil `caddy` : DuckDNS, sans domaine
+## 2. Copier le paquet sur le NAS
 
-1. Sur duckdns.org, crée un nom. `DOMAINE_API=nom.duckdns.org` et `DOMAINE_VOIX=voix.nom.duckdns.org` : DuckDNS répond aussi pour les sous-domaines.
-2. Ajoute sur la box les redirections **80/TCP** et **443/TCP** vers le NAS.
-3. Si l'adresse de la box peut changer, tiens DuckDNS à jour. Crée `/opt/ondcord/duckdns.conf` avec cette ligne, puis protège-le :
+**PC**. Le paquet `essais/ondcord-nas.tar.gz` se refait avec `./outils/paquet-nas.sh`.
 
-```text
-url = "https://www.duckdns.org/update?domains=nom&token=TON_JETON&ip="
+```bash
+scp essais/ondcord-nas.tar.gz utilisateur@nas:
+```
+
+## 3. Installer
+
+**NAS** :
+
+```bash
+tar xzf ondcord-nas.tar.gz
 ```
 
 ```bash
-chmod 600 /opt/ondcord/duckdns.conf
-curl -K /opt/ondcord/duckdns.conf
-(crontab -l 2>/dev/null; echo '*/5 * * * * curl -s -o /dev/null -K /opt/ondcord/duckdns.conf') | crontab -
+sudo bash ondcord-nas/installer.sh
 ```
 
-**Vérification :** `curl` répond `OK`, et `getent hosts voix.nom.duckdns.org` donne l'adresse de la box.
+Le script installe Docker s'il manque, pose deux ou trois questions, vérifie que les ports sont libres, crée les secrets, démarre tout, puis affiche **l'adresse et le code d'accès** à taper dans le logiciel. Le relancer ne perd rien : il garde les réponses et les secrets.
 
-## 7. Démarrer
+Pour changer d'adresse : supprimer `/opt/ondcord/.env`, puis relancer. Le code d'accès change aussi.
+
+## 4. Régler la box
+
+1. Bail DHCP fixe pour le NAS, pour que son adresse locale ne change pas.
+2. Ces redirections vers le NAS :
+
+| Port externe | Port interne | Protocole |
+|---|---|---|
+| 7881 | 7881 | TCP |
+| 7882 | 7882 | UDP |
+| 80 | 80 | TCP, avec DuckDNS seulement |
+| 443 | 443 | TCP, avec DuckDNS seulement |
+
+Ne redirige jamais 7880 ni 8080.
+
+Si le NAS a un pare-feu `ufw` actif : `sudo ufw allow 7881/tcp && sudo ufw allow 7882/udp`.
+
+## 5. Contrôler
 
 **NAS**, dans `/opt/ondcord` :
 
 ```bash
-sudo docker compose up -d
-sudo docker compose ps
-```
-
-**Vérification :** après 40 secondes, `ondcord` et `livekit` sont `healthy`, et `tunnel` ou `caddy` est `Up`.
-
-```bash
 sudo ./diagnostic.sh IPV4_DE_LA_BOX
-curl https://DOMAINE_API/sante
 ```
 
-**Vérification :** aucune ligne `[PROBLEME]`, puis `ok`.
+**Vérification :** aucune ligne `[PROBLEME]`. Puis `https://ADRESSE/sante`, ouvert en 4G sur un téléphone, affiche `ok`.
 
 En cas d'échec : `sudo docker compose logs --tail 50`.
 
-- `ONDCORD_CODE_ACCES est vide` : revoir l'étape 4.
 - `could not resolve external IP` : le NAS n'a pas Internet. LiveKit réessaie seul.
 - Caddy ne reçoit pas de certificat : 80 et 443 ne sont pas redirigés, ou le nom ne pointe pas vers la box.
 
-## 8. Tester la voix
+## 6. Tester la voix
 
-Ouvre `https://DOMAINE_API/`, tape le code et lance le test. Fais-le dans cet ordre :
+Ouvre `https://ADRESSE/`, tape le code et lance le test. Fais-le dans cet ordre :
 
 1. **En 4G/5G, Wi-Fi coupé.** Attendu : `UDP : passe`, vers l'adresse publique, et `TCP de secours : passe`.
 2. **À la maison, sur le PC.** Attendu : `UDP : passe`, vers l'adresse **locale** du NAS.
@@ -182,11 +100,11 @@ Ouvre `https://DOMAINE_API/`, tape le code et lance le test. Fais-le dans cet or
 | UDP bloqué, TCP passe, en 4G | Redirection 7882/udp absente, ou en TCP par erreur. |
 | UDP passe, TCP ne passe pas | Redirection 7881/tcp absente. |
 | Rien ne passe en 4G, tout passe à la maison | Redirections absentes, ou CGNAT. |
-| Rien ne passe à la maison | Voir l'étape 9. |
+| Rien ne passe à la maison | Voir l'étape 7. |
 
 `sudo ./diagnostic.sh IPV4_DE_LA_BOX` montre aussi les dernières connexions vues par LiveKit, avec `udp` ou `tcp`.
 
-## 9. Si la maison ne passe pas
+## 7. Si la maison ne passe pas
 
 Dans l'ordre :
 
@@ -205,7 +123,7 @@ TURN ne sert à rien ici : il passerait par la même adresse publique. Il n'aide
 192.168.1.10 nom.duckdns.org voix.nom.duckdns.org
 ```
 
-## 10. Après le test
+## 8. Après le test
 
 - L'adresse de la box a changé : `sudo docker compose restart livekit`. LiveKit ne la lit qu'au démarrage.
 - Redémarre le NAS une fois : `sudo docker compose ps` doit tout montrer `Up` sans rien faire.

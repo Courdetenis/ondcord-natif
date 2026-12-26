@@ -1,5 +1,7 @@
 # Banc de rendu 1080p60
 
+Sans option, ce programme ouvre le logiciel des essais de la porte 1. `regarder` affiche le partage d'un salon. Les options ci-dessous, avec ou sans le mot `banc`, lancent la mire.
+
 Le banc génère une mire animée 1920 × 1080 à 60 images/s. La fenêtre initiale de 1280 × 720 comporte un panneau de discussion et un bouton superposé à la vidéo. Aucune capture du bureau, aucune piste sonore, aucun réseau. Les chiffres mesurent le rendu et la génération de la mire. Le décodage et la réception LiveKit restent à mesurer chez l'ami qui regarde un vrai partage.
 
 ## Recommandation
