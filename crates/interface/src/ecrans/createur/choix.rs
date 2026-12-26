@@ -12,10 +12,10 @@ use protocole::{Accessoire, Bonhomme, CouleurAccessoire, CouleurCorps, CouleurJo
 
 use super::{calques, exemple};
 use crate::{
-    composants::{CartesOption, Interrupteur, Typo as _, infobulle},
+    composants::{CartesOption, Interrupteur, Typo as _, cerne, infobulle},
     etat::{Ecran, Etape, Etat},
     jetons::{self, e},
-    theme::{contour, couleurs},
+    theme::couleurs,
 };
 
 /// Largeur de la colonne de la maquette.
@@ -163,8 +163,7 @@ impl Choix {
                     .children(valeurs.iter().enumerate().map(|(i, &v)| {
                         let (nom, teinte) = nom_et_teinte(v);
                         let choisi = choisie == Some(v);
-                        let halo = |couleur| vec![contour(couleur, px(6.)), contour(c.b0, px(3.))];
-                        let focus = halo(if choisi { c.accent } else { c.texte });
+                        let focus = c.halo(c.b0, c.texte);
                         let etat = self.etat.clone();
                         Radio::new((ElementId::from(titre), i.to_string()))
                             .checked(choisi)
@@ -175,8 +174,9 @@ impl Choix {
                             .rounded_full()
                             .bg(rgb(teinte))
                             .cursor_pointer()
-                            .when(choisi, |r| r.shadow(halo(c.accent)))
-                            .focus_visible(|s| s.shadow(focus))
+                            .relative()
+                            .when(choisi, |r| r.child(cerne(px(17.), px(3.), px(3.), c.accent)))
+                            .when(!choisi, |r| r.focus_visible(|s| s.shadow(focus)))
                             .tooltip(infobulle(nom))
                             .on_change(move |_, _, _, cx| modifier(&etat, cx, |b| appliquer(b, v)))
                     })),

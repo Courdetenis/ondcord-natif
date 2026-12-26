@@ -15,7 +15,7 @@ use protocole::{Accessoire, Bonhomme, CouleurAccessoire, CouleurCorps, CouleurJo
 pub use choix::Choix;
 
 use crate::{
-    composants::{Etapes, Typo as _, icone},
+    composants::{Etapes, Typo as _, cerne, icone},
     ecrans::Scene,
     etat::{Ecran, Etape, Etat},
     jetons::{self, e},
@@ -77,7 +77,8 @@ impl Createur {
                         .bg(c.bulle)
                         .text_color(c.sur_bulle)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .shadow(vec![crate::theme::contour(c.blanc, px(2.5))])
+                        .relative()
+                        .child(cerne(jetons::RAYON_CONTROLE, px(0.), px(2.5), c.blanc))
                         .cursor_pointer()
                         .hover(|s| s.opacity(0.92))
                         .focus_visible(|s| s.shadow(halo))
