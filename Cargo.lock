@@ -660,8 +660,10 @@ dependencies = [
 name = "audio"
 version = "0.1.0"
 dependencies = [
+ "futures-channel",
  "livekit",
  "media-api",
+ "protocole",
 ]
 
 [[package]]
