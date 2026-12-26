@@ -9,6 +9,8 @@ Mis à jour le 26 décembre 2026. L'historique des sessions précédentes est da
 - **Porte 1 : à passer par Alexis**, avec [porte-1.md](porte-1.md). La partie technique de la phase 2 attend ses quatre réponses.
 - **Design de l'application : construit en entier avant la partie technique**, à la demande d'Alexis. Les 20 maquettes et les écrans sans maquette existent dans `crates/interface/src/ecrans/`, avec des données d'exemple. Rien n'est branché : ni réseau, ni son, ni vidéo.
 
+- **Étape en cours : brancher l'application au serveur**, voir [branchement.md](branchement.md).
+
 ## L'application
 
 - Lancer : `./outils/compiler.sh run --release -p ondcord`. Elle s'ouvre sur la connexion ; « Se connecter » entre, « J'ai une invitation » suit tout le parcours d'arrivée.
