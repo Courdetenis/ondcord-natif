@@ -1,0 +1,760 @@
+//! Autour de la liste : panneaux du champ d'écriture, colonne de droite, fenêtres et états.
+
+use gpui_kit::{
+    AnyElement, App, Context, Div, ExternalPaths, FontWeight, ImageSource, ObjectFit, SharedString,
+    Stateful, Window, base::Button, div, img, prelude::*, px,
+};
+use protocole::{Decor, GenreSalon, limites::MESSAGE_MAX};
+
+use super::{
+    Discussion, exemple,
+    fil::{self, Genre, Piece},
+};
+use crate::{
+    composants::*,
+    etat::{Superposition, statut},
+    jetons::{self, e},
+    theme::{contour, couleurs},
+};
+
+/// Ouvert au-dessus du champ d'écriture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Panneau {
+    Plus,
+    Gif,
+    Autocollant,
+    Emoji,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Droite {
+    Rien,
+    Membres,
+    Recherche,
+    Epingles,
+}
+
+pub enum Fenetre {
+    /// Image ou vidéo agrandie ; vrai quand la vidéo joue.
+    Image(Piece, bool),
+    Supprimer(u32),
+}
+
+/// État vide ou erreur, au milieu de la zone des messages.
+pub fn annonce(dessin: &'static str, titre: &'static str, detail: SharedString, cx: &App) -> Div {
+    let c = couleurs(cx);
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(e(2.))
+        .size_full()
+        .px(e(6.))
+        .text_center()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(e(16.))
+                .mb(e(2.))
+                .rounded(jetons::RAYON_MODALE)
+                .bg(c.b3)
+                .child(icone(dessin, c.accent).size(e(8.))),
+        )
+        .child(div().titre(jetons::TITRE_20).child(titre))
+        .child(div().text_color(c.secondaire).child(detail))
+}
+
+/// Silhouettes immobiles : rien ne se redessine en attendant.
+pub fn chargement(cx: &App) -> AnyElement {
+    let c = couleurs(cx);
+    let barre = move |largeur: f32| div().h(e(3.)).w(e(largeur)).rounded_full().bg(c.b3);
+    div()
+        .id("chargement")
+        .flex()
+        .flex_col()
+        .justify_end()
+        .gap(e(6.))
+        .size_full()
+        .px(e(6.))
+        .pb(e(5.))
+        .children([(80., 48.), (64., 92.), (96., 40.), (56., 72.)].map(|(a, b)| {
+            div()
+                .flex()
+                .gap(e(4.))
+                .child(div().flex_none().size(e(10.)).rounded_full().bg(c.b3))
+                .child(div().flex().flex_col().gap(e(2.5)).child(barre(a / 3.)).child(barre(b)))
+        }))
+        .child(div().text_center().text_color(c.discret).child("Chargement des messages"))
+        .into_any_element()
+}
+
+/// Visible seulement quand des fichiers survolent la fenêtre.
+pub fn depose(salon: &SharedString, cx: &App) -> impl IntoElement + use<> {
+    let c = couleurs(cx);
+    div()
+        .absolute()
+        .top(e(2.))
+        .left(e(2.))
+        .right(e(2.))
+        .bottom(e(2.))
+        .invisible()
+        .group_drag_over::<ExternalPaths>("centre", |s| s.visible())
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(e(3.))
+        .rounded(jetons::RAYON_MODALE)
+        .border_2()
+        .border_color(c.accent)
+        .bg(c.b1.opacity(0.94))
+        .child(icone("upload-simple", c.accent).size(e(10.)))
+        .child(div().titre(jetons::TITRE_20).child("Dépose tes fichiers"))
+        .child(
+            div()
+                .text_color(c.secondaire)
+                .child(format!("Ils attendront sous le champ de {salon}. 25 Mo maximum.")),
+        )
+}
+
+/// Aperçu d'une pièce : son image, ou une icône de fichier.
+fn apercu(piece: &Piece, cote: f32, cx: &App) -> AnyElement {
+    let c = couleurs(cx);
+    let neutre = move || {
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(e(cote))
+            .rounded(jetons::RAYON_LIGNE)
+            .bg(c.b4)
+            .child(icone("file", c.texte).size(e(6.)))
+            .into_any_element()
+    };
+    match piece.source.clone() {
+        Some(source) => img(source)
+            .size(e(cote))
+            .rounded(jetons::RAYON_LIGNE)
+            .object_fit(ObjectFit::Cover)
+            .with_fallback(neutre)
+            .into_any_element(),
+        None => neutre(),
+    }
+}
+
+/// Une vignette cliquable des panneaux.
+fn vignette(id: (&'static str, usize), nom: SharedString, source: ImageSource, cx: &App) -> Button {
+    let c = couleurs(cx);
+    let halo = c.focus();
+    Button::new(id)
+        .accessibility_label(nom.clone())
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(e(22.))
+        .rounded(jetons::RAYON_CONTROLE)
+        .bg(c.b3)
+        .cursor_pointer()
+        .hover(|s| s.bg(c.b4))
+        .focus_visible(|s| s.shadow(halo))
+        .tooltip(infobulle(nom))
+        .child(img(source).size(e(20.)).rounded(jetons::RAYON_LIGNE).object_fit(ObjectFit::Cover))
+}
+
+impl Discussion {
+    pub(super) fn ouvrir_fenetre(
+        &mut self,
+        fenetre: Fenetre,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.fenetre = Some(fenetre);
+        self.modale.update(cx, |m, cx| m.ouvrir(window, cx));
+        cx.notify();
+    }
+
+    /// Réponse, modification, erreur et pièces en attente, au-dessus du champ.
+    pub(super) fn bandeaux(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let c = couleurs(cx);
+        let salon = self.salon;
+        let bandeau = || {
+            div()
+                .flex()
+                .items_center()
+                .gap(e(2.))
+                .mx(e(6.))
+                .mb(e(2.))
+                .pl(e(3.))
+                .pr(e(1.))
+                .min_h(e(10.))
+                .rounded(jetons::RAYON_CONTROLE)
+                .bg(c.b1)
+                .taille(jetons::TEXTE_SECONDAIRE)
+        };
+        let fermer = |nom: &'static str,
+                      f: fn(&mut Self, &mut Window, &mut Context<Self>),
+                      cx: &mut Context<Self>| {
+            let vue = cx.entity();
+            BoutonIcone::new(nom, "x", nom).on_click(move |_, window, cx| {
+                vue.update(cx, |vue, cx| {
+                    f(vue, window, cx);
+                    cx.notify();
+                });
+            })
+        };
+        let mut bandeaux = Vec::new();
+        if let Some(erreur) = self.erreur.clone() {
+            bandeaux.push(
+                bandeau()
+                    .child(icone("warning-circle", c.danger))
+                    .child(div().flex_1().min_w_0().child(erreur))
+                    .child(fermer("Fermer l'erreur", |v, _, _| v.erreur = None, cx))
+                    .into_any_element(),
+            );
+        }
+        let cite = self.reponse.and_then(|id| {
+            let auteur = self.depot.update(cx, |d, _| d.message(salon, id).map(|m| m.auteur))?;
+            Some(self.etat.read(cx).nom(auteur))
+        });
+        if let Some(nom) = cite {
+            bandeaux.push(
+                bandeau()
+                    .child(icone("arrow-bend-up-left", c.accent))
+                    .child(div().flex_1().child(format!("Réponse à {nom}")))
+                    .child(fermer("Annuler la réponse", |v, _, _| v.reponse = None, cx))
+                    .into_any_element(),
+            );
+        }
+        if self.edition.is_some() {
+            let annuler = |v: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                v.edition = None;
+                v.reprendre_brouillon(window, cx);
+            };
+            bandeaux.push(
+                bandeau()
+                    .child(icone("pencil-simple", c.accent))
+                    .child(div().flex_1().child("Tu modifies un message. Entrée pour valider."))
+                    .child(fermer("Annuler la modification", annuler, cx))
+                    .into_any_element(),
+            );
+        }
+        let pieces = self.depot.read(cx).fils.get(&salon).map(|f| f.pieces.clone());
+        if let Some(pieces) = pieces.filter(|p| !p.is_empty()) {
+            let vue = cx.entity();
+            let cartes = pieces.iter().enumerate().map(|(i, piece)| {
+                let vue = vue.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(e(2.))
+                    .p(e(1.5))
+                    .rounded(jetons::RAYON_CONTROLE)
+                    .bg(c.b3)
+                    .child(apercu(piece, 12., cx))
+                    .child(
+                        div()
+                            .max_w(e(36.))
+                            .child(div().truncate().child(piece.nom.clone()))
+                            .child(div().text_color(c.discret).child(fil::taille(piece.octets))),
+                    )
+                    .child(
+                        BoutonIcone::new(("retirer", i), "x", format!("Retirer {}", piece.nom))
+                            .on_click(move |_, _, cx| {
+                                vue.update(cx, |vue, cx| {
+                                    let salon = vue.salon;
+                                    vue.depot.update(cx, |d, cx| {
+                                        let pieces = &mut d.fil(salon).pieces;
+                                        if i < pieces.len() {
+                                            pieces.remove(i);
+                                        }
+                                        cx.notify();
+                                    });
+                                    cx.notify();
+                                });
+                            }),
+                    )
+            });
+            let vue = cx.entity();
+            bandeaux.push(
+                bandeau()
+                    .py(e(2.))
+                    .pr(e(2.))
+                    .child(div().flex().flex_wrap().flex_1().min_w_0().gap(e(2.)).children(cartes))
+                    .child(Bouton::new("envoyer", "Envoyer").principal().on_click(
+                        move |_, window, cx| {
+                            vue.update(cx, |vue, cx| {
+                                let texte = vue.saisie.read(cx).texte(cx).trim().to_string();
+                                // Comme le champ : un message trop long reste là.
+                                if texte.chars().count() > MESSAGE_MAX {
+                                    return;
+                                }
+                                vue.saisie.update(cx, |s, cx| s.definir_texte("", window, cx));
+                                vue.valider(texte, window, cx);
+                            });
+                        },
+                    ))
+                    .into_any_element(),
+            );
+        }
+        bandeaux
+    }
+
+    pub(super) fn panneau_saisie(
+        &mut self,
+        panneau: Panneau,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = couleurs(cx);
+        let boite = |largeur: f32| {
+            let mut ombre = contour(c.ombre.opacity(0.5), px(0.));
+            ombre.offset.y = e(2.);
+            ombre.blur_radius = e(6.);
+            div()
+                .id("panneau")
+                .occlude()
+                .absolute()
+                .bottom_full()
+                .mb(e(2.))
+                .flex()
+                .flex_col()
+                .gap(e(2.))
+                .w(e(largeur))
+                .max_h(e(90.))
+                .overflow_y_scroll()
+                .p(e(3.))
+                .rounded(jetons::RAYON_CONTROLE)
+                .bg(c.b1)
+                .shadow(vec![ombre, contour(c.filet, px(1.))])
+        };
+        let titre = |texte: &'static str| {
+            div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.discret).child(texte)
+        };
+        let grille = || div().flex().flex_wrap().gap(e(2.));
+        let ajouter = |id: &'static str, texte: &'static str, cx: &mut Context<Self>| {
+            let vue = cx.entity();
+            Bouton::new(id, texte).on_click(move |_, window, cx| {
+                vue.update(cx, |vue, cx| vue.choisir(panneau, window, cx));
+            })
+        };
+        let envoi = |piece: Piece, cx: &mut Context<Self>| {
+            let vue = cx.entity();
+            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+                vue.update(cx, |vue, cx| {
+                    vue.panneau = None;
+                    vue.envoyer("", vec![piece.clone()], cx);
+                });
+            }
+        };
+        match panneau {
+            Panneau::Plus => {
+                let choix =
+                    |id: &'static str, dessin, texte: &'static str, cx: &mut Context<Self>| {
+                        let vue = cx.entity();
+                        let halo = c.focus();
+                        Button::new(id)
+                            .accessibility_label(texte)
+                            .flex()
+                            .justify_start()
+                            .items_center()
+                            .gap(e(3.))
+                            .w_full()
+                            .h(e(10.))
+                            .px(e(3.))
+                            .rounded(jetons::RAYON_LIGNE)
+                            .cursor_pointer()
+                            .hover(|s| s.bg(c.b3))
+                            .focus_visible(|s| s.shadow(halo))
+                            .child(icone(dessin, c.secondaire))
+                            .child(texte)
+                            .on_click(move |_, window, cx| {
+                                vue.update(cx, |vue, cx| vue.choisir(Panneau::Plus, window, cx));
+                            })
+                    };
+                boite(56.)
+                    .left(e(6.))
+                    .gap(e(0.5))
+                    .p(e(1.5))
+                    .child(choix("joindre-image", "image", "Image ou vidéo", cx))
+                    .child(choix("joindre-fichier", "file", "Fichier", cx))
+                    .into_any_element()
+            }
+            Panneau::Gif => {
+                let gifs = self.depot.read(cx).gifs.clone();
+                let vignettes: Vec<_> = gifs
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(i, gif)| {
+                        let source = gif.source.clone()?;
+                        Some(
+                            vignette(("gif", i), gif.nom.clone(), source, cx)
+                                .on_click(envoi(gif, cx)),
+                        )
+                    })
+                    .collect();
+                boite(101.)
+                    .right(e(6.))
+                    .child(titre("Tes GIF récents"))
+                    .child(grille().children(vignettes))
+                    .child(ajouter("ajouter-gif", "Choisir un GIF sur ce PC", cx))
+                    .into_any_element()
+            }
+            Panneau::Autocollant => {
+                let autocollants = self.depot.read(cx).autocollants.clone();
+                let vignettes: Vec<_> = autocollants
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(i, a)| {
+                        let source = a.source.clone()?;
+                        Some(
+                            vignette(("autocollant", i), a.nom.clone(), source, cx)
+                                .on_click(envoi(a, cx)),
+                        )
+                    })
+                    .collect();
+                boite(78.)
+                    .right(e(6.))
+                    .child(titre("Autocollants du serveur"))
+                    .child(grille().children(vignettes))
+                    .child(ajouter("ajouter-autocollant", "Ajouter un autocollant", cx))
+                    .into_any_element()
+            }
+            Panneau::Emoji => {
+                let emojis = exemple::EMOJIS.iter().enumerate().map(|(i, emoji)| {
+                    let vue = cx.entity();
+                    let halo = c.focus();
+                    Button::new(("emoji", i))
+                        .accessibility_label(*emoji)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(e(9.))
+                        .rounded(jetons::RAYON_LIGNE)
+                        .taille(jetons::TITRE_20)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c.b3))
+                        .focus_visible(|s| s.shadow(halo))
+                        .child(*emoji)
+                        .on_click(move |_, window, cx| {
+                            vue.update(cx, |vue, cx| {
+                                vue.saisie.update(cx, |s, cx| {
+                                    let texte = format!("{}{emoji}", s.texte(cx));
+                                    s.definir_texte(&texte, window, cx);
+                                });
+                            });
+                        })
+                });
+                boite(78.)
+                    .right(e(6.))
+                    .child(titre("Émojis"))
+                    .child(div().flex().flex_wrap().children(emojis))
+                    .into_any_element()
+            }
+        }
+    }
+
+    pub(super) fn panneau_droit(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let droite = self.droite(window);
+        let c = couleurs(cx);
+        let cadre = div()
+            .id("droite")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(jetons::PANNEAU_DROIT)
+            .h_full()
+            .overflow_y_scroll()
+            .px(e(4.))
+            .py(e(3.))
+            .bg(c.b1);
+        match droite {
+            Droite::Rien => None,
+            Droite::Membres => Some(self.membres(cadre, window, cx)),
+            Droite::Recherche | Droite::Epingles => Some(self.resultats(cadre, droite, cx)),
+        }
+    }
+
+    fn membres(
+        &mut self,
+        cadre: Stateful<Div>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let c = couleurs(cx);
+        let carte = {
+            let etat = self.etat.read(cx);
+            let serveur = etat.serveur;
+            let occupe =
+                etat.salons_de(serveur, true).find(|s| etat.presents_dans(s.id).next().is_some());
+            occupe.or_else(|| etat.salons_de(serveur, true).next()).map(|s| {
+                let campement = s.genre == GenreSalon::Vocal { decor: Decor::Campement };
+                (s.id, s.nom.clone(), campement, etat.presents_dans(s.id).count())
+            })
+        };
+        let carte = carte.map(|(id, nom, campement, presents)| {
+            let etat = self.etat.clone();
+            div().flex_none().mb(e(5.)).child(
+                CarteSalonVocal::new("salon-vocal", nom, presents)
+                    .visuel(exemple::carte_salon(campement))
+                    .on_ouvrir(move |_, _, cx| etat.update(cx, |e, cx| e.rejoindre(id, cx))),
+            )
+        });
+
+        let personnes: Vec<_> = {
+            let etat = self.etat.read(cx);
+            etat.utilisateurs
+                .iter()
+                .map(|u| (u.id, u.pseudo.clone(), u.activite.clone(), statut(u.presence)))
+                .collect()
+        };
+        let (presents, absents): (Vec<_>, Vec<_>) =
+            personnes.into_iter().partition(|p| p.3 != Statut::HorsLigne);
+        let mut groupe = |titre: &str, personnes: Vec<(_, String, Option<String>, Statut)>| {
+            let titre = div()
+                .flex_none()
+                .mb(e(1.))
+                .taille(jetons::TEXTE_SECONDAIRE)
+                .text_color(c.discret)
+                .child(format!("{titre}, {}", personnes.len()));
+            let lignes: Vec<_> = personnes
+                .into_iter()
+                .map(|(id, nom, activite, statut)| {
+                    let image =
+                        self.etat.update(cx, |etat, _| etat.avatar(id, e(8.), false, window));
+                    let etat = self.etat.clone();
+                    let halo = c.halo(c.b1, c.accent);
+                    Button::new(("membre", id.0 as usize))
+                        .accessibility_label(format!("Profil de {nom}"))
+                        .flex()
+                        .flex_none()
+                        .justify_start()
+                        .items_center()
+                        .gap(e(3.))
+                        .w_full()
+                        .h(e(12.))
+                        .rounded(jetons::RAYON_LIGNE)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c.b3))
+                        .focus_visible(|s| s.shadow(halo))
+                        .when(statut == Statut::HorsLigne, |d| d.opacity(0.72))
+                        .child(Avatar::new(e(8.), image).statut(statut))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .line_height(e(5.))
+                                        .truncate()
+                                        .child(nom),
+                                )
+                                .children(activite.map(|a| {
+                                    div()
+                                        .taille(jetons::TEXTE_SECONDAIRE)
+                                        .text_color(c.secondaire)
+                                        .truncate()
+                                        .child(a)
+                                })),
+                        )
+                        .on_click(move |_, _, cx| {
+                            etat.update(cx, |e, cx| e.ouvrir(Superposition::Profil(id), cx));
+                        })
+                })
+                .collect();
+            (titre, lignes)
+        };
+        let en_ligne = groupe("En ligne", presents);
+        let hors_ligne = groupe("Hors ligne", absents);
+        cadre
+            .children(carte)
+            .child(en_ligne.0)
+            .children(en_ligne.1)
+            .child(hors_ligne.0.mt(e(5.)))
+            .children(hors_ligne.1)
+    }
+
+    /// Recherche ou messages épinglés du salon.
+    fn resultats(
+        &mut self,
+        cadre: Stateful<Div>,
+        droite: Droite,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let c = couleurs(cx);
+        let recherche = droite == Droite::Recherche;
+        let mot = self.recherche.read(cx).value().trim().to_string();
+        let etat = self.etat.read(cx);
+        let trouves: Vec<_> = self
+            .depot
+            .read(cx)
+            .fils
+            .get(&self.salon)
+            .into_iter()
+            .flat_map(|f| &f.messages)
+            .filter(|m| if recherche { !mot.is_empty() && m.contient(&mot) } else { m.epingle })
+            .map(|m| {
+                let extrait = m.extrait(|id| etat.utilisateur(id).map(|u| u.pseudo.clone()));
+                (m.id, m.auteur, m.jour.clone(), m.heure.clone(), extrait)
+            })
+            .collect();
+        let vide = trouves.is_empty().then(|| match (recherche, mot.is_empty()) {
+            (true, true) => format!("Tape un mot pour chercher dans {}.", self.nom),
+            (true, false) => "Rien trouvé. Essaie un autre mot.".into(),
+            _ => "Rien d'épinglé ici. Survole un message pour l'épingler.".into(),
+        });
+        let cartes: Vec<_> = trouves
+            .into_iter()
+            .rev()
+            .map(|(id, auteur, jour, heure, extrait)| {
+                let etat = self.etat.read(cx);
+                let nom = etat.nom(auteur);
+                let couleur =
+                    etat.utilisateur(auteur).map_or(c.discret, |u| c.pseudo(u.bonhomme.corps));
+                let vue = cx.entity();
+                let halo = c.halo(c.b1, c.accent);
+                Button::new(("trouve", id as usize))
+                    .accessibility_label(format!("{nom} : {extrait}"))
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .items_start()
+                    .w_full()
+                    .mb(e(2.))
+                    .p(e(3.))
+                    .rounded(jetons::RAYON_CONTROLE)
+                    .bg(c.b2)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c.b3))
+                    .focus_visible(|s| s.shadow(halo))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(e(2.))
+                            .items_end()
+                            .child(div().titre(jetons::TEXTE).text_color(couleur).child(nom))
+                            .child(
+                                div()
+                                    .taille(jetons::TEXTE_SECONDAIRE)
+                                    .text_color(c.discret)
+                                    .child(format!("{jour}, {heure}")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .taille(jetons::TEXTE_SECONDAIRE)
+                            .line_clamp(3)
+                            .child(extrait),
+                    )
+                    .on_click(move |_, _, cx| {
+                        vue.update(cx, |vue, cx| vue.aller_au_message(id, cx));
+                    })
+            })
+            .collect();
+        cadre
+            .child(div().flex_none().titre(jetons::TITRE_16).mb(e(3.)).child(if recherche {
+                "Recherche"
+            } else {
+                "Messages épinglés"
+            }))
+            .when(recherche, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .mb(e(3.))
+                        .child(Champ::new(&self.recherche).icone("magnifying-glass")),
+                )
+            })
+            .children(vide.map(|texte: String| {
+                div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.secondaire).child(texte)
+            }))
+            .children(cartes)
+    }
+
+    pub(super) fn fenetre_ouverte(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let c = couleurs(cx);
+        let vue = cx.entity();
+        let fermer = {
+            let modale = self.modale.clone();
+            move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                modale.update(cx, |m, cx| m.fermer(window, cx));
+            }
+        };
+        let (nom, largeur, contenu) = match self.fenetre.as_ref()? {
+            Fenetre::Supprimer(id) => {
+                let id = *id;
+                let fermer_apres = fermer.clone();
+                let contenu = div()
+                    .flex()
+                    .flex_col()
+                    .gap(e(3.))
+                    .p(e(6.))
+                    .child(div().titre(jetons::TITRE_20).child("Supprimer ce message ?"))
+                    .child(div().text_color(c.secondaire).child("Personne ne pourra le relire."))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(e(2.))
+                            .child(Bouton::new("annuler", "Annuler").on_click(fermer.clone()))
+                            .child(Bouton::new("confirmer", "Supprimer").danger().on_click(
+                                move |ev, window, cx| {
+                                    vue.update(cx, |vue, cx| vue.supprimer(id, cx));
+                                    fermer_apres(ev, window, cx);
+                                },
+                            )),
+                    );
+                ("Supprimer ce message", px(420.), contenu)
+            }
+            Fenetre::Image(piece, lecture) => {
+                let fenetre = window.viewport_size();
+                let largeur = (fenetre.width - e(40.)).min(px(1080.));
+                let hauteur = fenetre.height - e(50.);
+                let video = piece.genre == Genre::Video;
+                let lecture = *lecture;
+                let image = piece.source.clone().map(|source| {
+                    img(source)
+                        .w_full()
+                        .h(hauteur.min(largeur * 0.5625))
+                        .object_fit(ObjectFit::Contain)
+                });
+                let contenu = div().flex().flex_col().gap(e(3.)).p(e(4.)).children(image).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(e(2.))
+                        .child(div().flex_1().min_w_0().truncate().child(piece.nom.clone()))
+                        .when(video, |d| {
+                            // shortcut: pas encore de décodage ; le média branchera la lecture.
+                            d.child(
+                                Bouton::new("lire", if lecture { "Pause" } else { "Lecture" })
+                                    .icone(if lecture { "pause" } else { "play" })
+                                    .on_click(move |_, _, cx| {
+                                        vue.update(cx, |vue, cx| {
+                                            if let Some(Fenetre::Image(_, l)) = &mut vue.fenetre {
+                                                *l = !*l;
+                                            }
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                        })
+                        .child(Bouton::new("fermer", "Fermer").on_click(fermer.clone())),
+                );
+                ("Vue agrandie", largeur, contenu)
+            }
+        };
+        Some(modale(&self.modale, nom, largeur, contenu, cx).into_any_element())
+    }
+}
