@@ -99,6 +99,31 @@ jobs:
           cp prototypes/rendu-video/target/release/proto-rendu-video.exe essais/OndCord-Essais.exe
           (cd essais && sha256sum *.exe > SHA256SUMS)
 
+      # Le seul vrai Windows à disposition : la fenêtre s'ouvre-t-elle, la liste se lit-elle ?
+      - name: Ouverture du logiciel
+        shell: powershell
+        run: |
+          Copy-Item essais ouverture -Recurse
+          $p = Start-Process .\ouverture\OndCord-Essais.exe -PassThru
+          Start-Sleep 15
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $e = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $photo = New-Object Drawing.Bitmap $e.Width, $e.Height
+          [Drawing.Graphics]::FromImage($photo).CopyFromScreen($e.Location, [Drawing.Point]::Empty, $e.Size)
+          $photo.Save("$PWD\ouverture\photo.png")
+          Get-Content ouverture\journaux\*\journal.txt
+          .\ouverture\proto-capture-windows.exe lister
+          if ($p.HasExited) { Write-Error "le logiciel s'est fermé, code $($p.ExitCode)"; exit 1 }
+          Stop-Process $p
+
+      - name: Photo
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: photo-windows
+          path: ouverture/photo.png
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ondcord-essais-windows

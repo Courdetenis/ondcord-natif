@@ -79,6 +79,7 @@ pub fn lancer() -> Result<()> {
     std::fs::create_dir_all(&dossier)
         .with_context(|| format!("création de {}", dossier.display()))?;
     let journal = Arc::new(Mutex::new(File::create(dossier.join("journal.txt"))?));
+    let secours = journal.clone();
     let ancienne = std::fs::read_to_string(ici.join("adresse.txt")).unwrap_or_default();
 
     gpui_kit::application().with_assets(Ressources).run(move |cx| {
@@ -104,8 +105,11 @@ pub fn lancer() -> Result<()> {
         });
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.spawn(async move |cx| {
-            if fenetre.await.is_err() {
-                eprintln!("ouverture de la fenêtre impossible");
+            if let Err(erreur) = fenetre.await {
+                eprintln!("fenêtre impossible : {erreur:#}");
+                // Sous Windows, personne ne voit la sortie d'erreur.
+                let mut secours = secours.lock().unwrap_or_else(PoisonError::into_inner);
+                let _ = writeln!(secours, "fenêtre impossible : {erreur:#}");
                 cx.update(|cx| cx.quit());
             }
         })
