@@ -29,9 +29,12 @@ Création avec un nom, une image et une ambiance. Quatre images fournies ou un e
 
 ## 3. Discussions (maquettes 1 et 9)
 
-Messages en Markdown simple (gras, italique, code, listes, citations, liens), mentions, réactions, réponses, modification et suppression, « untel écrit », messages non lus, recherche. Images et vidéos courtes en pièce jointe, 25 Mo maximum. Une mention de soi est surlignée.
+Messages en Markdown simple (gras, italique, code, listes, citations, liens), mentions, réactions, réponses, modification et suppression, « untel écrit », messages non lus, recherche. Une mention de soi est surlignée.
+
+Envois, 25 Mo maximum par fichier : images, GIF animés, vidéos, sons et autres fichiers, par le bouton, par glisser-déposer ou en collant. Images, GIF et vidéos s'affichent dans la discussion ; les autres fichiers se téléchargent. Autocollants : une collection par serveur, ajoutée par ses membres, envoyée en un clic.
 
 Critères :
+- Un GIF ou une vidéo hors de l'écran, ou une fenêtre en arrière-plan, ne consomme rien.
 - 10 000 messages dans un salon : défilement fluide, liste virtualisée.
 - Reprise après coupure réseau sans message perdu ni en double.
 
