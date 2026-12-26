@@ -70,7 +70,6 @@ jobs:
 
   executables:
     name: Exécutables Windows
-    needs: verifier
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 90
