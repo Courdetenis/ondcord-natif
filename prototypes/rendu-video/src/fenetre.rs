@@ -295,7 +295,7 @@ impl Render for Fenetre {
                                 } else {
                                     Length::from(px(24.))
                                 })
-                                .w(px(if self.discussion.is_some() { 420. } else { 620. }))
+                                .w(px(if self.discussion.is_some() { 420. } else { 900. }))
                                 .h(px(52.)),
                         ),
                     ),

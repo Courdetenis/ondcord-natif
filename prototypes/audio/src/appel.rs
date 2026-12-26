@@ -423,6 +423,10 @@ pub async fn lancer(options: Options) -> Result<()> {
                         receptions.insert(piste.sid(), (fin, tokio::spawn(recevoir(piste, entree, arret))));
                     }
                 }
+                // Sans cela, une seconde vidéo serait décodée pour rien.
+                Some(RoomEvent::TrackSubscribed {
+                    track: RemoteTrack::Video(_), publication, ..
+                }) => publication.set_subscribed(false),
                 Some(RoomEvent::TrackUnsubscribed { track: RemoteTrack::Audio(piste), .. }) => {
                     // Le flux du SDK ne se ferme pas au simple départ d'un participant.
                     if let Some((fin, reception)) = receptions.remove(&piste.sid()) {

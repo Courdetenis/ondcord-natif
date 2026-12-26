@@ -94,7 +94,13 @@ pub fn lancer() -> Result<()> {
         let fenetre = gpui_kit::open_window(options, cx, move |window, cx| {
             window.set_window_title("OndCord, essais");
             theme::suivre_systeme(window, cx);
-            cx.new(|cx| Essais::new(ancienne.trim(), dossier, journal, window, cx))
+            let essais = cx.new(|cx| Essais::new(ancienne.trim(), dossier, journal, window, cx));
+            let fermes = essais.clone();
+            window.on_window_should_close(cx, move |_, cx| {
+                fermes.update(cx, |essais, _| essais.fermer());
+                true
+            });
+            essais
         });
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.spawn(async move |cx| {
@@ -146,10 +152,34 @@ impl Essais {
         }
     }
 
+    /// Aucun programme ne survit à la fenêtre. Le vocal a deux secondes pour finir ses fichiers.
+    fn fermer(&mut self) {
+        self.ecrire_voix("q");
+        if let Some(voix) = self.lances.get_mut(&Genre::Voix) {
+            for _ in 0..40 {
+                if !matches!(voix.enfant.try_wait(), Ok(None)) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        self.lances.clear();
+    }
+
     fn dire(&mut self, texte: impl Into<SharedString>, erreur: bool, cx: &mut Context<Self>) {
         self.etat = texte.into();
         self.erreur = erreur;
         cx.notify();
+    }
+
+    /// Le message simple en haut, la cause technique dans le journal.
+    fn echouer(&mut self, erreur: &anyhow::Error, cx: &mut Context<Self>) {
+        let detail = format!("Erreur : {erreur:#}");
+        let mut journal = self.journal.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = writeln!(journal, "{detail}");
+        drop(journal);
+        self.lignes.push(detail.into());
+        self.dire(erreur.to_string(), true, cx);
     }
 
     fn apprendre(&mut self, nouvelle: Nouvelle, cx: &mut Context<Self>) {
@@ -221,7 +251,7 @@ impl Essais {
                             let _ = std::fs::write(ici.with_file_name("adresse.txt"), &adresse);
                         }
                     }
-                    Err(erreur) => essais.dire(format!("{erreur:#}"), true, cx),
+                    Err(erreur) => essais.echouer(&erreur, cx),
                 }
                 cx.notify();
             });
@@ -305,8 +335,11 @@ impl Essais {
             let facon = if essais.facon_b { "b" } else { "a" };
             let mut commande = programme("proto-audio")?;
             commande
+                // L'identité vient du jeton, mais l'option est obligatoire.
                 .args([
                     "appel",
+                    "--identite",
+                    "essai",
                     "--url",
                     &acces.url,
                     "--facon",
@@ -347,7 +380,7 @@ impl Essais {
                 self.demarrer(Genre::Sources, commande, None)
             });
             if let Err(erreur) = resultat {
-                self.dire(format!("{erreur:#}"), true, cx);
+                self.echouer(&erreur, cx);
             }
         } else {
             self.partager(None, cx);
@@ -438,7 +471,7 @@ fn demander(adresse: &str, code: &str) -> Result<Acces> {
         .post(format!("{adresse}/api/v1/salons/1/vocal"))
         .bearer_auth(code)
         .send()
-        .context("Le serveur ne répond pas")?;
+        .context("Le serveur ne répond pas. Vérifie l'adresse.")?;
     match reponse.status().as_u16() {
         200 => reponse.json().context("Réponse du serveur illisible"),
         401 | 403 => bail!("Code d'accès refusé."),
@@ -508,8 +541,8 @@ impl Render for Essais {
 
         let vocal = bloc(
             "2. Vocal",
-            "Ton micro et le son de ton PC sont enregistrés sur ce PC seulement, pour comparer les \
-             anti-écho. Rien n'est envoyé ailleurs."
+            "Tes amis t'entendent en direct. Pour comparer les anti-écho, ton micro et le son de ton \
+             PC sont aussi enregistrés, sur ce PC seulement."
                 .into(),
         )
         .child(
@@ -586,6 +619,8 @@ impl Render for Essais {
                 .child(div().titre(TITRE_20).child("Essais d'OndCord"))
                 .child(
                     div()
+                        // Place pour deux lignes : les boutons ne bougent pas sous la souris.
+                        .h(px(44.))
                         .text_color(if self.erreur { c.danger } else { c.secondaire })
                         .child(self.etat.clone()),
                 )

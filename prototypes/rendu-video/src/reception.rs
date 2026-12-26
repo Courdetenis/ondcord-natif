@@ -26,6 +26,14 @@ const ATTENTE: &str = "En attente d'un partage dans le salon";
 pub fn lancer(partage: Arc<Partage>) -> Result<()> {
     let lire = |nom: &str| std::env::var(nom).with_context(|| format!("{nom} manque"));
     let (url, jeton) = (lire("LIVEKIT_URL")?, lire("LIVEKIT_JETON")?);
+    // Le logiciel des essais tient l'autre bout : s'il s'arrête, même brutalement, on ferme.
+    std::thread::spawn({
+        let partage = partage.clone();
+        move || {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            partage.quitter()
+        }
+    });
     let execution = tokio::runtime::Runtime::new()?;
     std::thread::Builder::new().name("reception".into()).spawn(move || {
         if let Err(erreur) = execution.block_on(recevoir(&url, &jeton, &partage)) {
