@@ -25,6 +25,9 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 | 26/12/2026 | Anneau de voix d'un jaune plus foncé sur Lait fraise | choix d'Alexis |
 | 26/12/2026 | GIF, autocollants, images, vidéos et autres fichiers s'envoient dans les discussions ; les boutons de la maquette 01 restent | choix d'Alexis, voir `01-produit.md` |
 | 26/12/2026 | Les essais de la porte 1 passent par un logiciel à fenêtre, plus par des commandes | demande d'Alexis |
+| 26/12/2026 | Tout le design passe avant la partie technique | demande d'Alexis |
+| 26/12/2026 | L'ambiance d'un serveur s'applique quand on regarde ce serveur ; ailleurs, celle de la personne | la création d'un serveur choisit une ambiance, aucune maquette ne dit où elle sert |
+| 26/12/2026 | L'application dessine sa barre de titre et ses bords sur les deux systèmes | maquettes |
 
 ## À trancher par Alexis
 

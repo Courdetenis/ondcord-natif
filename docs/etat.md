@@ -6,14 +6,23 @@ Mis à jour le 26 décembre 2026. L'historique des sessions précédentes est da
 
 - **Phase 0 : finie.**
 - **Phase 1 : les sept branches sont fusionnées dans `main`.** Les branches et leurs copies dans `.claude/worktrees/` sont conservées.
-- **Porte 1 : à passer par Alexis**, avec [porte-1.md](porte-1.md). La phase 2 attend ses quatre réponses et les choix de [decisions.md](decisions.md).
+- **Porte 1 : à passer par Alexis**, avec [porte-1.md](porte-1.md). La partie technique de la phase 2 attend ses quatre réponses.
+- **Design de l'application : construit en entier avant la partie technique**, à la demande d'Alexis. Les 20 maquettes et les écrans sans maquette existent dans `crates/interface/src/ecrans/`, avec des données d'exemple. Rien n'est branché : ni réseau, ni son, ni vidéo.
+
+## L'application
+
+- Lancer : `./outils/compiler.sh run --release -p ondcord`. Elle s'ouvre sur la connexion ; « Se connecter » entre, « J'ai une invitation » suit tout le parcours d'arrivée.
+- Construire un écran, le photographier et le comparer : [ecrans.md](ecrans.md).
+- Données d'exemple : `src/exemple.rs` et un `exemple.rs` par groupe d'écrans. À retirer avec `client-reseau`.
+- État commun : `src/etat.rs`. Membres, invitations, sons, autocollants, demandes d'amis et blocages vivent encore dans leur groupe : à remonter dans `Etat` avec le serveur.
+- Les réglages ne sont pas gardés d'une ouverture à l'autre. Taille du texte, contraste et options de décor n'agissent pas encore.
 
 ## Niveaux de preuve
 
 | Domaine | Testé ici | Compilé seulement | À tester par Alexis |
 |---|---|---|---|
-| interface | 23 tests, galerie comparée aux maquettes 01 et 10 | Windows | rien à cette porte |
-| salon | 14 tests, rendu comparé à la maquette 19 avec les polices fixes | Windows | rien à cette porte |
+| interface | tests, 20 maquettes comparées une à une sur photos, petite fenêtre 960 × 600 | | souris, clavier, vraie fenêtre |
+| salon | 16 tests, jour et nuit comparés aux maquettes 02, 09, 18, 19 | | rien à cette porte |
 | serveur | 7 tests, box simulée | | NAS réel, box, 4G |
 | capture-linux | mire NVENC, PipeWire privé, chaîne complète avec LiveKit local | | portail, vrai jeu, raccourcis, VAAPI absent |
 | capture-windows | 15 tests de calcul ; envoi réseau sous Wine avec une vidéo déjà encodée | capture, encodeur, WASAPI, raccourcis | tout, sur un vrai Windows 11 |
@@ -30,6 +39,7 @@ Ryzen 7 5700X, RTX 3060 Ti. CPU en part de la machine entière.
 | Partage reçu et décodé, sans affichage | 60 i/s, 0 perte, latence médiane 18 ms, 0,4 % CPU, **574 Mio** | 8 %, 350 Mo avec affichage |
 | Affichage par texture, 30 min, KWin privé | 60 i/s, 0,2 à 0,3 % CPU, 0,7 % d'images perdues, 252 Mio dont 56 propres (constants) | sans fuite en 30 min : tenu |
 | Partage reçu, décodé et affiché par le logiciel d'essais, mire 1080p60 | 60 i/s, 0,9 % CPU, **711 Mio** dont 113 propres | 8 %, 350 Mo |
+| Application ouverte sur la connexion, au repos, KWin privé | 0,5 % d'un cœur, **231 Mio** | 220 Mo |
 | Vue Salon seule à 5 | **212 Mio** | 220 Mo pour toute l'application |
 | Double parole simulée, voix coupée de plus de 10 dB | façon A 26 %, B réglé 5 % du temps | |
 | Écho après une hausse de volume de 12 dB, simulé | B réglé 5,7 s, B standard 0,7 s | |
@@ -51,14 +61,9 @@ Ryzen 7 5700X, RTX 3060 Ti. CPU en part de la machine entière.
 - capture-windows : un essai du 25 décembre n'a reçu aucune image. Jamais reproduit.
 - capture-linux : une chute ancienne à 1 Mb/s et un son à −55 dB. Jamais reproduits.
 
-## Défauts connus sous Windows
+## Windows
 
-Vus sur la photo prise par la CI (Windows Server 2025, sans carte graphique) :
-
-- la barre de titre du système s'affiche au-dessus de celle d'OndCord ;
-- les titres ne prennent pas la police Bricolage Grotesque.
-
-La CI ouvre la fenêtre et lit la liste des écrans et des fenêtres. Elle n'essaie ni le son, ni la capture, ni la réception.
+La CI ouvre l'application et le logiciel d'essais sur Windows Server 2025, sans carte graphique, et les photographie (artefacts `photos-application-windows` et `photo-windows`). Elle n'essaie ni le son, ni la capture, ni la réception.
 
 ## Machine
 
