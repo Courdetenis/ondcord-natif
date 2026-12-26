@@ -135,13 +135,24 @@ pub(crate) fn texture(mut image: RgbaImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![Frame::new(image)]))
 }
 
-pub(crate) fn decor(decor: Decor, nuit: bool) -> Option<Arc<RenderImage>> {
+/// Le décor et ses quatre bords d'un pixel (gauche, droite, haut, bas), étirés
+/// quand le cadrage recule.
+pub(crate) struct Fond {
+    pub image: Arc<RenderImage>,
+    pub bords: [Arc<RenderImage>; 4],
+}
+
+pub(crate) fn decor(decor: Decor, nuit: bool) -> Option<Fond> {
     let nom = match decor {
         Decor::Salon => "salon",
         Decor::Campement => "campement",
     };
     let moment = if nuit { "nuit" } else { "jour" };
-    charger(&format!("decors/{nom}-{moment}.png")).map(texture)
+    let image = charger(&format!("decors/{nom}-{moment}.png"))?;
+    let (l, h) = image.dimensions();
+    let bords = [(0, 0, 1, h), (l - 1, 0, 1, h), (0, 0, l, 1), (0, h - 1, l, 1)]
+        .map(|(x, y, l, h)| texture(imageops::crop_imm(&image, x, y, l, h).to_image()));
+    Some(Fond { image: texture(image), bords })
 }
 
 /// Un bonhomme prêt à poser, rogné à ce qui se voit.
