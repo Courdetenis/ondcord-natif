@@ -1,0 +1,101 @@
+//! Données d'exemple du salon vocal et préparation des photos.
+
+use gpui_kit::Context;
+use protocole::{Decor, GenreSalon, IdUtilisateur};
+
+use crate::{
+    etat::{Etat, Present},
+    exemple::{ALEXIS, BAPTOU, CANAPES, FEU, KIWI, LE_CANAPE, MARLO, NONO, TIM, ZELIE},
+};
+
+/// Depuis quand l'appel dure. Viendra du serveur.
+pub(super) const DUREE: &str = "depuis 1 h 12";
+
+pub(super) const MESSAGES: [(IdUtilisateur, &str); 3] = [
+    (ZELIE, "qui est chaud pour une course ce soir ?"),
+    (BAPTOU, "moi, mais je reste sur les enceintes"),
+    (NONO, "je lance le partage dans deux minutes"),
+];
+
+pub(super) fn canape(etat: &mut Etat, cx: &mut Context<Etat>) {
+    etat.appel.soundboard = true;
+    etat.rejoindre(LE_CANAPE, cx);
+}
+
+/// Le campement des maquettes 09 et 18 : « Autour du feu », avec Marlo.
+pub(super) fn campement(etat: &mut Etat, cx: &mut Context<Etat>) {
+    for serveur in &mut etat.serveurs {
+        if serveur.id == FEU {
+            serveur.nom = "Le Campement".into();
+        }
+    }
+    etat.salons.retain(|s| s.serveur != FEU);
+    etat.non_lus.retain(|(salon, _)| etat.salons.iter().any(|s| s.id == *salon));
+    for salon in &mut etat.salons {
+        if salon.serveur == CANAPES {
+            salon.serveur = FEU;
+        }
+        if salon.id == LE_CANAPE {
+            salon.nom = "Autour du feu".into();
+            salon.genre = GenreSalon::Vocal { decor: Decor::Campement };
+        }
+    }
+    etat.presents.retain(|p| p.id != KIWI);
+    for p in &mut etat.presents {
+        p.partage = false;
+        p.niveau = if p.id == ZELIE || p.id == ALEXIS { 0.45 } else { 0. };
+    }
+    etat.presents.push(present(MARLO));
+    canape(etat, cx);
+}
+
+fn present(id: IdUtilisateur) -> Present {
+    Present {
+        id,
+        salon: LE_CANAPE,
+        niveau: 0.,
+        micro_coupe: false,
+        enceintes: false,
+        partage: false,
+        camera: false,
+    }
+}
+
+pub(super) fn dix(etat: &mut Etat, cx: &mut Context<Etat>) {
+    // Sept comptes d'exemple seulement hors de l'appel : on en double trois.
+    for (rang, modele) in [MARLO, TIM, ZELIE, NONO, BAPTOU].into_iter().enumerate() {
+        let id = IdUtilisateur(100 + rang as i64);
+        if let Some(mut u) = etat.utilisateur(modele).cloned() {
+            u.id = id;
+            etat.utilisateurs.push(u);
+            etat.presents.push(present(id));
+        }
+    }
+    canape(etat, cx);
+    etat.appel.soundboard = false;
+}
+
+pub(super) fn webcam(etat: &mut Etat, cx: &mut Context<Etat>) {
+    canape(etat, cx);
+    for p in &mut etat.presents {
+        p.camera = p.id == ZELIE || p.id == BAPTOU;
+    }
+}
+
+pub(super) fn seul(etat: &mut Etat, cx: &mut Context<Etat>) {
+    etat.presents.retain(|p| p.id == ALEXIS);
+    etat.rejoindre(LE_CANAPE, cx);
+}
+
+pub(super) fn vide(etat: &mut Etat, cx: &mut Context<Etat>) {
+    etat.presents.clear();
+    etat.vocal = None;
+    etat.aller(crate::etat::Ecran::Vocal(LE_CANAPE), cx);
+}
+
+/// Je suis dans le salon, mais le serveur ne me compte plus : la liaison est tombée.
+pub(super) fn perdue(etat: &mut Etat, cx: &mut Context<Etat>) {
+    canape(etat, cx);
+    etat.appel.soundboard = false;
+    etat.presents.clear();
+}
