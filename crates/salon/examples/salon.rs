@@ -12,8 +12,8 @@ use std::{borrow::Cow, collections::BTreeSet, error::Error, sync::Arc, time::Dur
 
 use gpui_kit::{platform::current_platform, *};
 use protocole::{
-    Accessoire as A, Bonhomme, CouleurCorps as C, CouleurJoues as J, Decor, IdUtilisateur,
-    Regard as R,
+    Accessoire as A, Bonhomme, CouleurAccessoire, CouleurCorps as C, CouleurJoues as J, Decor,
+    IdUtilisateur, Regard as R,
 };
 use salon::{Avatars, Personne, VueSalon};
 
@@ -152,6 +152,29 @@ fn capturer(o: &Options, dossier: &str) -> Result<(), Box<dyn Error>> {
         }
     }
     planche.save(format!("{dossier}/avatars.png"))?;
+
+    // Planche des portraits : chaque accessoire dans sa couleur d'origine puis les huit autres.
+    let mut planche = image::RgbaImage::from_pixel(155 * 9, 240 * 9, [95, 70, 140, 255].into());
+    let couleurs: Vec<_> =
+        std::iter::once(None).chain(CouleurAccessoire::TOUS.iter().copied().map(Some)).collect();
+    for (y, a) in A::TOUS.iter().enumerate() {
+        for (x, couleur_accessoire) in couleurs.iter().enumerate() {
+            let b = Bonhomme {
+                accessoire: Some(*a),
+                couleur_accessoire: *couleur_accessoire,
+                ..Bonhomme::default()
+            };
+            let portrait = salon::portrait(&b, false, 240).ok_or("portrait impossible")?;
+            let mut octets = portrait.as_bytes(0).ok_or("portrait vide")?.to_vec();
+            for pixel in octets.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+            let largeur = octets.len() as u32 / (240 * 4);
+            let portrait = image::RgbaImage::from_raw(largeur, 240, octets).ok_or("taille")?;
+            image::imageops::overlay(&mut planche, &portrait, 155 * x as i64, 240 * y as i64);
+        }
+    }
+    planche.save(format!("{dossier}/portraits.png"))?;
     Ok(())
 }
 
