@@ -10,17 +10,19 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use protocole::{Ambiance, IdUtilisateur, Role};
+use protocole::{Ambiance, ApercuInvitation, CreationServeur, IdUtilisateur, Membre, Role};
 
 use super::{
     choix::{ImageChoisie, ambiances, champ_texte, image, images},
-    exemple::{Apercu, apercu, donnees},
-    operations::{ajouter_serveur, nom_valide},
+    exemple::apercu,
+    operations::{ajouter_serveur, envoyer_image, nom_valide},
 };
 use crate::{
+    branchement::attendre,
     composants::*,
     etat::{Ecran, Etat},
     jetons::{self, e},
+    preferences::preferences,
     theme::{self, Mode, couleurs},
 };
 
@@ -34,7 +36,8 @@ pub struct CreerServeur {
     ambiance: Ambiance,
     invites: Vec<IdUtilisateur>,
     erreur: Option<SharedString>,
-    apercu: Option<Apercu>,
+    apercu: Option<ApercuInvitation>,
+    occupe: bool,
     _abonnements: [Subscription; 3],
 }
 
@@ -46,12 +49,18 @@ fn essayer(ambiance: Ambiance, cx: &mut gpui_kit::App) {
 }
 
 impl CreerServeur {
-    pub fn new(etat: Entity<Etat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        etat: Entity<Etat>,
+        rejoindre: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let modale = cx.new(|cx| EtatModale::new(cx));
         let nom = champ_texte("Nom du serveur", window, cx);
         let code = champ_texte("Code d'invitation", window, cx);
         modale.update(cx, |m, cx| m.ouvrir(window, cx));
-        window.focus(&gpui_kit::Focusable::focus_handle(&nom, cx), cx);
+        let premier = if rejoindre { &code } else { &nom };
+        window.focus(&gpui_kit::Focusable::focus_handle(premier, cx), cx);
         // En mode clair, rien ne change tant qu'aucune ambiance n'est choisie.
         let (avant, mode) = (theme::Theme::global(cx).ambiance(), theme::Theme::global(cx).mode());
         cx.on_release(move |vue: &mut Self, cx| {
@@ -88,7 +97,7 @@ impl CreerServeur {
         Self {
             etat,
             modale,
-            rejoindre: false,
+            rejoindre,
             nom,
             code,
             image: ImageChoisie::new(protocole::ImageServeur::Fromage),
@@ -96,6 +105,7 @@ impl CreerServeur {
             invites: Vec::new(),
             erreur: None,
             apercu: None,
+            occupe: false,
             _abonnements,
         }
     }
@@ -109,29 +119,81 @@ impl CreerServeur {
             }
         };
         let (image, ambiance) = (self.image.image.clone(), self.ambiance);
-        let (serveur, salon, moi) = self.etat.update(cx, |etat, _| {
-            let (serveur, salon) = ajouter_serveur(etat, nom, image, ambiance);
-            (serveur, salon, etat.moi)
+        if let Some(client) = self.etat.read(cx).client.clone() {
+            if std::mem::replace(&mut self.occupe, true) {
+                return;
+            }
+            self.erreur = None;
+            let (envoyee, inviter) = (self.image.envoyee.clone(), self.invites.clone());
+            let demande = async move {
+                let image = envoyer_image(&client, image, envoyee).await?;
+                client.creer_serveur(CreationServeur { nom, image, ambiance, inviter }).await
+            };
+            cx.notify();
+            return attendre(Box::pin(demande), cx, Self::arriver);
+        }
+        let salon = self.etat.update(cx, |etat, _| {
+            let (serveur, salon) = ajouter_serveur(etat, nom, image, ambiance, Role::Proprietaire);
+            etat.membres.extend(self.invites.iter().map(|id| Membre {
+                serveur,
+                utilisateur: *id,
+                role: Role::Membre,
+            }));
+            salon
         });
-        let invites = self.invites.iter().map(|id| (*id, Role::Membre));
-        donnees(serveur, cx).membres =
-            std::iter::once((moi, Role::Proprietaire)).chain(invites).collect();
         self.etat.update(cx, |etat, cx| etat.aller(Ecran::Texte(salon), cx));
     }
 
+    fn arriver(
+        &mut self,
+        reponse: Result<protocole::Serveur, SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.occupe = false;
+        match reponse {
+            Ok(serveur) => self.etat.update(cx, |etat, cx| etat.arriver(serveur, cx)),
+            Err(erreur) => self.erreur = Some(erreur),
+        }
+    }
+
+    /// Premier appui : l'aperçu de l'invitation. Second : on entre.
+    fn suivre_code(&mut self, client: client_reseau::Client, cx: &mut Context<Self>) {
+        let code = self.code.read(cx).value().trim().to_string();
+        if code.is_empty() || std::mem::replace(&mut self.occupe, true) {
+            return;
+        }
+        self.erreur = None;
+        cx.notify();
+        if self.apercu.is_some() {
+            return attendre(client.rejoindre(&code), cx, Self::arriver);
+        }
+        let demande = client.apercu_invitation(&preferences(cx).adresse, &code);
+        attendre(demande, cx, move |vue, reponse, cx| {
+            vue.occupe = false;
+            // Le code a pu changer pendant l'attente.
+            if vue.code.read(cx).value().trim() == code {
+                match reponse {
+                    Ok(apercu) => vue.apercu = Some(apercu),
+                    Err(erreur) => vue.erreur = Some(erreur),
+                }
+            }
+        });
+    }
+
     fn valider_code(&mut self, cx: &mut Context<Self>) {
+        if let Some(client) = self.etat.read(cx).client.clone() {
+            return self.suivre_code(client, cx);
+        }
         // Deuxième validation d'un aperçu : on rejoint.
         if let Some(a) = self.apercu.take() {
-            let moi = self.etat.read(cx).moi;
             let existant = self.etat.read(cx).serveurs.iter().find(|s| s.nom == a.serveur);
             if existant.is_some() {
                 self.erreur = Some("Tu es déjà dans ce serveur.".into());
                 return cx.notify();
             }
-            let (serveur, salon) = self.etat.update(cx, |etat, _| {
-                ajouter_serveur(etat, a.serveur.into(), a.image, Ambiance::Caramel)
+            let (_, salon) = self.etat.update(cx, |etat, _| {
+                ajouter_serveur(etat, a.serveur, a.image, Ambiance::Caramel, Role::Membre)
             });
-            donnees(serveur, cx).membres = vec![(moi, Role::Membre)];
             self.etat.update(cx, |etat, cx| etat.aller(Ecran::Texte(salon), cx));
             return;
         }
@@ -268,7 +330,7 @@ impl CreerServeur {
             match &self.apercu {
                 Some(a) => (
                     ImageChoisie::new(a.image.clone()),
-                    a.serveur.into(),
+                    a.serveur.clone().into(),
                     format!(
                         "Invitation de {} : {} membres, {} en vocal",
                         a.par, a.membres, a.en_vocal
@@ -392,11 +454,15 @@ impl Render for CreerServeur {
                     .child(Bouton::new("annuler", "Annuler").grand().on_click(
                         move |_, window, cx| fermer.update(cx, |m, cx| m.fermer(window, cx)),
                     ))
-                    .child(Bouton::new("valider", action).principal().grand().on_click(
-                        cx.listener(|vue, _, _, cx| {
-                            if vue.rejoindre { vue.valider_code(cx) } else { vue.creer(cx) }
-                        }),
-                    )),
+                    .child(
+                        Bouton::new("valider", action)
+                            .principal()
+                            .grand()
+                            .desactive(self.occupe)
+                            .on_click(cx.listener(|vue, _, _, cx| {
+                                if vue.rejoindre { vue.valider_code(cx) } else { vue.creer(cx) }
+                            })),
+                    ),
             );
         let contenu = div().flex().w_full().h(haut).child(gauche).child(self.visuel(cx));
         modale(&self.modale, "Nouveau serveur", largeur, contenu, cx)

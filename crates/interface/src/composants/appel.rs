@@ -10,7 +10,9 @@ use gpui_kit::{
     px, size,
 };
 
-use super::{Changement, Typo, bouton::Action, cerne, icone, icone_pleine, infobulle};
+use super::{
+    Changement, INDISPONIBLE, Typo, bouton::Action, cerne, icone, icone_pleine, infobulle,
+};
 use crate::{
     jetons::{self, e},
     theme::{CouleurPad, contour, couleurs, filet_interieur},
@@ -144,7 +146,8 @@ impl RenderOnce for Pad {
 #[derive(IntoElement)]
 pub struct Reaction {
     id: ElementId,
-    icone: &'static str,
+    /// Nom d'une icône, ou un émoji.
+    symbole: SharedString,
     teinte: Option<Hsla>,
     nombre: u32,
     mienne: bool,
@@ -152,8 +155,20 @@ pub struct Reaction {
 }
 
 impl Reaction {
-    pub fn new(id: impl Into<ElementId>, icone: &'static str, nombre: u32, mienne: bool) -> Self {
-        Self { id: id.into(), icone, teinte: None, nombre, mienne, changement: None }
+    pub fn new(
+        id: impl Into<ElementId>,
+        symbole: impl Into<SharedString>,
+        nombre: u32,
+        mienne: bool,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            symbole: symbole.into(),
+            teinte: None,
+            nombre,
+            mienne,
+            changement: None,
+        }
     }
 
     /// Couleur de l'icône (le feu, la coupe).
@@ -174,7 +189,7 @@ impl RenderOnce for Reaction {
         let halo = c.focus();
         Toggle::new(self.id)
             .pressed(self.mienne)
-            .accessibility_label(format!("{}, {}", self.icone, self.nombre))
+            .accessibility_label(format!("{}, {}", self.symbole, self.nombre))
             .flex()
             .flex_none()
             .items_center()
@@ -188,7 +203,14 @@ impl RenderOnce for Reaction {
             .cursor_pointer()
             .when(self.mienne, |t| t.shadow(filet_interieur(c.accent, px(1.5))))
             .focus_visible(|s| s.shadow(halo))
-            .child(icone_pleine(self.icone, self.teinte.unwrap_or(c.accent)).size(e(4.)))
+            .map(|t| {
+                if self.symbole.is_ascii() {
+                    let teinte = self.teinte.unwrap_or(c.accent);
+                    t.child(icone_pleine(&self.symbole, teinte).size(e(4.)))
+                } else {
+                    t.child(self.symbole)
+                }
+            })
             .child(self.nombre.to_string())
             .when_some(self.changement, |t, f| t.on_change(move |v, _, w, cx| f(v, w, cx)))
     }
@@ -218,6 +240,7 @@ pub enum ActionAppel {
 #[derive(IntoElement)]
 pub struct BarreAppel {
     etat: EtatAppel,
+    sans_images: bool,
     action: Changement<ActionAppel>,
 }
 
@@ -226,7 +249,13 @@ impl BarreAppel {
         etat: EtatAppel,
         action: impl Fn(ActionAppel, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { etat, action: Rc::new(action) }
+        Self { etat, sans_images: false, action: Rc::new(action) }
+    }
+
+    /// Caméra, partage et soundboard pas encore branchés.
+    pub fn sans_images(mut self, sans: bool) -> Self {
+        self.sans_images = sans;
+        self
     }
 }
 
@@ -237,6 +266,11 @@ impl RenderOnce for BarreAppel {
         let bouton = |quoi: ActionAppel, nom: &'static str, dessin: &'static str, actif, coupe| {
             let halo = c.halo(c.bulle, c.blanc);
             let raccroche = quoi == ActionAppel::Raccrocher;
+            let absent = self.sans_images
+                && matches!(
+                    quoi,
+                    ActionAppel::Camera | ActionAppel::Partage | ActionAppel::Soundboard
+                );
             let couleur = if raccroche {
                 c.sur_danger
             } else if actif {
@@ -261,7 +295,9 @@ impl RenderOnce for BarreAppel {
                 .w(e(if raccroche { 14. } else { 11. }))
                 .h(e(10.))
                 .rounded(e(2.25))
-                .cursor_pointer()
+                .disabled(absent)
+                .when(absent, |b| b.opacity(0.45))
+                .when(!absent, |b| b.cursor_pointer())
                 .map(|b| {
                     if raccroche {
                         b.bg(c.danger).hover(|s| s.opacity(0.92))
@@ -272,7 +308,7 @@ impl RenderOnce for BarreAppel {
                     }
                 })
                 .focus_visible(|s| s.shadow(halo))
-                .tooltip(infobulle(nom))
+                .tooltip(infobulle(if absent { INDISPONIBLE } else { nom }))
                 .on_click(move |_, w, cx| action(quoi, w, cx))
                 .child(image.size(e(5.)))
         };

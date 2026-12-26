@@ -55,6 +55,8 @@ pub fn image(nom: &str, source: ImageSource, largeur: u32, hauteur: u32) -> Piec
         genre: Genre::Image,
         source: Some(source),
         chemin: None,
+        image: None,
+        fichier: None,
         octets: 48_000,
         largeur,
         hauteur,
@@ -101,7 +103,7 @@ pub fn ecrivent(salon: IdSalon) -> Vec<SharedString> {
     if salon == IdSalon(1) { vec!["Zélie".into()] } else { Vec::new() }
 }
 
-fn message(id: u32, auteur: IdUtilisateur, heure: &str, texte: &str) -> Message {
+fn message(id: i64, auteur: IdUtilisateur, heure: &str, texte: &str) -> Message {
     Message::new(id, auteur, "Aujourd'hui", heure.to_string(), texte)
 }
 
@@ -111,6 +113,8 @@ fn fichier(nom: &str, octets: u64) -> Piece {
         genre: Genre::Fichier,
         source: None,
         chemin: None,
+        image: None,
+        fichier: None,
         octets,
         largeur: 0,
         hauteur: 0,
@@ -120,10 +124,7 @@ fn fichier(nom: &str, octets: u64) -> Piece {
 
 /// Les salons de l'application d'exemple. Un salon absent est vide.
 pub fn fils() -> HashMap<IdSalon, Fil> {
-    let hier = |mut m: Message| {
-        m.jour = "Hier".into();
-        m
-    };
+    let hier = |m: Message| m.jour_exemple("Hier");
 
     let mut general = vec![
         message(
@@ -136,13 +137,13 @@ pub fn fils() -> HashMap<IdSalon, Fil> {
         message(3, NONO, "20:58", "le dépassement de l'année, je m'en remets pas"),
         message(4, KIWI, "21:02", "<@1> à toi de lancer, on t'attend"),
     ];
-    general[1].reactions = vec![("couch", 3, true)];
+    general[1].reactions = vec![("couch".into(), 3, true)];
     general[2].pieces = vec![Piece {
         genre: Genre::Video,
         duree_ms: 14_000,
         ..image("depassement.mp4", image!(Png, "exemples/course.png"), 1612, 907)
     }];
-    general[2].reactions = vec![("fire", 4, true), ("trophy", 2, false)];
+    general[2].reactions = vec![("fire".into(), 4, true), ("trophy".into(), 2, false)];
 
     let mut clips = vec![
         hier(message(
@@ -164,7 +165,7 @@ pub fn fils() -> HashMap<IdSalon, Fil> {
     clips[3].epingle = true;
     clips[4].reponse_a = Some(14);
     clips[4].modifie = true;
-    clips[4].reactions = vec![("thumbs-up", 1, false)];
+    clips[4].reactions = vec![("thumbs-up".into(), 1, false)];
     clips[5].envoi = Envoi::Echec;
 
     let bons_plans = vec![hier(message(

@@ -143,6 +143,10 @@ pub(super) fn images<V: 'static>(
             .size(e(18.))
             .rounded(jetons::RAYON_IMAGE)
             .into_any_element(),
+        // Envoyée une autre fois : elle vient du serveur.
+        None if envoyee => {
+            img(choix.source(cx)).size(e(18.)).rounded(jetons::RAYON_IMAGE).into_any_element()
+        }
         _ => icone("upload-simple", c.secondaire).size(e(5.5)).into_any_element(),
     };
     rangee.child(

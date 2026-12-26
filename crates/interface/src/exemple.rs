@@ -1,5 +1,5 @@
-//! Données d'exemple des maquettes, pour montrer l'application sans serveur.
-//! À retirer quand `client-reseau` remplira [`Etat`].
+//! Données d'exemple des maquettes, pour les photos et les essais. L'application lancée ne les
+//! montre jamais.
 
 use protocole::*;
 
@@ -152,6 +152,7 @@ pub(crate) fn etat() -> Etat {
         enceintes,
         partage,
         camera: false,
+        depuis: 0,
     };
     Etat {
         utilisateurs,
@@ -161,6 +162,17 @@ pub(crate) fn etat() -> Etat {
             serveur(FEU, "Feu de camp", ImageServeur::Feu, Ambiance::Cassis),
             serveur(CINE, "Ciné-club", ImageServeur::Clap, Ambiance::BleuNuit),
         ],
+        membres: [
+            (CANAPES, ALEXIS, Role::Proprietaire),
+            (CANAPES, ZELIE, Role::Administrateur),
+            (CANAPES, NONO, Role::Membre),
+            (CANAPES, BAPTOU, Role::Membre),
+            (CANAPES, KIWI, Role::Membre),
+            (FEU, ALEXIS, Role::Proprietaire),
+            (CINE, ALEXIS, Role::Proprietaire),
+        ]
+        .map(|(serveur, utilisateur, role)| Membre { serveur, utilisateur, role })
+        .to_vec(),
         salons,
         non_lus: vec![(IdSalon(2), 3), (IdSalon(8), 5)],
         presents: vec![

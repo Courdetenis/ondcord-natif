@@ -9,10 +9,17 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+audio.workspace = true
+client-reseau.workspace = true
+# Ces deux-là sont déjà dans GPUI Kit.
+futures = "0.3.34"
+jiff = "1.1.1"
 gpui-kit.workspace = true
 media-api.workspace = true
 protocole.workspace = true
 salon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

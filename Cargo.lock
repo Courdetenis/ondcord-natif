@@ -4257,10 +4257,16 @@ dependencies = [
 name = "interface"
 version = "0.1.0"
 dependencies = [
+ "audio",
+ "client-reseau",
+ "futures",
  "gpui-kit",
+ "jiff 1.1.1",
  "media-api",
  "protocole",
  "salon",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

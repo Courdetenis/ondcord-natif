@@ -1,0 +1,153 @@
+//! Réglages de cet ordinateur, gardés d'une ouverture à l'autre. Jamais de secret ici.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+use gpui_kit::{App, Global};
+use media_api::{OuvertureMicro, ProfilEcoute, ReductionBruit, ReglagesAudio};
+use protocole::Ambiance;
+use serde::{Deserialize, Serialize};
+
+use crate::theme::{self, Mode};
+
+/// Un champ ajouté plus tard prend sa valeur par défaut dans un ancien fichier.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Preferences {
+    pub adresse: String,
+    pub ambiance: Ambiance,
+    pub mode: Mode,
+    /// Identifiant du périphérique ; absent : celui du système.
+    pub micro: Option<String>,
+    pub sortie: Option<String>,
+    pub enceintes: bool,
+    /// Aucune, douce, forte.
+    pub bruit: usize,
+    pub gain_automatique: bool,
+    /// En pourcentage, comme les volumes.
+    pub niveau_micro: f32,
+    /// Voix, soundboard, partages.
+    pub volumes: [f32; 3],
+    /// Volume choisi pour une personne, par identifiant.
+    pub personnes: BTreeMap<i64, f32>,
+    /// Personnes coupées pour moi seul.
+    pub muets: BTreeSet<i64>,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            adresse: String::new(),
+            ambiance: Ambiance::default(),
+            mode: Mode::default(),
+            micro: None,
+            sortie: None,
+            enceintes: false,
+            bruit: 1,
+            gain_automatique: false,
+            niveau_micro: 100.,
+            volumes: [100.; 3],
+            personnes: BTreeMap::new(),
+            muets: BTreeSet::new(),
+        }
+    }
+}
+
+impl Preferences {
+    pub fn audio(&self) -> ReglagesAudio {
+        ReglagesAudio {
+            micro: self.micro.clone(),
+            sortie: self.sortie.clone(),
+            profil: if self.enceintes { ProfilEcoute::Enceintes } else { ProfilEcoute::Casque },
+            bruit: match self.bruit {
+                0 => ReductionBruit::Aucune,
+                1 => ReductionBruit::Douce,
+                _ => ReductionBruit::Forte,
+            },
+            // shortcut: pas de touche pour parler tant que les raccourcis globaux ne sont pas branchés.
+            ouverture: OuvertureMicro::Voix,
+            gain_automatique: self.gain_automatique,
+            niveau_micro: self.niveau_micro / 100.,
+        }
+    }
+
+    /// Volume de 0 à 2 d'une personne, coupure comprise.
+    pub fn volume_de(&self, qui: i64) -> f32 {
+        if self.muets.contains(&qui) {
+            0.
+        } else {
+            self.personnes.get(&qui).copied().unwrap_or(100.) / 100.
+        }
+    }
+}
+
+/// Sans chemin (photos, essais) : rien n'est écrit.
+#[derive(Default)]
+struct Gardees(Preferences, Option<PathBuf>);
+
+impl Global for Gardees {}
+
+fn lire(chemin: &Path) -> Preferences {
+    // Fichier absent au premier lancement, ou abîmé : on repart des valeurs par défaut.
+    fs::read(chemin).ok().and_then(|o| serde_json::from_slice(&o).ok()).unwrap_or_default()
+}
+
+/// Passe par un fichier voisin : une coupure en pleine écriture n'abîme pas l'ancien.
+fn ecrire(chemin: &Path, preferences: &Preferences) -> io::Result<()> {
+    if let Some(dossier) = chemin.parent() {
+        fs::create_dir_all(dossier)?;
+    }
+    let brouillon = chemin.with_extension("tmp");
+    fs::write(&brouillon, serde_json::to_vec_pretty(preferences)?)?;
+    fs::rename(brouillon, chemin)
+}
+
+/// Lit le fichier et applique le thème gardé.
+pub(crate) fn charger(chemin: PathBuf, cx: &mut App) {
+    let preferences = lire(&chemin);
+    theme::choisir(preferences.ambiance, preferences.mode, cx);
+    cx.set_global(Gardees(preferences, Some(chemin)));
+}
+
+pub(crate) fn preferences(cx: &App) -> Preferences {
+    cx.try_global::<Gardees>().map(|g| g.0.clone()).unwrap_or_default()
+}
+
+pub(crate) fn modifier(cx: &mut App, changer: impl FnOnce(&mut Preferences)) {
+    let gardees = cx.default_global::<Gardees>();
+    let avant = gardees.0.clone();
+    changer(&mut gardees.0);
+    if gardees.0 != avant
+        && let Some(chemin) = &gardees.1
+        // Quelques centaines d'octets : l'écrire ici garde l'ordre des changements.
+        && let Err(erreur) = ecrire(chemin, &gardees.0)
+    {
+        eprintln!("réglages non enregistrés : {erreur}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn se_garde_et_survit_a_un_fichier_abime() {
+        let dossier = std::env::temp_dir().join(format!("ondcord-essai-{}", std::process::id()));
+        let chemin = dossier.join("reglages.json");
+        assert_eq!(lire(&chemin), Preferences::default());
+        let mut p = Preferences { adresse: "nas.exemple.fr".into(), ..Default::default() };
+        p.personnes.insert(3, 40.);
+        p.muets.insert(4);
+        ecrire(&chemin, &p).unwrap();
+        assert_eq!(lire(&chemin), p);
+        assert_eq!((p.volume_de(3), p.volume_de(4), p.volume_de(5)), (0.4, 0., 1.));
+        fs::write(&chemin, r#"{"adresse":"ancien.fr"}"#).unwrap();
+        assert_eq!(lire(&chemin).adresse, "ancien.fr");
+        fs::write(&chemin, "{").unwrap();
+        assert_eq!(lire(&chemin), Preferences::default());
+        fs::remove_dir_all(dossier).unwrap();
+    }
+}

@@ -1,11 +1,12 @@
 //! Ce que tous les écrans partagent. Chaque écran garde le reste chez lui.
 //!
-//! Rempli par [`crate::exemple`] tant que `client-reseau` n'existe pas.
+//! Rempli par le serveur ([`crate::branchement`]), ou par [`crate::exemple`] pour les photos.
 
+use client_reseau::{Client, Liaison};
 use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Window};
 use protocole::{
-    Decor, GenreSalon, IdSalon, IdServeur, IdUtilisateur, ImageServeur, Presence, Salon, Serveur,
-    Utilisateur,
+    ConversationPrivee, Decor, EtatRelation, GenreSalon, Horodatage, IdSalon, IdServeur,
+    IdUtilisateur, ImageServeur, Membre, Presence, Relation, Role, Salon, Serveur, Utilisateur,
 };
 
 use crate::composants::{EtatAppel, Statut};
@@ -16,7 +17,11 @@ pub enum Ecran {
     /// Connexion ou invitation, sans maquette.
     #[default]
     Connexion,
+    /// Session gardée, en attendant le premier état du serveur.
+    Ouverture,
     Bienvenue(Etape),
+    /// Aucun serveur, ou un serveur sans salon texte.
+    Accueil,
     /// Salon texte d'un serveur.
     Texte(IdSalon),
     Vocal(IdSalon),
@@ -62,6 +67,8 @@ pub enum Superposition {
     AjoutSon,
     LancerPartage,
     CreerServeur,
+    /// La même fenêtre, sur « J'ai un code ».
+    Rejoindre,
     CreerSalon,
     Inviter,
     Profil(IdUtilisateur),
@@ -78,9 +85,17 @@ pub struct Present {
     pub enceintes: bool,
     pub partage: bool,
     pub camera: bool,
+    pub depuis: Horodatage,
 }
 
 pub struct Etat {
+    /// Absent : données d'exemple, chaque action reste sur cet écran.
+    pub(crate) client: Option<Client>,
+    pub(crate) liaison: Option<Liaison>,
+    /// Phrase montrée en haut de la fenêtre jusqu'à ce qu'on la ferme.
+    pub(crate) avis: Option<SharedString>,
+    /// Vrai quand la fenêtre est devant : seul ce qui se voit est marqué lu.
+    pub(crate) fenetre_active: bool,
     pub ecran: Ecran,
     /// Écran à retrouver en quittant les réglages.
     pub(crate) precedent: Option<Ecran>,
@@ -88,7 +103,10 @@ pub struct Etat {
     pub moi: IdUtilisateur,
     pub utilisateurs: Vec<Utilisateur>,
     pub amis: Vec<IdUtilisateur>,
+    pub(crate) relations: Vec<Relation>,
+    pub(crate) conversations: Vec<ConversationPrivee>,
     pub serveurs: Vec<Serveur>,
+    pub(crate) membres: Vec<Membre>,
     /// Serveur montré dans la colonne.
     pub serveur: IdServeur,
     pub salons: Vec<Salon>,
@@ -104,13 +122,20 @@ pub struct Etat {
 impl Etat {
     pub fn new(moi: IdUtilisateur, serveur: IdServeur) -> Self {
         Self {
+            client: None,
+            liaison: None,
+            avis: None,
+            fenetre_active: false,
             ecran: Ecran::default(),
             precedent: None,
             superposition: None,
             moi,
             utilisateurs: Vec::new(),
             amis: Vec::new(),
+            relations: Vec::new(),
+            conversations: Vec::new(),
             serveurs: Vec::new(),
+            membres: Vec::new(),
             serveur,
             salons: Vec::new(),
             non_lus: Vec::new(),
@@ -134,7 +159,10 @@ impl Etat {
         {
             self.serveur = salon.serveur;
         }
-        if let Ecran::Texte(id) = ecran {
+        // Avec un serveur, les messages sont lus une fois arrivés (`branchement::marquer_lu`).
+        if let Ecran::Texte(id) = ecran
+            && self.client.is_none()
+        {
             self.non_lus.retain(|(salon, _)| *salon != id);
         }
         self.ecran = ecran;
@@ -146,6 +174,23 @@ impl Etat {
     pub fn revenir(&mut self, cx: &mut Context<Self>) {
         let ecran = self.precedent.take().unwrap_or(Ecran::Amis);
         self.aller(ecran, cx);
+    }
+
+    /// Le premier salon texte du serveur montré, ou de quoi commencer.
+    pub(crate) fn accueil(&self) -> Ecran {
+        let salon = self.salons_de(self.serveur, false).next();
+        salon.map_or(Ecran::Accueil, |s| Ecran::Texte(s.id))
+    }
+
+    pub(crate) fn montrer_serveur(&mut self, id: IdServeur, cx: &mut Context<Self>) {
+        self.serveur = id;
+        let ecran = self.accueil();
+        self.aller(ecran, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn role(&self, serveur: IdServeur, qui: IdUtilisateur) -> Option<Role> {
+        self.membres.iter().find(|m| m.serveur == serveur && m.utilisateur == qui).map(|m| m.role)
     }
 
     pub fn ouvrir(&mut self, superposition: Superposition, cx: &mut Context<Self>) {
@@ -171,6 +216,7 @@ impl Etat {
                 enceintes: false,
                 partage: false,
                 camera: false,
+                depuis: 0,
             });
         }
         self.vocal = Some(id);
@@ -234,6 +280,16 @@ impl Etat {
         self.non_lus.iter().find(|(s, _)| *s == salon).map_or(0, |(_, n)| *n)
     }
 
+    /// Messages privés non lus et demandes d'ami reçues.
+    pub(crate) fn prives_en_attente(&self) -> u32 {
+        if self.client.is_none() {
+            return 2; // Maquette 01.
+        }
+        let lus = self.conversations.iter().map(|c| self.non_lus(c.salon)).sum::<u32>();
+        let recues = self.relations.iter().filter(|r| r.etat == EtatRelation::DemandeRecue);
+        lus + recues.count() as u32
+    }
+
     /// Avatar net à cette taille, fusionné une seule fois.
     pub fn avatar(
         &mut self,
@@ -281,8 +337,13 @@ macro_rules! png {
 #[allow(unused_imports, reason = "les écrans intègrent ainsi leurs images")]
 pub(crate) use png;
 
-/// Les quatre images fournies. Une image envoyée viendra de `client-reseau`.
-pub fn image_serveur(image: &ImageServeur, _: &App) -> ImageSource {
+/// Une image envoyée montre le canapé tant qu'elle n'est pas reçue.
+pub fn image_serveur(image: &ImageServeur, cx: &App) -> ImageSource {
+    if let ImageServeur::Envoyee(id) = image
+        && let Some(recue) = crate::ecrans::discussion::Depot::image_prete(id, cx)
+    {
+        return ImageSource::Image(recue);
+    }
     match image {
         ImageServeur::Fromage => png!("serveurs/fromage.png"),
         ImageServeur::Canape | ImageServeur::Envoyee(_) => png!("serveurs/canape.png"),

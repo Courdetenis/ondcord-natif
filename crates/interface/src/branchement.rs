@@ -1,0 +1,711 @@
+//! Le lien entre l'application et le serveur : le seul endroit qui applique ce qui arrive.
+
+use std::path::PathBuf;
+
+use client_reseau::{Client, Nouvelle, Reponse};
+use gpui_kit::{App, Context, Entity, SharedString, Window};
+use protocole::*;
+
+use crate::{
+    ecrans::discussion::Depot,
+    etat::{Ecran, Etape, Etat, Present, Superposition},
+};
+
+/// Attend la réponse sans bloquer l'interface, puis la rend à la vue si elle est toujours là.
+/// L'appel est déjà parti : fermer la vue ne l'annule pas.
+pub(crate) fn attendre<V: 'static, T: 'static>(
+    demande: Reponse<T>,
+    cx: &mut Context<V>,
+    suite: impl FnOnce(&mut V, Result<T, SharedString>, &mut Context<V>) + 'static,
+) {
+    cx.spawn(async move |vue, cx| {
+        let reponse = demande.await.map_err(|echec| echec.message.into());
+        let _ = vue.update(cx, |vue, cx| {
+            suite(vue, reponse, cx);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// La même chose, avec la fenêtre : pour vider un champ une fois la demande acceptée.
+pub(crate) fn attendre_dans<V: 'static, T: 'static>(
+    demande: Reponse<T>,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    suite: impl FnOnce(&mut V, Result<T, SharedString>, &mut Window, &mut Context<V>) + 'static,
+) {
+    cx.spawn_in(window, async move |vue, cx| {
+        let reponse = demande.await.map_err(|echec| echec.message.into());
+        let _ = vue.update_in(cx, |vue, window, cx| {
+            suite(vue, reponse, window, cx);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// Dossiers de l'application : réglages, puis cache.
+pub(crate) fn dossiers() -> (PathBuf, PathBuf) {
+    let maison = || std::env::home_dir().unwrap_or_default();
+    let (config, cache) = if cfg!(windows) {
+        (("APPDATA", "AppData/Roaming"), ("LOCALAPPDATA", "AppData/Local"))
+    } else {
+        (("XDG_CONFIG_HOME", ".config"), ("XDG_CACHE_HOME", ".cache"))
+    };
+    let dossier = |(variable, defaut): (&str, &str)| {
+        std::env::var_os(variable)
+            .map(PathBuf::from)
+            .filter(|d| d.is_absolute())
+            .unwrap_or_else(|| maison().join(defaut))
+            .join("ondcord")
+    };
+    (dossier(config), dossier(cache))
+}
+
+pub(crate) fn recevoir(etat: &Entity<Etat>, nouvelle: Nouvelle, cx: &mut App) {
+    match nouvelle {
+        Nouvelle::Etat(complet) => {
+            Depot::de(etat, cx).update(cx, |depot, cx| depot.tout_relire(cx));
+            etat.update(cx, |etat, cx| etat.remplir(*complet, cx));
+            preparer_images(etat, cx);
+        }
+        Nouvelle::Evenement(contenu) => appliquer(etat, contenu, cx),
+        Nouvelle::Ephemere(Ephemere::Ecrit { salon, utilisateur }) => {
+            if utilisateur != etat.read(cx).moi {
+                Depot::de(etat, cx).update(cx, |d, cx| d.ecrit(salon, utilisateur, cx));
+            }
+        }
+        // La soundboard n'est pas encore branchée.
+        Nouvelle::Ephemere(Ephemere::SonJoue { .. }) => {}
+        Nouvelle::Liaison(liaison) => etat.update(cx, |etat, cx| {
+            if etat.liaison != Some(liaison) {
+                etat.liaison = Some(liaison);
+                cx.notify();
+            }
+        }),
+        Nouvelle::SessionPerdue => etat.update(cx, |etat, cx| {
+            etat.oublier(Some("Ta session a pris fin. Reconnecte-toi.".into()), cx);
+        }),
+    }
+}
+
+pub(crate) fn appliquer(etat: &Entity<Etat>, contenu: ContenuEvenement, cx: &mut App) {
+    let depot = Depot::de(etat, cx);
+    match contenu {
+        ContenuEvenement::MessageCree { message } => {
+            let moi = etat.read(cx).moi;
+            let (salon, auteur) = (message.salon, message.auteur);
+            depot.update(cx, |d, cx| d.recevoir(message, moi, cx));
+            if auteur != moi {
+                etat.update(cx, |etat, cx| {
+                    let non_lus = etat.non_lus(salon) + 1;
+                    etat.definir_non_lus(salon, non_lus);
+                    cx.notify();
+                });
+                marquer_lu(etat, cx);
+            }
+        }
+        ContenuEvenement::MessageModifie { message } => {
+            let moi = etat.read(cx).moi;
+            depot.update(cx, |d, cx| d.modifier(message, moi, cx));
+        }
+        ContenuEvenement::MessageSupprime { salon, message } => {
+            depot.update(cx, |d, cx| d.retirer(salon, message.0, cx));
+        }
+        ContenuEvenement::LectureChangee { lecture } => {
+            etat.update(cx, |etat, cx| {
+                etat.definir_non_lus(lecture.salon, lecture.non_lus);
+                cx.notify();
+            });
+            marquer_lu(etat, cx);
+        }
+        autre => {
+            if let ContenuEvenement::UtilisateurChange { .. } = &autre {
+                // Un pseudo a pu changer dans une mention déjà affichée.
+                depot.update(cx, |d, _| d.oublier_blocs());
+            }
+            if let ContenuEvenement::SalonSupprime { salon, .. } = &autre {
+                depot.update(cx, |d, _| _ = d.fils.remove(salon));
+            }
+            etat.update(cx, |etat, cx| {
+                etat.suivre(autre);
+                etat.verifier(cx);
+                cx.notify();
+            });
+            preparer_images(etat, cx);
+        }
+    }
+}
+
+/// Demande les images envoyées des serveurs, une fois chacune.
+fn preparer_images(etat: &Entity<Etat>, cx: &mut App) {
+    let voulues: Vec<_> = etat
+        .read(cx)
+        .serveurs
+        .iter()
+        .filter_map(|s| match &s.image {
+            ImageServeur::Envoyee(id) => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    Depot::de(etat, cx).update(cx, |depot, cx| {
+        for id in voulues {
+            depot.image(&id, cx);
+        }
+    });
+}
+
+/// Le salon ouvert est lu jusqu'au dernier message, si la fenêtre est devant.
+pub(crate) fn marquer_lu(etat: &Entity<Etat>, cx: &mut App) {
+    let lu = etat.read(cx);
+    let salon = match lu.ecran {
+        Ecran::Texte(salon) => Some(salon),
+        Ecran::Prive(avec) => lu.conversation(avec),
+        _ => None,
+    };
+    let Some(salon) = salon.filter(|s| lu.fenetre_active && lu.non_lus(*s) > 0) else { return };
+    let client = lu.client.clone();
+    let Some(dernier) = Depot::de(etat, cx).read(cx).dernier(salon) else { return };
+    if let Some(client) = client {
+        // Sans réponse, le compteur reviendra avec le prochain état : rien à montrer.
+        drop(client.lire(salon, dernier));
+    }
+    etat.update(cx, |etat, cx| {
+        etat.definir_non_lus(salon, 0);
+        cx.notify();
+    });
+}
+
+/// Remplace l'élément de même clé, ou l'ajoute.
+fn poser<T, C: PartialEq>(liste: &mut Vec<T>, neuf: T, cle: impl Fn(&T) -> C) {
+    let voulue = cle(&neuf);
+    match liste.iter_mut().find(|x| cle(x) == voulue) {
+        Some(ancien) => *ancien = neuf,
+        None => liste.push(neuf),
+    }
+}
+
+impl Etat {
+    pub(crate) fn reel(client: Client) -> Self {
+        let ecran = if client.session_gardee() { Ecran::Ouverture } else { Ecran::Connexion };
+        Self { client: Some(client), ecran, ..Self::new(IdUtilisateur(0), IdServeur(0)) }
+    }
+
+    /// Vide tout et revient à l'écran de connexion.
+    pub(crate) fn oublier(&mut self, avis: Option<SharedString>, cx: &mut Context<Self>) {
+        let (client, fenetre_active) = (self.client.take(), self.fenetre_active);
+        *self = Self { client, avis, fenetre_active, ..Self::new(IdUtilisateur(0), IdServeur(0)) };
+        Depot::oublier(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn deconnecter(&mut self, cx: &mut Context<Self>) {
+        if let Some(client) = &self.client {
+            // Efface la session même sans réseau.
+            drop(client.deconnexion());
+        }
+        self.oublier(None, cx);
+    }
+
+    /// Remplace tout par l'état du serveur, sans quitter l'écran si ce qu'il montre existe encore.
+    pub(crate) fn remplir(&mut self, complet: EtatComplet, cx: &mut Context<Self>) {
+        self.moi = complet.moi;
+        self.utilisateurs = complet.utilisateurs;
+        self.relations = complet.relations;
+        self.serveurs = complet.serveurs;
+        self.membres = complet.membres;
+        self.salons = complet.salons;
+        self.conversations = complet.conversations;
+        self.non_lus = complet
+            .lectures
+            .iter()
+            .filter(|l| l.non_lus > 0)
+            .map(|l| (l.salon, l.non_lus))
+            .collect();
+        self.presents.clear();
+        for presence in complet.vocaux {
+            self.asseoir(presence);
+        }
+        self.ranger();
+        if self.serveur(self.serveur).is_none() {
+            self.serveur = self.serveurs.first().map_or(IdServeur(0), |s| s.id);
+        }
+        let arrivee = match self.ecran {
+            Ecran::Connexion | Ecran::Ouverture => Some(self.accueil()),
+            // Le compte vient d'être créé : place au bonhomme.
+            Ecran::Bienvenue(Etape::Compte) => Some(Ecran::Bienvenue(Etape::Couleur)),
+            _ => None,
+        };
+        if let Some(ecran) = arrivee {
+            if self.ecran != Ecran::Ouverture
+                && self.client.as_ref().is_some_and(|c| !c.session_durable())
+            {
+                self.avis = Some(
+                    "Le trousseau de ton système ne répond pas : tu devras te reconnecter à la \
+                     prochaine ouverture."
+                        .into(),
+                );
+            }
+            self.aller(ecran, cx);
+        }
+        self.verifier(cx);
+        cx.notify();
+    }
+
+    /// Un événement qui ne touche pas aux messages.
+    fn suivre(&mut self, contenu: ContenuEvenement) {
+        use ContenuEvenement as C;
+        match contenu {
+            C::ConversationOuverte { conversation } => {
+                poser(&mut self.conversations, conversation, |c| c.salon);
+            }
+            C::UtilisateurChange { utilisateur } => {
+                poser(&mut self.utilisateurs, utilisateur, |u| u.id);
+            }
+            C::RelationChangee { relation } => {
+                poser(&mut self.relations, relation, |r| r.avec);
+                self.ranger();
+            }
+            C::RelationSupprimee { avec } => {
+                self.relations.retain(|r| r.avec != avec);
+                self.ranger();
+            }
+            C::ServeurChange { serveur } => poser(&mut self.serveurs, serveur, |s| s.id),
+            C::ServeurRetire { serveur } => self.retirer_serveur(serveur),
+            C::MembreChange { membre } => {
+                poser(&mut self.membres, membre, |m| (m.serveur, m.utilisateur));
+            }
+            C::MembreRetire { serveur, utilisateur } if utilisateur == self.moi => {
+                self.retirer_serveur(serveur);
+            }
+            C::MembreRetire { serveur, utilisateur } => {
+                self.membres.retain(|m| m.serveur != serveur || m.utilisateur != utilisateur);
+                let ici: Vec<_> = self.salons_du(serveur);
+                self.presents.retain(|p| p.id != utilisateur || !ici.contains(&p.salon));
+            }
+            C::SalonChange { salon } => self.ajouter_salon(salon),
+            C::SalonSupprime { salon, .. } => self.salons.retain(|s| s.id != salon),
+            C::VocalRejoint { presence } | C::VocalChange { presence } => self.asseoir(presence),
+            C::VocalQuitte { salon, utilisateur } => {
+                self.presents.retain(|p| p.id != utilisateur || p.salon != salon);
+            }
+            // La soundboard n'est pas encore branchée.
+            C::SonChange { .. } | C::SonSupprime { .. } => {}
+            // Traités par `appliquer`.
+            C::MessageCree { .. }
+            | C::MessageModifie { .. }
+            | C::MessageSupprime { .. }
+            | C::LectureChangee { .. } => {}
+        }
+    }
+
+    /// Entre dans un serveur créé ou rejoint, sans attendre son événement.
+    pub(crate) fn arriver(&mut self, serveur: Serveur, cx: &mut Context<Self>) {
+        let id = serveur.id;
+        poser(&mut self.serveurs, serveur, |s| s.id);
+        self.montrer_serveur(id, cx);
+        self.fermer(cx);
+    }
+
+    pub(crate) fn ajouter_salon(&mut self, salon: Salon) {
+        poser(&mut self.salons, salon, |s| s.id);
+        self.ranger();
+    }
+
+    fn salons_du(&self, serveur: IdServeur) -> Vec<IdSalon> {
+        self.salons.iter().filter(|s| s.serveur == serveur).map(|s| s.id).collect()
+    }
+
+    fn retirer_serveur(&mut self, id: IdServeur) {
+        self.serveurs.retain(|s| s.id != id);
+        self.membres.retain(|m| m.serveur != id);
+        self.salons.retain(|s| s.serveur != id);
+    }
+
+    /// Une personne n'est que dans un salon vocal à la fois.
+    fn asseoir(&mut self, presence: PresenceVocale) {
+        let PresenceVocale { salon, utilisateur, depuis, etat } = presence;
+        let avant = self.presents.iter().find(|p| p.id == utilisateur && p.salon == salon);
+        let present = Present {
+            id: utilisateur,
+            salon,
+            niveau: avant.map_or(0., |p| p.niveau),
+            micro_coupe: etat.micro_coupe,
+            enceintes: etat.sur_enceintes,
+            partage: etat.partage,
+            camera: etat.camera,
+            depuis,
+        };
+        poser(&mut self.presents, present, |p| p.id);
+    }
+
+    /// Salons dans l'ordre choisi ; amis tirés des relations.
+    fn ranger(&mut self) {
+        self.salons.sort_by_key(|s| (s.serveur, s.position, s.id));
+        let amis = self.relations.iter().filter(|r| r.etat == EtatRelation::Ami);
+        self.amis = amis.map(|r| r.avec).collect();
+    }
+
+    pub(crate) fn definir_non_lus(&mut self, salon: IdSalon, nombre: u32) {
+        self.non_lus.retain(|(s, _)| *s != salon);
+        if nombre > 0 {
+            self.non_lus.push((salon, nombre));
+        }
+    }
+
+    /// Le salon d'une conversation privée déjà ouverte.
+    pub(crate) fn conversation(&self, avec: IdUtilisateur) -> Option<IdSalon> {
+        self.conversations.iter().find(|c| c.avec == avec).map(|c| c.salon)
+    }
+
+    /// Quitte ce qui n'existe plus : salon supprimé, serveur perdu, appel coupé.
+    fn verifier(&mut self, cx: &mut Context<Self>) {
+        let salons = &self.salons;
+        let salon_la = |id: IdSalon| salons.iter().any(|s| s.id == id);
+        self.presents.retain(|p| salon_la(p.salon));
+        let conversations = &self.conversations;
+        self.non_lus.retain(|(s, _)| salon_la(*s) || conversations.iter().any(|c| c.salon == *s));
+        if self.vocal.is_some_and(|v| !salon_la(v)) {
+            self.vocal = None;
+        }
+        let serveurs = &self.serveurs;
+        let existe = |ecran: Ecran| match ecran {
+            Ecran::Texte(s) | Ecran::Vocal(s) | Ecran::Partage(s, _) => salon_la(s),
+            Ecran::ReglagesServeur(id) => serveurs.iter().any(|s| s.id == id),
+            _ => true,
+        };
+        if self.precedent.is_some_and(|e| !existe(e)) {
+            self.precedent = None;
+        }
+        let perdu = !existe(self.ecran);
+        let serveur_perdu = self.serveur(self.serveur).is_none();
+        if serveur_perdu {
+            self.serveur = self.serveurs.first().map_or(IdServeur(0), |s| s.id);
+        }
+        // L'accueil laisse la place au premier salon texte qui arrive.
+        if perdu || (self.ecran == Ecran::Accueil && self.accueil() != Ecran::Accueil) {
+            let ouverte = self.superposition;
+            let ecran = self.accueil();
+            self.aller(ecran, cx);
+            if !serveur_perdu {
+                self.superposition = ouverte;
+            }
+        }
+        if serveur_perdu
+            && matches!(
+                self.superposition,
+                Some(Superposition::CreerSalon | Superposition::Inviter)
+            )
+        {
+            self.superposition = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    use super::*;
+
+    const MOI: IdUtilisateur = IdUtilisateur(1);
+    const ZOE: IdUtilisateur = IdUtilisateur(2);
+    const S: IdServeur = IdServeur(1);
+    const AUTRE: IdServeur = IdServeur(2);
+    const GENERAL: IdSalon = IdSalon(10);
+    const CLIPS: IdSalon = IdSalon(11);
+    const VOCAL: IdSalon = IdSalon(12);
+
+    fn personne(id: IdUtilisateur, pseudo: &str) -> Utilisateur {
+        Utilisateur {
+            id,
+            pseudo: pseudo.into(),
+            description: String::new(),
+            bonhomme: Bonhomme::default(),
+            photo: None,
+            presence: Presence::EnLigne,
+            activite: None,
+            vu_le: None,
+        }
+    }
+
+    fn serveur(id: IdServeur, nom: &str) -> Serveur {
+        Serveur { id, nom: nom.into(), image: ImageServeur::Canape, ambiance: Ambiance::Cassis }
+    }
+
+    fn salon(id: IdSalon, serveur: IdServeur, position: u32, genre: GenreSalon) -> Salon {
+        Salon { id, serveur, nom: format!("s{}", id.0), genre, position }
+    }
+
+    fn message(id: i64, salon: IdSalon, auteur: IdUtilisateur, texte: &str) -> Message {
+        Message {
+            id: IdMessage(id),
+            salon,
+            auteur,
+            texte: texte.into(),
+            mentions: Vec::new(),
+            reponse_a: None,
+            pieces_jointes: Vec::new(),
+            reactions: Vec::new(),
+            envoye_le: 1,
+            modifie_le: None,
+            cle: format!("c{id}"),
+        }
+    }
+
+    fn presence(utilisateur: IdUtilisateur, salon: IdSalon) -> PresenceVocale {
+        PresenceVocale { salon, utilisateur, depuis: 1, etat: EtatVocal::default() }
+    }
+
+    fn vide() -> EtatComplet {
+        EtatComplet {
+            dernier_evenement: 1,
+            moi: MOI,
+            utilisateurs: vec![personne(MOI, "Moi")],
+            relations: Vec::new(),
+            serveurs: Vec::new(),
+            membres: Vec::new(),
+            salons: Vec::new(),
+            conversations: Vec::new(),
+            lectures: Vec::new(),
+            sons: Vec::new(),
+            vocaux: Vec::new(),
+        }
+    }
+
+    fn complet() -> EtatComplet {
+        let vocal = GenreSalon::Vocal { decor: Decor::Salon };
+        let membre = |serveur, utilisateur, role| Membre { serveur, utilisateur, role };
+        EtatComplet {
+            utilisateurs: vec![personne(MOI, "Moi"), personne(ZOE, "Zoé")],
+            relations: vec![Relation { avec: ZOE, etat: EtatRelation::Ami, depuis: 1 }],
+            serveurs: vec![serveur(S, "Un"), serveur(AUTRE, "Deux")],
+            membres: vec![
+                membre(S, MOI, Role::Proprietaire),
+                membre(S, ZOE, Role::Membre),
+                membre(AUTRE, MOI, Role::Membre),
+            ],
+            salons: vec![
+                salon(CLIPS, S, 1, GenreSalon::Texte),
+                salon(GENERAL, S, 0, GenreSalon::Texte),
+                salon(VOCAL, S, 2, vocal),
+                salon(IdSalon(20), AUTRE, 0, GenreSalon::Texte),
+            ],
+            lectures: vec![Lecture { salon: CLIPS, dernier_lu: None, non_lus: 3, mentions: 0 }],
+            vocaux: vec![presence(ZOE, VOCAL)],
+            ..vide()
+        }
+    }
+
+    fn rempli(complet: EtatComplet, cx: &mut TestAppContext) -> Entity<Etat> {
+        cx.update(|cx| {
+            let etat = cx.new(|_| Etat::new(IdUtilisateur(0), IdServeur(0)));
+            etat.update(cx, |e, _| e.fenetre_active = true);
+            recevoir(&etat, Nouvelle::Etat(Box::new(complet)), cx);
+            etat
+        })
+    }
+
+    fn suivre(etat: &Entity<Etat>, contenu: ContenuEvenement, cx: &mut TestAppContext) {
+        cx.update(|cx| recevoir(etat, Nouvelle::Evenement(contenu), cx));
+    }
+
+    #[gpui_kit::test]
+    fn l_etat_complet_remplit_l_application(cx: &mut TestAppContext) {
+        let etat = rempli(complet(), cx);
+        etat.read_with(cx, |e, _| {
+            assert_eq!(e.ecran, Ecran::Texte(GENERAL), "premier salon dans l'ordre");
+            assert_eq!((e.amis.as_slice(), e.non_lus(CLIPS)), (&[ZOE][..], 3));
+            assert_eq!(e.presents_dans(VOCAL).count(), 1);
+            assert_eq!(e.role(S, MOI), Some(Role::Proprietaire));
+        });
+        // Un nouvel état ne change pas d'écran.
+        etat.update(cx, |e, cx| e.aller(Ecran::Amis, cx));
+        cx.update(|cx| recevoir(&etat, Nouvelle::Etat(Box::new(complet())), cx));
+        assert_eq!(etat.read_with(cx, |e, _| e.ecran), Ecran::Amis);
+    }
+
+    #[gpui_kit::test]
+    fn compte_neuf_puis_premier_serveur(cx: &mut TestAppContext) {
+        let etat = rempli(vide(), cx);
+        assert_eq!(etat.read_with(cx, |e, _| e.ecran), Ecran::Accueil);
+        suivre(&etat, ContenuEvenement::ServeurChange { serveur: serveur(S, "Un") }, cx);
+        assert_eq!(etat.read_with(cx, |e, _| (e.ecran, e.serveur)), (Ecran::Accueil, S));
+        let general = salon(GENERAL, S, 0, GenreSalon::Texte);
+        suivre(&etat, ContenuEvenement::SalonChange { salon: general }, cx);
+        assert_eq!(etat.read_with(cx, |e, _| e.ecran), Ecran::Texte(GENERAL));
+    }
+
+    #[gpui_kit::test]
+    fn salon_supprime_pendant_qu_on_le_regarde(cx: &mut TestAppContext) {
+        let etat = rempli(complet(), cx);
+        etat.update(cx, |e, cx| e.aller(Ecran::Texte(CLIPS), cx));
+        suivre(&etat, ContenuEvenement::SalonSupprime { serveur: S, salon: CLIPS }, cx);
+        etat.read_with(cx, |e, _| {
+            assert_eq!(e.ecran, Ecran::Texte(GENERAL));
+            assert!(e.salon(CLIPS).is_none() && e.non_lus(CLIPS) == 0);
+        });
+        suivre(&etat, ContenuEvenement::SalonSupprime { serveur: S, salon: GENERAL }, cx);
+        assert_eq!(etat.read_with(cx, |e, _| e.ecran), Ecran::Accueil);
+    }
+
+    #[gpui_kit::test]
+    fn vocal_supprime_pendant_l_appel(cx: &mut TestAppContext) {
+        let etat = rempli(complet(), cx);
+        etat.update(cx, |e, cx| {
+            e.vocal = Some(VOCAL);
+            e.aller(Ecran::Vocal(VOCAL), cx);
+        });
+        suivre(&etat, ContenuEvenement::SalonSupprime { serveur: S, salon: VOCAL }, cx);
+        etat.read_with(cx, |e, _| {
+            assert_eq!((e.ecran, e.vocal), (Ecran::Texte(GENERAL), None));
+            assert!(e.presents.is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn serveur_supprime_ou_exclusion(cx: &mut TestAppContext) {
+        for evenement in [
+            ContenuEvenement::ServeurRetire { serveur: S },
+            ContenuEvenement::MembreRetire { serveur: S, utilisateur: MOI },
+        ] {
+            let etat = rempli(complet(), cx);
+            etat.update(cx, |e, cx| {
+                e.aller(Ecran::ReglagesServeur(S), cx);
+                e.ouvrir(Superposition::Inviter, cx);
+            });
+            suivre(&etat, evenement, cx);
+            etat.read_with(cx, |e, _| {
+                assert_eq!((e.ecran, e.serveur), (Ecran::Texte(IdSalon(20)), AUTRE));
+                assert_eq!((e.superposition, e.precedent), (None, None));
+                assert!(e.salons_du(S).is_empty() && e.role(S, ZOE).is_none());
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn membres_roles_et_presences(cx: &mut TestAppContext) {
+        let etat = rempli(complet(), cx);
+        let membre = Membre { serveur: S, utilisateur: ZOE, role: Role::Administrateur };
+        suivre(&etat, ContenuEvenement::MembreChange { membre }, cx);
+        assert_eq!(etat.read_with(cx, |e, _| e.role(S, ZOE)), Some(Role::Administrateur));
+
+        let mut presence = presence(ZOE, VOCAL);
+        presence.etat.micro_coupe = true;
+        suivre(&etat, ContenuEvenement::VocalChange { presence }, cx);
+        etat.read_with(cx, |e, _| {
+            assert_eq!(e.presents.len(), 1);
+            assert!(e.presents[0].micro_coupe);
+        });
+        suivre(&etat, ContenuEvenement::MembreRetire { serveur: S, utilisateur: ZOE }, cx);
+        etat.read_with(cx, |e, _| {
+            assert!(e.role(S, ZOE).is_none() && e.presents.is_empty());
+            assert_eq!(e.ecran, Ecran::Texte(GENERAL));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn vocal_rejoint_et_quitte(cx: &mut TestAppContext) {
+        let etat = rempli(complet(), cx);
+        suivre(&etat, ContenuEvenement::VocalRejoint { presence: presence(MOI, VOCAL) }, cx);
+        assert_eq!(etat.read_with(cx, |e, _| e.presents_dans(VOCAL).count()), 2);
+        suivre(&etat, ContenuEvenement::VocalQuitte { salon: VOCAL, utilisateur: ZOE }, cx);
+        assert_eq!(etat.read_with(cx, |e, _| e.presents_dans(VOCAL).count()), 1);
+    }
+
+    #[gpui_kit::test]
+    fn relations_utilisateurs_et_conversations(cx: &mut TestAppContext) {
+        let etat = rempli(complet(), cx);
+        suivre(&etat, ContenuEvenement::RelationSupprimee { avec: ZOE }, cx);
+        assert!(etat.read_with(cx, |e, _| e.amis.is_empty() && e.relations.is_empty()));
+        let relation = Relation { avec: ZOE, etat: EtatRelation::DemandeRecue, depuis: 1 };
+        suivre(&etat, ContenuEvenement::RelationChangee { relation }, cx);
+        assert!(etat.read_with(cx, |e, _| e.amis.is_empty() && e.relations.len() == 1));
+        let utilisateur = personne(ZOE, "Zoé2");
+        suivre(&etat, ContenuEvenement::UtilisateurChange { utilisateur }, cx);
+        assert_eq!(
+            etat.read_with(cx, |e, _| (e.nom(ZOE), e.utilisateurs.len())),
+            ("Zoé2".into(), 2)
+        );
+        let conversation = ConversationPrivee { salon: IdSalon(30), avec: ZOE };
+        suivre(&etat, ContenuEvenement::ConversationOuverte { conversation }, cx);
+        assert_eq!(etat.read_with(cx, |e, _| e.conversation(ZOE)), Some(IdSalon(30)));
+    }
+
+    #[gpui_kit::test]
+    fn salons_renommes_et_ordonnes(cx: &mut TestAppContext) {
+        let etat = rempli(complet(), cx);
+        for (id, position) in [(GENERAL, 1), (CLIPS, 0)] {
+            let salon = salon(id, S, position, GenreSalon::Texte);
+            suivre(&etat, ContenuEvenement::SalonChange { salon }, cx);
+        }
+        let ordre =
+            etat.read_with(cx, |e, _| e.salons_de(S, false).map(|s| s.id).collect::<Vec<_>>());
+        assert_eq!(ordre, [CLIPS, GENERAL]);
+    }
+
+    #[gpui_kit::test]
+    fn messages_recus_modifies_supprimes(cx: &mut TestAppContext) {
+        let etat = rempli(complet(), cx);
+        let depot = cx.update(|cx| Depot::de(&etat, cx));
+        depot.update(cx, |d, _| {
+            d.fil(GENERAL);
+            d.fil(CLIPS);
+        });
+        let cree = |id, salon, texte| ContenuEvenement::MessageCree {
+            message: message(id, salon, ZOE, texte),
+        };
+        suivre(&etat, cree(2, GENERAL, "deux"), cx);
+        suivre(&etat, cree(1, GENERAL, "un"), cx);
+        suivre(&etat, cree(2, GENERAL, "deux"), cx);
+        suivre(&etat, cree(3, CLIPS, "ailleurs"), cx);
+        let textes = |cx: &mut TestAppContext| {
+            depot.read_with(cx, |d, _| {
+                d.fils[&GENERAL].messages.iter().map(|m| m.texte.clone()).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(textes(cx), ["un", "deux"], "dans l'ordre, sans doublon");
+        etat.read_with(cx, |e, _| {
+            assert_eq!((e.non_lus(GENERAL), e.non_lus(CLIPS)), (0, 4), "le salon ouvert est lu");
+        });
+        let mut change = message(2, GENERAL, ZOE, "DEUX");
+        change.reactions = vec![Reaction { symbole: "fire".into(), par: vec![MOI, ZOE] }];
+        suivre(&etat, ContenuEvenement::MessageModifie { message: change }, cx);
+        depot.read_with(cx, |d, _| {
+            assert_eq!(d.fils[&GENERAL].messages[1].reactions, [("fire".into(), 2, true)]);
+        });
+        let retire = ContenuEvenement::MessageSupprime { salon: GENERAL, message: IdMessage(1) };
+        suivre(&etat, retire, cx);
+        assert_eq!(textes(cx), ["DEUX"]);
+        let lecture = Lecture { salon: CLIPS, dernier_lu: None, non_lus: 0, mentions: 0 };
+        suivre(&etat, ContenuEvenement::LectureChangee { lecture }, cx);
+        assert_eq!(etat.read_with(cx, |e, _| e.non_lus(CLIPS)), 0);
+    }
+
+    #[gpui_kit::test]
+    fn ecriture_signalee_puis_oubliee(cx: &mut TestAppContext) {
+        let etat = rempli(complet(), cx);
+        let depot = cx.update(|cx| Depot::de(&etat, cx));
+        for utilisateur in [ZOE, MOI] {
+            let ecrit = Ephemere::Ecrit { salon: GENERAL, utilisateur };
+            cx.update(|cx| recevoir(&etat, Nouvelle::Ephemere(ecrit), cx));
+        }
+        let combien =
+            |cx: &mut TestAppContext| depot.read_with(cx, |d, _| d.ecrivent(GENERAL).count());
+        assert_eq!(combien(cx), 1, "jamais soi-même");
+        cx.executor().advance_clock(std::time::Duration::from_secs(10));
+        cx.run_until_parked();
+        assert_eq!(combien(cx), 0);
+    }
+
+    #[gpui_kit::test]
+    fn session_perdue(cx: &mut TestAppContext) {
+        let etat = rempli(complet(), cx);
+        cx.update(|cx| recevoir(&etat, Nouvelle::SessionPerdue, cx));
+        etat.read_with(cx, |e, _| {
+            assert_eq!(e.ecran, Ecran::Connexion);
+            assert!(e.serveurs.is_empty() && e.utilisateurs.is_empty() && e.avis.is_some());
+        });
+    }
+}

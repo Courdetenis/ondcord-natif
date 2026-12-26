@@ -1,6 +1,9 @@
 //! Un message dans la liste, avec ses actions.
 
-use gpui_kit::{AnyElement, Context, SharedString, Window, div, prelude::*, px};
+use std::sync::Arc;
+
+use gpui_kit::{AnyElement, Context, ImageSource, SharedString, Window, div, prelude::*, px};
+use protocole::IdMessage;
 
 use super::{
     Discussion, Fenetre, exemple,
@@ -25,7 +28,7 @@ impl Discussion {
         let etat = self.etat.clone();
         let (message, jour_avant) = self.depot.update(cx, |d, cx| {
             let messages = &mut d.fil(salon).messages;
-            let jour_avant = rang.checked_sub(1).map(|i| messages[i].jour.clone());
+            let jour_avant = rang.checked_sub(1).map(|i| messages[i].jour());
             let etat = etat.read(cx);
             let message = messages.get_mut(rang).map(|m| {
                 Depot::analyser(m, |id| etat.utilisateur(id).map(|u| u.pseudo.clone()));
@@ -46,7 +49,11 @@ impl Discussion {
                     let nom = |id| etat.utilisateur(id).map(|u| u.pseudo.clone());
                     (Some(m.auteur), m.extrait(nom))
                 })
-                .unwrap_or((None, "Message supprimé".into()))
+                .unwrap_or_else(|| {
+                    // Plus vieux que ce qui est chargé : cliquer y remonte.
+                    let ancien = self.ids.first().is_some_and(|premier| id < *premier);
+                    (None, if ancien { "Message plus ancien" } else { "Message supprimé" }.into())
+                })
         });
 
         let auteur = message.auteur;
@@ -75,6 +82,7 @@ impl Discussion {
         )
         .moi(moi)
         .envoi(message.envoi)
+        .refus(message.refus.clone())
         .modifie(message.modifie);
         if let Some((qui, extrait)) = cite {
             let etat = self.etat.read(cx);
@@ -88,8 +96,18 @@ impl Discussion {
         let mut visuels = Vec::new();
         let mut fichiers = Vec::new();
         for (i, piece) in message.pieces.iter().enumerate() {
+            let mut piece = piece.clone();
+            if piece.source.is_none() && piece.genre == Genre::Image {
+                let recue = piece
+                    .fichier
+                    .as_ref()
+                    .and_then(|id| self.depot.update(cx, |d, cx| d.image(id, cx)));
+                // Pas encore là : la place reste grise.
+                piece.source =
+                    Some(recue.unwrap_or_else(|| ImageSource::Custom(Arc::new(|_, _| None))));
+            }
             let Some(source) = piece.source.clone() else {
-                fichiers.push((i, piece.clone()));
+                fichiers.push((i, piece));
                 continue;
             };
             let (largeur, hauteur) = fil::ajuster(piece.largeur, piece.hauteur, place);
@@ -105,11 +123,12 @@ impl Discussion {
                 composants::Piece::Image { source, nom: piece.nom.clone(), largeur, hauteur }
             });
         }
-        for &(icone, nombre, mienne) in &message.reactions {
+        for (icone, nombre, mienne) in message.reactions.clone() {
             let vue = cx.entity();
-            let mut reaction = Reaction::new(icone, icone, nombre, mienne)
-                .on_change(move |_, _, cx| vue.update(cx, |vue, cx| vue.reagir_a(id, icone, cx)));
-            if let Some(teinte) = exemple::teinte(icone) {
+            let teinte = exemple::teinte(&icone);
+            let mut reaction = Reaction::new(icone.clone(), icone.clone(), nombre, mienne)
+                .on_change(move |_, _, cx| vue.update(cx, |vue, cx| vue.reagir_a(id, &icone, cx)));
+            if let Some(teinte) = teinte {
                 reaction = reaction.teinte(teinte);
             }
             ligne = ligne.reaction(reaction);
@@ -139,9 +158,10 @@ impl Discussion {
         let montrer = self.survole == Some(id)
             || self.reagir == Some(id)
             || focus.contains_focused(window, cx);
-        let actions = montrer.then(|| self.actions(id, auteur == moi, message.epingle, cx));
-        let jour = (jour_avant.as_ref() != Some(&message.jour))
-            .then(|| SeparateurDate::new(message.jour.clone()));
+        let actions =
+            (montrer && id > 0).then(|| self.actions(id, auteur == moi, message.epingle, cx));
+        let jour = message.jour();
+        let jour = (jour_avant.as_ref() != Some(&jour)).then(|| SeparateurDate::new(jour));
         let dernier = rang + 1 == self.ids.len();
 
         div()
@@ -178,7 +198,7 @@ impl Discussion {
 
     fn carte_fichier(
         &mut self,
-        id: u32,
+        id: i64,
         i: usize,
         piece: Piece,
         cx: &mut Context<Self>,
@@ -236,7 +256,7 @@ impl Discussion {
 
     fn telecharger(
         &mut self,
-        id: u32,
+        id: i64,
         i: usize,
         piece: Piece,
         window: &mut Window,
@@ -244,20 +264,33 @@ impl Discussion {
     ) {
         let dossier = std::env::home_dir().unwrap_or_default();
         let choix = cx.prompt_for_new_path(&dossier, Some(&piece.nom));
+        let client = self.etat.read(cx).client.clone();
         cx.spawn_in(window, async move |vue, cx| {
             let Ok(Ok(Some(cible))) = choix.await else { return };
-            // Un fichier d'exemple n'a pas de contenu : rien à copier.
-            let copie = piece.chemin.map_or(Ok(0), |source| std::fs::copy(source, cible));
+            let demande = client.zip(piece.fichier).map(|(c, id)| c.fichier(&id));
+            let copie = async {
+                let octets = match demande {
+                    Some(demande) => Some(demande.await.map_err(|e| e.message)?),
+                    None => None,
+                };
+                let ecriture = cx.background_executor().spawn(async move {
+                    match (octets, piece.chemin) {
+                        (Some(octets), _) => std::fs::write(cible, octets),
+                        (None, Some(source)) => std::fs::copy(source, cible).map(|_| ()),
+                        // Un fichier d'exemple n'a pas de contenu : rien à copier.
+                        (None, None) => Ok(()),
+                    }
+                });
+                ecriture.await.map_err(|_| {
+                    "Le fichier n'a pas pu être enregistré. Choisis un autre dossier.".to_string()
+                })
+            };
+            let copie = copie.await;
             // La vue peut avoir disparu entre-temps.
             let _ = vue.update(cx, |vue, cx| {
                 match copie {
                     Ok(_) => vue.enregistres.push((id, i)),
-                    Err(_) => {
-                        vue.erreur = Some(
-                            "Le fichier n'a pas pu être enregistré. Choisis un autre dossier."
-                                .into(),
-                        );
-                    }
+                    Err(erreur) => vue.erreur = Some(erreur.into()),
                 }
                 cx.notify();
             });
@@ -268,7 +301,7 @@ impl Discussion {
     /// La petite barre qui apparaît au survol ou au focus clavier d'un message.
     fn actions(
         &self,
-        id: u32,
+        id: i64,
         mien: bool,
         epingle: bool,
         cx: &mut Context<Self>,
@@ -277,7 +310,7 @@ impl Discussion {
         let bouton = |cle: &'static str,
                       icone: &'static str,
                       nom: &'static str,
-                      f: fn(&mut Self, u32, &mut Window, &mut Context<Self>)| {
+                      f: fn(&mut Self, i64, &mut Window, &mut Context<Self>)| {
             let vue = cx.entity();
             BoutonIcone::new(cle, icone, nom).on_click(move |_, window, cx| {
                 vue.update(cx, |vue, cx| f(vue, id, window, cx));
@@ -311,12 +344,15 @@ impl Discussion {
             .when(mien, |d| {
                 d.child(bouton("modifier", "pencil-simple", "Modifier", Self::modifier))
             })
-            .child(bouton(
-                "epingler",
-                "push-pin",
-                if epingle { "Désépingler" } else { "Épingler" },
-                |vue, id, _, cx| vue.epingler(id, cx),
-            ))
+            .child(
+                bouton(
+                    "epingler",
+                    "push-pin",
+                    if epingle { "Désépingler" } else { "Épingler" },
+                    |vue, id, _, cx| vue.epingler(id, cx),
+                )
+                .indisponible(self.etat.read(cx).client.is_some()),
+            )
             .when(mien, |d| {
                 d.child(bouton("supprimer", "trash", "Supprimer", |vue, id, window, cx| {
                     vue.ouvrir_fenetre(Fenetre::Supprimer(id), window, cx);
@@ -324,9 +360,17 @@ impl Discussion {
             })
     }
 
-    fn reagir_a(&mut self, id: u32, icone: &'static str, cx: &mut Context<Self>) {
+    fn reagir_a(&mut self, id: i64, icone: &str, cx: &mut Context<Self>) {
         let salon = self.salon;
         self.reagir = None;
+        if let Some(client) = self.etat.read(cx).client.clone() {
+            let mienne = self.depot.update(cx, |d, _| {
+                let message = d.message(salon, id);
+                message.is_some_and(|m| m.reactions.iter().any(|r| r.0 == icone && r.2))
+            });
+            self.demander(client.reagir(IdMessage(id), icone, !mienne), cx);
+            return cx.notify();
+        }
         self.depot.update(cx, |d, cx| {
             if let Some(m) = d.message(salon, id) {
                 m.reagir(icone);
@@ -337,13 +381,13 @@ impl Discussion {
         cx.notify();
     }
 
-    fn repondre(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
+    fn repondre(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         (self.reponse, self.edition) = (Some(id), None);
         window.focus(&gpui_kit::Focusable::focus_handle(&self.saisie, cx), cx);
         cx.notify();
     }
 
-    fn modifier(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
+    fn modifier(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let salon = self.salon;
         let Some(texte) =
             self.depot.update(cx, |d, _| d.message(salon, id).map(|m| m.texte.clone()))
@@ -356,12 +400,13 @@ impl Discussion {
             self.depot.update(cx, |d, _| d.fil(salon).brouillon = brouillon);
         }
         (self.edition, self.reponse) = (Some(id), None);
+        let texte = self.avec_pseudos(&texte, cx);
         self.saisie.update(cx, |s, cx| s.definir_texte(&texte, window, cx));
         window.focus(&gpui_kit::Focusable::focus_handle(&self.saisie, cx), cx);
         cx.notify();
     }
 
-    fn epingler(&mut self, id: u32, cx: &mut Context<Self>) {
+    fn epingler(&mut self, id: i64, cx: &mut Context<Self>) {
         let salon = self.salon;
         self.depot.update(cx, |d, cx| {
             if let Some(m) = d.message(salon, id) {
@@ -372,8 +417,14 @@ impl Discussion {
         cx.notify();
     }
 
-    pub(super) fn supprimer(&mut self, id: u32, cx: &mut Context<Self>) {
+    pub(super) fn supprimer(&mut self, id: i64, cx: &mut Context<Self>) {
         let salon = self.salon;
+        // Négatif : jamais parti, il n'existe qu'ici.
+        if id > 0
+            && let Some(client) = self.etat.read(cx).client.clone()
+        {
+            return self.demander(client.supprimer_message(IdMessage(id)), cx);
+        }
         self.depot.update(cx, |d, cx| {
             d.fil(salon).messages.retain(|m| m.id != id);
             cx.notify();
@@ -382,12 +433,14 @@ impl Discussion {
         cx.notify();
     }
 
-    fn reessayer(&mut self, id: u32, cx: &mut Context<Self>) {
+    fn reessayer(&mut self, id: i64, cx: &mut Context<Self>) {
         let salon = self.salon;
+        let moi = self.etat.read(cx).moi;
         self.depot.update(cx, |d, cx| {
             if let Some(m) = d.message(salon, id) {
                 m.envoi = fil::Envoi::EnCours;
             }
+            d.expedier(salon, id, moi, cx);
             cx.notify();
         });
         self.liste.remeasure();

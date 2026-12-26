@@ -37,7 +37,7 @@ pub enum Droite {
 pub enum Fenetre {
     /// Image ou vidéo agrandie ; vrai quand la vidéo joue.
     Image(Piece, bool),
-    Supprimer(u32),
+    Supprimer(i64),
 }
 
 /// État vide ou erreur, au milieu de la zone des messages.
@@ -329,6 +329,7 @@ impl Discussion {
                 .bg(c.b1)
                 .shadow(vec![ombre, contour(c.filet, px(1.))])
         };
+        let reel = self.etat.read(cx).client.is_some();
         let titre = |texte: &'static str| {
             div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.discret).child(texte)
         };
@@ -401,6 +402,11 @@ impl Discussion {
                     .child(ajouter("ajouter-gif", "Choisir un GIF sur ce PC", cx))
                     .into_any_element()
             }
+            Panneau::Autocollant if reel => boite(78.)
+                .right(e(6.))
+                .child(titre("Autocollants du serveur"))
+                .child(INDISPONIBLE)
+                .into_any_element(),
             Panneau::Autocollant => {
                 let autocollants = self.depot.read(cx).autocollants.clone();
                 let vignettes: Vec<_> = autocollants
@@ -508,8 +514,10 @@ impl Discussion {
 
         let personnes: Vec<_> = {
             let etat = self.etat.read(cx);
+            // Sans serveur, les exemples montrent tout le monde.
             etat.utilisateurs
                 .iter()
+                .filter(|u| etat.client.is_none() || etat.role(etat.serveur, u.id).is_some())
                 .map(|u| (u.id, u.pseudo.clone(), u.activite.clone(), statut(u.presence)))
                 .collect()
         };
@@ -591,21 +599,24 @@ impl Discussion {
         let recherche = droite == Droite::Recherche;
         let mot = self.recherche.read(cx).value().trim().to_string();
         let etat = self.etat.read(cx);
-        let trouves: Vec<_> = self
-            .depot
-            .read(cx)
-            .fils
-            .get(&self.salon)
-            .into_iter()
-            .flat_map(|f| &f.messages)
-            .filter(|m| if recherche { !mot.is_empty() && m.contient(&mot) } else { m.epingle })
+        let ici = self.depot.read(cx).fils.get(&self.salon);
+        // Avec un serveur, c'est lui qui cherche dans tout l'historique.
+        let reel = etat.client.is_some();
+        let source = if reel { &self.trouves } else { ici.map_or(&self.trouves, |f| &f.messages) };
+        let trouves: Vec<_> = source
+            .iter()
+            .filter(|m| match recherche {
+                true => !mot.is_empty() && (reel || m.contient(&mot)),
+                false => m.epingle,
+            })
             .map(|m| {
                 let extrait = m.extrait(|id| etat.utilisateur(id).map(|u| u.pseudo.clone()));
-                (m.id, m.auteur, m.jour.clone(), m.heure.clone(), extrait)
+                (m.id, m.auteur, m.jour(), m.heure.clone(), extrait)
             })
             .collect();
         let vide = trouves.is_empty().then(|| match (recherche, mot.is_empty()) {
             (true, true) => format!("Tape un mot pour chercher dans {}.", self.nom),
+            (true, false) if self.cherche.is_some() => "Recherche…".into(),
             (true, false) => "Rien trouvé. Essaie un autre mot.".into(),
             _ => "Rien d'épinglé ici. Survole un message pour l'épingler.".into(),
         });

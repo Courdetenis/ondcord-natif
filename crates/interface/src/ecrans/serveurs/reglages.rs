@@ -1,5 +1,6 @@
 //! Réglages d'un serveur, à la disposition des réglages de la maquette 07.
 
+use client_reseau::{Client, Reponse};
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, SharedString,
     Subscription, Window,
@@ -9,17 +10,20 @@ use gpui_kit::{
     px,
 };
 use protocole::{
-    Ambiance, GenreSalon, IdSalon, IdServeur, IdUtilisateur, Role, limites::SONS_PAR_SERVEUR,
+    Ambiance, CreationSalon, GenreSalon, IdSalon, IdServeur, IdUtilisateur, ModificationSalon,
+    ModificationServeur, Role, limites::SONS_PAR_SERVEUR,
 };
 
 use super::{
     choix::{ImageChoisie, ambiances, champ_texte, choisir_fichier, images},
-    exemple::donnees,
+    exemple::{Invitation, donnees},
     operations::{
-        deplacer_salon, lire_image, lire_son, nom_valide, supprimer_salon, supprimer_serveur,
+        deplacer_salon, envoyer_image, lire_image, lire_son, nom_valide, supprimer_salon,
+        supprimer_serveur,
     },
 };
 use crate::{
+    branchement::{attendre, attendre_dans},
     composants::*,
     etat::{Ecran, Etat, Superposition, icone_salon},
     jetons::{self, e},
@@ -35,6 +39,7 @@ enum Page {
     Soundboard,
     Autocollants,
     Supprimer,
+    Quitter,
 }
 
 const PAGES: [(Page, &str, &str, CouleurPad); 6] = [
@@ -88,6 +93,8 @@ pub struct ReglagesServeur {
     confirmation: Entity<InputState>,
     erreur: Option<SharedString>,
     info: Option<SharedString>,
+    /// Lues sur le serveur en ouvrant la page.
+    invitations: Option<Vec<Invitation>>,
     _abonnements: [Subscription; 5],
 }
 
@@ -111,7 +118,15 @@ impl ReglagesServeur {
         window.focus(&focus, cx);
         let entree = |e: &InputEvent| matches!(e, InputEvent::PressEnter { .. });
         let _abonnements = [
-            cx.observe(&etat, |_, _, cx| cx.notify()),
+            cx.observe(&etat, |vue: &mut Self, etat, cx| {
+                // Un code a pu être créé dans la fenêtre d'invitation.
+                if etat.read(cx).superposition == Some(Superposition::Inviter) {
+                    vue.invitations = None;
+                } else if vue.page == Page::Invitations && vue.invitations.is_none() {
+                    vue.lire_invitations(cx);
+                }
+                cx.notify();
+            }),
             cx.subscribe(&nom, move |vue, _, e, cx| {
                 if entree(e) {
                     vue.enregistrer_nom(cx);
@@ -152,6 +167,7 @@ impl ReglagesServeur {
             confirmation,
             erreur: None,
             info: None,
+            invitations: None,
             _abonnements,
         }
     }
@@ -159,24 +175,60 @@ impl ReglagesServeur {
     fn aller_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
         (self.erreur, self.info, self.a_confirmer, self.renomme) = (None, None, None, None);
+        if page == Page::Invitations {
+            self.lire_invitations(cx);
+        }
         cx.notify();
+    }
+
+    fn client(&self, cx: &App) -> Option<Client> {
+        self.etat.read(cx).client.clone()
+    }
+
+    /// Lance une action ; l'échec s'affiche dans la page, l'effet revient par un événement.
+    fn demander<T: 'static>(
+        &mut self,
+        demande: Reponse<T>,
+        cx: &mut Context<Self>,
+        reussi: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        (self.erreur, self.info) = (None, None);
+        cx.notify();
+        attendre(demande, cx, |vue, reponse, cx| match reponse {
+            Ok(valeur) => reussi(vue, valeur, cx),
+            Err(erreur) => vue.erreur = Some(erreur),
+        });
+    }
+
+    fn lire_invitations(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.client(cx) else { return };
+        // Vide pendant la lecture : évite de la relancer.
+        self.invitations.get_or_insert_default();
+        self.demander(client.invitations(self.serveur), cx, |vue, liste, _| {
+            vue.invitations = Some(liste.into_iter().map(Into::into).collect());
+        });
     }
 
     /// Mon rôle ici : décide de ce qui est proposé. Le serveur vérifiera de son côté.
     fn mon_role(&self, cx: &mut App) -> Role {
-        let moi = self.etat.read(cx).moi;
-        donnees(self.serveur, cx)
-            .membres
-            .iter()
-            .find(|(id, _)| *id == moi)
-            .map_or(Role::Membre, |(_, r)| *r)
+        let etat = self.etat.read(cx);
+        etat.role(self.serveur, etat.moi).unwrap_or(Role::Membre)
     }
 
-    fn modifier_serveur(&self, f: impl FnOnce(&mut protocole::Serveur), cx: &mut Context<Self>) {
+    fn modifier_serveur(&mut self, demande: ModificationServeur, cx: &mut Context<Self>) {
         let id = self.serveur;
+        if let Some(client) = self.client(cx) {
+            let renomme = demande.nom.is_some();
+            return self.demander(client.modifier_serveur(id, demande), cx, move |v, (), _| {
+                v.info = renomme.then(|| "Nom enregistré.".into());
+            });
+        }
         self.etat.update(cx, |etat, cx| {
             if let Some(s) = etat.serveurs.iter_mut().find(|s| s.id == id) {
-                f(s);
+                let ModificationServeur { nom, image, ambiance } = demande;
+                s.nom = nom.unwrap_or_else(|| s.nom.clone());
+                s.image = image.unwrap_or_else(|| s.image.clone());
+                s.ambiance = ambiance.unwrap_or(s.ambiance);
                 cx.notify();
             }
         });
@@ -185,8 +237,12 @@ impl ReglagesServeur {
     fn enregistrer_nom(&mut self, cx: &mut Context<Self>) {
         match nom_valide(&self.nom.read(cx).value()) {
             Ok(nom) => {
-                self.modifier_serveur(|s| s.nom = nom, cx);
-                (self.erreur, self.info) = (None, Some("Nom enregistré.".into()));
+                let reel = self.client(cx).is_some();
+                let demande = ModificationServeur { nom: Some(nom), ..Default::default() };
+                self.modifier_serveur(demande, cx);
+                if !reel {
+                    (self.erreur, self.info) = (None, Some("Nom enregistré.".into()));
+                }
             }
             Err(erreur) => (self.erreur, self.info) = (Some(erreur.into()), None),
         }
@@ -197,12 +253,31 @@ impl ReglagesServeur {
         match nom_valide(&self.nouveau_salon.read(cx).value()) {
             Ok(nom) => {
                 let (serveur, vocal) = (self.serveur, self.nouveau_vocal);
+                let genre = if vocal {
+                    GenreSalon::Vocal { decor: protocole::Decor::Salon }
+                } else {
+                    GenreSalon::Texte
+                };
+                if let Some(client) = self.client(cx) {
+                    self.erreur = None;
+                    let saisi = self.nouveau_salon.read(cx).value();
+                    let demande = client.creer_salon(serveur, CreationSalon { nom, genre });
+                    return attendre_dans(demande, window, cx, move |v, reponse, window, cx| {
+                        match reponse {
+                            Ok(salon) => {
+                                v.etat.update(cx, |etat, _| etat.ajouter_salon(salon));
+                                v.nouveau_salon.update(cx, |n, cx| {
+                                    // Le nom suivant est peut-être déjà en cours de frappe.
+                                    if n.value() == saisi {
+                                        n.set_value("", window, cx);
+                                    }
+                                });
+                            }
+                            Err(erreur) => v.erreur = Some(erreur),
+                        }
+                    });
+                }
                 self.etat.update(cx, |etat, cx| {
-                    let genre = if vocal {
-                        GenreSalon::Vocal { decor: protocole::Decor::Salon }
-                    } else {
-                        GenreSalon::Texte
-                    };
                     super::operations::ajouter_salon(etat, serveur, nom, genre);
                     cx.notify();
                 });
@@ -217,6 +292,15 @@ impl ReglagesServeur {
     fn renommer(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.renomme else { return };
         match nom_valide(&self.renommage.read(cx).value()) {
+            Ok(nom) if self.client(cx).is_some() => {
+                let Some(client) = self.client(cx) else { return };
+                let demande = ModificationSalon { nom: Some(nom), decor: None };
+                self.demander(client.modifier_salon(id, demande), cx, move |v, (), _| {
+                    if v.renomme == Some(id) {
+                        v.renomme = None;
+                    }
+                });
+            }
             Ok(nom) => {
                 self.etat.update(cx, |etat, cx| {
                     if let Some(s) = etat.salons.iter_mut().find(|s| s.id == id) {
@@ -237,11 +321,82 @@ impl ReglagesServeur {
         if self.mon_role(cx) != Role::Proprietaire || self.confirmation.read(cx).value() != nom {
             return;
         }
+        if let Some(client) = self.client(cx) {
+            // L'événement du serveur fait quitter cette page.
+            return self.demander(client.supprimer_serveur(id), cx, |_, (), _| {});
+        }
         self.etat.update(cx, |etat, cx| {
             supprimer_serveur(etat, id);
             let salon = etat.salons_de(etat.serveur, false).next().map(|s| s.id);
             etat.aller(salon.map_or(Ecran::Amis, Ecran::Texte), cx);
         });
+    }
+
+    fn quitter(&mut self, cx: &mut Context<Self>) {
+        let moi = self.etat.read(cx).moi;
+        if let Some(client) = self.client(cx) {
+            self.demander(client.retirer_membre(self.serveur, moi), cx, |_, (), _| {});
+        }
+    }
+
+    fn exclure(&mut self, id: IdUtilisateur, cx: &mut Context<Self>) {
+        self.a_confirmer = None;
+        let serveur = self.serveur;
+        if let Some(client) = self.client(cx) {
+            return self.demander(client.retirer_membre(serveur, id), cx, |_, (), _| {});
+        }
+        self.etat.update(cx, |etat, cx| {
+            etat.membres.retain(|m| m.serveur != serveur || m.utilisateur != id);
+            let ici: Vec<_> =
+                etat.salons.iter().filter(|s| s.serveur == serveur).map(|s| s.id).collect();
+            etat.presents.retain(|p| p.id != id || !ici.contains(&p.salon));
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn changer_role(&mut self, id: IdUtilisateur, role: Role, cx: &mut Context<Self>) {
+        let serveur = self.serveur;
+        if let Some(client) = self.client(cx) {
+            return self.demander(client.changer_role(serveur, id, role), cx, |_, (), _| {});
+        }
+        self.etat.update(cx, |etat, cx| {
+            let mut membres = etat.membres.iter_mut();
+            if let Some(m) = membres.find(|m| m.serveur == serveur && m.utilisateur == id) {
+                m.role = role;
+            }
+            cx.notify();
+        });
+    }
+
+    fn deplacer(&mut self, id: IdSalon, cible: IdSalon, cx: &mut Context<Self>) {
+        let Some(client) = self.client(cx) else {
+            return self.etat.update(cx, |etat, cx| {
+                deplacer_salon(&mut etat.salons, id, cible);
+                cx.notify();
+            });
+        };
+        let mut salons = self.etat.read(cx).salons.clone();
+        deplacer_salon(&mut salons, id, cible);
+        salons.retain(|s| s.serveur == self.serveur);
+        let ordre = salons.iter().map(|s| s.id).collect();
+        self.demander(client.ordonner_salons(self.serveur, ordre), cx, |_, (), _| {});
+    }
+
+    fn retirer_salon(&mut self, id: IdSalon, cx: &mut Context<Self>) {
+        self.a_confirmer = None;
+        if let Some(client) = self.client(cx) {
+            return self.demander(client.supprimer_salon(id), cx, |_, (), _| {});
+        }
+        self.erreur = self
+            .etat
+            .update(cx, |etat, cx| {
+                cx.notify();
+                supprimer_salon(etat, id)
+            })
+            .err()
+            .map(Into::into);
+        cx.notify();
     }
 
     fn colonne(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -266,6 +421,9 @@ impl ReglagesServeur {
         if self.mon_role(cx) == Role::Proprietaire {
             lignes.push(div().h(e(4.)).flex_none().into_any_element());
             lignes.push(ligne(Page::Supprimer, "Supprimer le serveur", "trash", c.danger, cx));
+        } else {
+            lignes.push(div().h(e(4.)).flex_none().into_any_element());
+            lignes.push(ligne(Page::Quitter, "Quitter le serveur", "sign-out", c.danger, cx));
         }
         ColonneSalons::new(nom).children(lignes)
     }
@@ -299,9 +457,9 @@ impl ReglagesServeur {
                 |v: &mut Self, image, cx| {
                     v.erreur = image.erreur.clone();
                     if image.erreur.is_none() {
-                        let choix = image.image.clone();
-                        v.modifier_serveur(|s| s.image = choix, cx);
+                        let (choix, envoyee) = (image.image.clone(), image.envoyee.clone());
                         v.image = image;
+                        v.changer_image(choix, envoyee, cx);
                     }
                     cx.notify();
                 },
@@ -311,11 +469,30 @@ impl ReglagesServeur {
             .child(ambiances(
                 ambiance,
                 |v: &mut Self, ambiance, _, cx| {
-                    v.modifier_serveur(|s| s.ambiance = ambiance, cx);
+                    let ambiance = Some(ambiance);
+                    v.modifier_serveur(ModificationServeur { ambiance, ..Default::default() }, cx);
                     cx.notify();
                 },
                 cx,
             ))
+    }
+
+    fn changer_image(
+        &mut self,
+        image: protocole::ImageServeur,
+        envoyee: Option<std::sync::Arc<gpui_kit::Image>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(client) = self.client(cx) else {
+            let image = Some(image);
+            return self.modifier_serveur(ModificationServeur { image, ..Default::default() }, cx);
+        };
+        let id = self.serveur;
+        let demande = async move {
+            let image = Some(envoyer_image(&client, image, envoyee).await?);
+            client.modifier_serveur(id, ModificationServeur { image, ..Default::default() }).await
+        };
+        self.demander(Box::pin(demande), cx, |_, (), _| {});
     }
 
     fn ligne_salon(&self, id: IdSalon, admin: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -336,12 +513,7 @@ impl ReglagesServeur {
             let vue = vue.clone();
             move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
                 if let Some(cible) = cible {
-                    vue.update(cx, |v, cx| {
-                        v.etat.update(cx, |etat, cx| {
-                            deplacer_salon(etat, id, cible);
-                            cx.notify();
-                        });
-                    });
+                    vue.update(cx, |v, cx| v.deplacer(id, cible, cx));
                 }
             }
         };
@@ -370,20 +542,11 @@ impl ReglagesServeur {
                     v.a_confirmer = None;
                     cx.notify();
                 })))
-                .child(Bouton::new(("oui", cle), "Supprimer").danger().on_click(cx.listener(
-                    move |v, _, _, cx| {
-                        v.a_confirmer = None;
-                        v.erreur = v
-                            .etat
-                            .update(cx, |etat, cx| {
-                                cx.notify();
-                                supprimer_salon(etat, id)
-                            })
-                            .err()
-                            .map(Into::into);
-                        cx.notify();
-                    },
-                )))
+                .child(
+                    Bouton::new(("oui", cle), "Supprimer")
+                        .danger()
+                        .on_click(cx.listener(move |v, _, _, cx| v.retirer_salon(id, cx))),
+                )
                 .into_any_element();
         }
         let glisse = Glisse { id, nom };
@@ -418,11 +581,7 @@ impl ReglagesServeur {
         .on_drag(glisse, |g, _, _, cx| cx.new(|_| g.clone()))
         .drag_over::<Glisse>(move |s, _, _, _| s.bg(c.b4))
         .on_drop(cx.listener(move |v, g: &Glisse, _, cx| {
-            let source = g.id;
-            v.etat.update(cx, |etat, cx| {
-                deplacer_salon(etat, source, id);
-                cx.notify();
-            });
+            v.deplacer(g.id, id, cx);
         }))
         .into_any_element()
     }
@@ -480,8 +639,13 @@ impl ReglagesServeur {
 
     fn membres(&self, role: Role, window: &Window, cx: &mut Context<Self>) -> Div {
         let c = couleurs(cx);
-        let moi = self.etat.read(cx).moi;
-        let membres = donnees(self.serveur, cx).membres.clone();
+        let (moi, membres) = {
+            let etat = self.etat.read(cx);
+            let ici = etat.membres.iter().filter(|m| m.serveur == self.serveur);
+            let mut membres: Vec<_> = ici.map(|m| (m.utilisateur, m.role)).collect();
+            membres.sort_by_key(|(_, role)| std::cmp::Reverse(*role));
+            (etat.moi, membres)
+        };
         let mut page = div().flex().flex_col();
         for (id, son_role) in membres {
             let (nom, avatar) = self
@@ -503,19 +667,7 @@ impl ReglagesServeur {
                     )))
                     .child(Bouton::new(("confirmer", cle), "Exclure").danger().on_click(
                         cx.listener(move |v, _, _, cx| {
-                            v.a_confirmer = None;
-                            donnees(v.serveur, cx).membres.retain(|(m, _)| *m != id);
-                            v.etat.update(cx, |etat, cx| {
-                                let ici: Vec<_> = etat
-                                    .salons
-                                    .iter()
-                                    .filter(|s| s.serveur == v.serveur)
-                                    .map(|s| s.id)
-                                    .collect();
-                                etat.presents.retain(|p| p.id != id || !ici.contains(&p.salon));
-                                cx.notify();
-                            });
-                            cx.notify();
+                            v.exclure(id, cx);
                         }),
                     ));
             } else if gerable {
@@ -532,12 +684,7 @@ impl ReglagesServeur {
                                 vue.update(cx, |v, cx| {
                                     let nouveau =
                                         if i == 1 { Role::Administrateur } else { Role::Membre };
-                                    for (m, r) in &mut donnees(v.serveur, cx).membres {
-                                        if *m == id {
-                                            *r = nouveau;
-                                        }
-                                    }
-                                    cx.notify();
+                                    v.changer_role(id, nouveau, cx);
                                 });
                             }),
                         ),
@@ -563,7 +710,10 @@ impl ReglagesServeur {
 
     fn invitations(&self, admin: bool, cx: &mut Context<Self>) -> Div {
         let c = couleurs(cx);
-        let invitations = donnees(self.serveur, cx).invitations.clone();
+        let invitations = match self.client(cx) {
+            Some(_) => self.invitations.clone().unwrap_or_default(),
+            None => donnees(self.serveur, cx).invitations.clone(),
+        };
         let mut page = div().flex().flex_col();
         if invitations.is_empty() {
             page = page.child(vide("Aucune invitation active.", cx));
@@ -601,9 +751,18 @@ impl ReglagesServeur {
                     .when(admin, |l| {
                         l.child(BoutonIcone::new(("revoquer", i), "trash", "Révoquer").on_click(
                             cx.listener(move |v, _, _, cx| {
-                                donnees(v.serveur, cx).invitations.retain(|i| i.code != code);
-                                v.info = None;
-                                cx.notify();
+                                let Some(client) = v.client(cx) else {
+                                    donnees(v.serveur, cx).invitations.retain(|i| i.code != code);
+                                    v.info = None;
+                                    return cx.notify();
+                                };
+                                let (demande, code) =
+                                    (client.supprimer_invitation(&code), code.clone());
+                                v.demander(demande, cx, move |v, (), _| {
+                                    v.invitations
+                                        .get_or_insert_default()
+                                        .retain(|i| i.code != code);
+                                });
                             }),
                         ))
                     }),
@@ -757,6 +916,24 @@ impl ReglagesServeur {
             )
     }
 
+    fn depart(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .child(div().text_color(couleurs(cx).secondaire).child(
+                "Tu ne verras plus ses salons. Tes messages restent. Pour revenir, il faudra un \
+                 nouveau code.",
+            ))
+            .child(
+                div().flex().mt(e(4.)).child(
+                    Bouton::new("quitter-serveur", "Quitter le serveur")
+                        .danger()
+                        .grand()
+                        .on_click(cx.listener(|v, _, _, cx| v.quitter(cx))),
+                ),
+            )
+    }
+
     fn touche(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if ev.keystroke.key != "escape" {
             return;
@@ -810,7 +987,17 @@ impl Render for ReglagesServeur {
         }
         let role = self.mon_role(cx);
         let admin = role >= Role::Administrateur;
+        let reel = self.client(cx).is_some();
+        let indisponible = |cx: &App| div().flex().flex_col().child(vide(INDISPONIBLE, cx));
+        // Les autres pages placent leur erreur près du champ.
+        let echec = matches!(
+            self.page,
+            Page::Membres | Page::Invitations | Page::Supprimer | Page::Quitter
+        );
+        let echec = self.erreur.clone().filter(|_| echec).map(|texte| erreur(texte, cx));
         let (titre, corps) = match self.page {
+            Page::Soundboard if reel => ("Soundboard", indisponible(cx)),
+            Page::Autocollants if reel => ("Autocollants", indisponible(cx)),
             Page::Ensemble => ("Vue d'ensemble", self.ensemble(admin, cx)),
             Page::Salons => ("Salons", self.salons(admin, cx)),
             Page::Membres => ("Membres et rôles", self.membres(role, window, cx)),
@@ -818,6 +1005,7 @@ impl Render for ReglagesServeur {
             Page::Soundboard => ("Soundboard", self.soundboard(admin, cx)),
             Page::Autocollants => ("Autocollants", self.autocollants(admin, cx)),
             Page::Supprimer => ("Supprimer le serveur", self.suppression(cx)),
+            Page::Quitter => ("Quitter le serveur", self.depart(cx)),
         };
         div()
             .id("reglages-serveur")
@@ -851,6 +1039,7 @@ impl Render for ReglagesServeur {
                                     .max_w(px(720.))
                                     .child(div().titre(jetons::TITRE_28).mb(e(2.)).child(titre))
                                     .child(corps)
+                                    .children(echec)
                                     .children(
                                         self.info
                                             .clone()

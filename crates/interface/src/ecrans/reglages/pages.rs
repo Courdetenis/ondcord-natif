@@ -261,7 +261,10 @@ impl Reglages {
             .children(avis(&self.avis_mot_de_passe, cx))
             .child(div().flex().mt(e(8.)).child(
                 Bouton::new("deconnexion", "Se déconnecter").danger().on_click(move |_, _, cx| {
-                    etat.update(cx, |etat, cx| etat.aller(Ecran::Connexion, cx));
+                    etat.update(cx, |etat, cx| match etat.client {
+                        Some(_) => etat.deconnecter(cx),
+                        None => etat.aller(Ecran::Connexion, cx),
+                    });
                 }),
             ))
             .into_any_element()

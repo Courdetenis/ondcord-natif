@@ -9,6 +9,7 @@ use crate::{
     etat::{Ecran, Etape, Etat, Superposition},
 };
 
+pub mod accueil;
 pub mod amis;
 pub mod bienvenue;
 pub mod createur;
@@ -32,6 +33,7 @@ pub struct Scene {
 
 pub fn scenes() -> Vec<Scene> {
     [
+        accueil::scenes(),
         amis::scenes(),
         bienvenue::scenes(),
         createur::scenes(),
@@ -50,13 +52,21 @@ pub fn scenes() -> Vec<Scene> {
 pub(crate) fn avec_rail(ecran: Ecran) -> bool {
     !matches!(
         ecran,
-        Ecran::Connexion | Ecran::Bienvenue(_) | Ecran::Reglages(_) | Ecran::ReglagesServeur(_)
+        Ecran::Connexion
+            | Ecran::Ouverture
+            | Ecran::Bienvenue(_)
+            | Ecran::Reglages(_)
+            | Ecran::ReglagesServeur(_)
     )
 }
 
 /// Les amis et les réglages dessinent leur propre colonne ; un partage prend toute la place.
-pub(crate) fn avec_colonne(ecran: Ecran) -> bool {
-    matches!(ecran, Ecran::Texte(_) | Ecran::Vocal(_))
+pub(crate) fn avec_colonne(etat: &Etat) -> bool {
+    match etat.ecran {
+        Ecran::Texte(_) | Ecran::Vocal(_) => true,
+        Ecran::Accueil => etat.serveur(etat.serveur).is_some(),
+        _ => false,
+    }
 }
 
 fn createur(etape: Etape) -> bool {
@@ -81,6 +91,9 @@ pub(crate) fn vue(
     let etat = etat.clone();
     match ecran {
         Ecran::Connexion => cx.new(|cx| bienvenue::Connexion::new(etat, window, cx)).into(),
+        Ecran::Ouverture | Ecran::Accueil => {
+            cx.new(|cx| accueil::Accueil::new(etat, window, cx)).into()
+        }
         Ecran::Bienvenue(etape) if createur(etape) => {
             cx.new(|cx| createur::Createur::new(etat, window, cx)).into()
         }
@@ -113,8 +126,9 @@ pub(crate) fn superposition(
         Superposition::LancerPartage => {
             cx.new(|cx| partage::LancerPartage::new(etat, window, cx)).into()
         }
-        Superposition::CreerServeur => {
-            cx.new(|cx| serveurs::CreerServeur::new(etat, window, cx)).into()
+        Superposition::CreerServeur | Superposition::Rejoindre => {
+            let rejoindre = superposition == Superposition::Rejoindre;
+            cx.new(|cx| serveurs::CreerServeur::new(etat, rejoindre, window, cx)).into()
         }
         Superposition::CreerSalon => {
             cx.new(|cx| serveurs::CreerSalon::new(etat, window, cx)).into()

@@ -95,6 +95,7 @@ pub struct LigneMessage {
     pieces: Vec<Piece>,
     reactions: Vec<Reaction>,
     envoi: Envoi,
+    refus: Option<SharedString>,
     modifie: bool,
     action: Option<Changement<ActionMessage>>,
 }
@@ -116,6 +117,7 @@ impl LigneMessage {
             pieces: Vec::new(),
             reactions: Vec::new(),
             envoi: Envoi::Recu,
+            refus: None,
             modifie: false,
             action: None,
         }
@@ -150,6 +152,12 @@ impl LigneMessage {
 
     pub fn envoi(mut self, envoi: Envoi) -> Self {
         self.envoi = envoi;
+        self
+    }
+
+    /// Pourquoi l'envoi a échoué, à la place de la phrase habituelle.
+    pub fn refus(mut self, refus: Option<SharedString>) -> Self {
+        self.refus = refus;
         self
     }
 
@@ -305,7 +313,9 @@ impl RenderOnce for LigneMessage {
                 .mt(e(2.))
                 .taille(jetons::TEXTE_SECONDAIRE)
                 .text_color(c.danger)
-                .child("Message non envoyé. Vérifie ta connexion, puis réessaie.")
+                .child(self.refus.unwrap_or_else(|| {
+                    "Message non envoyé. Vérifie ta connexion, puis réessaie.".into()
+                }))
                 .child(
                     Bouton::new("reessayer", "Réessayer")
                         .on_click(demander(ActionMessage::Reessayer)),

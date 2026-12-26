@@ -7,9 +7,10 @@ use std::{
     sync::Arc,
 };
 
+use client_reseau::{Client, Echec};
 use gpui_kit::{Image, ImageFormat};
 use protocole::{
-    Ambiance, Decor, GenreSalon, IdSalon, IdServeur, ImageServeur, Salon, Serveur,
+    Ambiance, Decor, GenreSalon, IdSalon, IdServeur, ImageServeur, Membre, Role, Salon, Serveur,
     limites::PIECE_JOINTE_MAX_OCTETS,
 };
 
@@ -47,9 +48,11 @@ pub(super) fn ajouter_serveur(
     nom: String,
     image: ImageServeur,
     ambiance: Ambiance,
+    role: Role,
 ) -> (IdServeur, IdSalon) {
     let id = IdServeur(etat.serveurs.iter().map(|s| s.id.0).max().unwrap_or(0) + 1);
     etat.serveurs.push(Serveur { id, nom, image, ambiance });
+    etat.membres.push(Membre { serveur: id, utilisateur: etat.moi, role });
     let texte = ajouter_salon(etat, id, "général".into(), GenreSalon::Texte);
     ajouter_salon(etat, id, "Le salon".into(), GenreSalon::Vocal { decor: Decor::Salon });
     (id, texte)
@@ -69,6 +72,7 @@ pub(super) fn supprimer_salon(etat: &mut Etat, id: IdSalon) -> Result<(), &'stat
 pub(super) fn supprimer_serveur(etat: &mut Etat, id: IdServeur) {
     oublier_salons(etat, |s| s.serveur == id);
     etat.serveurs.retain(|s| s.id != id);
+    etat.membres.retain(|m| m.serveur != id);
     if etat.serveur == id
         && let Some(autre) = etat.serveurs.first()
     {
@@ -94,22 +98,22 @@ fn oublier_salons(etat: &mut Etat, retirer: impl Fn(&Salon) -> bool) {
 }
 
 /// Place le salon `id` là où est `cible`, s'ils sont du même serveur et du même genre.
-pub(super) fn deplacer_salon(etat: &mut Etat, id: IdSalon, cible: IdSalon) {
-    let place = |id| etat.salons.iter().position(|s| s.id == id);
+pub(super) fn deplacer_salon(salons: &mut Vec<Salon>, id: IdSalon, cible: IdSalon) {
+    let place = |id| salons.iter().position(|s| s.id == id);
     let (Some(de), Some(vers)) = (place(id), place(cible)) else { return };
     let cle = |s: &Salon| (s.serveur, s.genre == GenreSalon::Texte);
-    if de == vers || cle(&etat.salons[de]) != cle(&etat.salons[vers]) {
+    if de == vers || cle(&salons[de]) != cle(&salons[vers]) {
         return;
     }
-    let salon = etat.salons.remove(de);
+    let salon = salons.remove(de);
     let serveur = salon.serveur;
-    etat.salons.insert(vers, salon);
-    for (position, s) in etat.salons.iter_mut().filter(|s| s.serveur == serveur).enumerate() {
+    salons.insert(vers, salon);
+    for (position, s) in salons.iter_mut().filter(|s| s.serveur == serveur).enumerate() {
         s.position = position as u32;
     }
 }
 
-/// Code d'essai, sans caractères qu'on confond. Le vrai viendra du serveur.
+/// Code d'essai, sans caractères qu'on confond. Avec un serveur, c'est lui qui le tire.
 pub(super) fn nouveau_code() -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     let mut alea = RandomState::new().build_hasher().finish();
@@ -124,7 +128,7 @@ pub(super) fn nouveau_code() -> String {
     code
 }
 
-fn format_image(octets: &[u8]) -> Option<ImageFormat> {
+pub(crate) fn format_image(octets: &[u8]) -> Option<ImageFormat> {
     match octets {
         [0x89, b'P', b'N', b'G', ..] => Some(ImageFormat::Png),
         [0xFF, 0xD8, 0xFF, ..] => Some(ImageFormat::Jpeg),
@@ -163,6 +167,21 @@ pub(super) fn lire_image(chemin: &Path) -> Result<Arc<Image>, &'static str> {
     Ok(Arc::new(Image::from_bytes(format, octets)))
 }
 
+/// Envoie l'image choisie s'il le faut, et rend celle à enregistrer.
+pub(super) async fn envoyer_image(
+    client: &Client,
+    image: ImageServeur,
+    envoyee: Option<Arc<Image>>,
+) -> Result<ImageServeur, Echec> {
+    match (&image, envoyee) {
+        (ImageServeur::Envoyee(nom), Some(octets)) => {
+            let piece = client.envoyer_fichier(&nom.0, octets.bytes.clone()).await?;
+            Ok(ImageServeur::Envoyee(piece.fichier))
+        }
+        _ => Ok(image),
+    }
+}
+
 pub(super) fn lire_son(chemin: &Path) -> Result<(), &'static str> {
     if est_un_son(&lire(chemin)?) { Ok(()) } else { Err("Choisis un son MP3, OGG ou WAV.") }
 }
@@ -176,14 +195,19 @@ mod tests {
     #[test]
     fn creer_ranger_et_supprimer() {
         let mut etat = Etat::new(IdUtilisateur(1), IdServeur(1));
-        let (serveur, general) =
-            ajouter_serveur(&mut etat, "Essai".into(), ImageServeur::Feu, Ambiance::Cassis);
+        let (serveur, general) = ajouter_serveur(
+            &mut etat,
+            "Essai".into(),
+            ImageServeur::Feu,
+            Ambiance::Cassis,
+            Role::Proprietaire,
+        );
         let clips = ajouter_salon(&mut etat, serveur, "clips".into(), GenreSalon::Texte);
-        deplacer_salon(&mut etat, clips, general);
+        deplacer_salon(&mut etat.salons, clips, general);
         let textes: Vec<_> = etat.salons_de(serveur, false).map(|s| s.id).collect();
         assert_eq!(textes, [clips, general]);
         let vocal = etat.salons_de(serveur, true).map(|s| s.id).next();
-        deplacer_salon(&mut etat, clips, vocal.unwrap_or(general));
+        deplacer_salon(&mut etat.salons, clips, vocal.unwrap_or(general));
         assert_eq!(etat.salons_de(serveur, false).count(), 2);
         etat.vocal = vocal;
         assert!(supprimer_salon(&mut etat, clips).is_ok());

@@ -18,6 +18,7 @@ use super::{
 use crate::{
     composants::*,
     jetons::{self, e},
+    preferences::modifier,
     theme::{self, Mode, Theme, couleurs},
 };
 
@@ -93,6 +94,7 @@ impl Reglages {
                     .on_click(move |_, _, cx| {
                         let ambiance = Theme::global(cx).ambiance();
                         theme::choisir(ambiance, mode, cx);
+                        modifier(cx, |p| p.mode = mode);
                     }),
             )
             .child(div().titre(jetons::TITRE_18).mt(e(4.)).child(nom))
@@ -201,6 +203,7 @@ impl Reglages {
                     |i, _, cx| {
                         let mode = Theme::global(cx).mode();
                         theme::choisir(AMBIANCES[i].0, mode, cx);
+                        modifier(cx, |p| p.ambiance = AMBIANCES[i].0);
                     },
                 ),
             )))
