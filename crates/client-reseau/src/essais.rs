@@ -1,0 +1,815 @@
+//! Un faux serveur derrière un relais TCP qui coupe, se tait ou s'éteint.
+
+use crate::{Client, Echec, Liaison, Nouvelle, Trousseau, session::Delais};
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{
+        Path, Query, State, WebSocketUpgrade,
+        ws::{Message as Trame, WebSocket},
+    },
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
+    serve::ListenerExt,
+};
+use futures::{StreamExt, channel::mpsc::UnboundedReceiver};
+use protocole::*;
+use rand::RngExt;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashMap},
+    net::SocketAddr,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    io::copy_bidirectional,
+    net::{TcpListener, TcpStream},
+    sync::watch,
+    time::{sleep, timeout},
+};
+use tokio_rustls::rustls;
+
+const SALON: IdSalon = IdSalon(7);
+
+// ---------- Faux serveur ----------
+
+#[derive(Default)]
+struct Donnees {
+    jetons: HashMap<String, i64>,
+    messages: Vec<Message>,
+    evenements: Vec<Evenement>,
+    recus: Vec<MessageClient>,
+    sessions_fermees: usize,
+}
+
+struct Faux {
+    donnees: Mutex<Donnees>,
+    dernier: watch::Sender<u64>,
+    /// Plus ancien numéro encore renvoyé.
+    conserve_depuis: AtomicU64,
+    /// Une version trop récente pour ce client.
+    trop_recent: AtomicBool,
+    fichier: Vec<u8>,
+}
+
+type Etat = State<Arc<Faux>>;
+
+fn refuser(code: CodeErreur) -> Response {
+    let statut = StatusCode::from_u16(code.statut_http()).unwrap();
+    (statut, Json(Erreur { code, message: "Refus du faux serveur.".into() })).into_response()
+}
+
+fn utilisateur(id: i64) -> Utilisateur {
+    Utilisateur {
+        id: IdUtilisateur(id),
+        pseudo: format!("personne{id}"),
+        description: String::new(),
+        bonhomme: Bonhomme::default(),
+        photo: None,
+        presence: Presence::EnLigne,
+        activite: Some("Essaie OndCord".into()),
+        vu_le: None,
+    }
+}
+
+impl Faux {
+    fn qui(&self, entetes: &HeaderMap) -> Result<i64, Response> {
+        let jeton = entetes
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok()?.strip_prefix("Bearer "))
+            .unwrap_or_default();
+        let qui = self.donnees.lock().unwrap().jetons.get(jeton).copied();
+        qui.ok_or_else(|| refuser(CodeErreur::NonConnecte))
+    }
+
+    fn publier(&self, donnees: &mut Donnees, contenu: ContenuEvenement) {
+        // Des trous dans les numéros, comme le vrai.
+        let numero = self.dernier.borrow().wrapping_add(rand::rng().random_range(1..4));
+        donnees.evenements.push(Evenement { numero, contenu });
+        self.dernier.send_replace(numero);
+    }
+
+    fn poster(&self, envoi: EnvoiMessage, auteur: i64) -> Message {
+        let mut donnees = self.donnees.lock().unwrap();
+        if let Some(deja) = donnees.messages.iter().find(|m| m.cle == envoi.cle) {
+            return deja.clone();
+        }
+        let message = Message {
+            id: IdMessage(donnees.messages.len() as i64 + 1),
+            salon: SALON,
+            auteur: IdUtilisateur(auteur),
+            texte: envoi.texte,
+            mentions: vec![],
+            reponse_a: None,
+            pieces_jointes: vec![],
+            reactions: vec![],
+            envoye_le: 0,
+            modifie_le: None,
+            cle: envoi.cle,
+        };
+        donnees.messages.push(message.clone());
+        self.publier(&mut donnees, ContenuEvenement::MessageCree { message: message.clone() });
+        message
+    }
+
+    fn revoquer(&self) {
+        self.donnees.lock().unwrap().jetons.clear();
+        self.dernier.send_modify(|_| {});
+    }
+}
+
+async fn connexion(State(faux): Etat, Json(demande): Json<Connexion>) -> Response {
+    if demande.mot_de_passe.0 != "motdepasse" {
+        return refuser(CodeErreur::IdentifiantsRefuses);
+    }
+    let id = demande.pseudo.trim_start_matches("personne").parse().unwrap();
+    let jeton = format!("jeton-{}", rand::rng().random::<u64>());
+    faux.donnees.lock().unwrap().jetons.insert(jeton.clone(), id);
+    Json(Session { jeton: Secret(jeton), utilisateur: utilisateur(id) }).into_response()
+}
+
+async fn fermer(State(faux): Etat, entetes: HeaderMap) -> Result<StatusCode, Response> {
+    faux.qui(&entetes)?;
+    faux.donnees.lock().unwrap().sessions_fermees += 1;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn etat(State(faux): Etat, entetes: HeaderMap) -> Result<Json<EtatComplet>, Response> {
+    let moi = faux.qui(&entetes)?;
+    let serveur = IdServeur(1);
+    Ok(Json(EtatComplet {
+        dernier_evenement: *faux.dernier.borrow(),
+        moi: IdUtilisateur(moi),
+        utilisateurs: vec![utilisateur(moi)],
+        relations: vec![],
+        serveurs: vec![],
+        membres: vec![],
+        salons: vec![Salon {
+            id: SALON,
+            serveur,
+            nom: "général".into(),
+            genre: GenreSalon::Texte,
+            position: 0,
+        }],
+        conversations: vec![],
+        lectures: vec![],
+        sons: vec![],
+        vocaux: vec![PresenceVocale {
+            salon: IdSalon(8),
+            utilisateur: IdUtilisateur(moi),
+            depuis: 0,
+            etat: EtatVocal::default(),
+        }],
+    }))
+}
+
+async fn lire_messages(
+    State(faux): Etat,
+    Query(q): Query<BTreeMap<String, i64>>,
+    entetes: HeaderMap,
+) -> Result<Json<PageMessages>, Response> {
+    faux.qui(&entetes)?;
+    let avant = q.get("avant").copied().unwrap_or(i64::MAX);
+    let donnees = faux.donnees.lock().unwrap();
+    let tous: Vec<_> = donnees.messages.iter().filter(|m| m.id.0 < avant).cloned().collect();
+    let debut = tous.len().saturating_sub(q["limite"] as usize);
+    Ok(Json(PageMessages { messages: tous[debut..].to_vec(), reste_avant: debut > 0 }))
+}
+
+async fn poster(
+    State(faux): Etat,
+    entetes: HeaderMap,
+    Json(envoi): Json<EnvoiMessage>,
+) -> Result<Json<Message>, Response> {
+    let qui = faux.qui(&entetes)?;
+    Ok(Json(faux.poster(envoi, qui)))
+}
+
+async fn ws(State(faux): Etat, ws: WebSocketUpgrade) -> Response {
+    ws.on_upgrade(async move |mut ws| {
+        let _ = servir(&faux, &mut ws).await;
+    })
+}
+
+async fn dire(ws: &mut WebSocket, message: MessageServeur) -> Result<(), axum::Error> {
+    ws.send(Trame::text(serde_json::to_string(&message).unwrap())).await
+}
+
+async fn servir(faux: &Faux, ws: &mut WebSocket) -> Result<(), axum::Error> {
+    let Some(Ok(Trame::Text(texte))) = ws.recv().await else { return Ok(()) };
+    let Ok(MessageClient::Bonjour { version, jeton, dernier_evenement: Some(mut dernier) }) =
+        serde_json::from_str(&texte)
+    else {
+        panic!("le premier message doit être bonjour");
+    };
+    assert_eq!(version, VERSION);
+    let valide = |jeton: &Secret| faux.donnees.lock().unwrap().jetons.contains_key(&jeton.0);
+    let erreur = |code| MessageServeur::Erreur { erreur: Erreur { code, message: String::new() } };
+    if faux.trop_recent.load(Ordering::Relaxed) {
+        return dire(ws, erreur(CodeErreur::VersionIncompatible)).await;
+    }
+    if dernier < faux.conserve_depuis.load(Ordering::Relaxed) {
+        return dire(ws, MessageServeur::Resynchroniser).await;
+    }
+    dire(ws, MessageServeur::Bienvenue).await?;
+    let mut nouveaux = faux.dernier.subscribe();
+    loop {
+        if !valide(&jeton) {
+            return dire(ws, erreur(CodeErreur::NonConnecte)).await;
+        }
+        let suite: Vec<_> = {
+            let donnees = faux.donnees.lock().unwrap();
+            donnees.evenements.iter().filter(|e| e.numero > dernier).cloned().collect()
+        };
+        for evenement in suite {
+            dernier = evenement.numero;
+            // Un serveur maladroit répète parfois.
+            if rand::rng().random_bool(0.2) {
+                dire(ws, MessageServeur::Evenement(evenement.clone())).await?;
+            }
+            dire(ws, MessageServeur::Evenement(evenement)).await?;
+        }
+        tokio::select! {
+            change = nouveaux.changed() => if change.is_err() { return Ok(()) },
+            recu = ws.recv() => match recu {
+                Some(Ok(Trame::Text(texte))) => {
+                    let message = serde_json::from_str(&texte).unwrap();
+                    faux.donnees.lock().unwrap().recus.push(message);
+                }
+                Some(Ok(_)) => {}
+                _ => return Ok(()),
+            },
+        }
+    }
+}
+
+async fn fichier(State(faux): Etat, Path(id): Path<String>) -> Vec<u8> {
+    let abime = id.starts_with('0');
+    if abime { b"autre chose".to_vec() } else { faux.fichier.clone() }
+}
+
+// ---------- Relais ----------
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Mode {
+    Normal,
+    /// Chaque connexion meurt au bout d'un temps tiré au sort, au milieu d'un message s'il le faut.
+    Coupures,
+    /// Plus rien ne passe, sans que la connexion se ferme : câble débranché, veille.
+    Muet,
+    Eteint,
+}
+
+async fn relayer(ecoute: TcpListener, vers: SocketAddr, mode: watch::Receiver<Mode>) {
+    loop {
+        let Ok((mut client, _)) = ecoute.accept().await else { return };
+        let mut mode = mode.clone();
+        tokio::spawn(async move {
+            let actuel = *mode.borrow_and_update();
+            if actuel == Mode::Eteint {
+                return;
+            }
+            let Ok(mut serveur) = TcpStream::connect(vers).await else { return };
+            // Sinon le noyau retient les petits paquets 40 ms, plus que la vie de la connexion.
+            client.set_nodelay(true).unwrap();
+            serveur.set_nodelay(true).unwrap();
+            let vie = match actuel {
+                Mode::Coupures => Duration::from_micros(rand::rng().random_range(200..25_000)),
+                _ => Duration::from_secs(3600),
+            };
+            tokio::select! {
+                _ = copy_bidirectional(&mut client, &mut serveur), if actuel != Mode::Muet => {}
+                () = sleep(vie) => {}
+                _ = mode.changed() => {
+                    if *mode.borrow() == Mode::Muet {
+                        // Garde les deux côtés ouverts sans rien transmettre.
+                        sleep(Duration::from_secs(3600)).await;
+                    }
+                }
+            }
+        });
+    }
+}
+
+// ---------- Banc ----------
+
+#[derive(Default)]
+struct TrousseauMemoire {
+    secrets: Mutex<HashMap<String, String>>,
+    absent: AtomicBool,
+}
+
+impl TrousseauMemoire {
+    fn secrets(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, String>>, String> {
+        if self.absent.load(Ordering::Relaxed) {
+            return Err("absent".into());
+        }
+        Ok(self.secrets.lock().unwrap())
+    }
+}
+
+impl Trousseau for TrousseauMemoire {
+    fn lire(&self, cle: &str) -> Result<Option<String>, String> {
+        Ok(self.secrets()?.get(cle).cloned())
+    }
+    fn ecrire(&self, cle: &str, secret: &str) -> Result<(), String> {
+        self.secrets()?.insert(cle.into(), secret.into());
+        Ok(())
+    }
+    fn effacer(&self, cle: &str) -> Result<(), String> {
+        self.secrets()?.remove(cle);
+        Ok(())
+    }
+}
+
+struct Banc {
+    faux: Arc<Faux>,
+    mode: watch::Sender<Mode>,
+    adresse: String,
+    dossier: PathBuf,
+    trousseau: Arc<TrousseauMemoire>,
+}
+
+impl Drop for Banc {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dossier);
+    }
+}
+
+async fn ecouter() -> (TcpListener, SocketAddr) {
+    let ecoute = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let adresse = ecoute.local_addr().unwrap();
+    (ecoute, adresse)
+}
+
+impl Banc {
+    async fn new() -> Self {
+        let faux = Arc::new(Faux {
+            donnees: Mutex::default(),
+            dernier: watch::Sender::new(0),
+            conserve_depuis: AtomicU64::new(0),
+            trop_recent: AtomicBool::new(false),
+            fichier: (0..200_000u32).map(|i| i as u8).collect(),
+        });
+        let api = Router::new()
+            .route("/connexion", post(connexion))
+            .route("/session", delete(fermer))
+            .route("/etat", get(etat))
+            .route("/ws", get(ws))
+            .route("/salons/{id}/messages", get(lire_messages).post(poster))
+            .route("/fichiers/{id}", get(fichier))
+            // Des réponses anormales, demandées comme des aperçus d'invitation.
+            .route("/invitations/illisible", get(async || "<html>Bonjour</html>"))
+            .route("/invitations/geante", get(async || Bytes::from(vec![b' '; 17 << 20])))
+            .route(
+                "/invitations/sans-fin",
+                get(async || {
+                    let morceaux = futures::stream::repeat_with(|| {
+                        Ok::<_, std::io::Error>(Bytes::from(vec![b' '; 1 << 20]))
+                    });
+                    axum::body::Body::from_stream(morceaux)
+                }),
+            )
+            .route("/invitations/lente", get(async || sleep(Duration::from_secs(60)).await))
+            .route(
+                "/invitations/ailleurs",
+                get(async || (StatusCode::FOUND, [(header::LOCATION, "http://autre.test/")])),
+            )
+            .route("/invitations/tunnel", get(async || StatusCode::from_u16(530).unwrap()))
+            .with_state(faux.clone());
+        let (ecoute, vers) = ecouter().await;
+        let app = Router::new().nest(routes::PREFIXE, api);
+        tokio::spawn(async {
+            axum::serve(ecoute.tap_io(|flux| flux.set_nodelay(true).unwrap()), app).await.unwrap()
+        });
+        let (ecoute, relais) = ecouter().await;
+        let mode = watch::Sender::new(Mode::Normal);
+        tokio::spawn(relayer(ecoute, vers, mode.subscribe()));
+        Self {
+            faux,
+            mode,
+            adresse: relais.to_string(),
+            dossier: std::env::temp_dir()
+                .join(format!("ondcord-reseau-{:016x}", rand::rng().random::<u64>())),
+            trousseau: Arc::default(),
+        }
+    }
+
+    fn client(&self) -> (Client, UnboundedReceiver<Nouvelle>) {
+        let delais = Delais {
+            requete: Duration::from_millis(1500),
+            reprise_min: Duration::from_millis(5),
+            reprise_max: Duration::from_millis(40),
+            ping: Duration::from_millis(150),
+            reponse_ping: Duration::from_millis(150),
+            version: Duration::from_millis(100),
+        };
+        Client::demarrer_regle(self.dossier.clone(), self.trousseau.clone(), delais).unwrap()
+    }
+
+    async fn connecte(&self, id: i64) -> (Client, UnboundedReceiver<Nouvelle>) {
+        let (client, mut nouvelles) = self.client();
+        client.connexion(&self.adresse, identifiants(id)).await.unwrap();
+        en_ligne(&mut nouvelles).await;
+        (client, nouvelles)
+    }
+
+    fn comptes(&self) -> usize {
+        std::fs::read_dir(&self.dossier).map_or(0, |d| d.count())
+    }
+}
+
+fn identifiants(id: i64) -> Connexion {
+    Connexion { pseudo: format!("personne{id}"), mot_de_passe: Secret("motdepasse".into()) }
+}
+
+fn envoi(n: usize) -> EnvoiMessage {
+    EnvoiMessage {
+        cle: format!("cle-{n}"),
+        texte: format!("message {n}"),
+        reponse_a: None,
+        pieces_jointes: vec![],
+    }
+}
+
+async fn suivante(nouvelles: &mut UnboundedReceiver<Nouvelle>) -> Nouvelle {
+    timeout(Duration::from_secs(20), nouvelles.next()).await.expect("rien reçu").expect("arrêté")
+}
+
+async fn jusqua(nouvelles: &mut UnboundedReceiver<Nouvelle>, voulue: impl Fn(&Nouvelle) -> bool) {
+    while !voulue(&suivante(nouvelles).await) {}
+}
+
+async fn en_ligne(nouvelles: &mut UnboundedReceiver<Nouvelle>) {
+    jusqua(nouvelles, |n| matches!(n, Nouvelle::Liaison(Liaison::EnLigne))).await;
+}
+
+async fn bientot(condition: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if condition() {
+            return;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    panic!("condition jamais remplie");
+}
+
+// ---------- Essais ----------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn les_futurs_marchent_sans_tokio() {
+    let banc = Banc::new().await;
+    let (client, nouvelles) = banc.client();
+    let adresse = banc.adresse.clone();
+    std::thread::spawn(move || {
+        futures::executor::block_on(async move {
+            let mut nouvelles = nouvelles;
+            assert!(!client.session_gardee());
+            let sans_session = client.creer_salon(
+                IdServeur(1),
+                CreationSalon { nom: "x".into(), genre: GenreSalon::Texte },
+            );
+            assert_eq!(sans_session.await.unwrap_err().code, Some(CodeErreur::NonConnecte));
+
+            let mut faux = identifiants(1);
+            faux.mot_de_passe = Secret("autre".into());
+            let refus = client.connexion(&adresse, faux).await.unwrap_err();
+            assert_eq!(refus.code, Some(CodeErreur::IdentifiantsRefuses));
+            assert!(!client.session_gardee());
+
+            client.connexion(&adresse, identifiants(1)).await.unwrap();
+            assert!(client.session_gardee() && client.session_durable());
+            assert!(matches!(nouvelles.next().await, Some(Nouvelle::Etat(e)) if e.moi.0 == 1));
+            assert!(matches!(nouvelles.next().await, Some(Nouvelle::Liaison(Liaison::EnLigne))));
+            let message = client.envoyer_message(SALON, envoi(1)).await.unwrap();
+            assert!(matches!(
+                nouvelles.next().await,
+                Some(Nouvelle::Evenement(ContenuEvenement::MessageCree { message: recu }))
+                    if recu == message
+            ));
+            drop(client);
+            while nouvelles.next().await.is_some() {}
+        });
+    })
+    .join()
+    .unwrap();
+}
+
+/// Envois et réceptions pendant que toutes les connexions meurent au hasard.
+#[tokio::test(flavor = "multi_thread")]
+async fn coupures_aleatoires_sans_perte_ni_doublon() {
+    const NOMBRE: usize = 1000;
+    let banc = Banc::new().await;
+    let (client, mut nouvelles) = banc.connecte(1).await;
+    banc.mode.send_replace(Mode::Coupures);
+
+    let ecrivain = tokio::spawn({
+        let client = client.clone();
+        async move {
+            for n in 0..NOMBRE {
+                // Comme la personne qui appuie sur « Réessayer » : la même clé.
+                while client.envoyer_message(SALON, envoi(n)).await.is_err() {}
+            }
+        }
+    });
+    let mut recus = Vec::new();
+    let mut coupures = 0;
+    while recus.len() < NOMBRE {
+        match suivante(&mut nouvelles).await {
+            Nouvelle::Evenement(ContenuEvenement::MessageCree { message }) => {
+                recus.push(message.texte);
+            }
+            Nouvelle::Liaison(Liaison::Reconnexion) => coupures += 1,
+            Nouvelle::Etat(_) => panic!("la reprise suffit, sans nouvel état"),
+            _ => {}
+        }
+    }
+    ecrivain.await.unwrap();
+    let attendus: Vec<_> = (0..NOMBRE).map(|n| format!("message {n}")).collect();
+    assert_eq!(recus, attendus);
+    assert_eq!(banc.faux.donnees.lock().unwrap().messages.len(), NOMBRE);
+    assert!(coupures > 10, "{coupures} coupures seulement");
+    eprintln!("{NOMBRE} messages à travers {coupures} coupures");
+    sleep(Duration::from_millis(300)).await;
+    while let Ok(nouvelle) = nouvelles.try_recv() {
+        assert!(!matches!(nouvelle, Nouvelle::Evenement(_)), "doublon");
+    }
+}
+
+/// Le serveur oublie parfois la suite : l'état complet et la page récente la remplacent.
+#[tokio::test(flavor = "multi_thread")]
+async fn resynchronisation_sans_perte_ni_doublon() {
+    const NOMBRE: usize = 200;
+    let banc = Banc::new().await;
+    let (client, mut nouvelles) = banc.connecte(1).await;
+    banc.mode.send_replace(Mode::Coupures);
+    let faux = banc.faux.clone();
+    tokio::spawn(async move {
+        for n in 0..NOMBRE {
+            faux.poster(envoi(n), 2);
+            if n % 20 == 0 {
+                faux.conserve_depuis.store(*faux.dernier.borrow(), Ordering::Relaxed);
+            }
+            sleep(Duration::from_millis(3)).await;
+        }
+    });
+    let mut affiches = BTreeMap::new();
+    let mut etats = 0;
+    while affiches.len() < NOMBRE {
+        match suivante(&mut nouvelles).await {
+            Nouvelle::Etat(_) => {
+                etats += 1;
+                affiches.clear();
+                let page = loop {
+                    if let Ok(page) = client.messages(SALON, None, 1000).await {
+                        break page;
+                    }
+                };
+                affiches.extend(page.messages.into_iter().map(|m| (m.id, m.texte)));
+            }
+            Nouvelle::Evenement(ContenuEvenement::MessageCree { message }) => {
+                affiches.insert(message.id, message.texte);
+            }
+            _ => {}
+        }
+    }
+    assert!(etats > 0, "aucune resynchronisation");
+    assert!(affiches.into_values().eq((0..NOMBRE).map(|n| format!("message {n}"))));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reseau_muet_detecte_par_le_ping() {
+    let banc = Banc::new().await;
+    let (client, mut nouvelles) = banc.connecte(1).await;
+    // Le ping garde la liaison ouverte quand tout va bien.
+    sleep(Duration::from_millis(700)).await;
+    assert!(nouvelles.try_recv().is_err(), "liaison instable");
+
+    banc.mode.send_replace(Mode::Muet);
+    jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::Liaison(Liaison::Reconnexion))).await;
+    let pendant = EtatVocal { micro_coupe: true, ..Default::default() };
+    client.signaler(MessageClient::EntrainDEcrire { salon: SALON });
+    client.signaler(MessageClient::EtatVocal { etat: EtatVocal::default() });
+    client.signaler(MessageClient::EtatVocal { etat: pendant });
+    banc.faux.poster(envoi(1), 2);
+    banc.mode.send_replace(Mode::Normal);
+    en_ligne(&mut nouvelles).await;
+    jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::Evenement(_))).await;
+    bientot(|| !banc.faux.donnees.lock().unwrap().recus.is_empty()).await;
+    sleep(Duration::from_millis(50)).await;
+    let recus = std::mem::take(&mut banc.faux.donnees.lock().unwrap().recus);
+    assert!(
+        matches!(&recus[..], [MessageClient::EtatVocal { etat }] if *etat == pendant),
+        "{recus:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn jeton_revoque() {
+    let banc = Banc::new().await;
+    // Vu par le WebSocket.
+    let (client, mut nouvelles) = banc.connecte(1).await;
+    banc.faux.revoquer();
+    jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::SessionPerdue)).await;
+    assert!(!client.session_gardee());
+    bientot(|| banc.comptes() == 0 && banc.trousseau.secrets.lock().unwrap().is_empty()).await;
+
+    // Vu par une requête, une seule fois.
+    client.connexion(&banc.adresse, identifiants(1)).await.unwrap();
+    en_ligne(&mut nouvelles).await;
+    banc.faux.donnees.lock().unwrap().jetons.clear();
+    let refus = client.messages(SALON, None, 50).await.unwrap_err();
+    assert_eq!(refus.code, Some(CodeErreur::NonConnecte));
+    jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::SessionPerdue)).await;
+    sleep(Duration::from_millis(100)).await;
+    assert!(nouvelles.try_recv().is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ouverture_hors_ligne_puis_deconnexion() {
+    let banc = Banc::new().await;
+    let (client, mut nouvelles) = banc.connecte(1).await;
+    for n in 0..5 {
+        banc.faux.poster(envoi(n), 2);
+    }
+    let salon = Salon {
+        id: IdSalon(9),
+        serveur: IdServeur(1),
+        nom: "créé après".into(),
+        genre: GenreSalon::Texte,
+        position: 1,
+    };
+    let change = ContenuEvenement::SalonChange { salon: salon.clone() };
+    banc.faux.publier(&mut banc.faux.donnees.lock().unwrap(), change);
+    jusqua(&mut nouvelles, |n| {
+        matches!(n, Nouvelle::Evenement(ContenuEvenement::SalonChange { .. }))
+    })
+    .await;
+    assert_eq!(client.messages(SALON, None, 3).await.unwrap().messages.len(), 3);
+    banc.faux.poster(envoi(5), 2);
+    jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::Evenement(_))).await;
+    drop(client);
+    while nouvelles.next().await.is_some() {}
+
+    banc.mode.send_replace(Mode::Eteint);
+    let debut = std::time::Instant::now();
+    let (client, mut nouvelles) = banc.client();
+    assert!(client.session_gardee());
+    let Nouvelle::Etat(etat) = suivante(&mut nouvelles).await else { panic!("état attendu") };
+    eprintln!("ouverture hors ligne en {:?}", debut.elapsed());
+    assert!(etat.salons.contains(&salon));
+    assert!(etat.vocaux.is_empty());
+    assert_eq!(etat.utilisateurs[0].presence, Presence::HorsLigne);
+    let page = client.messages(SALON, None, 50).await.unwrap();
+    let ids: Vec<_> = page.messages.iter().map(|m| m.id.0).collect();
+    assert_eq!(ids, [1, 2, 3, 4, 5, 6]);
+    let page = client.messages(SALON, Some(IdMessage(5)), 2).await.unwrap();
+    assert_eq!(page.messages.iter().map(|m| m.id.0).collect::<Vec<_>>(), [3, 4]);
+    jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::Liaison(Liaison::Reconnexion))).await;
+
+    // Le serveur revient : l'état frais remplace celui du cache.
+    banc.mode.send_replace(Mode::Normal);
+    jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::Etat(e) if !e.vocaux.is_empty())).await;
+    en_ligne(&mut nouvelles).await;
+
+    client.deconnexion().await.unwrap();
+    assert!(!client.session_gardee());
+    assert_eq!(banc.comptes(), 0);
+    assert!(banc.trousseau.secrets.lock().unwrap().is_empty());
+    assert_eq!(banc.faux.donnees.lock().unwrap().sessions_fermees, 1);
+    drop(client);
+    assert!(!banc.client().0.session_gardee());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deux_comptes_ne_se_melangent_pas() {
+    let banc = Banc::new().await;
+    let (client, mut nouvelles) = banc.connecte(1).await;
+    banc.faux.poster(envoi(1), 1);
+    client.messages(SALON, None, 50).await.unwrap();
+    client.connexion(&banc.adresse, identifiants(2)).await.unwrap();
+    jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::Etat(e) if e.moi.0 == 2)).await;
+    en_ligne(&mut nouvelles).await;
+    assert_eq!(banc.comptes(), 1);
+    banc.mode.send_replace(Mode::Eteint);
+    assert!(client.messages(SALON, None, 50).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn trousseau_absent() {
+    let banc = Banc::new().await;
+    banc.trousseau.absent.store(true, Ordering::Relaxed);
+    let (client, nouvelles) = banc.connecte(1).await;
+    assert!(client.session_gardee());
+    assert!(!client.session_durable());
+    drop((client, nouvelles));
+    // Rien à reprendre, et le cache orphelin disparaît.
+    let (client, _nouvelles) = banc.client();
+    assert!(!client.session_gardee());
+    bientot(|| banc.comptes() == 0).await;
+}
+
+/// Un trousseau fermé un instant ne détruit pas la session gardée.
+#[tokio::test(flavor = "multi_thread")]
+async fn trousseau_ferme_au_demarrage() {
+    let banc = Banc::new().await;
+    drop(banc.connecte(1).await);
+    banc.trousseau.absent.store(true, Ordering::Relaxed);
+    let (client, mut nouvelles) = banc.client();
+    jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::SessionPerdue)).await;
+    assert!(!client.session_gardee());
+    drop(client);
+    banc.trousseau.absent.store(false, Ordering::Relaxed);
+    let (client, mut nouvelles) = banc.client();
+    assert!(client.session_gardee());
+    en_ligne(&mut nouvelles).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn version_incompatible() {
+    let banc = Banc::new().await;
+    banc.faux.trop_recent.store(true, Ordering::Relaxed);
+    let (client, mut nouvelles) = banc.client();
+    client.connexion(&banc.adresse, identifiants(1)).await.unwrap();
+    jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::Liaison(Liaison::VersionIncompatible))).await;
+    assert!(client.session_gardee());
+    banc.faux.trop_recent.store(false, Ordering::Relaxed);
+    en_ligne(&mut nouvelles).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fichiers() {
+    let banc = Banc::new().await;
+    let (client, _nouvelles) = banc.connecte(1).await;
+    let empreinte: String =
+        Sha256::digest(&banc.faux.fichier).iter().map(|o| format!("{o:02x}")).collect();
+    let id = IdFichier(empreinte);
+    assert_eq!(&*client.fichier(&id).await.unwrap(), &banc.faux.fichier[..]);
+    assert!(client.fichier(&IdFichier("0".repeat(64))).await.is_err(), "contenu abîmé accepté");
+    for mauvais in ["", "../../../etc/passwd", &format!("../{}", "a".repeat(61))] {
+        let refus = client.fichier(&IdFichier(mauvais.into())).await.unwrap_err();
+        assert_eq!(refus.code, Some(CodeErreur::Invalide));
+    }
+    banc.mode.send_replace(Mode::Eteint);
+    assert_eq!(&*client.fichier(&id).await.unwrap(), &banc.faux.fichier[..]);
+    let trop_gros = client.envoyer_fichier("film.mp4", vec![0; (25 << 20) + 1]).await;
+    assert_eq!(trop_gros.unwrap_err().code, Some(CodeErreur::TropGros));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pannes_expliquees() {
+    let banc = Banc::new().await;
+    let (client, _nouvelles) = banc.client();
+    let echec = async |adresse: &str, code: &str| -> Echec {
+        let echec = client.apercu_invitation(adresse, code).await.unwrap_err();
+        eprintln!("{code} : {echec}");
+        echec
+    };
+    for (code, attendu) in [
+        ("illisible", "illisible"),
+        ("geante", "trop grosse"),
+        ("sans-fin", "trop grosse"),
+        ("lente", "trop de temps"),
+        ("ailleurs", "renvoie vers une autre"),
+        ("tunnel", "éteint"),
+        ("inconnue", "illisible"),
+    ] {
+        let echec = echec(&banc.adresse, code).await;
+        assert!(echec.message.contains(attendu) && echec.code.is_none(), "{code} : {echec}");
+    }
+    let echec_dns = echec("ondcord.invalid", "dns").await;
+    assert!(echec_dns.message.contains("introuvable"), "{echec_dns}");
+
+    let (ecoute, libre) = ecouter().await;
+    drop(ecoute);
+    let refuse = echec(&libre.to_string(), "port fermé").await;
+    assert!(refuse.message.contains("éteint"), "{refuse}");
+
+    // Un certificat que personne n'a signé.
+    let certificat = rcgen::generate_simple_self_signed(["localhost".into()]).unwrap();
+    let cle = certificat.signing_key.serialize_der().try_into().unwrap();
+    #[expect(deprecated, reason = "le même chiffrement que reqwest suffit à l'essai")]
+    let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(vec![certificat.cert.der().clone()], cle)
+    .unwrap();
+    let (ecoute, adresse) = ecouter().await;
+    tokio::spawn(async move {
+        let accepteur = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
+        while let Ok((flux, _)) = ecoute.accept().await {
+            assert!(accepteur.accept(flux).await.is_err(), "certificat accepté");
+        }
+    });
+    let inconnu = echec(&format!("https://localhost:{}", adresse.port()), "certificat").await;
+    assert!(inconnu.message.contains("certificat"), "{inconnu}");
+}
