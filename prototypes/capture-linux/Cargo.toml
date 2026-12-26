@@ -8,4 +8,18 @@ publish.workspace = true
 [lints]
 workspace = true
 
-[dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow.workspace = true
+ashpd = { workspace = true, features = ["global_shortcuts", "screencast"] }
+clap = { version = "4.6", features = ["derive", "env"] }
+futures-util = "0.3"
+glow = "0.18"
+khronos-egl = { version = "6.0", features = ["dynamic"] }
+libc = "0.2"
+libloading = "0.8"
+livekit.workspace = true
+livekit-api = { version = "=0.12.3", default-features = false, features = ["access-token"] }
+pipewire = { workspace = true, features = ["v0_3_65"] }
+rtrb = "0.3"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tracing-subscriber.workspace = true

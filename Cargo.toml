@@ -26,7 +26,8 @@ livekit = { version = "=0.15.0", features = ["rustls-tls-native-roots"] }
 
 # Même version que GPUI, pour ne pas compiler deux fois la crate `windows`.
 windows = "0.62.2"
-ashpd = "0.14.3"
+# GPUI impose async-io, incompatible avec la fonction tokio que ashpd active par défaut.
+ashpd = { version = "0.14.3", default-features = false, features = ["async-io"] }
 pipewire = "0.10.1"
 
 anyhow = "1.0.105"
