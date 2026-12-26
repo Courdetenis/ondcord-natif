@@ -1,0 +1,176 @@
+//! Vue Grille : une tuile par personne, plus une par partage d'écran. Sans maquette.
+
+use gpui_kit::{AnyElement, Context, Window, base::Button, div, img, prelude::*, px};
+
+use protocole::CouleurCorps;
+
+use super::{Vocal, centre};
+use crate::{
+    composants::*,
+    etat::{Ecran, Present},
+    jetons::{self, e},
+    theme::{couleurs, filet_interieur, melanger},
+};
+
+/// Colonnes pour ce nombre de tuiles.
+fn colonnes(tuiles: usize) -> usize {
+    match tuiles {
+        0 | 1 => 1,
+        2..=4 => 2,
+        5..=9 => 3,
+        _ => 4,
+    }
+}
+
+impl Vocal {
+    pub(super) fn tuiles(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let presents: Vec<Present> =
+            self.etat.read(cx).presents_dans(self.salon).copied().collect();
+        let mut tuiles: Vec<AnyElement> = Vec::new();
+        for p in &presents {
+            if p.partage {
+                tuiles.push(self.tuile_partage(p, cx).into_any_element());
+            }
+        }
+        for p in &presents {
+            tuiles.push(self.tuile(p, window, cx).into_any_element());
+        }
+        let colonnes = colonnes(tuiles.len());
+        let mut rangees = Vec::new();
+        let mut reste = tuiles.into_iter().peekable();
+        while reste.peek().is_some() {
+            let mut rangee: Vec<AnyElement> = reste.by_ref().take(colonnes).collect();
+            // La dernière rangée garde la même largeur de tuile.
+            rangee.resize_with(colonnes, || div().flex_1().into_any_element());
+            rangees.push(div().flex().flex_1().gap(e(2.)).min_h(e(32.)).children(rangee));
+        }
+        div()
+            .id("grille")
+            .flex()
+            .flex_col()
+            .gap(e(2.))
+            .size_full()
+            .overflow_y_scroll()
+            .px(e(4.))
+            // La barre d'appel flotte sous les tuiles.
+            .pb(e(20.))
+            .children(rangees)
+    }
+
+    fn tuile(
+        &mut self,
+        p: &Present,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let c = couleurs(cx);
+        let id = p.id;
+        let muet = self.muets.contains(&id);
+        let parle = p.niveau > 0. && !muet;
+        // Webcam simulée : le visage en grand à la place de la vidéo.
+        let taille = if p.camera { e(44.) } else { e(24.) };
+        let (nom, corps, image) = self.etat.update(cx, |etat, _| {
+            let corps =
+                etat.utilisateur(id).map(|u| u.bonhomme.corps).unwrap_or(CouleurCorps::Corail);
+            (etat.nom(id), corps, etat.avatar(id, taille, parle, window))
+        });
+        let fond = if p.camera {
+            c.b0
+        } else {
+            melanger(c.pseudo(corps), c.b1, if c.clair { 0.2 } else { 0.35 })
+        };
+        let halo = c.halo(c.b2, c.accent);
+        let visage = if p.camera {
+            div().size(taille).flex_none().children(image.map(|i| img(i).size_full()))
+        } else {
+            let avatar = Avatar::new(taille, image);
+            div().child(if parle {
+                avatar.anneau(anneau(taille, p.niveau * 7., c.anneau))
+            } else {
+                avatar
+            })
+        };
+        let mut etiquette = EtiquetteNom::new(nom.clone()).parle(parle);
+        // Une seule icône : la plus utile d'abord.
+        if let Some(icone) = [
+            (muet, "speaker-simple-slash"),
+            (p.micro_coupe, "microphone-slash"),
+            (p.camera, "video-camera"),
+            (p.enceintes, "speaker-hifi"),
+        ]
+        .into_iter()
+        .find_map(|(vrai, icone)| vrai.then_some(icone))
+        {
+            etiquette = etiquette.icone(icone);
+        }
+        Button::new(("tuile", id.0 as usize))
+            .accessibility_label(format!("Options de {nom}"))
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(jetons::RAYON_IMAGE)
+            .overflow_hidden()
+            .bg(fond)
+            .cursor_pointer()
+            .focus_visible(|s| s.shadow(halo))
+            .when(p.camera && parle, |b| b.shadow(filet_interieur(c.anneau, px(3.))))
+            .child(visage)
+            .child(div().absolute().left(e(3.)).bottom(e(3.)).child(etiquette))
+            .on_click(cx.listener(move |v, _, window, cx| v.ouvrir_menu(id, window, cx)))
+    }
+
+    fn tuile_partage(&self, p: &Present, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let c = couleurs(cx);
+        let (salon, qui) = (self.salon, p.id);
+        let etat = self.etat.read(cx);
+        let moi = etat.moi == qui;
+        let titre = if moi {
+            "Tu partages ton écran".into()
+        } else {
+            format!("{} partage son écran", etat.nom(qui))
+        };
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .rounded(jetons::RAYON_IMAGE)
+            .bg(c.b0)
+            .shadow(filet_interieur(c.filet, px(1.)))
+            .child(
+                centre()
+                    .flex_col()
+                    .gap(e(2.))
+                    .px(e(3.))
+                    .text_center()
+                    .child(icone("screencast", c.secondaire).size(e(8.)))
+                    .child(titre)
+                    .when(!moi, |d| {
+                        d.child(Bouton::new("regarder", "Regarder").principal().on_click(
+                            cx.listener(move |v, _, _, cx| {
+                                v.etat.update(cx, |e, cx| {
+                                    e.aller(Ecran::Partage(salon, qui), cx);
+                                });
+                            }),
+                        ))
+                    }),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn la_grille_tient_dix_personnes_en_trois_rangees() {
+        for n in 1..=11 {
+            assert!(n <= super::colonnes(n) * 3, "{n}");
+        }
+    }
+}
