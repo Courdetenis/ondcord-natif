@@ -1,0 +1,154 @@
+//! Tout ce qu'OndCord fait entendre, mélangé dans le fil audio. L'anti-écho écoute la sortie : il
+//! connaît donc les voix comme la soundboard.
+
+use crate::Commun;
+use crate::chaine::{BLOC, CADENCE, LecteurVoix, Sortie};
+use rtrb::{Consumer, Producer, RingBuffer};
+use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
+
+/// Réserve de chaque voix reçue avant la carte son, en ms.
+const RESERVE_VOIX: f64 = 40.0;
+const SONS_MAX: usize = 16;
+
+/// Bout interface de la soundboard.
+pub struct Sons {
+    demandes: Producer<Arc<[f32]>>,
+    finis: Consumer<Arc<[f32]>>,
+}
+
+/// Bout audio de la soundboard.
+pub struct Lecture {
+    demandes: Consumer<Arc<[f32]>>,
+    finis: Producer<Arc<[f32]>>,
+    en_cours: [Option<(Arc<[f32]>, usize)>; SONS_MAX],
+}
+
+pub fn sons() -> (Sons, Lecture) {
+    let (demandes, lit_demandes) = RingBuffer::new(SONS_MAX);
+    // Jamais pleine : `jouer` la vide, et il n'y a pas plus de sons que de demandes et de places.
+    let (finis, lit_finis) = RingBuffer::new(2 * SONS_MAX);
+    (
+        Sons { demandes, finis: lit_finis },
+        Lecture { demandes: lit_demandes, finis, en_cours: Default::default() },
+    )
+}
+
+impl Sons {
+    pub fn jouer(&mut self, son: Arc<[f32]>) {
+        // La mémoire des sons finis se rend ici, pas dans le fil audio.
+        while self.finis.pop().is_ok() {}
+        // File pleine : 16 sons attendent déjà.
+        let _ = self.demandes.push(son);
+    }
+}
+
+impl Lecture {
+    fn prendre_demandes(&mut self) {
+        while let Some(place) = self.en_cours.iter_mut().find(|p| p.is_none()) {
+            let Ok(son) = self.demandes.pop() else { return };
+            *place = Some((son, 0));
+        }
+    }
+
+    fn ajouter(&mut self, melange: &mut [f32], gain: Rampe) {
+        for place in &mut self.en_cours {
+            let Some((son, lu)) = place else { continue };
+            for ((y, x), g) in melange.iter_mut().zip(&son[*lu..]).zip(gain.clone()) {
+                *y += g * x;
+            }
+            *lu += melange.len();
+            if *lu >= son.len()
+                && let Some((son, _)) = place.take()
+            {
+                let _ = self.finis.push(son);
+            }
+        }
+    }
+}
+
+/// Passe d'un gain à l'autre sans claquement.
+#[derive(Clone)]
+pub struct Rampe {
+    gain: f32,
+    pas: f32,
+}
+
+impl Rampe {
+    /// `actuel` prend la valeur de `cible`, atteinte au bout de `trames`.
+    pub fn vers(actuel: &mut f32, cible: f32, trames: usize) -> Self {
+        let depart = std::mem::replace(actuel, cible);
+        Self { gain: depart, pas: (cible - depart) / trames as f32 }
+    }
+}
+
+impl Iterator for Rampe {
+    type Item = f32;
+    fn next(&mut self) -> Option<f32> {
+        self.gain += self.pas;
+        Some(self.gain)
+    }
+}
+
+/// Baisse ce qui dépasse 1 et remonte en 100 ms, au lieu de saturer.
+#[derive(Default)]
+pub struct Limiteur(f32);
+
+impl Limiteur {
+    pub fn passer(&mut self, x: f32) -> f32 {
+        const DECLIN: f32 = 1.0 - 10.0 / CADENCE as f32;
+        self.0 = x.abs().max(self.0 * DECLIN);
+        x / self.0.max(1.0)
+    }
+}
+
+pub struct Mixage {
+    voix: Vec<LecteurVoix>,
+    sons: Lecture,
+    commun: Arc<Commun>,
+    gain_voix: f32,
+    gain_sons: f32,
+    limiteur: Limiteur,
+    tampon: Vec<f32>,
+    melange: Vec<f32>,
+}
+
+impl Mixage {
+    pub fn new(voix: Vec<Sortie>, sons: Lecture, commun: Arc<Commun>) -> Self {
+        Self {
+            voix: voix.into_iter().map(|v| LecteurVoix::new(v, RESERVE_VOIX)).collect(),
+            sons,
+            commun,
+            gain_voix: 0.0,
+            gain_sons: 0.0,
+            limiteur: Limiteur::default(),
+            tampon: vec![0.0; BLOC],
+            melange: vec![0.0; BLOC],
+        }
+    }
+
+    /// Remplit des trames stéréo. Appelé par le fil audio.
+    pub fn remplir(&mut self, sortie: &mut [f32], ns: i64) {
+        self.sons.prendre_demandes();
+        let ouvert = if self.commun.sourdine.load(Relaxed) { 0.0 } else { 1.0 };
+        for morceau in sortie.chunks_mut(2 * BLOC) {
+            let trames = morceau.len() / 2;
+            let (voix, melange) = (&mut self.tampon[..trames], &mut self.melange[..trames]);
+            melange.fill(0.0);
+            let gain = ouvert * self.commun.volume_voix.lire();
+            let gain = Rampe::vers(&mut self.gain_voix, gain, trames);
+            for lecteur in &mut self.voix {
+                if lecteur.rendre(voix, ns) {
+                    for ((y, x), g) in melange.iter_mut().zip(&*voix).zip(gain.clone()) {
+                        *y += g * x;
+                    }
+                }
+            }
+            let gain = ouvert * self.commun.volume_sons.lire();
+            self.sons.ajouter(melange, Rampe::vers(&mut self.gain_sons, gain, trames));
+            for (trame, x) in morceau.as_chunks_mut::<2>().0.iter_mut().zip(&*melange) {
+                trame.fill(self.limiteur.passer(*x));
+            }
+        }
+    }
+}

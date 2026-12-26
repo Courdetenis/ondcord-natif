@@ -660,10 +660,19 @@ dependencies = [
 name = "audio"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "cc",
  "futures-channel",
+ "futures-util",
  "livekit",
  "media-api",
+ "pipewire",
  "protocole",
+ "rtrb",
+ "serde_json",
+ "tokio",
+ "webrtc-sys-build",
+ "windows 0.62.2",
 ]
 
 [[package]]
