@@ -1,17 +1,14 @@
 //! Créateur de bonhomme (maquettes 12 à 14).
 
-mod calques;
+pub(crate) mod calques;
 mod choix;
 mod exemple;
 
-use std::{
-    hash::{BuildHasher as _, RandomState},
-    sync::{Arc, LazyLock},
-};
+use std::hash::{BuildHasher as _, RandomState};
 
 use gpui_kit::{
-    Context, ElementId, Entity, FontWeight, Image, ImageFormat, ImageSource, ObjectFit, Pixels,
-    Window, base::Button, div, img, prelude::*, px, relative,
+    Context, ElementId, Entity, FontWeight, ImageSource, ObjectFit, Pixels, Window, base::Button,
+    div, img, prelude::*, px, relative,
 };
 use protocole::{Accessoire, Bonhomme, CouleurAccessoire, CouleurCorps, CouleurJoues, Regard};
 
@@ -25,17 +22,8 @@ use crate::{
     theme::{couleurs, filet_interieur},
 };
 
-/// Largeur sur hauteur du décor.
+/// Largeur sur hauteur du grand aperçu.
 const FORMAT: f32 = 864. / 1080.;
-
-/// `etat::png!` ne marche pas depuis un sous-dossier : le décor est intégré ici.
-fn fond() -> Arc<Image> {
-    static FOND: LazyLock<Arc<Image>> = LazyLock::new(|| {
-        let octets = include_bytes!("../../../../../assets/createur/fond.png");
-        Arc::new(Image::from_bytes(ImageFormat::Png, octets.to_vec()))
-    });
-    FOND.clone()
-}
 
 pub struct Createur {
     etat: Entity<Etat>,
@@ -49,12 +37,7 @@ impl Createur {
         Self { etat, choix }
     }
 
-    fn scene(
-        &self,
-        largeur: Pixels,
-        hauteur: Pixels,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn scene(&self, largeur: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         let b = choix::bonhomme(self.etat.read(cx));
         let etat = self.etat.clone();
@@ -64,33 +47,13 @@ impl Createur {
             .flex_none()
             .w(largeur)
             .h_full()
-            .child(
-                img(ImageSource::Image(fond()))
-                    .size_full()
-                    .object_fit(ObjectFit::Fill)
-                    .rounded_tr(e(6.)),
-            )
-            .map(|d| match calques::portrait(&b, false) {
-                Some(image) => {
-                    let cote = largeur * (461. / 691.);
-                    // Un pixel rogné : sinon l'atlas de GPUI laisse un trait au bord.
-                    let rogne = px(1.);
-                    d.child(
-                        div()
-                            .absolute()
-                            .overflow_hidden()
-                            .left(largeur * (115. / 691.) + rogne)
-                            .top(hauteur * (144. / 864.) + rogne)
-                            .size(cote - rogne * 2.)
-                            .child(
-                                img(ImageSource::Render(image))
-                                    .absolute()
-                                    .left(-rogne)
-                                    .top(-rogne)
-                                    .size(cote),
-                            ),
-                    )
-                }
+            .map(|d| match calques::debout(&b, false, cx) {
+                Some(image) => d.child(
+                    img(ImageSource::Render(image))
+                        .size_full()
+                        .object_fit(ObjectFit::Fill)
+                        .rounded_tr(e(6.)),
+                ),
                 None => d.child(
                     div()
                         .absolute()
@@ -222,7 +185,7 @@ impl Render for Createur {
         let droite = e(if libre < px(720.) { 8. } else { 18. });
         let largeur = (libre - gauche - droite).min(choix::LARGEUR);
         self.choix.update(cx, |choix, _| (choix.onglet, choix.largeur) = (etape, largeur));
-        let scene = self.scene(art, hauteur, cx);
+        let scene = self.scene(art, cx);
         let pied = self.pied(etape, cx);
         div().flex().size_full().child(scene).child(
             div().id("createur-formulaire").flex_1().min_w_0().h_full().overflow_y_scroll().child(

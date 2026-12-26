@@ -33,7 +33,7 @@ pub(super) fn avatar(
     }
 }
 
-/// Portrait en grand, sinon l'avatar.
+/// Le bonhomme de la personne sur son fond, en grand.
 pub(super) fn portrait(
     etat: &Entity<Etat>,
     qui: IdUtilisateur,
@@ -41,7 +41,9 @@ pub(super) fn portrait(
     window: &Window,
     cx: &mut App,
 ) -> Option<ImageSource> {
-    exemple::portrait(qui).or_else(|| etat.update(cx, |e, _| e.avatar(qui, taille, false, window)))
+    let b = etat.read(cx).utilisateur(qui)?.bonhomme;
+    let pixels = (f32::from(taille) * window.scale_factor()).ceil() as u32;
+    crate::ecrans::createur::calques::profil(&b, pixels, cx).map(ImageSource::Render)
 }
 
 /// Ce que la personne fait, en une ligne.

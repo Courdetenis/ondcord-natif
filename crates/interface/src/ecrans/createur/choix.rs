@@ -109,6 +109,7 @@ impl Choix {
         valeurs: Vec<(T, &'static str, Bonhomme)>,
         choisie: usize,
         appliquer: fn(&mut Bonhomme, T),
+        cx: &mut gpui_kit::App,
     ) -> AnyElement {
         // L’écart est celui de `CartesOption`. Au demi-point inférieur : la mise en page arrondit,
         // et un quart de point de trop renvoie la dernière carte à la ligne.
@@ -118,7 +119,7 @@ impl Choix {
         let choix: Vec<T> = valeurs.iter().map(|(v, ..)| *v).collect();
         let images: Option<Vec<(SharedString, ImageSource)>> = valeurs
             .into_iter()
-            .map(|(_, nom, b)| Some((nom.into(), ImageSource::Render(calques::vignette(&b)?))))
+            .map(|(_, nom, b)| Some((nom.into(), ImageSource::Render(calques::vignette(&b, cx)?))))
             .collect();
         let Some(images) = images else {
             return div()
@@ -199,7 +200,7 @@ impl Render for Choix {
                 let choisie = Regard::TOUS.iter().position(|&r| r == b.regard).unwrap_or(0);
                 let etat = self.etat.clone();
                 vec![
-                    self.cartes("regard", 4, valeurs, choisie, |b, r| b.regard = r),
+                    self.cartes("regard", 4, valeurs, choisie, |b, r| b.regard = r, cx),
                     div()
                         .flex()
                         .items_center()
@@ -243,8 +244,14 @@ impl Render for Choix {
                         (a, exemple::accessoire(a), vu)
                     })
                     .collect();
-                let mut contenu =
-                    vec![self.cartes("accessoire", 5, valeurs, choisie, |b, a| b.accessoire = a)];
+                let mut contenu = vec![self.cartes(
+                    "accessoire",
+                    5,
+                    valeurs,
+                    choisie,
+                    |b, a| b.accessoire = a,
+                    cx,
+                )];
                 // Les oreilles et les antennes prennent la couleur du corps.
                 if let Some(a) = b.accessoire.filter(|a| !a.suit_le_corps()) {
                     // Sans choix, la casquette est marine ; les autres gardent leur teinte.
@@ -272,7 +279,7 @@ impl Render for Choix {
                     .collect();
                 let choisie = CouleurCorps::TOUS.iter().position(|&v| v == b.corps).unwrap_or(0);
                 vec![
-                    self.cartes("corps", 4, valeurs, choisie, |b, v| b.corps = v),
+                    self.cartes("corps", 4, valeurs, choisie, |b, v| b.corps = v, cx),
                     self.pastilles(
                         "Joues",
                         CouleurJoues::TOUS,

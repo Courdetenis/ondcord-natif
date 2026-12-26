@@ -9,12 +9,14 @@
 
 mod bouche;
 mod cache;
+mod debout;
 mod images;
 mod places;
 mod vue;
 
 pub use bouche::Voix;
-pub use images::{Avatars, face, portrait};
+pub use debout::{debout, profil, vignette};
+pub use images::Avatars;
 pub use vue::{Personne, VueSalon};
 
 include!(concat!(env!("OUT_DIR"), "/fichiers.rs"));

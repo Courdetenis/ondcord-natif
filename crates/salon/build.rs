@@ -7,8 +7,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut code = String::from(
         "fn fichier(chemin: &str) -> Option<&'static [u8]> {\n    Some(match chemin {\n",
     );
-    let dossiers =
-        ["decors", "bonhommes", "bonhommes/face", "bonhommes/gauche", "bonhommes/droite"];
+    let dossiers = [
+        "decors",
+        "createur",
+        "bonhommes",
+        "bonhommes/face",
+        "bonhommes/gauche",
+        "bonhommes/droite",
+        "bonhommes/debout",
+        "bonhommes/debout/face",
+    ];
     let icones = ["icones/fill/speaker-hifi-fill.svg", "icones/fill/microphone-slash-fill.svg"];
     let mut chemins: Vec<String> = icones.iter().map(|s| s.to_string()).collect();
     for dossier in dossiers {

@@ -23,6 +23,7 @@ Les lancer depuis ce dossier. Les images arrivent dans `rendus/`, à créer avan
 | `salon_nuit.py`, `salon_jour.py` | salon avec ses habitants | `<échelle> <échantillons>` |
 | `campement_nuit.py`, `campement_jour.py` | campement avec ses habitants | `<échelle> <échantillons>` |
 | `accueil_et_createur.py` | affiche d'accueil, aperçus et vignettes du créateur | `<échelle> <échantillons> hero bigA bigB bigC th` |
+| `debout.py` | décor vide du créateur, calques debout et de face | `<assets> [échelle] [échantillons] [filtre]` |
 | `avatars.py` | avatars ronds | `<taille> <échantillons>` |
 | `images_de_serveur.py` | canapé, feu, clap, fromage | `<taille> <échantillons>` |
 | `jeu_fictif.py` | le jeu de course des maquettes, pas pour l'application | `<échelle> <échantillons>` |
@@ -35,6 +36,6 @@ Pour un décor vide, remplacer `char` par une fonction qui ne fait rien et retir
 
 1. L'écrire à la fin de `char()` dans `lib.py`, après la ligne `MARK[:]=...`, qui sépare le corps des accessoires.
 2. L'ajouter à `ACC` dans `calques.py`, ou à `ACCT` s'il prend la couleur du corps.
-3. Relancer `calques.py`.
+3. Relancer `calques.py`, puis `debout.py ../assets`.
 
 Après rendu, la flamme du campement a été réchauffée sur l'image finale. Sans cette retouche, elle paraît pâle.
