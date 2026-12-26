@@ -132,7 +132,7 @@ impl Onde {
 impl Render for Onde {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.rendus += 1;
-        anneau(self.taille, self.dessinee, couleurs(cx).voix)
+        anneau(self.taille, self.dessinee, couleurs(cx).anneau)
     }
 }
 

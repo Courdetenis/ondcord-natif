@@ -1,0 +1,85 @@
+//! Photographie les écrans hors écran, sans ouvrir de fenêtre. Linux seulement.
+//!
+//! ```bash
+//! ./outils/compiler.sh run -p interface --example ecrans -- <dossier> [début du nom]…
+//! ```
+
+use std::{path::PathBuf, time::Duration};
+
+use gpui_kit::{
+    HeadlessAppContext, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, base::Root,
+    point, prelude::*, px, size,
+};
+use interface::{Ressources, application::Application, ecrans, theme};
+use protocole::Ambiance;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut mots = std::env::args().skip(1);
+    let dossier = PathBuf::from(mots.next().ok_or("usage : ecrans <dossier> [début du nom]…")?);
+    let filtres: Vec<String> = mots.collect();
+    std::fs::create_dir_all(&dossier)?;
+    let texte = gpui_kit::platform::current_platform(true).text_system();
+    let mut cx = HeadlessAppContext::with_platform(
+        texte,
+        std::sync::Arc::new(Ressources),
+        gpui_kit::platform::current_headless_renderer,
+    );
+    cx.update(|cx| {
+        if let Err(erreur) = interface::initialiser(cx) {
+            eprintln!("initialisation : {erreur}");
+        }
+    });
+    for scene in ecrans::scenes() {
+        if !filtres.is_empty() && !filtres.iter().any(|f| scene.nom.starts_with(f.as_str())) {
+            continue;
+        }
+        let mode = if scene.clair { theme::Mode::Clair } else { theme::Mode::Sombre };
+        cx.update(|cx| theme::choisir(Ambiance::Cassis, mode, cx));
+        let fenetre = cx.open_window(size(px(1440.), px(900.)), |window, cx| {
+            let vue = cx.new(Application::exemple);
+            vue.read(cx).etat.clone().update(cx, scene.preparer);
+            cx.new(|cx| Root::new(vue, window, cx))
+        })?;
+        let fenetre = fenetre.into();
+        // Les images et les décors se préparent en tâche de fond.
+        let dessiner =
+            |cx: &mut HeadlessAppContext, tours| -> Result<(), Box<dyn std::error::Error>> {
+                for _ in 0..tours {
+                    cx.run_until_parked();
+                    cx.advance_clock(Duration::from_millis(100));
+                    cx.update_window(fenetre, |_, window, cx| {
+                        window.refresh();
+                        window.draw(cx).clear(cx);
+                    })?;
+                }
+                Ok(())
+            };
+        dessiner(&mut cx, 5)?;
+        for (x, y) in scene.clics {
+            let position = point(px(*x), px(*y));
+            cx.update_window(fenetre, |_, window, cx| {
+                let evenements = [
+                    PlatformInput::MouseMove(MouseMoveEvent { position, ..Default::default() }),
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                ];
+                for evenement in evenements {
+                    window.dispatch_event(evenement, cx);
+                }
+            })?;
+            dessiner(&mut cx, 4)?;
+        }
+        let chemin = dossier.join(format!("{}.png", scene.nom));
+        cx.capture_screenshot(fenetre)?.save(&chemin)?;
+        println!("{}", chemin.display());
+    }
+    Ok(())
+}

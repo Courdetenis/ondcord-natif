@@ -1,5 +1,6 @@
 //! Client OndCord : assemblage des modules.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 fn main() {
-    println!("OndCord {}, protocole {}", env!("CARGO_PKG_VERSION"), protocole::VERSION);
+    interface::application::lancer();
 }

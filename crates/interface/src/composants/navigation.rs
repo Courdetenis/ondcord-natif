@@ -318,7 +318,7 @@ impl RenderOnce for LigneMembreVocal {
         let halo = c.halo(c.b1, c.accent);
         let parle = self.niveau > 0.;
         let avatar = Avatar::new(e(6.), self.image)
-            .when(parle, |a| a.anneau(anneau(e(6.), self.niveau * 7., c.voix)));
+            .when(parle, |a| a.anneau(anneau(e(6.), self.niveau * 7., c.anneau)));
         Button::new(self.id)
             .accessibility_label(self.nom.clone())
             .flex_none()

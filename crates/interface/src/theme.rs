@@ -36,6 +36,8 @@ pub struct Couleurs {
     /// Réservé à la voix et à la mention de soi.
     pub voix: Hsla,
     pub succes: Hsla,
+    /// Anneau de voix : le jaune, foncé en clair pour rester visible.
+    pub anneau: Hsla,
     /// Fond d'un message qui mentionne la personne.
     pub fond_mention: Hsla,
     /// Raccrocher, supprimer.
@@ -111,6 +113,7 @@ impl Couleurs {
             discret: c(8),
             filet: rgba(filet).into(),
             voix: rgb(0xFFE066).into(),
+            anneau: rgb(if clair { 0xD99A00 } else { 0xFFE066 }).into(),
             // La maquette de Cassis mélange avec une teinte à elle ; les autres avec `b2`.
             fond_mention: melanger(
                 rgb(0xFFE066).into(),

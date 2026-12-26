@@ -4257,6 +4257,7 @@ dependencies = [
  "gpui-kit",
  "media-api",
  "protocole",
+ "salon",
 ]
 
 [[package]]
@@ -5923,16 +5924,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 name = "ondcord"
 version = "0.1.0"
 dependencies = [
- "audio",
- "capture-linux",
- "capture-windows",
- "client-reseau",
  "interface",
- "media-api",
- "protocole",
- "rendu-video",
- "salon",
- "video",
 ]
 
 [[package]]
