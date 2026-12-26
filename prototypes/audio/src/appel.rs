@@ -372,11 +372,23 @@ pub async fn lancer(options: Options) -> Result<()> {
     let mut sons: Vec<f32> = options.son_a.clone();
     let mut horloge = tokio::time::interval(Duration::from_millis(50));
     let mut affichage = 0u32;
+    // Celui qui partage ne doit pas réentendre son jeu : `p1` quand on regarde, `p0` sinon.
+    let mut entendre_partage = false;
     loop {
         tokio::select! {
             Some(touche) = touches_recues.recv() => match touche.trim() {
                 "s" => { demandes.fetch_add(1, Relaxed); }
                 "q" => break,
+                "p0" | "p1" => {
+                    entendre_partage = touche.trim() == "p1";
+                    for distant in salon.remote_participants().values() {
+                        for piste in distant.track_publications().values() {
+                            if piste.source() == TrackSource::ScreenshareAudio {
+                                piste.set_enabled(entendre_partage);
+                            }
+                        }
+                    }
+                }
                 _ => {}
             },
             _ = tokio::signal::ctrl_c() => break,
@@ -398,8 +410,12 @@ pub async fn lancer(options: Options) -> Result<()> {
             evenement = evenements.recv() => match evenement {
                 None => break,
                 Some(RoomEvent::Disconnected { reason }) => bail!("déconnecté : {reason:?}"),
-                Some(RoomEvent::TrackSubscribed { track: RemoteTrack::Audio(piste), participant, .. }) => {
-                    println!("{} parle dans le salon", participant.identity());
+                Some(RoomEvent::TrackSubscribed { track: RemoteTrack::Audio(piste), publication, participant }) => {
+                    if publication.source() == TrackSource::ScreenshareAudio {
+                        publication.set_enabled(entendre_partage);
+                    } else {
+                        println!("{} parle dans le salon", participant.identity());
+                    }
                     // Façon A : le SDK joue la piste lui-même.
                     if options.facon == Facon::B {
                         let Some(entree) = places.pop() else { continue };

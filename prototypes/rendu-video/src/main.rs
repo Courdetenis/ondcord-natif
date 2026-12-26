@@ -1,11 +1,16 @@
 //! Prototype jetable de la phase 1 : afficher une vidéo 1080p60 dans GPUI. Voir LISEZ-MOI.md.
+//! Sans option, c'est le logiciel des essais de la porte 1.
 #![allow(unsafe_code)]
+// Pas de console noire à côté de la fenêtre. Les textes passent par les tuyaux du parent.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod essais;
 mod fenetre;
 #[cfg(target_os = "linux")]
 mod linux;
 mod mesures;
 mod mire;
+mod reception;
 mod source;
 #[cfg(windows)]
 mod windows;
@@ -23,6 +28,8 @@ use mesures::{Releve, rapport};
 use source::{Fabrique, Image, Partage, Sortie};
 
 const AIDE: &str = "\
+regarder                      affiche le partage du salon (LIVEKIT_URL et LIVEKIT_JETON)
+banc                          la mire, avec ces options :
 --piste native|texture|image  façon d'afficher (texture par défaut)
 --format nv12|bgra|cpu        images de la source : sur le GPU, ou NV12 en mémoire centrale (cpu)
                               avec --piste image : toujours en mémoire centrale, bgra évite la
@@ -55,10 +62,12 @@ struct Options {
     masquer: Option<Duration>,
     redimensionner: bool,
     bride: bool,
+    regarder: bool,
 }
 
-fn options() -> Result<Options> {
+fn options(mut mots: impl Iterator<Item = String>, regarder: bool) -> Result<Options> {
     let mut o = Options {
+        regarder,
         piste: Piste::Texture,
         format: Format::Nv12,
         duree: None,
@@ -67,7 +76,6 @@ fn options() -> Result<Options> {
         redimensionner: false,
         bride: false,
     };
-    let mut mots = std::env::args().skip(1);
     while let Some(mot) = mots.next() {
         let mut valeur = || mots.next().with_context(|| format!("valeur manquante pour {mot}"));
         let secondes = |texte: String| -> Result<Duration> {
@@ -105,7 +113,17 @@ fn options() -> Result<Options> {
 }
 
 fn main() -> Result<()> {
-    let options = options()?;
+    let mut mots = std::env::args().skip(1).peekable();
+    let regarder = match mots.peek().map(String::as_str) {
+        None => return essais::lancer(),
+        Some(mot @ ("regarder" | "banc")) => {
+            let regarder = mot == "regarder";
+            mots.next();
+            regarder
+        }
+        Some(_) => false,
+    };
+    let options = options(mots, regarder)?;
     gpui_kit::application().run(move |cx| {
         let taille = size(px(1280.), px(720.));
         let fenetre = WindowOptions {
@@ -122,7 +140,11 @@ fn main() -> Result<()> {
             ..Default::default()
         };
         let ouverture = cx.open_window(fenetre, move |window, cx| {
-            window.set_window_title("OndCord, essai vidéo");
+            window.set_window_title(if options.regarder {
+                "OndCord, partage regardé"
+            } else {
+                "OndCord, essai vidéo"
+            });
             match preparer(&options, window, cx) {
                 Ok(vue) => vue,
                 Err(erreur) => {
@@ -144,6 +166,9 @@ fn main() -> Result<()> {
 
 fn preparer(options: &Options, window: &mut Window, cx: &mut App) -> Result<Entity<Fenetre>> {
     let (partage, reveille) = Partage::new();
+    if options.regarder {
+        partage.dire("Connexion au salon");
+    }
     println!(
         "piste {:?}, format {:?}, carte {:?}",
         options.piste,
@@ -187,6 +212,7 @@ fn preparer(options: &Options, window: &mut Window, cx: &mut App) -> Result<Enti
         Piste::Native => bail!("la piste native n'est écrite que pour Wayland, voir LISEZ-MOI.md"),
         Piste::Texture => {
             let fabrique = match options.format {
+                _ if options.regarder => source::nv12_cpu(),
                 Format::Cpu => source::nv12_cpu(),
                 format => source_gpu(format, &[])?,
             };
@@ -233,7 +259,11 @@ fn preparer(options: &Options, window: &mut Window, cx: &mut App) -> Result<Enti
         }
     });
     suivre_l_essai(options, &vue, partage.clone(), window, cx);
-    source::lancer(partage, fabrique, sortie)?;
+    if options.regarder {
+        reception::lancer(partage)?;
+    } else {
+        source::lancer(partage, fabrique, sortie)?;
+    }
     Ok(vue)
 }
 
@@ -290,7 +320,9 @@ fn suivre_l_essai(
                 });
                 let fini = suite.is_err() || duree.is_some_and(|duree| ecoule >= duree);
                 if ecoule >= prochain || fini {
-                    println!("{}, {} perdues", releve.bilan(compteurs), compteurs.perdues());
+                    let bilan = releve.bilan(compteurs);
+                    println!("{bilan}, {} perdues", compteurs.perdues());
+                    partage.mesurer(bilan);
                     releve = Releve::new(compteurs);
                     prochain = ecoule + pas;
                 }

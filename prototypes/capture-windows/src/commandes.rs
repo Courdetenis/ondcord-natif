@@ -46,6 +46,7 @@ Prototype de partage d'écran d'OndCord.
                  --url wss://…        salon LiveKit
                  --fichier x.h264     écrit la vidéo dans un fichier
                  --son tout|jeu|aucun (tout par défaut, avec --url)
+                 --sauf N             avec --son tout : processus écarté, enfants compris
                  --duree S   --hauteur 1080   --images 60   --debit 8
                  --carte N   --priorite -7 à 7
   rejouer      Publie un fichier H.264 en boucle : --fichier x.h264 --url wss://… --duree S
@@ -73,8 +74,8 @@ fn executer(commande: &str, arguments: impl Iterator<Item = String>) -> Result<(
         "lister" => &[],
         "diagnostic" => &["depuis", "url"],
         "partager" => &[
-            "source", "url", "fichier", "son", "duree", "hauteur", "images", "debit", "carte",
-            "priorite",
+            "source", "url", "fichier", "son", "sauf", "duree", "hauteur", "images", "debit",
+            "carte", "priorite",
         ],
         "rejouer" => &["fichier", "url", "duree", "images", "hauteur", "ton"],
         "son" => &["fichier", "duree", "processus"],
@@ -294,7 +295,7 @@ fn partager(options: &Options) -> Result<()> {
     let mode = match (options.valeur("son").unwrap_or("tout"), processus) {
         _ if salon.is_none() => None,
         ("aucun", _) => None,
-        ("tout", _) => Some(Mode::Sauf(std::process::id())),
+        ("tout", _) => Some(Mode::Sauf(options.nombre("sauf", std::process::id())?)),
         ("jeu", Some(processus)) => Some(Mode::Seulement(processus)),
         ("jeu", None) => bail!("--son jeu demande --source fenetre:…"),
         (autre, _) => bail!("valeur refusée pour --son : {autre}"),

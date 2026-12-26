@@ -89,21 +89,15 @@ jobs:
             prototypes/rendu-video
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Script des jetons lisible par Windows PowerShell
-        shell: powershell
-        run: |
-          $erreurs = $null
-          [void][Management.Automation.Language.Parser]::ParseFile("$PWD\prototypes\jeton.ps1", [ref]$null, [ref]$erreurs)
-          if ($erreurs) { $erreurs; exit 1 }
-
       - name: Construction
         run: |
           ./outils/stereo.sh build --release -p proto-capture-windows
           ./outils/compiler.sh build --release --locked -p proto-audio
           ./outils/compiler.sh build --release --locked --manifest-path prototypes/rendu-video/Cargo.toml
           mkdir essais
-          cp target/release/proto-{capture-windows,audio}.exe prototypes/rendu-video/target/release/proto-rendu-video.exe prototypes/jeton.ps1 essais/
-          (cd essais && sha256sum * > SHA256SUMS)
+          cp target/release/proto-{capture-windows,audio}.exe essais/
+          cp prototypes/rendu-video/target/release/proto-rendu-video.exe essais/OndCord-Essais.exe
+          (cd essais && sha256sum *.exe > SHA256SUMS)
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

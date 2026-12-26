@@ -92,6 +92,8 @@ pub struct Partage {
     reprise: Condvar,
     fil: Mutex<Option<JoinHandle<()>>>,
     reveil: async_channel::Sender<()>,
+    /// Texte posé sur la vidéo quand on regarde un vrai partage. Vide dans le banc.
+    message: Mutex<String>,
 }
 
 impl Partage {
@@ -105,6 +107,7 @@ impl Partage {
             reprise: Condvar::new(),
             fil: Default::default(),
             reveil,
+            message: Default::default(),
         };
         (Arc::new(partage), reveille)
     }
@@ -121,6 +124,25 @@ impl Partage {
 
     pub fn montrer(&self, visible: bool) {
         self.changer(if visible { Etat::Visible } else { Etat::Masquee });
+    }
+
+    pub fn visible(&self) -> bool {
+        *self.etat.lock().unwrap_or_else(PoisonError::into_inner) == Etat::Visible
+    }
+
+    pub fn dire(&self, message: impl Into<String>) {
+        *self.message.lock().unwrap_or_else(PoisonError::into_inner) = message.into();
+    }
+
+    /// Pendant un vrai partage seulement : le texte passe des étapes aux mesures.
+    pub fn mesurer(&self, bilan: String) {
+        if self.compteurs.generees.load(Relaxed) > 0 && !self.message().is_empty() {
+            self.dire(bilan);
+        }
+    }
+
+    pub fn message(&self) -> String {
+        self.message.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Attend la fin de la source : la quitter en plein appel du pilote plante à la sortie.

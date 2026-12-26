@@ -51,6 +51,8 @@ impl Affichage {
 pub struct Video {
     affichage: Affichage,
     partage: Arc<Partage>,
+    /// Largeur sur hauteur de la dernière image.
+    rapport: f32,
     /// Pour suivre les images de GPUI jusqu'à l'écran.
     #[cfg(target_os = "linux")]
     ecran: Option<Arc<Ecran>>,
@@ -60,7 +62,11 @@ impl Video {
     fn peindre(&mut self, zone: Bounds<Pixels>, window: &mut Window) -> Result<()> {
         let compteurs = &self.partage.compteurs;
         compteurs.dessins.fetch_add(1, Relaxed);
-        let cadre = cadrer(zone);
+        let image = self.partage.prendre();
+        if let Some(Image::Video(video)) = &image {
+            self.rapport = video.largeur as f32 / video.hauteur.max(1) as f32;
+        }
+        let cadre = cadrer(zone, self.rapport);
         #[cfg(target_os = "linux")]
         if let Affichage::Native(sous_surface) = &self.affichage {
             sous_surface.placer(media_api::ZoneVideo {
@@ -74,7 +80,7 @@ impl Video {
             return Ok(());
         }
         window.paint_quad(fill(zone, rgb(FOND)));
-        if let Some(image) = self.partage.prendre() {
+        if let Some(image) = image {
             let debut = Instant::now();
             let _horodatage_us = match (image, &mut self.affichage) {
                 (Image::Video(video), Affichage::Texture { textures, prete, .. }) => {
@@ -123,10 +129,11 @@ impl Render for Video {
     }
 }
 
-/// Le plus grand cadre 16:9 qui tient dans la zone, au pixel près.
-fn cadrer(zone: Bounds<Pixels>) -> Bounds<Pixels> {
+const RAPPORT: f32 = LARGEUR as f32 / HAUTEUR as f32;
+
+/// Le plus grand cadre de ce rapport qui tient dans la zone, au pixel près.
+fn cadrer(zone: Bounds<Pixels>, rapport: f32) -> Bounds<Pixels> {
     let zone = zone.inset(MARGE);
-    let rapport = LARGEUR as f32 / HAUTEUR as f32;
     let largeur = zone.size.width.min(zone.size.height * rapport).max(px(1.));
     let taille = size(largeur.floor(), (largeur / rapport).floor());
     let origine = zone.center() - point(taille.width / 2., taille.height / 2.);
@@ -159,17 +166,24 @@ fn percer(zone: Bounds<Pixels>, trou: Bounds<Pixels>, window: &mut Window) {
 
 /// Un bouton et un texte posés sur la vidéo.
 struct Commandes {
+    partage: Arc<Partage>,
     compteurs: Arc<Compteurs>,
     clics: usize,
 }
 
 impl Render for Commandes {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let texte = format!(
-            "{} images, {} perdues",
-            self.compteurs.generees.load(Relaxed),
-            self.compteurs.perdues()
-        );
+        let message = self.partage.message();
+        let banc = message.is_empty();
+        let texte = if banc {
+            format!(
+                "{} images, {} perdues",
+                self.compteurs.generees.load(Relaxed),
+                self.compteurs.perdues()
+            )
+        } else {
+            message
+        };
         div()
             .size_full()
             .flex()
@@ -179,7 +193,7 @@ impl Render for Commandes {
             .rounded(px(12.))
             .bg(rgba(0x000000a0))
             .text_color(rgb(TEXTE))
-            .child(
+            .children(banc.then(|| {
                 div()
                     .id("bouton")
                     .px(px(12.))
@@ -192,8 +206,8 @@ impl Render for Commandes {
                         commandes.clics += 1;
                         cx.notify();
                     }))
-                    .child(format!("Clics : {}", self.clics)),
-            )
+                    .child(format!("Clics : {}", self.clics))
+            }))
             .child(texte)
     }
 }
@@ -227,7 +241,8 @@ impl Render for Discussion {
 pub struct Fenetre {
     pub video: Entity<Video>,
     commandes: Entity<Commandes>,
-    discussion: Entity<Discussion>,
+    /// Absente quand on regarde un vrai partage.
+    discussion: Option<Entity<Discussion>>,
 }
 
 impl Fenetre {
@@ -238,15 +253,18 @@ impl Fenetre {
         cx: &mut App,
     ) -> Self {
         let compteurs = partage.compteurs.clone();
+        let banc = partage.message().is_empty();
+        let commandes = Commandes { partage: partage.clone(), compteurs, clics: 0 };
         Self {
             video: cx.new(|_| Video {
                 affichage,
                 partage,
+                rapport: RAPPORT,
                 #[cfg(target_os = "linux")]
                 ecran,
             }),
-            commandes: cx.new(|_| Commandes { compteurs, clics: 0 }),
-            discussion: cx.new(|_| Discussion),
+            commandes: cx.new(|_| commandes),
+            discussion: banc.then(|| cx.new(|_| Discussion)),
         }
     }
 
@@ -272,13 +290,17 @@ impl Render for Fenetre {
                             style()
                                 .absolute()
                                 .left(px(40.))
-                                .bottom(relative(0.2))
-                                .w(px(420.))
+                                .bottom(if self.discussion.is_some() {
+                                    relative(0.2).into()
+                                } else {
+                                    Length::from(px(24.))
+                                })
+                                .w(px(if self.discussion.is_some() { 420. } else { 620. }))
                                 .h(px(52.)),
                         ),
                     ),
             )
-            .child(self.discussion.clone().cached(style().w(px(260.)).h_full()))
+            .children(self.discussion.clone().map(|d| d.cached(style().w(px(260.)).h_full())))
     }
 }
 
@@ -314,7 +336,7 @@ mod tests {
             let fenetre = cx.open_window(size(px(1280.), px(720.)), |_, cx| {
                 cx.new(|cx| Fenetre::new(affichage, partage.clone(), None, cx))
             })?;
-            let cadre = cadrer(Bounds::new(Point::default(), size(px(1020.), px(720.))));
+            let cadre = cadrer(Bounds::new(Point::default(), size(px(1020.), px(720.))), RAPPORT);
             for numero in 0..6 {
                 let image = fabrique(numero).unwrap().expect("la place précédente est rendue");
                 partage.deposer(image);
