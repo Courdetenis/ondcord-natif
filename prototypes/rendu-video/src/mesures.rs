@@ -66,7 +66,7 @@ pub struct Compteurs {
     pub latence: Histogramme,
     /// Entre deux images montrées. À 60 images par seconde, chacune devrait durer 16,7 ms.
     pub intervalle: Histogramme,
-    #[cfg_attr(windows, expect(dead_code))]
+    #[cfg_attr(windows, allow(dead_code))]
     derniere_montree_us: AtomicI64,
 }
 

@@ -60,13 +60,13 @@ programme=prototypes/rendu-video/target/release/proto-rendu-video.exe
 
 Pendant l'essai, cliquer sur le bouton, vérifier le compteur, les coins et l'alignement pendant le redimensionnement, puis réduire et restaurer la fenêtre. Relever le CPU et la RAM par minute, ainsi que l'occupation GPU dans le Gestionnaire des tâches. Sous Windows, le compteur mesure les images remises à GPUI. Il ne confirme pas leur arrivée sur l'écran.
 
-## Essai long interrompu et reprise
+## Essai de 30 minutes
 
-Arrêt anticipé à la demande d'Alexis pour préserver le quota. **La stabilité mémoire sur 30 minutes reste à vérifier.** Sur le bureau, les cinq premières minutes visibles affichent 60 images/s générées, 58,9 à 60,1 dessins/s, CPU de 0,35 à 0,62 %, RSS de 160 à 197 Mio. La fenêtre a ensuite été masquée puis restaurée. Un second essai isolé dans KWin virtuel donne sur la première minute 59,9 dessins/s, CPU 0,31 %, RSS 233 Mio. Les deux séries ne sont pas cumulables.
+Fait le 26 décembre 2026 dans un KWin virtuel, piste texture en NV12, pendant que d'autres compilations tournaient. 108 015 images générées, 107 237 montrées, 778 perdues (0,7 %). CPU de 0,20 à 0,31 % de la machine. La RAM résidente passe de 233 à 252 Mio, stable sur les six dernières minutes. La mémoire propre au processus reste à 56 Mio du début à la fin : pas de fuite visible.
 
 Dans KWin virtuel, le redimensionnement continu sur 8 secondes a donné 475 images montrées sur 483 générées en natif, 436 sur 484 en texture et 420 sur 483 en image. La piste native garde un avantage pendant ces changements de taille. Le test de réduction de la texture a confirmé zéro image générée et zéro dessin pendant les six dernières secondes. Les essais virtuels ne mesurent pas la latence d'un écran physique.
 
-Pour reprendre hors du bureau, depuis la racine après la compilation release ci-dessus, avec KDE, dbus-run-session et NVIDIA :
+Pour refaire l'essai hors du bureau, depuis la racine après la compilation release ci-dessus, avec KDE, dbus-run-session et NVIDIA :
 
 ```bash
 RELEVE=60 ./prototypes/rendu-video/virtuel.sh 1800 --piste texture --format nv12
