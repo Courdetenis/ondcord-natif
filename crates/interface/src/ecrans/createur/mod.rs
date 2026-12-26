@@ -58,7 +58,6 @@ impl Createur {
         let c = couleurs(cx);
         let b = choix::bonhomme(self.etat.read(cx));
         let etat = self.etat.clone();
-        let pixels = (f32::from(largeur) * 2. / 3.) as u32;
         let halo = c.halo(c.b0, c.accent);
         div()
             .relative()
@@ -71,7 +70,7 @@ impl Createur {
                     .object_fit(ObjectFit::Fill)
                     .rounded_tr(e(6.)),
             )
-            .map(|d| match calques::portrait(&b, false, pixels) {
+            .map(|d| match calques::portrait(&b, false) {
                 Some(image) => {
                     let cote = largeur * (461. / 691.);
                     // Un pixel rogné : sinon l'atlas de GPUI laisse un trait au bord.

@@ -14,7 +14,7 @@ mod places;
 mod vue;
 
 pub use bouche::Voix;
-pub use images::{Avatars, portrait};
+pub use images::{Avatars, face, portrait};
 pub use vue::{Personne, VueSalon};
 
 include!(concat!(env!("OUT_DIR"), "/fichiers.rs"));

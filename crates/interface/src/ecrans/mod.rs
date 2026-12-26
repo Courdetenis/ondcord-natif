@@ -2,14 +2,11 @@
 //!
 //! Chaque dossier expose ses vues et ses `scenes()`, photographiées par l'exemple `ecrans`.
 
-use gpui_kit::{AnyView, App, Context, Entity, Window, div, prelude::*};
+use gpui_kit::{AnyView, Context, Entity, Window, prelude::*};
 
 use crate::{
     application::Application,
-    composants::{Typo as _, racine},
     etat::{Ecran, Etape, Etat, Superposition},
-    jetons,
-    theme::couleurs,
 };
 
 pub mod amis;

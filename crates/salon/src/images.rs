@@ -259,6 +259,12 @@ pub fn portrait(
     Some(texture(imageops::resize(&entier, largeur, hauteur, imageops::FilterType::Lanczos3)))
 }
 
+/// Le bonhomme de face dans le carré d'origine des calques, non rogné. À garder par l'appelant.
+pub fn face(bonhomme: &Bonhomme, bouche_ouverte: bool) -> Option<Arc<RenderImage>> {
+    let [ferme, ouvert] = composer(bonhomme, Angle::Face)?;
+    Some(texture(if bouche_ouverte { ouvert } else { ferme }))
+}
+
 /// Fond du rond, relevé sur `maquettes/html/r/av-*.png`.
 const fn fond_avatar(c: CouleurCorps) -> [u8; 3] {
     match c {

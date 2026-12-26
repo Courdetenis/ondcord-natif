@@ -1,6 +1,4 @@
-//! Fusion des calques de face, en attendant `salon::portrait` : supprimer [`portrait`] et
-//! ses calques, puis écrire `use salon::portrait;`. La vignette suppose que le portrait
-//! garde le cadrage d'origine des calques (carré, non rogné).
+//! Le grand bonhomme et les cartes de choix, dessinés une fois puis gardés.
 
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
@@ -8,30 +6,6 @@ use gpui_kit::{Image, ImageFormat, RenderImage, SvgRenderer};
 use protocole::Bonhomme;
 
 use crate::Ressources;
-
-macro_rules! calques {
-    ($($nom:literal)*) => {
-        const CALQUES: &[(&str, &[u8])] = &[$(
-            ($nom, include_bytes!(concat!("../../../../../assets/bonhommes/face/", $nom, ".png")))
-        ),*];
-    };
-}
-
-calques!(
-    "corps-corail" "corps-soleil" "corps-ciel" "corps-menthe"
-    "corps-bonbon" "corps-creme" "corps-pomme" "corps-lavande"
-    "joues-peche" "joues-abricot" "joues-rose" "joues-mauve" "joues-miel" "joues-menthe"
-    "visage-grands-ferme" "visage-grands-parle" "visage-malin-ferme" "visage-malin-parle"
-    "visage-content-ferme" "visage-content-parle" "visage-fatigue-ferme" "visage-fatigue-parle"
-    "accessoire-casquette" "accessoire-casque" "accessoire-feuille" "accessoire-lunettes"
-    "accessoire-noeud" "accessoire-cornes" "accessoire-bonnet"
-    "accessoire-oreilles-corail" "accessoire-oreilles-soleil" "accessoire-oreilles-ciel"
-    "accessoire-oreilles-menthe" "accessoire-oreilles-bonbon" "accessoire-oreilles-creme"
-    "accessoire-oreilles-pomme" "accessoire-oreilles-lavande"
-    "accessoire-antennes-corail" "accessoire-antennes-soleil" "accessoire-antennes-ciel"
-    "accessoire-antennes-menthe" "accessoire-antennes-bonbon" "accessoire-antennes-creme"
-    "accessoire-antennes-pomme" "accessoire-antennes-lavande"
-);
 
 thread_local! {
     static DECODEES: RefCell<HashMap<&'static str, Arc<RenderImage>>> = RefCell::default();
@@ -114,45 +88,20 @@ fn texture(pixels: &[u8], cote: usize) -> Option<Arc<RenderImage>> {
     image(ImageFormat::Bmp, bmp)
 }
 
-/// Le bonhomme entier de face, au cadrage des calques. `pixels` sera utile à `salon` ; ici
-/// la carte graphique met à l'échelle.
-/// Une couleur d'accessoire sans calque garde le calque d'origine.
-pub(super) fn portrait(
-    b: &Bonhomme,
-    bouche_ouverte: bool,
-    _pixels: u32,
-) -> Option<Arc<RenderImage>> {
+/// Le bonhomme entier de face, dans le carré d'origine des calques.
+pub(super) fn portrait(b: &Bonhomme, bouche_ouverte: bool) -> Option<Arc<RenderImage>> {
     let cle = (*b, bouche_ouverte);
     if let Some(image) = PORTRAITS.with_borrow(|p| p.get(&cle).cloned()) {
         return Some(image);
     }
-    let bouche = if bouche_ouverte { "parle" } else { "ferme" };
-    let mut noms = vec![
-        format!("corps-{}", b.corps.calque()),
-        format!("joues-{}", b.joues.calque()),
-        format!("visage-{}-{bouche}", b.regard.calque()),
-    ];
-    if let Some(a) = b.accessoire {
-        noms.push(if a.suit_le_corps() {
-            format!("accessoire-{}-{}", a.calque(), b.corps.calque())
-        } else {
-            format!("accessoire-{}", a.calque())
-        });
-    }
-    let mut pixels = Vec::new();
-    let mut taille = 0;
-    for nom in noms {
-        let (nom, octets) = CALQUES.iter().find(|(n, _)| *n == nom)?;
-        let calque = decoder(nom, octets)?;
-        if pixels.is_empty() {
-            taille = cote(&calque);
-            pixels = calque.as_bytes(0)?.to_vec();
-        } else {
-            poser(&mut pixels, taille, calque.as_bytes(0)?, cote(&calque), 0, 0);
+    let image = salon::face(b, bouche_ouverte)?;
+    PORTRAITS.with_borrow_mut(|p| {
+        // Un mébioctet par image : « Au hasard » ne doit pas les empiler.
+        if p.len() >= 24 {
+            p.clear();
         }
-    }
-    let image = texture(&pixels, taille)?;
-    PORTRAITS.with_borrow_mut(|p| p.insert(cle, image.clone()));
+        p.insert(cle, image.clone())
+    });
     Some(image)
 }
 
@@ -171,7 +120,7 @@ pub(super) fn vignette(b: &Bonhomme) -> Option<Arc<RenderImage>> {
         let fond = include_bytes!("../../../../../assets/createur/vignette.png");
         (decoder("vignette", fond)?, 74, 57)
     };
-    let devant = portrait(b, false, 512)?;
+    let devant = portrait(b, false)?;
     let taille = cote(&fond);
     let mut pixels = fond.as_bytes(0)?.to_vec();
     poser(&mut pixels, taille, devant.as_bytes(0)?, cote(&devant), x, y);
@@ -201,7 +150,7 @@ mod tests {
         }
         for b in tous {
             assert!(vignette(&b).is_some(), "{b:?}");
-            assert!(portrait(&b, true, 512).is_some(), "{b:?}");
+            assert!(portrait(&b, true).is_some(), "{b:?}");
         }
     }
 
