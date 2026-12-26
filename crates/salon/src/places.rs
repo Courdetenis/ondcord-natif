@@ -34,14 +34,25 @@ pub(crate) struct Place {
     pub y: f32,
     pub echelle: f32,
     pub angle: Angle,
+    /// Hauteur du nom, pour le premier rang : au-dessus de sa tête, il
+    /// cacherait le visage de derrière.
+    pub nom: Option<f32>,
     /// Plus grand : plus près, donc dessiné après.
     pub avant: f32,
 }
 
+/// Teinte de nuit : `matrice × calque^gamma`, canaux de 0 à 1.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+pub(crate) struct Teinte {
+    pub gamma: [f32; 3],
+    /// Une ligne par canal de sortie.
+    pub matrice: [[f32; 3]; 3],
+}
+
 #[derive(Default, Deserialize)]
 struct Teintes {
-    salon: String,
-    campement: String,
+    salon: Teinte,
+    campement: Teinte,
 }
 
 #[derive(Default, Deserialize)]
@@ -74,13 +85,11 @@ pub(crate) fn places(decor: Decor) -> &'static [Place] {
     }
 }
 
-pub(crate) fn teinte_nuit(decor: Decor) -> Option<[u8; 3]> {
-    let hexa = match decor {
-        Decor::Salon => &DECORS.teinte_nuit.salon,
-        Decor::Campement => &DECORS.teinte_nuit.campement,
-    };
-    let [_, r, v, b] = u32::from_str_radix(hexa.strip_prefix('#')?, 16).ok()?.to_be_bytes();
-    Some([r, v, b])
+pub(crate) fn teinte_nuit(decor: Decor) -> Teinte {
+    match decor {
+        Decor::Salon => DECORS.teinte_nuit.salon,
+        Decor::Campement => DECORS.teinte_nuit.campement,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -102,12 +111,13 @@ pub(crate) fn boite(place: &Place) -> Rect {
     }
 }
 
-/// Point sous lequel pend l'étiquette : le haut de la tête, relevé sur les maquettes.
+/// Point sous lequel pend l'étiquette : le haut de la tête, relevé sur les
+/// maquettes, sauf si la place donne une autre hauteur.
 pub(crate) fn etiquette(decor: Decor, place: &Place) -> (f32, f32) {
-    let hauteur = match decor {
+    let hauteur = place.nom.unwrap_or(match decor {
         Decor::Salon => 1.93,
         Decor::Campement => 1.89,
-    };
+    });
     let penche = match place.angle {
         Angle::Face => 0.,
         Angle::Gauche => -0.124,
@@ -140,19 +150,50 @@ impl Recadrage {
     }
 }
 
+/// Ce qu'un bonhomme assis occupe autour de son point d'assise, en unités :
+/// accessoires les plus larges, antennes et pieds qui pendent compris.
+const COTE: f32 = 0.92;
+const HAUT: f32 = 1.94;
+const BAS: f32 = 0.41;
+
 /// Le décor couvre la vue. En hauteur, le milieu de la bande visible sur les
-/// maquettes (1120 × 516) reste au milieu, sans découvrir de bord.
-// shortcut: une vue bien plus large que 2,3:1 coupe les têtes, à revoir si une disposition le permet.
-pub(crate) fn recadrer(decor: Decor, largeur: f32, hauteur: f32) -> Recadrage {
+/// maquettes (1120 × 516) reste au milieu, sans découvrir de bord. Si une
+/// personne présente sortait du cadre, il glisse, puis recule : le décor ne
+/// couvre alors plus toute la vue, et ses bords sont étirés.
+pub(crate) fn recadrer(
+    decor: Decor,
+    largeur: f32,
+    hauteur: f32,
+    occupees: impl IntoIterator<Item = Place>,
+) -> Recadrage {
     let [dl, dh] = DECORS.taille;
-    let echelle = (largeur / dl).max(hauteur / dh);
+    // Gauche, haut, droite, bas de tout le monde.
+    let [g, h, d, b] = occupees.into_iter().fold([dl, dh, 0., 0.], |[g, h, d, b], p| {
+        let e = p.echelle;
+        [g.min(p.x - COTE * e), h.min(p.y - HAUT * e), d.max(p.x + COTE * e), b.max(p.y + BAS * e)]
+    });
+    let personne = d <= g;
+    let mut echelle = (largeur / dl).max(hauteur / dh);
+    if !personne {
+        echelle = echelle.min(largeur / (d - g)).min(hauteur / (b - h));
+    }
     // Décalage des maquettes (0,245 et 0,28 de la hauteur) plus la demi-bande.
     let milieu = match decor {
         Decor::Salon => 0.5547,
         Decor::Campement => 0.5897,
     };
-    let y = (hauteur / 2. - milieu * dh * echelle).max(hauteur - dh * echelle).min(0.);
-    Recadrage { x: (largeur - dl * echelle) / 2., y, echelle }
+    // Sur un axe : garder tout le monde, puis ne pas découvrir de bord.
+    let caler = |voulu: f32, vue: f32, total: f32, debut: f32, fin: f32| {
+        let dans_le_cadre =
+            if personne { voulu } else { voulu.max(-debut * echelle).min(vue - fin * echelle) };
+        let reste = vue - total * echelle;
+        if reste >= 0. { reste / 2. } else { dans_le_cadre.clamp(reste, 0.) }
+    };
+    Recadrage {
+        x: caler((largeur - dl * echelle) / 2., largeur, dl, g, d),
+        y: caler(hauteur / 2. - milieu * dh * echelle, hauteur, dh, h, b),
+        echelle,
+    }
 }
 
 #[cfg(test)]
@@ -163,48 +204,67 @@ mod tests {
     fn dix_places_par_decor() {
         for decor in [Decor::Salon, Decor::Campement] {
             assert_eq!(places(decor).len(), PLACES);
-            assert!(teinte_nuit(decor).is_some());
+            assert!(teinte_nuit(decor).gamma.iter().all(|g| *g > 0.));
         }
-        assert_eq!(teinte_nuit(Decor::Salon), Some([0xD9, 0xCF, 0xC4]));
         assert!(CADRAGE.unite > 0.);
     }
 
     #[test]
     fn recadrage_des_maquettes() {
-        let salon = recadrer(Decor::Salon, 1120., 516.);
+        let salon = recadrer(Decor::Salon, 1120., 516., places(Decor::Salon)[..5].iter().copied());
         assert!((salon.y + 204.).abs() < 1., "{}", salon.y);
-        let camp = recadrer(Decor::Campement, 1120., 516.);
+        let camp =
+            recadrer(Decor::Campement, 1120., 516., places(Decor::Campement)[..5].iter().copied());
         assert!((camp.y + 233.4).abs() < 1., "{}", camp.y);
     }
 
     #[test]
     fn le_decor_couvre_toujours_la_vue() {
         for (l, h) in [(1120., 516.), (400., 900.), (2000., 400.), (1120., 812.)] {
-            let d = recadrer(Decor::Salon, l, h).decor();
+            let d = recadrer(Decor::Salon, l, h, []).decor();
             assert!(d.x <= 0.01 && d.y <= 0.01, "{l} {h}");
             assert!(d.x + d.l >= l - 0.01 && d.y + d.h >= h - 0.01, "{l} {h}");
         }
     }
 
-    /// Aux dimensions des maquettes, personne n'est assis hors champ.
+    /// Zone des maquettes, sans soundboard, étroite, très basse : personne n'est coupé.
     #[test]
-    fn tous_les_visages_sont_dans_le_cadre() {
+    fn personne_n_est_coupe() {
         for decor in [Decor::Salon, Decor::Campement] {
-            let cadre = recadrer(decor, 1120., 516.);
-            for (i, p) in places(decor).iter().enumerate() {
-                // Du haut du crâne au menton.
-                let tete = cadre.appliquer(Rect {
-                    x: p.x,
-                    y: p.y - 1.5 * p.echelle,
-                    l: 0.,
-                    h: 0.9 * p.echelle,
-                });
-                assert!(
-                    tete.y >= 0. && tete.y + tete.h <= 516.,
-                    "{decor:?} place {}: {tete:?}",
-                    i + 1
-                );
+            for (l, h) in [(1120., 516.), (1120., 812.), (600., 700.), (400., 900.), (1600., 400.)]
+            {
+                for n in [1, 5, PLACES] {
+                    let assis = &places(decor)[..n];
+                    let cadre = recadrer(decor, l, h, assis.iter().copied());
+                    for (i, p) in assis.iter().enumerate() {
+                        let e = p.echelle;
+                        let r = cadre.appliquer(Rect {
+                            x: p.x - COTE * e,
+                            y: p.y - HAUT * e,
+                            l: 2. * COTE * e,
+                            h: (HAUT + BAS) * e,
+                        });
+                        assert!(
+                            r.x >= -0.5
+                                && r.y >= -0.5
+                                && r.x + r.l <= l + 0.5
+                                && r.y + r.h <= h + 0.5,
+                            "{decor:?} {l}×{h}, place {} sur {n}: {r:?}",
+                            i + 1
+                        );
+                    }
+                }
             }
+        }
+    }
+
+    /// À la taille des maquettes, dix personnes tiennent sans bandes autour du décor.
+    #[test]
+    fn dix_personnes_sans_reculer() {
+        for decor in [Decor::Salon, Decor::Campement] {
+            let cadre = recadrer(decor, 1120., 516., places(decor).iter().copied());
+            let d = cadre.decor();
+            assert!(d.x <= 0.01 && d.x + d.l >= 1119.99, "{decor:?} {d:?}");
         }
     }
 }

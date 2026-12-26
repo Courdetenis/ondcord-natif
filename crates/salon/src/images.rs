@@ -4,9 +4,12 @@ use std::sync::Arc;
 
 use gpui_kit::RenderImage;
 use image::{Frame, GrayImage, Luma, Rgba, RgbaImage, imageops};
-use protocole::{Accessoire, Bonhomme, CouleurCorps, Decor};
+use protocole::{Accessoire, Bonhomme, CouleurAccessoire, CouleurCorps, Decor};
 
-use crate::{cache::Cache, places::Angle};
+use crate::{
+    cache::Cache,
+    places::{Angle, Teinte},
+};
 
 fn charger(chemin: &str) -> Option<RgbaImage> {
     let octets = crate::fichier(chemin)?;
@@ -27,13 +30,90 @@ fn nom_accessoire(a: Accessoire, corps: CouleurCorps) -> String {
     }
 }
 
+/// Pastilles de la maquette 14.
+const fn pastille(c: CouleurAccessoire) -> [u8; 3] {
+    match c {
+        CouleurAccessoire::Marine => [0x2C, 0x4A, 0x6B],
+        CouleurAccessoire::Brique => [0xD9, 0x57, 0x3F],
+        CouleurAccessoire::Bonbon => [0xFF, 0x9C, 0xC9],
+        CouleurAccessoire::Soleil => [0xFF, 0xE0, 0x66],
+        CouleurAccessoire::Menthe => [0x8F, 0xE3, 0xBE],
+        CouleurAccessoire::Ciel => [0x7C, 0xCB, 0xFF],
+        CouleurAccessoire::Lavande => [0xB9, 0x9B, 0xFF],
+        CouleurAccessoire::Blanc => [0xFF, 0xFF, 0xFF],
+    }
+}
+
+/// La matière principale de l'accessoire, à l'exclusion du bouton, des
+/// coussinets, de la tige ou du pompon. Repérée par sa teinte dans le calque.
+fn matiere_principale(a: Accessoire, [r, v, b]: [u8; 3]) -> bool {
+    let [r, v, b] = [r, v, b].map(f32::from);
+    let (max, min) = (r.max(v).max(b), r.min(v).min(b));
+    let ecart = (max - min).max(1e-3);
+    let saturation = (max - min) / max.max(1.);
+    let teinte = 60.
+        * if max == r {
+            ((v - b) / ecart).rem_euclid(6.)
+        } else if max == v {
+            (b - r) / ecart + 2.
+        } else {
+            (r - v) / ecart + 4.
+        };
+    match a {
+        Accessoire::Casquette => teinte > 170. && teinte < 260.,
+        Accessoire::Bonnet => teinte > 230. && teinte < 320. && saturation > 0.2,
+        Accessoire::Casque => !(teinte < 40. && saturation > 0.45),
+        Accessoire::Feuille => teinte > 60. && teinte < 170.,
+        _ => true,
+    }
+}
+
+/// Change la couleur en gardant le modelé du rendu : la luminance médiane donne
+/// la pastille, plus sombre va vers le noir, plus clair vers le blanc.
+fn recolorer(image: &mut RgbaImage, a: Accessoire, couleur: CouleurAccessoire) {
+    let luminance = |[r, v, b, _]: [u8; 4]| {
+        (0.299 * f32::from(r) + 0.587 * f32::from(v) + 0.114 * f32::from(b)) / 255.
+    };
+    let visee = |p: &Rgba<u8>| p.0[3] > 0 && matiere_principale(a, [p.0[0], p.0[1], p.0[2]]);
+    let mut opaques: Vec<f32> =
+        image.pixels().filter(|p| p.0[3] > 200 && visee(p)).map(|p| luminance(p.0)).collect();
+    if opaques.is_empty() {
+        return;
+    }
+    let milieu = opaques.len() / 2;
+    let mediane = (*opaques.select_nth_unstable_by(milieu, f32::total_cmp).1).clamp(0.01, 0.99);
+    let cible = pastille(couleur).map(f32::from);
+    for p in image.pixels_mut() {
+        if !visee(p) {
+            continue;
+        }
+        let y = luminance(p.0);
+        for (canal, t) in p.0.iter_mut().zip(cible) {
+            let c = if y < mediane {
+                t * y / mediane
+            } else {
+                t + (255. - t) * (y - mediane) / (1. - mediane)
+            };
+            *canal = c.round().clamp(0., 255.) as u8;
+        }
+    }
+}
+
 /// Fusionne les calques : bouche fermée, puis bouche ouverte.
 fn composer(b: &Bonhomme, angle: Angle) -> Option<[RgbaImage; 2]> {
     let mut base = calque(angle, &format!("corps-{}", b.corps.calque()))?;
     let joues = calque(angle, &format!("joues-{}", b.joues.calque()))?;
     imageops::overlay(&mut base, &joues, 0, 0);
     let accessoire = match b.accessoire {
-        Some(a) => Some(calque(angle, &nom_accessoire(a, b.corps))?),
+        Some(a) => {
+            let mut image = calque(angle, &nom_accessoire(a, b.corps))?;
+            if let Some(couleur) = b.couleur_accessoire
+                && !a.suit_le_corps()
+            {
+                recolorer(&mut image, a, couleur);
+            }
+            Some(image)
+        }
         None => None,
     };
     let monter = |bouche: &str| {
@@ -55,13 +135,24 @@ pub(crate) fn texture(mut image: RgbaImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![Frame::new(image)]))
 }
 
-pub(crate) fn decor(decor: Decor, nuit: bool) -> Option<Arc<RenderImage>> {
+/// Le décor et ses quatre bords d'un pixel (gauche, droite, haut, bas), étirés
+/// quand le cadrage recule.
+pub(crate) struct Fond {
+    pub image: Arc<RenderImage>,
+    pub bords: [Arc<RenderImage>; 4],
+}
+
+pub(crate) fn decor(decor: Decor, nuit: bool) -> Option<Fond> {
     let nom = match decor {
         Decor::Salon => "salon",
         Decor::Campement => "campement",
     };
     let moment = if nuit { "nuit" } else { "jour" };
-    charger(&format!("decors/{nom}-{moment}.png")).map(texture)
+    let image = charger(&format!("decors/{nom}-{moment}.png"))?;
+    let (l, h) = image.dimensions();
+    let bords = [(0, 0, 1, h), (l - 1, 0, 1, h), (0, 0, l, 1), (0, h - 1, l, 1)]
+        .map(|(x, y, l, h)| texture(imageops::crop_imm(&image, x, y, l, h).to_image()));
+    Some(Fond { image: texture(image), bords })
 }
 
 /// Un bonhomme prêt à poser, rogné à ce qui se voit.
@@ -77,7 +168,7 @@ pub(crate) struct Sprite {
 pub(crate) struct Cle {
     pub bonhomme: Bonhomme,
     pub angle: Angle,
-    pub teinte: Option<[u8; 3]>,
+    pub teinte: Option<Teinte>,
 }
 
 /// Rectangle (x, y, l, h) des pixels visibles.
@@ -89,6 +180,19 @@ fn contour(image: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
         }
     }
     (d > 0).then(|| (g, h, d - g, b - h))
+}
+
+fn teinter(image: &mut RgbaImage, teinte: Teinte) {
+    let courbes = teinte
+        .gamma
+        .map(|g| std::array::from_fn::<f32, 256, _>(|i| (i as f32 / 255.).powf(g) * 255.));
+    for pixel in image.pixels_mut() {
+        let entree: [f32; 3] = std::array::from_fn(|c| courbes[c][usize::from(pixel.0[c])]);
+        for (canal, ligne) in pixel.0.iter_mut().zip(teinte.matrice) {
+            let somme: f32 = ligne.iter().zip(entree).map(|(m, e)| m * e).sum();
+            *canal = somme.round().clamp(0., 255.) as u8;
+        }
+    }
 }
 
 pub(crate) fn sprite(cle: Cle) -> Option<Sprite> {
@@ -103,11 +207,7 @@ pub(crate) fn sprite(cle: Cle) -> Option<Sprite> {
     let images = images.map(|image| {
         let mut rognee = imageops::crop_imm(&image, x, y, l, h).to_image();
         if let Some(teinte) = cle.teinte {
-            for pixel in rognee.pixels_mut() {
-                for (canal, t) in pixel.0.iter_mut().zip(teinte) {
-                    *canal = ((u16::from(*canal) * u16::from(t) + 127) / 255) as u8;
-                }
-            }
+            teinter(&mut rognee, teinte);
         }
         texture(rognee)
     });
@@ -138,6 +238,25 @@ pub(crate) fn ombre() -> Arc<RenderImage> {
     });
     let flou = imageops::blur(&masque, 0.09 * PAR_UNITE);
     texture(RgbaImage::from_fn(l, h, |x, y| Rgba([0x1C, 0x0E, 0x18, flou.get_pixel(x, y).0[0]])))
+}
+
+/// Le bonhomme entier, de face, fond transparent, haut de `pixels`. Le cadre
+/// est le même pour tous : changer d'accessoire ne fait ni sauter ni grandir
+/// le corps. Recompose à chaque appel, à garder par l'appelant.
+pub fn portrait(
+    bonhomme: &Bonhomme,
+    bouche_ouverte: bool,
+    pixels: u32,
+) -> Option<Arc<RenderImage>> {
+    let [ferme, ouvert] = composer(bonhomme, Angle::Face)?;
+    let image = if bouche_ouverte { ouvert } else { ferme };
+    // Sur 512 : des antennes (haut) aux pieds (bas), tous accessoires compris.
+    let echelle = |v: u32| v * image.width() / 512;
+    let (x, y, l, h) = (echelle(103), echelle(37), echelle(306), echelle(475));
+    let entier = imageops::crop_imm(&image, x, y, l, h).to_image();
+    let hauteur = pixels.clamp(1, 4096);
+    let largeur = (hauteur * l / h).max(1);
+    Some(texture(imageops::resize(&entier, largeur, hauteur, imageops::FilterType::Lanczos3)))
 }
 
 /// Fond du rond, relevé sur `maquettes/html/r/av-*.png`.
@@ -228,6 +347,7 @@ impl Avatars {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::places::teinte_nuit;
 
     fn tous() -> impl Iterator<Item = Bonhomme> {
         std::iter::once(None)
@@ -239,7 +359,7 @@ mod tests {
     fn chaque_accessoire_se_fusionne_sous_les_trois_angles() {
         for bonhomme in tous() {
             for angle in [Angle::Face, Angle::Gauche, Angle::Droite] {
-                let cle = Cle { bonhomme, angle, teinte: Some([0xD9, 0xCF, 0xC4]) };
+                let cle = Cle { bonhomme, angle, teinte: Some(teinte_nuit(Decor::Salon)) };
                 let s = sprite(cle);
                 assert!(s.is_some(), "{bonhomme:?} {angle:?}");
                 let [x, y, l, h] = s.map(|s| s.cadre).unwrap_or_default();
@@ -255,7 +375,11 @@ mod tests {
         let depart = std::time::Instant::now();
         let octets: usize = tous()
             .filter_map(|bonhomme| {
-                sprite(Cle { bonhomme, angle: Angle::Face, teinte: Some([0xD9, 0xCF, 0xC4]) })
+                sprite(Cle {
+                    bonhomme,
+                    angle: Angle::Face,
+                    teinte: Some(teinte_nuit(Decor::Salon)),
+                })
             })
             .flat_map(|s| s.images.map(|i| i.as_bytes(0).map_or(0, <[u8]>::len)))
             .sum();
@@ -287,6 +411,24 @@ mod tests {
         assert_eq!(filtre_maquettes([128, 128, 128]), [128, 128, 128]);
         assert_eq!(filtre_maquettes([200, 100, 50]), [220, 95, 33]);
         assert_eq!(filtre_maquettes([255, 0, 0]), [255, 0, 0]);
+    }
+
+    #[test]
+    fn seule_la_matiere_principale_change_de_couleur() {
+        for accessoire in Accessoire::TOUS.iter().copied() {
+            let de = |couleur_accessoire| {
+                let b = Bonhomme {
+                    accessoire: Some(accessoire),
+                    couleur_accessoire,
+                    ..Bonhomme::default()
+                };
+                portrait(&b, false, 475).and_then(|i| i.as_bytes(0).map(<[u8]>::to_vec))
+            };
+            let origine = de(None).unwrap();
+            let brique = de(Some(CouleurAccessoire::Brique)).unwrap();
+            assert_eq!(origine.len(), 306 * 475 * 4);
+            assert_eq!(origine != brique, !accessoire.suit_le_corps(), "{accessoire:?}");
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@ use protocole::{Bonhomme, Decor, IdUtilisateur};
 use crate::{
     bouche::Voix,
     cache::Cache,
-    images::{self, Cle, OMBRE, Sprite},
+    images::{self, Cle, Fond, OMBRE, Sprite},
     places::{self, PLACES, Place, Rect},
 };
 
@@ -30,14 +30,14 @@ struct Present {
     voix: Voix,
 }
 
-type Fond = ((Decor, bool), Option<Arc<RenderImage>>);
+type Charge = ((Decor, bool), Option<Arc<Fond>>);
 
 pub struct VueSalon {
     decor: Decor,
     nuit: bool,
     presents: Vec<Present>,
     /// Un seul décor en mémoire.
-    fond: Option<Fond>,
+    fond: Option<Charge>,
     /// `None` : fusion impossible, inutile de réessayer.
     sprites: Cache<Cle, Option<Arc<Sprite>>>,
     ombre: Arc<RenderImage>,
@@ -157,7 +157,7 @@ impl VueSalon {
         let cle = Cle {
             bonhomme: present.personne.bonhomme,
             angle: place.angle,
-            teinte: places::teinte_nuit(self.decor).filter(|_| self.nuit),
+            teinte: self.nuit.then(|| places::teinte_nuit(self.decor)),
         };
         Some((cle, place))
     }
@@ -180,7 +180,7 @@ impl VueSalon {
             return;
         }
         let travail = cx.background_executor().spawn(async move {
-            let decor = fond.then(|| images::decor(voulu.0, voulu.1));
+            let decor = fond.then(|| images::decor(voulu.0, voulu.1).map(Arc::new));
             let sprites: Vec<_> =
                 cles.into_iter().map(|cle| (cle, images::sprite(cle).map(Arc::new))).collect();
             (decor, sprites)
@@ -326,10 +326,26 @@ impl Render for VueSalon {
 
         div().size_full().overflow_hidden().child(container_query(move |taille, _, _| {
             let (largeur, hauteur) = (f32::from(taille.width), f32::from(taille.height));
-            let cadre = places::recadrer(decor, largeur, hauteur);
+            let occupees = assis.iter().map(|(place, ..)| **place);
+            let cadre = places::recadrer(decor, largeur, hauteur, occupees);
             let mut scene = div().relative().size_full().overflow_hidden();
-            if let Some(image) = &fond {
-                scene = scene.child(poser(image, cadre.decor()));
+            if let Some(fond) = &fond {
+                let d = cadre.decor();
+                let [g, dr, h, b] = &fond.bords;
+                // Un recul laisse du vide : le bord voisin le comble.
+                if d.x > 0. {
+                    let droite = d.x + d.l;
+                    scene = scene
+                        .child(poser(g, Rect { x: 0., l: d.x + 1., ..d }))
+                        .child(poser(dr, Rect { x: droite - 1., l: largeur - droite + 1., ..d }));
+                }
+                if d.y > 0. {
+                    let bas = d.y + d.h;
+                    scene = scene
+                        .child(poser(h, Rect { y: 0., h: d.y + 1., ..d }))
+                        .child(poser(b, Rect { y: bas - 1., h: hauteur - bas + 1., ..d }));
+                }
+                scene = scene.child(poser(&fond.image, d));
             }
             let mut etiquettes = Vec::with_capacity(assis.len());
             for (place, sprite, personne, voix) in &assis {
