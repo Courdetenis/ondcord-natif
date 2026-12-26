@@ -1,69 +1,250 @@
 //! Connexion, création du compte, micro, webcam et fin du parcours (maquettes 11, 15, 16, 17).
 
-use gpui_kit::{Context, Entity, Window, prelude::*};
+/// PNG intégré au binaire, chemin depuis `assets/`. `etat::png!` compte depuis le fichier qui
+/// l'appelle et ne marche donc pas à cette profondeur.
+macro_rules! image {
+    ($chemin:literal) => {{
+        static IMAGE: std::sync::LazyLock<std::sync::Arc<gpui_kit::Image>> =
+            std::sync::LazyLock::new(|| {
+                std::sync::Arc::new(gpui_kit::Image::from_bytes(
+                    gpui_kit::ImageFormat::Png,
+                    include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/", $chemin))
+                        .to_vec(),
+                ))
+            });
+        gpui_kit::ImageSource::Image(IMAGE.clone())
+    }};
+}
 
-use crate::{
-    ecrans::{Scene, a_faire},
-    etat::{Ecran, Etape, Etat},
+mod appareils;
+mod commun;
+mod compte;
+mod connexion;
+mod exemple;
+mod pret;
+
+use gpui_kit::{
+    App, Context, Entity, FocusHandle, Global, KeyDownEvent, Window, div, prelude::*, px,
 };
 
-pub struct Connexion {
-    _etat: Entity<Etat>,
+pub use connexion::Connexion;
+use exemple::Situation;
+
+use crate::{
+    composants::Etapes,
+    ecrans::Scene,
+    etat::{Ecran, Etape, Etat},
+    jetons::{self, e},
+    theme::couleurs,
+};
+
+/// Ce que la personne a choisi pendant le parcours. La vue est recréée quand on passe par le
+/// créateur de bonhomme : les choix vivent donc à côté d'elle.
+#[derive(Clone, Copy, Default)]
+struct Choix {
+    situation: Situation,
+    micro: usize,
+    sortie: usize,
+    enceintes: bool,
+    webcam: bool,
+    camera: usize,
+    /// « Caméra coupée en arrivant » décoché.
+    camera_allumee: bool,
+    flou: bool,
+    touche: bool,
 }
 
-impl Connexion {
-    pub fn new(etat: Entity<Etat>, _: &mut Window, _: &mut Context<Self>) -> Self {
-        Self { _etat: etat }
-    }
+impl Global for Choix {}
+
+fn choix(cx: &App) -> Choix {
+    cx.try_global::<Choix>().copied().unwrap_or_default()
 }
 
-impl Render for Connexion {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        a_faire("Connexion", cx)
+fn choisir(cx: &mut App, changer: impl FnOnce(&mut Choix)) {
+    changer(cx.default_global::<Choix>());
+    cx.refresh_windows();
+}
+
+/// L'étape d'avant, ou rien à la création du compte.
+fn precedente(etape: Etape) -> Option<Etape> {
+    match etape {
+        Etape::Compte => None,
+        Etape::Couleur => Some(Etape::Compte),
+        Etape::Visage => Some(Etape::Couleur),
+        Etape::Accessoires => Some(Etape::Visage),
+        Etape::Micro => Some(Etape::Accessoires),
+        Etape::Webcam => Some(Etape::Micro),
+        Etape::Pret => Some(Etape::Webcam),
     }
 }
 
 pub struct Bienvenue {
-    _etat: Entity<Etat>,
+    etat: Entity<Etat>,
+    focus: FocusHandle,
+    compte: compte::Compte,
+    appareils: appareils::Appareils,
 }
 
 impl Bienvenue {
-    pub fn new(etat: Entity<Etat>, _: &mut Window, _: &mut Context<Self>) -> Self {
-        Self { _etat: etat }
+    pub fn new(etat: Entity<Etat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        let compte = compte::Compte::new(&etat, window, cx);
+        let appareils = appareils::Appareils::new(window, cx);
+        // Rien n'est sélectionné après un changement d'étape : reprendre le clavier.
+        cx.observe_in(&etat, window, |vue, _, window, cx| {
+            if window.focused(cx).is_none() {
+                vue.prendre_focus(window, cx);
+            }
+        })
+        .detach();
+        let mut vue = Self { etat, focus, compte, appareils };
+        // L'écran précédent tient peut-être encore le clavier : le prendre dans tous les cas.
+        vue.prendre_focus(window, cx);
+        vue
+    }
+
+    fn prendre_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.etat.read(cx).ecran {
+            Ecran::Bienvenue(Etape::Compte) => self.compte.prendre_focus(window, cx),
+            _ => window.focus(&self.focus, cx),
+        }
+    }
+
+    fn aller(&mut self, etape: Etape, window: &mut Window, cx: &mut Context<Self>) {
+        self.appareils.arreter();
+        window.blur(cx);
+        self.etat.update(cx, |etat, cx| etat.aller(Ecran::Bienvenue(etape), cx));
+    }
+
+    fn etapes(&self, courante: usize) -> impl IntoElement {
+        div()
+            .flex_none()
+            .mb(e(10.))
+            .child(Etapes::new(["Bonhomme", "Micro", "Webcam", "Prêt"], courante))
     }
 }
 
 impl Render for Bienvenue {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        a_faire("Bienvenue", cx)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Ecran::Bienvenue(etape) = self.etat.read(cx).ecran else {
+            return div().into_any_element();
+        };
+        let contenu = match etape {
+            Etape::Micro => self.micro(window, cx).into_any_element(),
+            Etape::Webcam => self.webcam(window, cx).into_any_element(),
+            Etape::Pret => self.pret(window, cx).into_any_element(),
+            _ => self.compte(window, cx).into_any_element(),
+        };
+        div()
+            .id("bienvenue")
+            .track_focus(&self.focus)
+            .size_full()
+            .rounded_tl(jetons::RAYON_LIGNE)
+            .bg(couleurs(cx).b0)
+            .on_key_down(cx.listener(move |vue, ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape"
+                    && let Some(avant) = precedente(etape)
+                {
+                    vue.aller(avant, window, cx);
+                }
+            }))
+            .child(contenu)
+            .min_h(px(0.))
+            .into_any_element()
     }
 }
 
+macro_rules! scene {
+    ($nom:literal, $clair:literal, $ecran:expr, $situation:ident, $clics:expr) => {
+        Scene {
+            nom: $nom,
+            clair: $clair,
+            preparer: |etat, cx| exemple::preparer(etat, $ecran, Situation::$situation, cx),
+            clics: $clics,
+        }
+    };
+}
+
 pub fn scenes() -> Vec<Scene> {
+    const COMPTE: Ecran = Ecran::Bienvenue(Etape::Compte);
+    const MICRO: Ecran = Ecran::Bienvenue(Etape::Micro);
+    const WEBCAM: Ecran = Ecran::Bienvenue(Etape::Webcam);
+    const PRET: Ecran = Ecran::Bienvenue(Etape::Pret);
+    const CONNEXION: Ecran = Ecran::Connexion;
     vec![
-        Scene {
-            nom: "11-bienvenue",
-            clair: false,
-            preparer: |etat, cx| etat.aller(Ecran::Bienvenue(Etape::Compte), cx),
-            clics: &[],
-        },
-        Scene {
-            nom: "15-micro",
-            clair: false,
-            preparer: |etat, cx| etat.aller(Ecran::Bienvenue(Etape::Micro), cx),
-            clics: &[],
-        },
-        Scene {
-            nom: "16-webcam",
-            clair: false,
-            preparer: |etat, cx| etat.aller(Ecran::Bienvenue(Etape::Webcam), cx),
-            clics: &[],
-        },
-        Scene {
-            nom: "17-pret",
-            clair: false,
-            preparer: |etat, cx| etat.aller(Ecran::Bienvenue(Etape::Pret), cx),
-            clics: &[],
-        },
+        scene!("11-bienvenue", false, COMPTE, Normale, &[]),
+        scene!("11-bienvenue-clair", true, COMPTE, Normale, &[]),
+        scene!("11-bienvenue-vide", false, COMPTE, Vide, &[]),
+        scene!("11-bienvenue-pris", false, COMPTE, PseudoPris, &[]),
+        scene!("11-bienvenue-expiree", false, COMPTE, InvitationExpiree, &[]),
+        scene!("11-bienvenue-envoi", false, COMPTE, Envoi, &[]),
+        scene!("15-micro", false, MICRO, Normale, &[]),
+        scene!("15-micro-clair", true, MICRO, Normale, &[]),
+        scene!("15-micro-liste", false, MICRO, Normale, &[(1345., 473.)]),
+        scene!("15-micro-enceintes", false, MICRO, Normale, &[(1212., 669.)]),
+        scene!("15-micro-aucun", false, MICRO, Aucun, &[]),
+        scene!("15-micro-refuse", false, MICRO, Refuse, &[]),
+        scene!("15-micro-recherche", false, MICRO, Recherche, &[]),
+        scene!("16-webcam", false, WEBCAM, Normale, &[]),
+        scene!("16-webcam-clair", true, WEBCAM, Normale, &[]),
+        scene!("16-webcam-apercu", false, WEBCAM, Normale, &[(1266., 456.)]),
+        scene!("16-webcam-aucune", false, WEBCAM, Aucun, &[]),
+        scene!("16-webcam-refuse", false, WEBCAM, Refuse, &[]),
+        scene!("16-webcam-recherche", false, WEBCAM, Recherche, &[]),
+        scene!("17-pret", false, PRET, Normale, &[]),
+        scene!("17-pret-clair", true, PRET, Normale, &[]),
+        scene!("17-pret-seul", false, PRET, Vide, &[]),
+        scene!("connexion", false, CONNEXION, Normale, &[]),
+        scene!("connexion-clair", true, CONNEXION, Normale, &[]),
+        scene!("connexion-vide", false, CONNEXION, Vide, &[]),
+        scene!("connexion-injoignable", false, CONNEXION, Injoignable, &[]),
+        scene!("connexion-refusee", false, CONNEXION, Refuse, &[]),
+        scene!("connexion-expiree", false, CONNEXION, InvitationExpiree, &[]),
+        scene!("connexion-envoi", false, CONNEXION, Envoi, &[]),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn au_clavier_entree_cree_le_compte_et_echap_revient(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{AppContext as _, base::Root};
+
+        cx.update(|cx| crate::initialiser(cx).unwrap());
+        let mut application = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let vue = cx.new(crate::application::Application::exemple);
+            application = Some(vue.clone());
+            Root::new(vue, window, cx)
+        });
+        let etat = application.unwrap().read_with(cx, |a, _| a.etat.clone());
+        let ecran = |cx: &mut gpui_kit::VisualTestContext| etat.read_with(cx, |e, _| e.ecran);
+
+        etat.update(cx, |e, cx| e.aller(Ecran::Bienvenue(Etape::Compte), cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(ecran(cx), Ecran::Bienvenue(Etape::Couleur));
+
+        etat.update(cx, |e, cx| e.aller(Ecran::Bienvenue(Etape::Pret), cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        assert_eq!(ecran(cx), Ecran::Bienvenue(Etape::Webcam));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        assert_eq!(ecran(cx), Ecran::Bienvenue(Etape::Micro));
+    }
+
+    #[test]
+    fn retour_remonte_jusqu_au_compte() {
+        let mut etape = Etape::Pret;
+        for _ in 0..6 {
+            etape = precedente(etape).unwrap();
+        }
+        assert_eq!(etape, Etape::Compte);
+        assert_eq!(precedente(etape), None);
+    }
 }
