@@ -57,6 +57,11 @@ def figer(fichier, famille, graisse, axes, sortie, approche=0, italique=False):
     for identifiant, valeur in ((1, famille), (2, style), (3, complet), (4, complet),
                                 (6, complet.replace(" ", "-"))):
         noms.setName(valeur, identifiant, 3, 1, 0x409)
+    # DirectWrite lit STAT pour nommer la famille : une taille optique figée la renomme.
+    if "STAT" in police:
+        del police["STAT"]
+    if not italique and graisse != 400:
+        police["OS/2"].fsSelection &= ~(1 << 6)
     police.save(ICI / sortie)
 
 

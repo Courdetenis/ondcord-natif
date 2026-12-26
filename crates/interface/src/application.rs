@@ -1,8 +1,8 @@
 //! La fenêtre : barre de titre, rail, colonne des salons, écran courant et fenêtre superposée.
 
 use gpui_kit::{
-    AnyView, App, Context, Entity, SharedString, Window, WindowBounds, WindowOptions, base::Button,
-    div, prelude::*, px, size,
+    AnyView, App, Context, Entity, SharedString, TitlebarOptions, Window, WindowBounds,
+    WindowDecorations, WindowOptions, base::Button, div, prelude::*, px, size,
 };
 use protocole::{GenreSalon, IdSalon};
 
@@ -34,6 +34,13 @@ pub fn lancer() {
             window_bounds: Some(WindowBounds::centered(None, size(px(1440.), px(900.)), cx)),
             window_min_size: Some(size(px(960.), px(600.))),
             app_id: Some("ondcord".into()),
+            // Une seule barre de titre : la nôtre.
+            titlebar: Some(TitlebarOptions {
+                title: Some("OndCord".into()),
+                appears_transparent: true,
+                ..Default::default()
+            }),
+            window_decorations: Some(WindowDecorations::Client),
             ..Default::default()
         };
         let fenetre = gpui_kit::open_window(options, cx, |window, cx| {
@@ -338,6 +345,52 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
         )
 }
 
+/// Sans barre du système, Linux ne donne pas de bords : on les fournit.
+#[cfg(target_os = "linux")]
+fn bords(window: &Window) -> Vec<gpui_kit::Div> {
+    use gpui_kit::{Decorations, MouseButton, ResizeEdge as Bord};
+    let Decorations::Client { tiling } = window.window_decorations() else {
+        return Vec::new();
+    };
+    if window.is_maximized() || window.is_fullscreen() {
+        return Vec::new();
+    }
+    let (fin, coin) = (px(5.), px(12.));
+    let bord = |cote: Bord, colle: bool| {
+        let d = div().absolute().when(!colle, |d| {
+            d.occlude().on_mouse_down(MouseButton::Left, move |_, window, _| {
+                window.start_window_resize(cote);
+            })
+        });
+        match cote {
+            Bord::Top => d.top_0().left(coin).right(coin).h(fin).cursor_ns_resize(),
+            Bord::Bottom => d.bottom_0().left(coin).right(coin).h(fin).cursor_ns_resize(),
+            Bord::Left => d.left_0().top(coin).bottom(coin).w(fin).cursor_ew_resize(),
+            Bord::Right => d.right_0().top(coin).bottom(coin).w(fin).cursor_ew_resize(),
+            Bord::TopLeft => d.top_0().left_0().size(fin).cursor_nwse_resize(),
+            Bord::BottomRight => d.bottom_0().right_0().size(coin).cursor_nwse_resize(),
+            Bord::TopRight => d.top_0().right_0().size(fin).cursor_nesw_resize(),
+            Bord::BottomLeft => d.bottom_0().left_0().size(fin).cursor_nesw_resize(),
+        }
+    };
+    vec![
+        bord(Bord::Top, tiling.top),
+        bord(Bord::Bottom, tiling.bottom),
+        bord(Bord::Left, tiling.left),
+        bord(Bord::Right, tiling.right),
+        bord(Bord::TopLeft, tiling.top || tiling.left),
+        bord(Bord::TopRight, tiling.top || tiling.right),
+        bord(Bord::BottomLeft, tiling.bottom || tiling.left),
+        bord(Bord::BottomRight, tiling.bottom || tiling.right),
+    ]
+}
+
+/// Windows gère ses bords lui-même.
+#[cfg(not(target_os = "linux"))]
+fn bords(_: &Window) -> Vec<gpui_kit::Div> {
+    Vec::new()
+}
+
 impl Render for Application {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ecran = self.etat.read(cx).ecran;
@@ -364,5 +417,6 @@ impl Render for Application {
                     .child(div().flex_1().min_w_0().h_full().child(vue)),
             )
             .children(superposee)
+            .children(bords(window))
     }
 }
