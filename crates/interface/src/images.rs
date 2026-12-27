@@ -788,6 +788,47 @@ mod tests {
 
     #[test]
     #[ignore = "photos, à regarder"]
+    fn photo_bureau() {
+        use crate::etat::{Etape, PageReglages as P};
+        let faux = serveur();
+        let reglages = |page, touche: bool, refus: bool| {
+            move |e: &mut Etat, cx: &mut Context<Etat>| {
+                e.fenetre_active = true;
+                modifier(cx, |p| p.touche_parler = touche);
+                e.touches.refus = refus.then(|| "non pris en charge : pas de portail".into());
+                e.aller(Page::Reglages(page), cx);
+            }
+        };
+        let arrivee = |etape, touche| {
+            move |e: &mut Etat, cx: &mut Context<Etat>| {
+                modifier(cx, |p| p.touche_parler = touche);
+                e.aller(Page::Bienvenue(etape), cx);
+            }
+        };
+        photographier(&faux, "touches", false, reglages(P::Raccourcis, true, false), &[]);
+        photographier(&faux, "touches-refusees", true, reglages(P::Raccourcis, true, true), &[]);
+        photographier(&faux, "voix-touche", false, reglages(P::VoixEtSon, true, false), &[]);
+        photographier(
+            &faux,
+            "voix-test",
+            true,
+            reglages(P::VoixEtSon, true, true),
+            &[(1330., 160.)],
+        );
+        photographier(&faux, "notifications", false, reglages(P::Notifications, false, false), &[]);
+        photographier(&faux, "arrivee-micro", false, arrivee(Etape::Micro, false), &[]);
+        photographier(
+            &faux,
+            "arrivee-prise",
+            false,
+            arrivee(Etape::Micro, false),
+            &[(1280., 262.)],
+        );
+        photographier(&faux, "arrivee-pret", false, arrivee(Etape::Pret, true), &[]);
+    }
+
+    #[test]
+    #[ignore = "photos, à regarder"]
     fn photo_webcam() {
         let faux = serveur();
         let reglages = |page| {

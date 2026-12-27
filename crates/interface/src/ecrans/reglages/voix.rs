@@ -8,7 +8,6 @@ use super::{
     exemple,
 };
 use crate::{
-    appel::Phase,
     bureau::{PARLER, lisible},
     composants::*,
     jetons::{self, e},
@@ -44,18 +43,14 @@ impl Reglages {
         let c = couleurs(cx);
         let (voix, retour) = (c.anneau, CouleurPad::Ciel.couleur());
         let silence = if c.clair { c.b4 } else { c.blanc.opacity(0.22) };
-        let en_appel = self.etat.read(cx).phase() == Some(Phase::Dedans);
-        let actif = self.test && (!self.reel || en_appel);
+        let actif = self.test;
         let mesures: Option<Vec<_>> = self.reel.then(|| self.mesures.iter().copied().collect());
         let entendues = mesures.clone();
         let vue = cx.entity();
         let bouton = if actif {
             Bouton::new("test", "Arrêter le test").icone("stop")
         } else {
-            Bouton::new("test", "Tester le micro")
-                .icone("play")
-                .principal()
-                .desactive(self.reel && !en_appel)
+            Bouton::new("test", "Tester le micro").icone("play").principal()
         };
         let rangee = |nom: &'static str, detail: &'static str, courbe: AnyElement| {
             div()
@@ -97,21 +92,26 @@ impl Reglages {
                             .flex_1()
                             .min_w_0()
                             .child(div().titre(jetons::TITRE_18).child("Anti-écho"))
-                            .child(div().text_color(c.secondaire).child(if actif {
-                                "Ce que ton micro capte, et ce que tes amis entendent"
-                            } else if self.reel && !en_appel {
-                                "Rejoins un salon vocal pour comparer les deux courbes"
-                            } else {
-                                "Lance le test et parle pour comparer les deux courbes"
+                            .child(div().text_color(c.secondaire).child(match &self.refus_essai {
+                                _ if actif => {
+                                    "Ce que ton micro capte, et ce que tes amis entendent".into()
+                                }
+                                Some(raison) => raison.clone(),
+                                None => {
+                                    "Lance le test et parle pour comparer les deux courbes".into()
+                                }
                             })),
                     )
-                    .child(bouton.on_click(move |_, _, cx| {
-                        vue.update(cx, |v, cx| {
-                            v.test = !actif;
-                            v.mesures.clear();
-                            cx.notify();
-                        });
-                    })),
+                    .child(div().debug_selector(|| "essai-micro".into()).child(bouton.on_click(
+                        move |_, _, cx| {
+                            vue.update(cx, |v, cx| {
+                                v.test = !actif;
+                                v.refus_essai = None;
+                                v.mesures.clear();
+                                cx.notify();
+                            });
+                        },
+                    ))),
             )
             .child(rangee(
                 "Ton micro",

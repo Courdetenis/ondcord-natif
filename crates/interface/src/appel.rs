@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// 30 lectures des niveaux par seconde au plus.
-const LECTURE: Duration = Duration::from_millis(34);
+pub(crate) const LECTURE: Duration = Duration::from_millis(34);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Phase {

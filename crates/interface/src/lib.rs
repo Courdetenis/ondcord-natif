@@ -10,6 +10,7 @@ mod bureau;
 pub mod composants;
 mod dates;
 pub mod ecrans;
+mod essai_micro;
 #[cfg(test)]
 mod essai_reel;
 pub mod etat;

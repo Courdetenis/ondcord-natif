@@ -1,5 +1,5 @@
-//! Micro et casque (maquette 15), webcam (maquette 16). Avec un serveur, le micro ne s'essaie pas
-//! ici : la prise et la réécoute ne servent qu'aux photos.
+//! Micro et casque (maquette 15), webcam (maquette 16). Avec un serveur, l'essai du micro est vrai :
+//! cinq secondes de prise, réécoutées aussitôt, puis le micro se referme.
 
 use std::time::Duration;
 
@@ -20,6 +20,7 @@ use crate::{
     appel::{garde, lister, options},
     composants::*,
     ecrans::createur::calques,
+    essai_micro::{EssaiMicro, SignalEssai, jouer_repere},
     etat::{Etape, Etat},
     images::{ApercuWebcam, lister_cameras, noms_des_cameras},
     jetons::{self, e},
@@ -50,6 +51,8 @@ const PAS: u8 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Essai {
+    /// Rien n'a été dit.
+    Attente,
     /// Une prise est là, prête à réécouter.
     Pret,
     Lecture(u8),
@@ -62,6 +65,7 @@ impl Essai {
     fn barres(self) -> usize {
         let total = exemple::NIVEAUX.len();
         match self {
+            Self::Attente => 0,
             Self::Pret => exemple::BARRES_LUES,
             Self::Ecoute => total,
             Self::Lecture(n) | Self::Capture(n) => total * usize::from(n) / usize::from(PAS),
@@ -85,7 +89,15 @@ pub(super) struct Appareils {
     sortie: Entity<ListeDeroulante>,
     camera: Entity<ListeDeroulante>,
     peripheriques: Peripheriques,
+    /// Ce que montre l'essai en arrivant.
+    depart: Essai,
     essai: Essai,
+    /// Le vrai micro, ouvert le temps de la prise et de la réécoute.
+    prise: Option<(Entity<EssaiMicro>, Subscription)>,
+    /// Ce qu'il a capté, une valeur par barre.
+    niveaux: Vec<f32>,
+    /// Pourquoi l'essai du micro ou de la sortie n'a pas marché.
+    refus: Option<SharedString>,
     son_d_essai: bool,
     apercu: bool,
     cameras: Vec<Webcam>,
@@ -152,13 +164,14 @@ impl Appareils {
                 }
             }),
         ];
-        Self::avec(micro, sortie, camera, _abonnements)
+        Self::avec(micro, sortie, camera, Essai::Pret, _abonnements)
     }
 
     fn avec(
         micro: Entity<ListeDeroulante>,
         sortie: Entity<ListeDeroulante>,
         camera: Entity<ListeDeroulante>,
+        depart: Essai,
         _abonnements: Vec<Subscription>,
     ) -> Self {
         Self {
@@ -166,7 +179,11 @@ impl Appareils {
             sortie,
             camera,
             peripheriques: Peripheriques::default(),
-            essai: Essai::Pret,
+            depart,
+            essai: depart,
+            prise: None,
+            niveaux: Vec::new(),
+            refus: None,
             son_d_essai: false,
             apercu: false,
             cameras: Vec::new(),
@@ -197,6 +214,10 @@ impl Appareils {
                 let (noms, rang) = options(appareils, garde.as_deref());
                 liste.update(cx, |l, cx| l.definir(noms, rang, cx));
             }
+            if !trouves.sorties.is_empty() {
+                let sortie = vue.appareils.sortie.clone();
+                sortie.update(cx, |l, cx| l.changer_action(Some("Tester".into()), cx));
+            }
             vue.appareils.peripheriques = trouves;
         });
         let abonnements = vec![
@@ -210,6 +231,8 @@ impl Appareils {
                 if let EvenementListe::Choix(rang) = *ev {
                     let choisie = garde(&vue.appareils.peripheriques.sorties, rang);
                     modifier(cx, |p| p.sortie = choisie);
+                } else {
+                    vue.tester_sortie(cx);
                 }
             }),
             cx.subscribe_in(&camera, window, |vue, _, ev: &EvenementListe, window, cx| match *ev {
@@ -225,7 +248,7 @@ impl Appareils {
                 }
             }),
         ];
-        Self::avec(micro, sortie, camera, abonnements)
+        Self::avec(micro, sortie, camera, Essai::Attente, abonnements)
     }
 
     /// Coupe l'essai et l'aperçu en quittant l'étape.
@@ -233,7 +256,8 @@ impl Appareils {
         self.camera_allumee = None;
         self.accorder_action(cx);
         self.minuterie = None;
-        self.essai = Essai::Pret;
+        self.prise = None;
+        (self.essai, self.refus) = (self.depart, None);
         self.son_d_essai = false;
         self.apercu = false;
     }
@@ -271,6 +295,54 @@ impl Bienvenue {
         cx.notify();
     }
 
+    /// La minuterie part quand le micro répond : les premiers mots ne sont pas perdus.
+    fn prendre(&mut self, cx: &mut Context<Self>) {
+        let reglages = preferences(cx).audio();
+        let micro = cx.new(|cx| EssaiMicro::new(reglages, cx));
+        let suivi = cx.subscribe(&micro, |vue, _, signal: &SignalEssai, cx| match signal {
+            SignalEssai::Niveaux(lus) => {
+                let a = &mut vue.appareils;
+                let Essai::Capture(_) = a.essai else { return };
+                a.niveaux.resize(a.essai.barres(), lus.capte.min(1.));
+                if a.minuterie.is_none() {
+                    vue.lancer_essai(Essai::Capture(0), cx);
+                }
+            }
+            SignalEssai::Echec(raison) => {
+                vue.arreter_prise(Essai::Attente, cx);
+                vue.appareils.refus = Some(raison.clone());
+            }
+        });
+        let a = &mut self.appareils;
+        a.prise = Some((micro, suivi));
+        (a.minuterie, a.refus) = (None, None);
+        a.niveaux.clear();
+        a.essai = Essai::Capture(0);
+        cx.notify();
+    }
+
+    fn arreter_prise(&mut self, essai: Essai, cx: &mut Context<Self>) {
+        self.appareils.prise = None;
+        self.appareils.minuterie = None;
+        self.appareils.essai = essai;
+        cx.notify();
+    }
+
+    /// Le micro n'entend que la prise : la réécoute la suit tout de suite, puis il se referme.
+    fn suivre_prise(&mut self, cx: &Context<Self>) {
+        let a = &mut self.appareils;
+        match a.essai {
+            Essai::Pret => {
+                a.essai = Essai::Lecture(0);
+                if let Some((micro, _)) = &a.prise {
+                    micro.read(cx).reecouter();
+                }
+            }
+            Essai::Ecoute => a.prise = None,
+            _ => {}
+        }
+    }
+
     fn lancer_essai(&mut self, essai: Essai, cx: &mut Context<Self>) {
         self.appareils.essai = essai;
         self.appareils.son_d_essai = false;
@@ -281,6 +353,9 @@ impl Bienvenue {
                         cx.background_executor().timer(Duration::from_millis(100)).await;
                         let encore = vue.update(cx, |vue, cx| {
                             vue.appareils.essai = vue.appareils.essai.suivant();
+                            if vue.reel {
+                                vue.suivre_prise(cx);
+                            }
                             cx.notify();
                             matches!(vue.appareils.essai, Essai::Lecture(_) | Essai::Capture(_))
                         });
@@ -294,7 +369,21 @@ impl Bienvenue {
     }
 
     fn tester_sortie(&mut self, cx: &mut Context<Self>) {
-        self.lancer_essai(Essai::Pret, cx);
+        if self.reel {
+            let sortie = preferences(cx).sortie;
+            let jouer = cx.background_executor().spawn(async { jouer_repere(sortie) });
+            cx.spawn(async move |vue, cx| {
+                let refus = jouer.await.err();
+                let _ = vue.update(cx, |vue, cx| {
+                    vue.appareils.refus = refus;
+                    cx.notify();
+                });
+            })
+            .detach();
+            self.arreter_prise(Essai::Attente, cx);
+        } else {
+            self.lancer_essai(Essai::Pret, cx);
+        }
         self.appareils.son_d_essai = true;
         self.appareils.minuterie = Some(cx.spawn(async move |vue, cx| {
             cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -418,13 +507,18 @@ impl Bienvenue {
     fn prise(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         let essai = self.appareils.essai;
-        let absent = choix(cx).situation == Situation::Aucun;
+        let reel = self.reel;
+        let absent = !reel && choix(cx).situation == Situation::Aucun;
         let lues = if absent { 0 } else { essai.barres() };
         let barres = exemple::NIVEAUX
             .iter()
             .enumerate()
             .map(|(i, niveau)| Barre {
-                niveau: if absent { 0. } else { *niveau },
+                niveau: match reel {
+                    true => self.appareils.niveaux.get(i).copied().unwrap_or(0.),
+                    false if absent => 0.,
+                    false => *niveau,
+                },
                 couleur: if i < lues { c.anneau } else { c.texte.opacity(0.19) },
             })
             // Fenêtre étroite : une barre sur deux, pour que la prise reste entière.
@@ -440,8 +534,21 @@ impl Bienvenue {
                 Essai::Lecture(_) => {
                     (statut("play", c.texte, "Réécoute"), Some(("Arrêter", "stop")))
                 }
+                Essai::Attente => (
+                    statut("microphone", c.discret, "Cinq secondes, puis tu te réécoutes"),
+                    Some(("Faire un essai", "microphone")),
+                ),
+                // Presque rien capté : mauvais micro, ou coupé sur le casque.
+                Essai::Ecoute if reel && self.appareils.niveaux.iter().all(|n| *n < 0.05) => (
+                    statut("warning-circle", c.discret, "On ne t'entend presque pas"),
+                    Some(("Refaire un essai", "microphone")),
+                ),
                 Essai::Ecoute => (
-                    statut("check-circle", c.succes, "Niveau parfait"),
+                    statut(
+                        "check-circle",
+                        c.succes,
+                        if reel { "On t'entend bien" } else { "Niveau parfait" },
+                    ),
                     Some(("Refaire un essai", "microphone")),
                 ),
                 Essai::Pret => (
@@ -452,7 +559,7 @@ impl Bienvenue {
         };
         let suite = match essai {
             Essai::Pret => Essai::Lecture(0),
-            Essai::Ecoute => Essai::Capture(0),
+            Essai::Ecoute | Essai::Attente => Essai::Capture(0),
             Essai::Lecture(_) | Essai::Capture(_) => Essai::Pret,
         };
         div()
@@ -469,9 +576,15 @@ impl Bienvenue {
                     .h(jetons::CONTROLE)
                     .child(verdict.flex_1())
                     .children(texte.map(|(texte, dessin)| {
-                        Bouton::new("essai", texte)
-                            .icone(dessin)
-                            .on_click(cx.listener(move |v, _, _, cx| v.lancer_essai(suite, cx)))
+                        div().debug_selector(|| "essai-micro".into()).child(
+                            Bouton::new("essai", texte).icone(dessin).on_click(cx.listener(
+                                move |v, _, _, cx| match suite {
+                                    Essai::Capture(_) if v.reel => v.prendre(cx),
+                                    _ if v.reel => v.arreter_prise(Essai::Attente, cx),
+                                    _ => v.lancer_essai(suite, cx),
+                                },
+                            )),
+                        )
                     })),
             )
             .child(div().overflow_hidden().child(CourbeAudio::new(barres, e(18.))))
@@ -491,8 +604,8 @@ impl Bienvenue {
             div()
                 .flex()
                 .flex_col()
-                .when(!reel, |d| d.child(self.prise(window, cx)))
-                .child(etiquette("Micro").when(!reel, |d| d.mt(e(6.))))
+                .child(self.prise(window, cx))
+                .child(etiquette("Micro").mt(e(6.)))
                 // Les listes communes font 44 px, la maquette 48 : la marge garde l'alignement.
                 .child(div().pb(e(1.)).child(self.appareils.micro.clone()))
                 .child(etiquette("Sortie").mt(e(5.)))
@@ -506,6 +619,9 @@ impl Bienvenue {
                             .child("Son d'essai en cours…"),
                     )
                 })
+                .children(
+                    self.appareils.refus.clone().map(|r| div().mt(e(3.)).child(alerte(r, cx))),
+                )
                 .into_any_element()
         });
         let formulaire = div()
@@ -515,10 +631,7 @@ impl Bienvenue {
             .child(self.entete_etape(
                 1,
                 "On t'entend bien ?",
-                match reel {
-                    true => "Choisis tes appareils. Le test du micro est dans les réglages.",
-                    false => "Dis quelque chose, ton bonhomme met son casque et répète.",
-                },
+                "Dis quelque chose, ton bonhomme met son casque et répète.",
                 cx,
             ))
             .child(contenu)
@@ -550,7 +663,10 @@ impl Bienvenue {
                 |c| (c.micro, c.sortie, c.enceintes) = (0, 0, false),
                 cx,
             ));
-        let parle = !reel && choix.situation == Situation::Normale;
+        let parle = match reel {
+            true => matches!(self.appareils.essai, Essai::Lecture(_)),
+            false => choix.situation == Situation::Normale,
+        };
         let nom = self.nom_sur_image(parle, cx);
         // Le bonhomme met son casque et répète.
         let b = Bonhomme {

@@ -28,6 +28,7 @@ use crate::{
     application::pied,
     composants::*,
     ecrans::Scene,
+    essai_micro::{EssaiMicro, SignalEssai},
     etat::{Ecran, Etat, PageReglages, Superposition, image_serveur},
     images::{ApercuWebcam, VueVideo, lister_cameras, noms_des_cameras, regarder},
     jetons::e,
@@ -94,6 +95,9 @@ pub struct Reglages {
     ouverture: usize,
     gain_auto: bool,
     test: bool,
+    /// Le micro ouvert pour le test hors d'un appel.
+    essai: Option<(Entity<EssaiMicro>, Subscription)>,
+    refus_essai: Option<SharedString>,
 
     // Apparence
     /// Taille du texte, contraste.
@@ -228,6 +232,8 @@ impl Reglages {
             ouverture: usize::from(gardees.touche_parler),
             gain_auto: gardees.gain_automatique,
             test: !reel,
+            essai: None,
+            refus_essai: None,
             lecture,
             decors_assortis: true,
             decors_animes: true,
@@ -288,6 +294,7 @@ impl Reglages {
             if let EvenementListe::Choix(rang) = *ev {
                 let choisi = garde(&vue.peripheriques.micros, rang);
                 modifier(cx, |p| p.micro = choisi);
+                vue.essai = None;
                 vue.etat.update(cx, |etat, cx| etat.regler_son(cx));
             }
         })
@@ -296,20 +303,42 @@ impl Reglages {
             if let EvenementListe::Choix(rang) = *ev {
                 let choisie = garde(&vue.peripheriques.sorties, rang);
                 modifier(cx, |p| p.sortie = choisie);
+                vue.essai = None;
                 vue.etat.update(cx, |etat, cx| etat.regler_son(cx));
             }
         })
         .detach();
         cx.subscribe(etat, |vue, etat, _: &Mesure, cx| {
             if let Some(ligne) = etat.read(cx).ligne.as_ref().filter(|_| vue.test) {
-                if vue.mesures.len() == exemple::BARRES {
-                    vue.mesures.pop_front();
-                }
-                vue.mesures.push_back(ligne.micro);
-                cx.notify();
+                let micro = ligne.micro;
+                vue.mesurer(micro, cx);
             }
         })
         .detach();
+    }
+
+    fn mesurer(&mut self, micro: NiveauxMicro, cx: &mut Context<Self>) {
+        if self.mesures.len() == exemple::BARRES {
+            self.mesures.pop_front();
+        }
+        self.mesures.push_back(micro);
+        if self.etat.read(cx).fenetre_active {
+            cx.notify();
+        }
+    }
+
+    fn essayer_le_micro(&mut self, cx: &mut Context<Self>) {
+        let reglages = preferences(cx).audio();
+        let micro = cx.new(|cx| EssaiMicro::new(reglages, cx));
+        let suivi = cx.subscribe(&micro, |vue, _, signal: &SignalEssai, cx| match signal {
+            SignalEssai::Niveaux(lus) => vue.mesurer(*lus, cx),
+            SignalEssai::Echec(raison) => {
+                (vue.test, vue.essai) = (false, None);
+                vue.refus_essai = Some(raison.clone());
+                cx.notify();
+            }
+        });
+        self.essai = Some((micro, suivi));
     }
 
     fn suivre_la_camera(
@@ -363,6 +392,13 @@ impl Reglages {
                 }
             });
         }
+        self.test &= page == Some(PageReglages::VoixEtSon);
+        // En appel, le micro ouvert est celui de l'appel.
+        match self.test && self.etat.read(cx).ligne.is_none() {
+            true if self.essai.is_none() => self.essayer_le_micro(cx),
+            true => {}
+            false => self.essai = None,
+        }
         match page == Some(PageReglages::Performances) {
             true if self._releve.is_none() => self._releve = Some(performances::relever(cx)),
             true => {}
@@ -392,6 +428,8 @@ impl Reglages {
             (p.partage_haut, p.partage_fluide, p.partage_son) = partage;
         });
         if preferences(cx) != avant {
+            // Le test reprend avec les nouveaux réglages au prochain dessin.
+            self.essai = None;
             self.etat.update(cx, |etat, cx| {
                 etat.regler_son(cx);
                 etat.accorder_touches(cx);
