@@ -96,6 +96,14 @@ if [[ -z $profil || -z $api ]]; then
 fi
 echo "Serveur : https://$api"
 
+klipy=$(lire_env KLIPY_CLE)
+if [[ -z $klipy ]]; then
+  dire "Recherche de GIF (facultatif)"
+  echo "Il faut une clé gratuite et l'accord de KLIPY : voir « Recherche de GIF » dans LISEZ-MOI.md."
+  demander klipy "Clé KLIPY (elle ne s'affiche pas), ou Entrée pour passer" '([A-Za-z0-9_-]{10,200})?' cache ||
+    true # Sans personne pour répondre, la mise à jour continue.
+fi
+
 dire "Ports"
 if [[ -z $(docker ps -q --filter label=com.docker.compose.project=ondcord) ]]; then
   ports=(7880 7881 7882 8080)
@@ -135,7 +143,7 @@ compose=${compose/:compose.prototype.yaml:/:}
 compose=${compose#:} compose=${compose%:}
 secret=$(lire_env LIVEKIT_SECRET)
 # Ce que tu as ajouté toi-même, et le code du logiciel d'essais, restent.
-connues='COMPOSE_FILE|COMPOSE_PROFILES|ONDCORD_IMAGE|DOMAINE_API|DOMAINE_VOIX|LIVEKIT_SECRET|TUNNEL_TOKEN'
+connues='COMPOSE_FILE|COMPOSE_PROFILES|ONDCORD_IMAGE|DOMAINE_API|DOMAINE_VOIX|LIVEKIT_SECRET|TUNNEL_TOKEN|KLIPY_CLE'
 autres=$([[ -f $cible/.env ]] && grep -vE "^($connues)=|^$" "$cible/.env" || true)
 cat >"$cible/.env.nouveau" <<FIN
 COMPOSE_FILE=${compose:-compose.yaml}
@@ -145,6 +153,7 @@ DOMAINE_API=$api
 DOMAINE_VOIX=$voix
 LIVEKIT_SECRET=${secret:-$(openssl rand -hex 32)}
 TUNNEL_TOKEN=$tunnel
+KLIPY_CLE=$klipy
 $autres
 FIN
 mv "$cible/.env.nouveau" "$cible/.env"

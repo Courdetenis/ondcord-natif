@@ -26,7 +26,7 @@ tar xzf ondcord-nas.tar.gz
 sudo bash ondcord-nas/installer.sh
 ```
 
-Le script te demande ton pseudo et ton mot de passe, puis affiche ce qu'il faut taper dans OndCord.
+Le script te demande une clé KLIPY pour les GIF (Entrée pour passer), puis ton pseudo et ton mot de passe s'il n'y a pas encore de compte. Il affiche ensuite ce qu'il faut taper dans OndCord.
 
 **Vérification :** `https://TON-ADRESSE/sante` affiche `ok`, puis passe à « Première connexion ».
 
@@ -83,7 +83,7 @@ tar xzf ondcord-nas.tar.gz
 sudo bash ondcord-nas/installer.sh
 ```
 
-Le script installe Docker s'il manque, pose deux ou trois questions, vérifie que les ports sont libres, crée les secrets, démarre tout, puis te demande un pseudo et un mot de passe.
+Le script installe Docker s'il manque, pose quelques questions (Entrée pour passer celle des GIF), vérifie que les ports sont libres, crée les secrets, démarre tout, puis te demande un pseudo et un mot de passe.
 
 **Vérification :** il finit par « Installé », avec l'adresse et le pseudo à taper dans OndCord. S'il écrit « ARRÊT », corrige ce qu'il dit et relance-le : il garde tout ce qui est déjà fait.
 
@@ -235,9 +235,37 @@ Sur un NAS neuf : installe d'abord, puis remets les sauvegardes copiées avant d
 sudo tar xzf ~/ondcord-sauvegarde.tar.gz -C donnees sauvegardes && sudo chown -R 10001:10001 donnees/sauvegardes
 ```
 
+## Recherche de GIF
+
+Facultative. Sans clé, tout le reste marche : on envoie toujours ses propres GIF comme des fichiers.
+
+**À lire avant.** Les GIF viennent de KLIPY, gratuit, 100 demandes par heure. Ses règles (docs.klipy.com, « Integration Requirements ») interdisent, sans **accord écrit**, de passer par un serveur et de garder une copie des GIF. OndCord fait les deux : c'est ce qui cache à KLIPY qui cherche quoi. Demande donc l'accord avant de mettre la clé.
+
+1. Écris à developers@klipy.com, par exemple :
+
+```text
+Hello, I run a private, non-commercial chat app for about 10 friends. May my own server call
+your GIF API on behalf of the users (no user data is sent), cache search results for one hour,
+and store a copy of a GIF when a user posts it in a chat? Search shows "Rechercher sur KLIPY".
+```
+
+2. Accord reçu : ouvre klipy.com/developers, crée un compte, puis va dans « Partner Panel », « API Keys », et crée une plateforme. Copie la clé (« app key »). Une clé d'essai suffit.
+3. **NAS** : relance l'installation et colle la clé quand il la demande. Elle ne s'affiche pas.
+
+```bash
+sudo bash ~/ondcord-nas/installer.sh
+```
+
+**Vérification :** dans OndCord, la recherche de GIF affiche des résultats. Sinon, `sudo docker compose logs --tail 50 ondcord` dit pourquoi : « KLIPY refuse la clé » veut dire qu'elle est fausse.
+
+Les mises à jour gardent la clé. Pour la retirer ou en changer : dans `/opt/ondcord/.env`, vide la ligne `KLIPY_CLE=`, puis relance `installer.sh`.
+
+OndCord s'arrête à 95 recherches neuves par heure pour tout le monde, et 40 par personne. Une recherche déjà faite dans l'heure ne compte pas. KLIPY voit le texte cherché et l'adresse du NAS, jamais les pseudos ni les adresses des amis.
+
 ## Limites
 
 - 50 comptes, et 10 personnes par salon vocal.
+- 32 sons par serveur, de 10 secondes au plus.
 - 25 Mo par fichier et 2 Go par personne. Supprimer un message libère ses fichiers, un jour après l'envoi au plus tôt.
 - Sous 5 Go libres sur le disque, le serveur refuse les nouveaux fichiers. Les messages passent toujours.
 - Exclure quelqu'un d'un serveur ferme tous les codes d'invitation de ce serveur : crées-en de nouveaux ensuite.
