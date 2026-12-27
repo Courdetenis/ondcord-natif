@@ -30,6 +30,8 @@ services:
       LIVEKIT_SECRET: ${LIVEKIT_SECRET:?}
       # Logiciel d'essais de la porte 1. Vide : ses salons n'existent pas.
       ONDCORD_CODE_ACCES: ${ONDCORD_CODE_ACCES:-}
+      # Recherche de GIF. Vide : elle n'existe pas.
+      KLIPY_CLE: ${KLIPY_CLE:-}
     volumes:
       # Le dossier doit exister et appartenir a 10001 : Docker le creerait pour root.
       - type: bind

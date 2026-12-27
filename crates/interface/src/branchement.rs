@@ -527,6 +527,7 @@ mod tests {
             mentions: Vec::new(),
             reponse_a: None,
             pieces_jointes: Vec::new(),
+            gif: None,
             reactions: Vec::new(),
             envoye_le: 1,
             modifie_le: None,

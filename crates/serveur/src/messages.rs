@@ -13,7 +13,7 @@ use axum::{
     http::StatusCode,
 };
 use protocole::{
-    limites::{MESSAGE_MAX, cle_pseudo},
+    limites::{MESSAGE_MAX, cle_pseudo, gif_valide},
     *,
 };
 use serde::Deserialize;
@@ -156,7 +156,11 @@ pub async fn envoyer(
     if demande.pieces_jointes.len() > PIECES_MAX {
         return refus(CodeErreur::Invalide, format!("{PIECES_MAX} fichiers au plus par message."));
     }
-    let texte = texte_valide(&demande.texte, !demande.pieces_jointes.is_empty())?;
+    if demande.gif.as_ref().is_some_and(|gif| !gif_valide(gif)) {
+        return refus(CodeErreur::Invalide, "Ce GIF ne vient pas de KLIPY. Choisis-en un autre.");
+    }
+    let sans_texte = !demande.pieces_jointes.is_empty() || demande.gif.is_some();
+    let texte = texte_valide(&demande.texte, sans_texte)?;
     let mut a = etat.base.ecrire().await?;
     let serveur = exiger_ecriture(&mut a, salon, moi.id).await?;
 
@@ -179,14 +183,15 @@ pub async fn envoyer(
         return refus(CodeErreur::Invalide, "Le message auquel tu réponds n'existe plus.");
     }
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO messages (salon, auteur, texte, cherchable, reponse_a, envoye_le, cle)
-         VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO messages (salon, auteur, texte, cherchable, reponse_a, gif, envoye_le, cle)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(salon)
     .bind(moi.id)
     .bind(texte)
     .bind(cle_pseudo(texte))
     .bind(demande.reponse_a.map(|r| r.0))
+    .bind(demande.gif.map(sqlx::types::Json))
     .bind(maintenant())
     .bind(&demande.cle)
     .fetch_one(&mut *a)
@@ -241,7 +246,8 @@ pub async fn modifier(
     if message.auteur.0 != moi.id {
         return refus(CodeErreur::Interdit, "Seul son auteur peut modifier un message.");
     }
-    let texte = texte_valide(&demande.texte, !message.pieces_jointes.is_empty())?;
+    let sans_texte = !message.pieces_jointes.is_empty() || message.gif.is_some();
+    let texte = texte_valide(&demande.texte, sans_texte)?;
     sqlx::query("UPDATE messages SET texte = ?, cherchable = ?, modifie_le = ? WHERE id = ?")
         .bind(texte)
         .bind(cle_pseudo(texte))
@@ -352,6 +358,18 @@ pub async fn lire(
     avancer_lecture(&mut a, moi.id, serveur, salon, message).await?;
     a.valider().await?;
     Ok(VIDE)
+}
+
+/// L'application cherche elle-même : les règles de KLIPY interdisent de passer par le serveur.
+pub async fn cle_gifs(State(etat): App, moi: Moi) -> Resultat<Json<CleGifs>> {
+    etat.limites_membres.compter(format!("clé gif {}", moi.id), 30, Duration::from_secs(60))?;
+    match &etat.reglages.klipy {
+        Some(cle) => Ok(Json(CleGifs { cle: Secret(cle.clone()) })),
+        None => refus(
+            CodeErreur::PasDisponible,
+            "La recherche de GIF n'est pas activée sur ce serveur.",
+        ),
+    }
 }
 
 #[derive(Deserialize)]

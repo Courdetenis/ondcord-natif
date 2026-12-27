@@ -438,6 +438,7 @@ impl Depot {
                     texte: message.texte.clone(),
                     reponse_a: message.reponse_a.map(IdMessage),
                     pieces_jointes,
+                    gif: None,
                 };
                 client.envoyer_message(salon, demande).await
             };
