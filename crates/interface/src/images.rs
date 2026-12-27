@@ -210,8 +210,14 @@ impl Etat {
                 self.montrer_partage(false, cx);
             }
             SignalVideo::PartageSansSon(raison) => self.avis = Some(raison.into()),
-            SignalVideo::WebcamDemarree => self.montrer_camera(true, cx),
+            // Même annulée entre-temps : elle filme, jusqu'à l'arrêt qui suit.
+            SignalVideo::WebcamDemarree => {
+                self.appel.camera_demandee = false;
+                self.montrer_camera(true, cx);
+            }
             SignalVideo::WebcamArretee(raison) => {
+                // L'arrêt de l'ancienne caméra n'annule pas celle qui la remplace.
+                self.appel.camera_demandee &= raison.is_none() && self.appel.camera;
                 self.avis = raison.map(Into::into).or(self.avis.take());
                 self.montrer_camera(false, cx);
             }
@@ -260,16 +266,23 @@ impl Etat {
     }
 
     /// La caméra des réglages, ou la première.
-    fn allumer_camera(&self, cx: &App) {
+    fn allumer_camera(&mut self, cx: &mut Context<Self>) {
         if let Some(flux) = self.flux() {
             flux.webcam(Some(preferences(cx).camera));
+            self.appel.camera_demandee = true;
+            cx.notify();
         }
     }
 
-    /// Le bouton de la barre d'appel. Allumée, elle ne se montre que quand elle filme vraiment.
+    /// Le bouton de la barre d'appel. Allumée, elle ne se montre que quand elle filme vraiment ; un
+    /// second clic avant cela l'annule.
     pub(crate) fn basculer_camera(&mut self, cx: &mut Context<Self>) {
         match self.flux() {
-            Some(flux) if self.appel.camera => flux.webcam(None),
+            Some(flux) if self.appel.camera || self.appel.camera_demandee => {
+                flux.webcam(None);
+                self.appel.camera_demandee = false;
+                cx.notify();
+            }
             Some(_) => self.allumer_camera(cx),
             None if self.client.is_none() => self.montrer_camera(!self.appel.camera, cx),
             None => {}
@@ -277,8 +290,8 @@ impl Etat {
     }
 
     /// Une autre caméra vient d'être choisie.
-    pub(crate) fn changer_camera(&self, cx: &App) {
-        if self.appel.camera {
+    pub(crate) fn changer_camera(&mut self, cx: &mut Context<Self>) {
+        if self.appel.camera || self.appel.camera_demandee {
             self.allumer_camera(cx);
         }
     }
@@ -754,12 +767,44 @@ mod tests {
             modifier(cx, |p| p.camera = Some("a".into()));
             e.basculer_camera(cx);
             assert!(!e.appel.camera, "pas avant la première image");
+            assert!(e.appel.camera_demandee);
+            // Un second clic pendant l'allumage l'annule.
+            e.basculer_camera(cx);
+            assert!(!e.appel.camera_demandee);
         });
-        assert_eq!(media.ordres(), [r#"webcam Some(Some("a"))"#]);
+        assert_eq!(media.ordres(), [r#"webcam Some(Some("a"))"#, "webcam None"]);
+        media.signaler(SignalVideo::WebcamArretee(None));
+        cx.run_until_parked();
+        etat.update(cx, |e, cx| e.basculer_camera(cx));
+        // Accord refusé dans la fenêtre du bureau : le bouton revient.
+        media.signaler(SignalVideo::WebcamArretee(None));
+        cx.run_until_parked();
+        etat.update(cx, |e, cx| {
+            assert!(!e.appel.camera && !e.appel.camera_demandee);
+            e.basculer_camera(cx);
+        });
+        assert_eq!(media.ordres(), [r#"webcam Some(Some("a"))"#; 2]);
         media.signaler(SignalVideo::WebcamDemarree);
         cx.run_until_parked();
-        // La grille s'impose et montre aussi la mienne.
-        assert_eq!(media.ordres(), ["regarder 1 Webcam oui"]);
+        // En changer : l'ancienne s'arrête, la nouvelle est encore attendue.
+        etat.update(cx, |e, cx| {
+            assert!(e.appel.camera && !e.appel.camera_demandee);
+            e.changer_camera(cx);
+        });
+        media.signaler(SignalVideo::WebcamArretee(None));
+        cx.run_until_parked();
+        etat.read_with(cx, |e, _| assert!(!e.appel.camera && e.appel.camera_demandee));
+        media.signaler(SignalVideo::WebcamDemarree);
+        cx.run_until_parked();
+        assert_eq!(
+            media.ordres(),
+            [
+                "regarder 1 Webcam oui",
+                r#"webcam Some(Some("a"))"#,
+                "regarder 1 Webcam non",
+                "regarder 1 Webcam oui"
+            ]
+        );
         etat.update(cx, |e, cx| {
             for p in e.presents.iter_mut().filter(|p| p.id == NONO) {
                 p.camera = true;

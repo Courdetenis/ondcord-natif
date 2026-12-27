@@ -205,6 +205,7 @@ impl Etat {
         let moi = self.moi;
         self.presents.retain(|p| p.id != moi);
         (self.appel.camera, self.appel.partage) = (false, false);
+        self.appel.camera_demandee = false;
         self.encodeur = None;
         self.partages_muets.clear();
         if self.ligne.take().is_some() {

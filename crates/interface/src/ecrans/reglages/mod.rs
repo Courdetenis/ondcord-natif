@@ -355,7 +355,7 @@ impl Reglages {
             if let EvenementListe::Choix(rang) = *ev {
                 let choisie = vue.cameras.get(rang).map(|c| c.id.clone());
                 modifier(cx, |p| p.camera = choisie);
-                vue.etat.read(cx).changer_camera(cx);
+                vue.etat.update(cx, Etat::changer_camera);
                 // L'aperçu repart sur la nouvelle.
                 vue.vue_camera = None;
                 vue.accorder_page(Some(PageReglages::Webcam), window, cx);
