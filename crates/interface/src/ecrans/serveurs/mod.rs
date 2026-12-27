@@ -163,6 +163,40 @@ mod tests {
         composants::menu::{self, Entree, Menu},
     };
 
+    #[cfg(target_os = "linux")]
+    #[gpui_kit::test]
+    #[ignore = "mesure en version optimisée, seul dans le processus"]
+    fn cent_allers_retours_entre_salons(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).expect("initialisation"));
+        let mut vue = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let application = cx.new(Application::exemple);
+            vue = Some(application.clone());
+            Root::new(application, window, cx)
+        });
+        let etat = cx.read(|cx| vue.expect("application").read(cx).etat.clone());
+        for tour in 0..=100 {
+            for salon in [protocole::IdSalon(2), GENERAL] {
+                let cible = Ecran::Texte(salon);
+                etat.update(cx, |e, cx| e.aller(cible, cx));
+                cx.run_until_parked();
+                cx.executor().advance_clock(crate::composants::mouvement::OUVERTURE);
+                cx.run_until_parked();
+                assert_eq!(cx.read(|cx| etat.read(cx).ecran), cible);
+            }
+            if tour % 10 == 0 {
+                let etat = std::fs::read_to_string("/proc/self/status").expect("état du processus");
+                let fd = std::fs::read_dir("/proc/self/fd").expect("descripteurs").count();
+                println!("tour {tour} fd {fd}");
+                for ligne in etat.lines().filter(|l| {
+                    l.starts_with("VmRSS:") || l.starts_with("VmSwap:") || l.starts_with("Threads:")
+                }) {
+                    println!("{ligne}");
+                }
+            }
+        }
+    }
+
     #[gpui_kit::test]
     fn au_clavier(cx: &mut TestAppContext) {
         cx.update(|cx| crate::initialiser(cx).expect("initialisation"));
