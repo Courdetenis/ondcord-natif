@@ -1088,6 +1088,8 @@ impl Render for ReglagesServeur {
             Page::Supprimer => ("Supprimer le serveur", self.suppression(cx)),
             Page::Quitter => ("Quitter le serveur", self.depart(cx)),
         };
+        // Ces deux pages commencent par un libellé, qui apporte déjà cet écart.
+        let sous_titre = if matches!(self.page, Page::Ensemble | Page::Salons) { 0. } else { 6. };
         div()
             .id("reglages-serveur")
             .track_focus(&self.focus)
@@ -1111,14 +1113,22 @@ impl Render for ReglagesServeur {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .p(e(12.))
+                            .pt(e(7.))
+                            .pb(e(12.))
+                            .pl(e(12.))
+                            .pr(e(18.))
                             .child(
                                 div()
                                     .flex()
                                     .flex_col()
                                     .flex_none()
                                     .max_w(px(720.))
-                                    .child(div().titre(jetons::TITRE_28).mb(e(2.)).child(titre))
+                                    .child(
+                                        div()
+                                            .titre(jetons::TITRE_28)
+                                            .mb(e(sous_titre))
+                                            .child(titre),
+                                    )
                                     .child(corps)
                                     .children(echec)
                                     .children(
@@ -1128,7 +1138,7 @@ impl Render for ReglagesServeur {
                                     ),
                             ),
                     )
-                    .child(div().absolute().top(e(4.)).right(e(4.)).child(
+                    .child(div().absolute().top(e(7.)).right(e(6.)).child(
                         BoutonIcone::new("fermer", "x", "Fermer les réglages (Échap)").on_click({
                             let etat = self.etat.clone();
                             move |_, _, cx| etat.update(cx, |e, cx| e.revenir(cx))
