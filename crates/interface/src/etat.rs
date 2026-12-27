@@ -122,6 +122,8 @@ pub struct Etat {
     /// Le salon vocal où je suis.
     pub vocal: Option<IdSalon>,
     pub appel: EtatAppel,
+    /// Le micro était déjà coupé quand la sourdine l'a coupé.
+    pub(crate) micro_avant: bool,
     /// L'appel réel. Absent dans un salon : la liaison s'est coupée.
     pub(crate) ligne: Option<Ligne>,
     /// Dernier bonhomme choisi, pas encore envoyé.
@@ -152,6 +154,7 @@ impl Etat {
             presents: Vec::new(),
             vocal: None,
             appel: EtatAppel::default(),
+            micro_avant: false,
             ligne: None,
             bonhomme_en_route: None,
             avatars: salon::Avatars::default(),
@@ -256,19 +259,28 @@ impl Etat {
         cx.notify();
     }
 
+    /// Rouvrir le micro sort aussi de la sourdine.
     pub fn couper_micro(&mut self, cx: &mut Context<Self>) {
-        self.appel.micro_coupe = !self.appel.micro_coupe;
-        let (moi, coupe) = (self.moi, self.appel.micro_coupe);
-        for p in self.presents.iter_mut().filter(|p| p.id == moi) {
-            (p.micro_coupe, p.niveau) = (coupe, 0.);
-        }
-        self.accorder_micro();
-        self.annoncer(cx);
-        cx.notify();
+        let coupe = !self.appel.micro_coupe;
+        self.regler_coupures(coupe, coupe && self.appel.casque_coupe, cx);
     }
 
+    /// La sourdine coupe aussi le micro, et le rend comme il était.
     pub fn couper_casque(&mut self, cx: &mut Context<Self>) {
-        self.appel.casque_coupe = !self.appel.casque_coupe;
+        if self.appel.casque_coupe {
+            self.regler_coupures(self.micro_avant, false, cx);
+        } else {
+            self.micro_avant = self.appel.micro_coupe;
+            self.regler_coupures(true, true, cx);
+        }
+    }
+
+    fn regler_coupures(&mut self, micro: bool, casque: bool, cx: &mut Context<Self>) {
+        (self.appel.micro_coupe, self.appel.casque_coupe) = (micro, casque);
+        let moi = self.moi;
+        for p in self.presents.iter_mut().filter(|p| p.id == moi) {
+            (p.micro_coupe, p.niveau) = (micro, 0.);
+        }
         self.accorder_micro();
         self.annoncer(cx);
         cx.notify();
