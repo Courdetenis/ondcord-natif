@@ -525,6 +525,75 @@ fn son_d_un_partage() {
     drop((partage, a));
 }
 
+/// Le micro et la sortie sans appel, puis un son seul.
+#[test]
+#[ignore = "demande essai-appel.sh"]
+fn essai_du_micro() {
+    verifier_isolement();
+    let absent = EssaiMicro::demarrer(ReglagesAudio::default()).err();
+    assert_eq!(absent, Some(ErreurMedia::Introuvable));
+    sortie_fictive("a-sortie", 1000);
+    let _micro = micro_fictif("a", 1000);
+    let chez_a = Oreille::new("a-sortie");
+    let vides = noeuds_ondcord();
+
+    let depart = Instant::now();
+    // La touche n'existe pas ici : le micro s'ouvre quand même à la voix.
+    let touche = ReglagesAudio { ouverture: OuvertureMicro::Touche, ..reglages("a") };
+    let essai = EssaiMicro::demarrer(touche).unwrap();
+    println!("démarré en {:?}", depart.elapsed());
+    dormir(1.0);
+    let parole = parler("a-bouche", voix(5, 130.0, 6.0, -8.0));
+    essai.niveaux();
+    dormir(6.0);
+    let niveaux = essai.niveaux();
+    let direct = chez_a.niveau(0.5);
+    println!("{niveaux:?}, rien dans la sortie avant la réécoute : {direct:.0} dBFS");
+    assert!(niveaux.capte > 0.2 && niveaux.envoye > 0.2 && direct < -80.0);
+    let mut reecoutes = Vec::new();
+    for tour in 0..2 {
+        let demande = maintenant();
+        essai.reecouter();
+        dormir(1.0);
+        // Un second clic ne double pas le son.
+        essai.reecouter();
+        let retard = chez_a.attaque(demande).unwrap() - demande;
+        reecoutes.push(chez_a.niveau(3.0));
+        dormir(1.0);
+        let fini = chez_a.niveau(0.3);
+        println!(
+            "réécoute {} : {:.1} dBFS, {} ms après le clic, puis {fini:.0}",
+            tour + 1,
+            reecoutes[tour],
+            retard / 1_000_000
+        );
+        assert!(reecoutes[tour] > -35.0 && fini < -80.0);
+    }
+    assert!((reecoutes[0] - reecoutes[1]).abs() < 0.5);
+    drop(parole);
+
+    let depart = Instant::now();
+    drop(essai);
+    let lache = depart.elapsed();
+    while noeuds_ondcord() > vides {
+        assert!(depart.elapsed().as_secs() < 3, "appareils jamais rendus");
+        dormir(0.01);
+    }
+    println!("lâché en {lache:?}, appareils rendus en {:?}", depart.elapsed());
+    assert!(lache < Duration::from_millis(5));
+
+    let son: Arc<[f32]> = voix(9, 300.0, 1.0, -6.0).into();
+    let demande = maintenant();
+    jouer_hors_appel(Some("a-sortie".into()), son.clone(), 0.5).unwrap();
+    println!("son lancé en {} ms", (maintenant() - demande) / 1_000_000);
+    let niveau = chez_a.niveau(1.0);
+    dormir(1.0);
+    println!("son hors appel : {niveau:.0} dBFS, {} flux restant", noeuds_ondcord() - vides);
+    assert!(niveau > -40.0 && noeuds_ondcord() == vides);
+    assert_eq!(Arc::strong_count(&son), 1);
+    chez_a.ecrire("essai-du-micro");
+}
+
 fn noeuds_ondcord() -> usize {
     let sortie = Command::new("pw-cli").args(["ls", "Node"]).output().unwrap().stdout;
     String::from_utf8_lossy(&sortie).matches("node.name = \"ondcord-audio-").count()

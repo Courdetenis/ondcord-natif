@@ -1,14 +1,19 @@
 //! Le fil de traitement : hors du fil audio, il peut attendre une référence en retard.
 
-use crate::apm::{ReglagesApm, Vad};
+use crate::apm::{Apm, ReglagesApm, Vad};
+use crate::appareils::{self, Cibles};
 use crate::chaine::*;
+use crate::mixage::Mixage;
 use crate::mixage::{Limiteur, Rampe};
 use crate::{Commun, natif};
-use futures_util::FutureExt;
-use livekit::webrtc::{audio_frame::AudioFrame, audio_source::native::NativeAudioSource};
+use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use tokio::sync::mpsc::UnboundedSender;
+
+use media_api::ReglagesAudio;
 
 /// Puissance sous laquelle un son n'est pas de la parole : -60 dBFS.
 const PLANCHER: f32 = 1e-6;
@@ -56,11 +61,76 @@ fn crete(bloc: impl Iterator<Item = f32>) -> f32 {
     bloc.fold(0.0, |crete, x| crete.max(x.abs()))
 }
 
+/// De quoi changer les réglages pendant que le son tourne. Lâché, il arrête les deux fils.
+pub struct Commandes {
+    apm: Sender<ReglagesApm>,
+    cibles: Sender<Cibles>,
+}
+
+/// L'autre bout, avec les réglages de départ.
+pub struct Ordres {
+    depart: (ReglagesApm, Cibles),
+    apm: Receiver<ReglagesApm>,
+    cibles: Receiver<Cibles>,
+}
+
+pub fn commandes(reglages: &ReglagesAudio) -> (Commandes, Ordres) {
+    let ((apm, ordres_apm), (cibles, ordres_cibles)) = (channel(), channel());
+    let depart = (reglages.into(), reglages.into());
+    (Commandes { apm, cibles }, Ordres { depart, apm: ordres_apm, cibles: ordres_cibles })
+}
+
+impl Commandes {
+    pub fn regler(&self, reglages: &ReglagesAudio) {
+        // Fils déjà arrêtés : plus rien à régler.
+        let _ = self.apm.send(reglages.into());
+        let _ = self.cibles.send(reglages.into());
+    }
+}
+
+/// Lance le fil du traitement et celui des appareils. Ils s'arrêtent quand `commun.termine` devient
+/// vrai. `envoyer` reçoit la voix nettoyée ; `absence`, la raison quand le micro manque.
+pub fn lancer(
+    ordres: Ordres,
+    mixage: Mixage,
+    commun: &Arc<Commun>,
+    absence: UnboundedSender<Option<String>>,
+    envoyer: impl FnMut(&[i16; BLOC]) + Send + 'static,
+) -> Result<[JoinHandle<()>; 2], String> {
+    let panne = |_: std::io::Error| "Le vocal ne démarre pas.".to_owned();
+    let (entree_micro, micro) = file(1, CADENCE);
+    let (entree_reference, reference) = file(2, CADENCE);
+    let (apm, cibles) = ordres.depart;
+    let (Some(apm), Some(porte)) = (Apm::new(apm), Porte::new()) else {
+        return Err("Le traitement de la voix ne démarre pas.".into());
+    };
+    let chaine = Chaine::new(apm, micro, reference);
+    let nommer = |nom: &str| std::thread::Builder::new().name(nom.into());
+    let traitement = nommer("ondcord-traitement")
+        .spawn({
+            let commun = commun.clone();
+            move || tourner(chaine, porte, envoyer, &commun, &ordres.apm)
+        })
+        .map_err(panne)?;
+    let appareils = nommer("ondcord-appareils").spawn({
+        let (commun, reveil) = (commun.clone(), traitement.thread().clone());
+        let entrees = [entree_micro, entree_reference];
+        move || {
+            appareils::tourner(cibles, &ordres.cibles, mixage, entrees, reveil, &commun, &absence)
+        }
+    });
+    let appareils = appareils.map_err(|erreur| {
+        commun.termine.store(true, Relaxed);
+        panne(erreur)
+    })?;
+    Ok([appareils, traitement])
+}
+
 /// Tourne jusqu'à la fin de l'appel.
-pub fn tourner(
+fn tourner(
     mut chaine: Chaine,
     mut porte: Porte,
-    source: NativeAudioSource,
+    mut envoyer: impl FnMut(&[i16; BLOC]),
     commun: &Commun,
     reglages: &Receiver<ReglagesApm>,
 ) {
@@ -89,14 +159,7 @@ pub fn tourner(
                 commun.parle.store(parle, Relaxed);
                 let traite = chaine.bloc_traite.iter().map(|x| *x as f32 / 32768.0);
                 commun.envoye.monter(crete(traite));
-                let trame = AudioFrame {
-                    data: chaine.bloc_traite.as_slice().into(),
-                    sample_rate: CADENCE as u32,
-                    num_channels: 1,
-                    samples_per_channel: BLOC as u32,
-                };
-                // File de taille nulle : la trame part tout de suite, il n'y a rien à attendre.
-                let _ = source.capture_frame(&trame).now_or_never();
+                envoyer(&chaine.bloc_traite);
             }
         }
     }
