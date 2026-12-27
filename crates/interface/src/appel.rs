@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use audio::{Appel, Signal};
 use futures::StreamExt as _;
-use gpui_kit::{Context, EventEmitter, SharedString, Task};
+use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
 use media_api::{Canal, MoteurAudio, NiveauxMicro, Peripherique, Peripheriques};
 use protocole::{EtatVocal, IdSalon, MessageClient};
 
@@ -30,7 +30,7 @@ pub(crate) struct Ligne {
     /// Dernière lecture du micro, pour le test des réglages.
     pub micro: NiveauxMicro,
     moteur: Option<Box<dyn MoteurAudio>>,
-    _suivi: Task<()>,
+    suivi: Task<()>,
     lecture: Option<Task<()>>,
 }
 
@@ -82,6 +82,21 @@ fn palier(niveau: f32) -> f32 {
     if niveau < 0.05 { 0. } else { (niveau.min(1.) * 16.).ceil() / 16. }
 }
 
+/// Raccroche avant de quitter l'application. Partir avant que le salon soit quitté y laisserait une
+/// place occupée chez les autres ; un réseau muet ne retient pas la fermeture pour autant.
+pub(crate) fn raccrocher_et_attendre(etat: &Entity<Etat>, cx: &mut App) -> Task<()> {
+    let ligne = etat.update(cx, |etat, _| etat.ligne.take());
+    let etat = etat.clone();
+    cx.spawn(async move |cx| {
+        let Some(Ligne { moteur: Some(moteur), suivi, .. }) = ligne else { return };
+        drop(moteur);
+        let delai = cx.background_executor().timer(Duration::from_millis(500));
+        futures::future::select(suivi, delai).await;
+        // Le suivi s'arrête dès que l'état disparaît : il vit jusqu'ici.
+        drop(etat);
+    })
+}
+
 impl Etat {
     pub(crate) fn phase(&self) -> Option<Phase> {
         self.ligne.as_ref().map(|l| l.phase)
@@ -118,7 +133,7 @@ impl Etat {
             phase: Phase::Entree,
             micro: NiveauxMicro::default(),
             moteur: None,
-            _suivi: suivi,
+            suivi,
             lecture: None,
         });
         self.annoncer(cx);
@@ -285,7 +300,7 @@ impl Etat {
             phase: Phase::Entree,
             micro: NiveauxMicro::default(),
             moteur: None,
-            _suivi: Task::ready(()),
+            suivi: Task::ready(()),
             lecture: None,
         });
         self.brancher(Box::new(moteur), cx);
@@ -364,6 +379,31 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn quitter_attend_la_fin_de_l_appel_sans_s_y_bloquer(cx: &mut TestAppContext) {
+        for ferme in [true, false] {
+            let releve = Arc::new(Mutex::new(Releve::default()));
+            let (salon, mut signaux) = futures::channel::mpsc::unbounded::<Signal>();
+            let etat = cx.new(|cx| {
+                let mut etat = Etat::new(MOI, IdServeur(1));
+                etat.ligne_d_essai(Essai(releve.clone()), cx);
+                etat.ligne.as_mut().unwrap().suivi =
+                    cx.spawn(async move |_, _| while signaux.next().await.is_some() {});
+                etat
+            });
+            let fin = cx.update(|cx| raccrocher_et_attendre(&etat, cx));
+            cx.run_until_parked();
+            assert!(releve.lock().unwrap().raccroche && !fin.is_ready());
+            if ferme {
+                drop(salon);
+            } else {
+                cx.executor().advance_clock(Duration::from_millis(500));
+            }
+            cx.run_until_parked();
+            assert!(fin.is_ready());
+        }
+    }
+
+    #[gpui_kit::test]
     fn un_appel_du_premier_signal_au_raccrochage(cx: &mut TestAppContext) {
         let releve = Arc::new(Mutex::new(Releve::default()));
         let etat = cx.new(|cx| {
@@ -425,7 +465,18 @@ mod tests {
             assert!(e.presents.iter().all(|p| p.niveau == 0.));
             e.couper_casque(cx);
         });
-        assert!(lu(&|r| r.sourdine));
+        assert!(lu(&|r| r.sourdine && r.coupe));
+        // Le micro était coupé avant la sourdine : il le reste après elle.
+        etat.update(cx, |e, cx| e.couper_casque(cx));
+        assert!(lu(&|r| !r.sourdine && r.coupe));
+        etat.update(cx, |e, cx| {
+            e.couper_micro(cx);
+            e.couper_casque(cx);
+        });
+        assert!(lu(&|r| r.sourdine && r.coupe));
+        // Rouvrir le micro sort aussi de la sourdine : on ne parle pas sans entendre.
+        etat.update(cx, |e, cx| e.couper_micro(cx));
+        assert!(lu(&|r| !r.sourdine && !r.coupe));
 
         etat.update(cx, |e, cx| e.signal(Signal::Coupe("Le salon a fermé.".into()), cx));
         etat.read_with(cx, |e, _| {

@@ -17,7 +17,7 @@ use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, base:
 use protocole::{EtatRelation, GenreSalon, Role};
 
 use crate::{
-    appel::Phase,
+    appel::{Phase, raccrocher_et_attendre},
     application::Application,
     ecrans::discussion::Depot,
     etat::{Ecran, Etape, Etat, Superposition},
@@ -212,7 +212,7 @@ fn parcours(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     b.update(cx_b, |e, cx| e.rejoindre(vocal, cx));
     attendre("second en vocal", &b, cx_b, |e| e.phase() == Some(Phase::Dedans));
     attendre("présences", &a, cx, |e| e.presents_dans(vocal).count() == 2);
-    b.update(cx_b, |e, cx| e.couper_micro(cx));
+    b.update(cx_b, |e, cx| e.couper_casque(cx));
     attendre("micro coupé", &a, cx, |e| {
         e.presents_dans(vocal).any(|p| p.id == moi_b && p.micro_coupe)
     });
@@ -228,6 +228,16 @@ fn parcours(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     ecrire(cx_b, "me revoilà");
     attendre_message(&a, cx, general, &["bonjour", "salut", "me revoilà"]);
     assert_eq!(a.read_with(cx, |e, _| e.presents_dans(vocal).count()), 2);
+    // Quitter l'application raccroche pour de bon : l'horloge d'essai n'avance pas, donc la fin
+    // vient bien du salon et pas du délai.
+    let debut = std::time::Instant::now();
+    let fin = cx_b.update(|_, cx| raccrocher_et_attendre(&b, cx));
+    while !fin.is_ready() {
+        assert!(debut.elapsed() < Duration::from_secs(5), "le salon ne se quitte pas");
+        std::thread::sleep(Duration::from_millis(5));
+        cx_b.run_until_parked();
+    }
+    println!("salon quitté en {:?}", debut.elapsed());
     b.update(cx_b, |e, cx| e.raccrocher(cx));
     attendre("départ du second", &a, cx, |e| e.presents_dans(vocal).count() == 1);
     a.update(cx, |e, cx| e.raccrocher(cx));

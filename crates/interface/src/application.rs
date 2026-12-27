@@ -1,7 +1,7 @@
 //! La fenêtre : barre de titre, rail, colonne des salons, écran courant et fenêtre superposée.
 
 use gpui_kit::{
-    AnyView, App, Context, Entity, SharedString, TitlebarOptions, Window, WindowBounds,
+    AnyView, App, Context, Entity, QuitMode, SharedString, TitlebarOptions, Window, WindowBounds,
     WindowDecorations, WindowOptions, base::Button, div, prelude::*, px, size,
 };
 use protocole::{GenreSalon, IdSalon};
@@ -11,7 +11,7 @@ use futures::{StreamExt as _, channel::mpsc::UnboundedReceiver};
 
 use crate::{
     Ressources,
-    appel::Phase,
+    appel::{self, Phase},
     branchement,
     composants::*,
     ecrans,
@@ -63,7 +63,8 @@ pub fn lancer() {
             theme::suivre_systeme(window, cx);
             cx.new(|cx| Application::reelle(client, nouvelles, window, cx))
         });
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        // C'est `Application` qui quitte, une fois l'appel raccroché.
+        cx.set_quit_mode(QuitMode::Explicit);
         cx.spawn(async move |cx| {
             if let Err(erreur) = fenetre.await {
                 eprintln!("fenêtre impossible : {erreur:#}");
@@ -90,6 +91,16 @@ impl Application {
             while let Some(nouvelle) = nouvelles.next().await {
                 cx.update(|cx| branchement::recevoir(&suivi, nouvelle, cx));
             }
+        })
+        .detach();
+        let suivi = etat.clone();
+        cx.on_window_closed(move |cx, _| {
+            let fin = appel::raccrocher_et_attendre(&suivi, cx);
+            cx.spawn(async move |cx| {
+                fin.await;
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
         })
         .detach();
         let devant = |vue: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
