@@ -14,6 +14,8 @@ pub struct Reglages {
     pub secret: String,
     /// Logiciel d'essais de la porte 1. Vide : ses salons et sa page n'existent pas.
     pub code_acces: Option<String>,
+    /// Recherche de GIF, confiée aux applications. Vide : elle n'existe pas.
+    pub klipy: Option<String>,
     /// Sous ce seuil d'octets libres, plus de fichiers : la base et les sauvegardes passent d'abord.
     pub libre_min: u64,
 }
@@ -34,11 +36,18 @@ impl Reglages {
             cle: lire("LIVEKIT_CLE")?,
             secret: lire("LIVEKIT_SECRET")?,
             code_acces: facultatif("ONDCORD_CODE_ACCES"),
+            klipy: facultatif("KLIPY_CLE"),
             libre_min: 5 << 30,
         };
         ensure!(
             reglages.code_acces.as_ref().is_none_or(|c| c.len() >= CODE_MIN),
             "ONDCORD_CODE_ACCES : {CODE_MIN} caractères au minimum, ou rien"
+        );
+        ensure!(
+            reglages.klipy.as_ref().is_none_or(|k| {
+                k.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+            }),
+            "KLIPY_CLE : lettres, chiffres, « - » et « _ » seulement"
         );
         ensure!(
             reglages.secret.len() >= SECRET_MIN,

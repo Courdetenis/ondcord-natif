@@ -68,6 +68,13 @@ struct Personne {
 
 type Reponse = (StatusCode, Value);
 
+/// Une seconde de note tenue.
+const SON: &[u8] = include_bytes!("../essais/son.mp3");
+
+fn infos_son() -> Value {
+    json!({"nom": "Fanfare", "icone": "music-note", "couleur": "ciel", "debut_ms": 0, "fin_ms": 500})
+}
+
 fn lu<T: DeserializeOwned>(reponse: Reponse) -> T {
     assert!(reponse.0.is_success(), "{reponse:?}");
     serde_json::from_value(reponse.1).unwrap()
@@ -164,6 +171,29 @@ impl Essai {
         reussi(self.faire(qui, "POST", &chemin, Value::Null).await);
     }
 
+    async fn ajouter_son(
+        &self,
+        qui: &Personne,
+        serveur: i64,
+        infos: Value,
+        fichier: Vec<u8>,
+    ) -> Reponse {
+        let mut corps =
+            format!("--limite\r\nContent-Disposition: form-data; name=\"infos\"\r\n\r\n{infos}\r\n--limite\r\nContent-Disposition: form-data; name=\"fichier\"; filename=\"son\"\r\n\r\n")
+                .into_bytes();
+        corps.extend(fichier);
+        corps.extend(b"\r\n--limite--\r\n");
+        let requete = Request::post(format!("/api/v1/serveurs/{serveur}/sons"))
+            .header(header::AUTHORIZATION, format!("Bearer {}", qui.jeton))
+            .header(header::CONTENT_TYPE, "multipart/form-data; boundary=limite")
+            .body(Body::from(corps))
+            .unwrap();
+        let reponse = self.routes.clone().oneshot(requete).await.unwrap();
+        let statut = reponse.status();
+        let octets = axum::body::to_bytes(reponse.into_body(), usize::MAX).await.unwrap();
+        (statut, serde_json::from_slice(&octets).unwrap())
+    }
+
     async fn ecrire(&self, qui: &Personne, salon: i64, cle: &str, texte: &str) -> Reponse {
         let demande = json!({"cle": cle, "texte": texte, "reponse_a": null, "pieces_jointes": []});
         self.faire(qui, "POST", &format!("/salons/{salon}/messages"), demande).await
@@ -191,6 +221,29 @@ impl Essai {
         }
         let requete = requete.body(Body::from(corps.to_owned())).unwrap();
         self.routes.clone().oneshot(requete).await.unwrap().status()
+    }
+
+    /// Trois jours et deux ménages plus tard.
+    async fn vieillir(&self) {
+        let mut a = self.etat.base.ecrire().await.unwrap();
+        sqlx::query("UPDATE envois SET envoye_le = 0").execute(&mut *a).await.unwrap();
+        a.valider().await.unwrap();
+        for _ in 0..2 {
+            for f in fs::read_dir(self.donnees.join("fichiers")).unwrap().flatten() {
+                let vieux = std::time::SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
+                fs::File::open(f.path()).unwrap().set_modified(vieux).unwrap();
+            }
+            crate::nettoyer(&self.etat).await.unwrap();
+        }
+    }
+
+    /// Les fichiers sur le disque.
+    fn ranges(&self) -> Vec<String> {
+        let dossier = fs::read_dir(self.donnees.join("fichiers")).unwrap();
+        let mut noms: Vec<_> =
+            dossier.map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        noms.sort();
+        noms
     }
 
     /// Sert les mêmes routes sur un vrai port, pour les WebSockets.
@@ -260,6 +313,7 @@ fn refuse_de_demarrer_sans_reglages_surs() {
     assert!(Reglages::lire(|n| variable(n).filter(|_| n != "ONDCORD_CODE_ACCES")).is_ok());
     for (nom, valeur) in [
         ("ONDCORD_CODE_ACCES", Some("court")),
+        ("KLIPY_CLE", Some("a/../b")),
         ("LIVEKIT_SECRET", None),
         ("LIVEKIT_SECRET", Some("court")),
         ("LIVEKIT_URL_PUBLIQUE", Some("https://voix.exemple.fr")),
@@ -299,6 +353,8 @@ async fn droits_de_chaque_route() {
     let mot: Message = lu(e.ecrire(&alice, p, "3", "entre nous").await);
     let mot = mot.id.0;
     let (a, b) = (alice.id, bob.id);
+    let son: Son = lu(e.ajouter_son(&alice, serveur, infos_son(), SON.into()).await);
+    let (son, son_fichier) = (son.id.0, son.fichier.0);
 
     let envoi = json!({"cle": "x", "texte": "x", "reponse_a": null, "pieces_jointes": []});
     let salon = json!({"nom": "x", "genre": {"type": "texte"}});
@@ -334,6 +390,9 @@ async fn droits_de_chaque_route() {
         ("PUT", format!("/salons/{p}/lecture/{mot}"), Value::Null),
         ("GET", format!("/fichiers/{fichier}"), Value::Null),
         ("POST", format!("/salons/{vocal}/vocal"), Value::Null),
+        ("POST", format!("/serveurs/{serveur}/sons"), Value::Null),
+        ("DELETE", format!("/sons/{son}"), Value::Null),
+        ("GET", format!("/fichiers/{son_fichier}"), Value::Null),
     ];
     let sans_objet = [
         ("DELETE", "/session".into(), Value::Null),
@@ -348,8 +407,7 @@ async fn droits_de_chaque_route() {
         ("POST", format!("/invitations/{}", invitation.code), Value::Null),
         ("GET", "/recherche?texte=secret".into(), Value::Null),
         ("POST", "/fichiers?nom=x".into(), Value::Null),
-        ("POST", format!("/serveurs/{serveur}/sons"), Value::Null),
-        ("DELETE", "/sons/1".into(), Value::Null),
+        ("GET", "/gifs/cle".into(), Value::Null),
     ];
     for (methode, chemin, corps) in interdites.iter().chain(&sans_objet) {
         for jeton in ["", "faux", &"0".repeat(64)] {
@@ -361,19 +419,12 @@ async fn droits_de_chaque_route() {
         let reponse = e.faire(&mallory, methode, &chemin, corps).await;
         assert_eq!(reponse.0, StatusCode::NOT_FOUND, "{methode} {chemin} {reponse:?}");
     }
-    for (methode, chemin) in [
-        ("PUT", "/moi/photo".to_owned()),
-        ("DELETE", "/moi/photo".into()),
-        ("POST", format!("/serveurs/{serveur}/sons")),
-        ("DELETE", "/sons/1".into()),
-    ] {
-        refuse(e.faire(&mallory, methode, &chemin, Value::Null).await, CodeErreur::Interdit);
-    }
     let trouve: PageMessages = e.lire(&mallory, "/recherche?texte=secret").await;
     assert!(trouve.messages.is_empty());
     let etat = e.etat_de(&mallory).await;
     assert_eq!(etat.utilisateurs.len(), 1);
     assert!(etat.serveurs.is_empty() && etat.membres.is_empty() && etat.salons.is_empty());
+    assert!(etat.sons.is_empty());
     assert!(etat.conversations.is_empty() && etat.lectures.is_empty() && etat.relations.is_empty());
 
     // Le membre, lui, lit tout, sauf la conversation des autres.
@@ -455,6 +506,8 @@ async fn evenements_reserves_aux_membres() {
         e.faire(&alice, "PATCH", &format!("/serveurs/{serveur}/membres/{}", bob.id), role).await,
     );
     reussi(e.faire(&alice, "DELETE", &format!("/messages/{m}"), Value::Null).await);
+    let son: Son = lu(e.ajouter_son(&alice, serveur, infos_son(), SON.into()).await);
+    reussi(e.faire(&alice, "DELETE", &format!("/sons/{}", son.id.0), Value::Null).await);
     let prive: ConversationPrivee =
         lu(e.faire(&alice, "PUT", &format!("/conversations/{}", bob.id), Value::Null).await);
     reussi(e.ecrire(&alice, prive.salon.0, "2", "entre nous").await);
@@ -487,6 +540,8 @@ async fn evenements_reserves_aux_membres() {
         "membre_change",
         "salon_change",
         "salon_supprime",
+        "son_change",
+        "son_supprime",
         "vocal_rejoint",
         "vocal_change",
         "vocal_quitte",
@@ -1268,24 +1323,274 @@ async fn fichiers() {
     }
 
     // Un jour plus tard, ce qui ne sert pas s'efface : la base d'abord, le disque au passage suivant.
-    let mut a = e.etat.base.ecrire().await.unwrap();
-    sqlx::query("UPDATE envois SET envoye_le = 0").execute(&mut *a).await.unwrap();
-    a.valider().await.unwrap();
-    for _ in 0..2 {
-        for f in fs::read_dir(e.donnees.join("fichiers")).unwrap().flatten() {
-            let vieux = std::time::SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
-            fs::File::open(f.path()).unwrap().set_modified(vieux).unwrap();
-        }
-        crate::nettoyer(&e.etat).await.unwrap();
-    }
-    let mut restes: Vec<_> = fs::read_dir(e.donnees.join("fichiers"))
-        .unwrap()
-        .map(|f| f.unwrap().file_name().into_string().unwrap())
-        .collect();
-    restes.sort();
+    e.vieillir().await;
+    let restes = e.ranges();
     let mut attendus = vec![piece.fichier.0, jpeg.fichier.0];
     attendus.sort();
     assert_eq!(restes, attendus);
+}
+
+#[tokio::test]
+async fn photo_de_profil() {
+    let e = Essai::nouveau().await;
+    let (alice, bob, mallory) =
+        (e.personne("alice").await, e.personne("bob").await, e.personne("mallory").await);
+    let (serveur, ..) = e.serveur(&alice).await;
+    e.inviter(&alice, serveur, &bob).await;
+    let poser = async |octets: Vec<u8>| -> Reponse {
+        let (statut, corps) = e.brut(Method::PUT, "/moi/photo", &alice.jeton, octets).await;
+        (statut, serde_json::from_slice(&corps).unwrap())
+    };
+    let relire = async |qui: &Personne, photo: &str| {
+        e.brut(Method::GET, &format!("/fichiers/{photo}"), &qui.jeton, vec![]).await
+    };
+    let photo_chez = async |qui: &Personne| {
+        let vus = e.etat_de(qui).await.utilisateurs;
+        vus.into_iter().find(|u| u.id.0 == alice.id).unwrap().photo.map(|p| p.0)
+    };
+
+    // Recadrée au centre, réduite, et ramenée à une image sans rien d'autre.
+    let mut grande = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_fn(1600, 900, |x, _| match x {
+        350..1250 => image::Rgb([0, 200, 0]),
+        _ => image::Rgb([200, 0, 0]),
+    })
+    .write_to(&mut grande, image::ImageFormat::Png)
+    .unwrap();
+    let mut grande = grande.into_inner();
+    grande.extend_from_slice(b"<script>");
+    let adresse = e.adresse().await;
+    let depart = e.etat_de(&bob).await.dernier_evenement;
+    let vu: Utilisateur = lu(poser(grande).await);
+    let photo = vu.photo.unwrap().0;
+    let (statut, octets) = relire(&bob, &photo).await;
+    assert_eq!(statut, StatusCode::OK);
+    let relue = image::load_from_memory(&octets).unwrap().into_rgb8();
+    assert_eq!(relue.dimensions(), (512, 512));
+    assert!(relue.pixels().all(|p| p.0[0] < 40 && p.0[1] > 160));
+    assert!(!octets.windows(8).any(|m| m == b"<script>"));
+    // Bob l'apprend tout de suite. Mallory ne la voit pas.
+    let mut chez_bob = Direct::ouvrir(&adresse, &bob.jeton, Some(depart)).await;
+    assert!(chez_bob.evenements().await.iter().any(|e| matches!(
+        &e.contenu,
+        ContenuEvenement::UtilisateurChange { utilisateur: u }
+            if u.id.0 == alice.id && u.photo.as_ref().is_some_and(|p| p.0 == photo)
+    )));
+    assert_eq!(photo_chez(&bob).await, Some(photo.clone()));
+    assert_eq!(relire(&mallory, &photo).await.0, StatusCode::NOT_FOUND);
+
+    // Une petite image n'est pas agrandie. L'ancienne n'est plus montrée à personne d'autre.
+    let vu: Utilisateur = lu(poser(image(image::ImageFormat::Jpeg)).await);
+    let petite = vu.photo.unwrap().0;
+    let (_, octets) = relire(&bob, &petite).await;
+    let relue = image::load_from_memory(&octets).unwrap();
+    assert_eq!((relue.width(), relue.height()), (20, 20));
+    assert_eq!(relire(&bob, &photo).await.0, StatusCode::NOT_FOUND);
+    for refusee in [b"\x89PNG\r\n\x1a\nrien".to_vec(), b"GIF89a".to_vec(), b"texte".to_vec()] {
+        refuse(poser(refusee).await, CodeErreur::FormatRefuse);
+    }
+    refuse(poser(vec![]).await, CodeErreur::Invalide);
+    assert_eq!(photo_chez(&bob).await, Some(petite.clone()));
+
+    e.vieillir().await;
+    assert_eq!(e.ranges(), [petite.as_str()]);
+    let vu: Utilisateur = lu(e.faire(&alice, "DELETE", "/moi/photo", Value::Null).await);
+    assert_eq!((vu.photo, photo_chez(&bob).await), (None, None));
+    assert_eq!(relire(&bob, &petite).await.0, StatusCode::NOT_FOUND);
+    e.vieillir().await;
+    assert!(e.ranges().is_empty());
+}
+
+#[tokio::test]
+async fn soundboard() {
+    let e = Essai::nouveau().await;
+    let (alice, bob, chloe) =
+        (e.personne("alice").await, e.personne("bob").await, e.personne("chloe").await);
+    let (serveur, _, vocal) = e.serveur(&alice).await;
+    for qui in [&bob, &chloe] {
+        e.inviter(&alice, serveur, qui).await;
+    }
+    let effacer = async |qui: &Personne, son: &Son| {
+        e.faire(qui, "DELETE", &format!("/sons/{}", son.id.0), Value::Null).await
+    };
+
+    // Un simple membre ajoute. Le son est converti, et chacun peut le lire.
+    let son: Son = lu(e.ajouter_son(&bob, serveur, infos_son(), SON.into()).await);
+    assert_eq!((son.nom.as_str(), son.duree_ms, son.position), ("Fanfare", 500, 0));
+    assert_eq!(son.ajoute_par.0, bob.id);
+    let chemin = format!("/fichiers/{}", son.fichier.0);
+    let (statut, octets) = e.brut(Method::GET, &chemin, &chloe.jeton, vec![]).await;
+    assert_eq!((statut, &octets[..4]), (StatusCode::OK, &b"OggS"[..]));
+    assert_eq!(e.etat_de(&chloe).await.sons, std::slice::from_ref(&son));
+
+    for (champ, valeur) in [
+        ("nom", json!(" ")),
+        ("icone", json!("../x")),
+        ("couleur", json!("rose")),
+        ("fin_ms", json!(0)),
+        ("fin_ms", json!(10_001)),
+        ("debut_ms", json!(600)),
+    ] {
+        let mut infos = infos_son();
+        infos[champ] = valeur;
+        let reponse = e.ajouter_son(&bob, serveur, infos, SON.into()).await;
+        refuse(reponse, CodeErreur::Invalide);
+    }
+    let loin = json!({"nom": "x", "icone": "x", "couleur": "ciel", "debut_ms": 700_000, "fin_ms": 700_100});
+    refuse(e.ajouter_son(&bob, serveur, loin, SON.into()).await, CodeErreur::Invalide);
+    for faux in [&b"du texte"[..], b"\x89PNG\r\n\x1a\n", b"ID3", &[0xFF, 0xFB, 0, 0]] {
+        let reponse = e.ajouter_son(&bob, serveur, infos_son(), faux.into()).await;
+        refuse(reponse, CodeErreur::FormatRefuse);
+    }
+
+    // L'auteur ou un administrateur supprime, pas un autre membre.
+    let autre: Son = lu(e.ajouter_son(&chloe, serveur, infos_son(), SON.into()).await);
+    assert_eq!((autre.position, &autre.fichier), (1, &son.fichier));
+    refuse(effacer(&chloe, &son).await, CodeErreur::Interdit);
+    reussi(effacer(&chloe, &autre).await);
+    refuse(effacer(&chloe, &autre).await, CodeErreur::Introuvable);
+    let autre: Son = lu(e.ajouter_son(&chloe, serveur, infos_son(), SON.into()).await);
+    reussi(effacer(&alice, &autre).await);
+    e.vieillir().await;
+    assert_eq!(e.ranges(), [son.fichier.0.as_str()]);
+
+    // Trente-deux au plus.
+    let mut a = e.etat.base.ecrire().await.unwrap();
+    for _ in 1..32 {
+        sqlx::query("INSERT INTO sons (serveur, nom, icone, couleur, position, duree_ms, fichier, ajoute_par)
+            SELECT serveur, nom, icone, couleur, position, duree_ms, fichier, ajoute_par FROM sons LIMIT 1")
+            .execute(&mut *a).await.unwrap();
+    }
+    a.valider().await.unwrap();
+    let reponse = e.ajouter_son(&alice, serveur, infos_son(), SON.into()).await;
+    refuse(reponse, CodeErreur::SoundboardPleine);
+
+    // Jouer : seulement dans un salon vocal de ce serveur, une fois par seconde, aux présents.
+    let (ailleurs, _, vocal_ailleurs) = e.serveur(&bob).await;
+    let etranger: Son = lu(e.ajouter_son(&bob, ailleurs, infos_son(), SON.into()).await);
+    let adresse = e.adresse().await;
+    let mut chez = Vec::new();
+    for qui in [&alice, &bob, &chloe] {
+        let mut direct = Direct::ouvrir(&adresse, &qui.jeton, None).await;
+        direct.evenements().await;
+        chez.push(direct);
+    }
+    let [chez_alice, chez_bob, chez_chloe] = &mut chez[..] else { panic!() };
+    let entrer = async |qui: &Personne, salon: i64, sid: &str| {
+        reussi(e.faire(qui, "POST", &format!("/salons/{salon}/vocal"), Value::Null).await);
+        let quand = maintenant();
+        e.webhook("participant_joined", &format!("salon-{salon}"), qui.id, sid, quand).await;
+    };
+    async fn suite(direct: &mut Direct) -> Vec<MessageServeur> {
+        let mut recus = Vec::new();
+        while let Some(message) = direct.recevoir().await {
+            if !matches!(message, MessageServeur::Evenement(_)) {
+                recus.push(message);
+            }
+        }
+        recus
+    }
+    let code = |recus: Vec<MessageServeur>| match &recus[..] {
+        [MessageServeur::Erreur { erreur }] => erreur.code,
+        autre => panic!("{autre:?}"),
+    };
+    let jouer = |son: &Son| json!({"type": "jouer_son", "son": son.id});
+    chez_bob.envoyer(jouer(&son)).await;
+    assert_eq!(code(suite(chez_bob).await), CodeErreur::Interdit);
+    entrer(&bob, vocal_ailleurs, "PA_1").await;
+    chez_bob.envoyer(jouer(&son)).await;
+    assert_eq!(code(suite(chez_bob).await), CodeErreur::Interdit);
+    chez_chloe.envoyer(jouer(&etranger)).await;
+    assert_eq!(code(suite(chez_chloe).await), CodeErreur::Introuvable);
+    entrer(&bob, vocal, "PA_2").await;
+    entrer(&alice, vocal, "PA_3").await;
+    suite(chez_alice).await;
+    suite(chez_bob).await;
+    suite(chez_chloe).await;
+    chez_bob.envoyer(jouer(&son)).await;
+    chez_bob.envoyer(jouer(&son)).await;
+    let joue = MessageServeur::Ephemere {
+        contenu: Ephemere::SonJoue {
+            salon: IdSalon(vocal),
+            son: son.id,
+            par: IdUtilisateur(bob.id),
+        },
+    };
+    let recus = suite(chez_bob).await;
+    assert_eq!(recus.iter().filter(|m| **m == joue).count(), 1);
+    let refus = recus.into_iter().filter(|m| *m != joue).collect();
+    assert_eq!(code(refus), CodeErreur::TropRapide);
+    assert_eq!(suite(chez_alice).await, std::slice::from_ref(&joue));
+    assert!(suite(chez_chloe).await.is_empty());
+    chez_bob.envoyer(jouer(&son)).await;
+    assert_eq!(suite(chez_bob).await, [joue]);
+}
+
+#[tokio::test]
+async fn gifs_de_klipy() {
+    let mut e = Essai::nouveau().await;
+    let (alice, bob, zoe) =
+        (e.personne("alice").await, e.personne("bob").await, e.personne("zoe").await);
+    refuse(e.faire(&alice, "GET", "/gifs/cle", Value::Null).await, CodeErreur::PasDisponible);
+    let mut reglages = Reglages::lire(variable).unwrap();
+    reglages.donnees = e.donnees.clone();
+    reglages.klipy = Some("cle-d-essai".into());
+    e.etat = Etat::ouvrir(reglages).await.unwrap();
+    e.routes = application(e.etat.clone()).unwrap();
+    for i in 0..31 {
+        let reponse = e.faire(&alice, "GET", "/gifs/cle", Value::Null).await;
+        if i == 30 {
+            refuse(reponse, CodeErreur::TropRapide);
+        } else {
+            assert_eq!(lu::<CleGifs>(reponse).cle.0, "cle-d-essai");
+        }
+    }
+
+    let (serveur, texte, _) = e.serveur(&alice).await;
+    e.inviter(&alice, serveur, &bob).await;
+    let salon = format!("/salons/{texte}/messages");
+    let gif = json!({"adresse": "https://static.klipy.com/ii/a.gif", "apercu": "https://static2.klipy.com/b.gif",
+        "description": "Chat", "largeur": 498, "hauteur": 280});
+    let envoi = |cle: &str, texte: &str, gif: &Value| json!({"cle": cle, "texte": texte, "reponse_a": null, "pieces_jointes": [], "gif": gif});
+    // Le serveur contrôle chaque champ : les autres chargeraient l'adresse telle quelle.
+    for (champ, valeur) in [
+        ("adresse", json!("https://exemple.fr/pisteur.gif")),
+        ("apercu", json!("http://static.klipy.com/a.gif")),
+        ("adresse", json!("https://static.klipy.com@127.0.0.1/a.gif")),
+        ("description", json!("x".repeat(101))),
+        ("largeur", json!(0)),
+        ("hauteur", json!(5000)),
+    ] {
+        let mut mauvais = gif.clone();
+        mauvais[champ] = valeur;
+        refuse(
+            e.faire(&alice, "POST", &salon, envoi("x", "", &mauvais)).await,
+            CodeErreur::Invalide,
+        );
+    }
+    refuse(
+        e.faire(&alice, "POST", &salon, envoi("x", "", &Value::Null)).await,
+        CodeErreur::Invalide,
+    );
+    refuse(e.faire(&zoe, "POST", &salon, envoi("x", "", &gif)).await, CodeErreur::Introuvable);
+
+    let envoye: Message = lu(e.faire(&alice, "POST", &salon, envoi("1", "", &gif)).await);
+    assert_eq!(serde_json::to_value(&envoye.gif).unwrap(), gif);
+    let sans: Message = lu(e.faire(&alice, "POST", &salon, envoi("2", "a", &Value::Null)).await);
+    assert_eq!(sans.gif, None);
+    let page: PageMessages = e.lire(&bob, &salon).await;
+    assert_eq!(page.messages, [envoye.clone(), sans.clone()]);
+    refuse(e.faire(&zoe, "GET", &salon, Value::Null).await, CodeErreur::Introuvable);
+
+    // Le GIF survit à une modification, et permet encore un texte vide.
+    let modifier = async |id: IdMessage, texte: &str| {
+        e.faire(&alice, "PATCH", &format!("/messages/{}", id.0), json!({"texte": texte})).await
+    };
+    reussi(modifier(envoye.id, "regarde").await);
+    reussi(modifier(envoye.id, "").await);
+    refuse(modifier(sans.id, "").await, CodeErreur::Invalide);
+    let page: PageMessages = e.lire(&bob, &salon).await;
+    assert_eq!(page.messages[0].gif, envoye.gif);
 }
 
 #[tokio::test]
@@ -1650,6 +1955,7 @@ async fn de_bout_en_bout_avec_le_vrai_client() {
         texte: texte.into(),
         reponse_a: None,
         pieces_jointes: vec![],
+        gif: None,
     };
     let debut = std::time::Instant::now();
     let message = alice.client.envoyer_message(texte, envoi("1", "coucou")).await.unwrap();
