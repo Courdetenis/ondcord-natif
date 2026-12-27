@@ -1160,7 +1160,19 @@ dependencies = [
 name = "capture-linux"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "ashpd 0.14.3",
+ "async-channel",
+ "futures-lite",
+ "glow",
+ "khronos-egl",
+ "libc",
+ "libloading",
+ "livekit",
  "media-api",
+ "pipewire",
+ "tracing",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -7617,7 +7629,11 @@ version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "image",
+ "livekit",
+ "livekit-token",
  "media-api",
+ "tokio",
+ "video",
 ]
 
 [[package]]
@@ -9864,6 +9880,8 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "video"
 version = "0.1.0"
 dependencies = [
+ "capture-linux",
+ "capture-windows",
  "futures-channel",
  "futures-util",
  "livekit",

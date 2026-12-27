@@ -1,9 +1,10 @@
 //! Une source d'images et une caméra sans matériel, pilotées par les essais.
 
-use media_api::factice::{CaptureSonFactice, image_test};
+use crate::verrou;
+use media_api::factice::{CaptureSonFactice, EncodeurFactice, image_test};
 use media_api::*;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,58 @@ pub fn capture_son() -> Box<dyn CaptureSonSysteme> {
 }
 
 pub fn encodeur() -> Resultat<Box<dyn Encodeur>> {
-    Err(ErreurMedia::NonPrisEnCharge("aucun encodeur matériel".into()))
+    match verrou(&PANNE).take() {
+        None => Err(ErreurMedia::NonPrisEnCharge("aucun encodeur matériel".into())),
+        Some(panne) => Ok(Box::new(EnPanne { panne, images: 0, dedans: Default::default() })),
+    }
+}
+
+/// Le prochain encodeur « matériel » et comment il casse.
+pub static PANNE: Mutex<Option<Panne>> = Mutex::new(None);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Panne {
+    AuReglage,
+    ApresImages(u32),
+    Muet,
+}
+
+struct EnPanne {
+    panne: Panne,
+    images: u32,
+    dedans: EncodeurFactice,
+}
+
+impl Encodeur for EnPanne {
+    fn infos(&self) -> InfosEncodeur {
+        InfosEncodeur { nom: "Carte d'essai".into(), materiel: true }
+    }
+
+    fn configurer(&mut self, reglages: ReglagesEncodage) -> Resultat<()> {
+        if self.panne == Panne::AuReglage {
+            return Err(ErreurMedia::Systeme("réglage refusé".into()));
+        }
+        self.dedans.configurer(reglages)
+    }
+
+    fn encoder(&mut self, image: &ImageVideo) -> Resultat<Option<ImageEncodee>> {
+        self.images += 1;
+        match self.panne {
+            Panne::ApresImages(n) if self.images > n => {
+                Err(ErreurMedia::Systeme("carte perdue".into()))
+            }
+            Panne::Muet => Ok(None),
+            _ => self.dedans.encoder(image),
+        }
+    }
+
+    fn demander_image_cle(&mut self) {
+        self.dedans.demander_image_cle();
+    }
+
+    fn changer_debit(&mut self, bits_s: u32) -> Resultat<()> {
+        self.dedans.changer_debit(bits_s)
+    }
 }
 
 pub fn webcam() -> Box<dyn CaptureWebcam> {

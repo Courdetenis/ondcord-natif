@@ -13,3 +13,11 @@ gpui-kit.workspace = true
 # Même version que GPUI, dont `RenderImage` prend ses images.
 image = { version = "0.25.10", default-features = false }
 media-api.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+# Pour l'exemple `regarder`.
+livekit.workspace = true
+livekit-token = "0.6.3"
+tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
+video.workspace = true
