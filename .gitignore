@@ -13,3 +13,6 @@ blender/rendus/
 
 # Logiciels des essais, construits par outils/essais-linux.sh et la CI.
 /essais/
+
+# Mémoire d'un programme planté : peut contenir des données privées.
+core.[0-9]*
