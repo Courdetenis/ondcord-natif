@@ -300,7 +300,7 @@ const ZONE: f32 = 240.;
 
 fn dessiner_etiquette(e: Etiquette, largeur: f32) -> impl IntoElement {
     let (fond, texte) =
-        if e.parle { (rgb(0xFFE066), rgb(0x2B1025)) } else { (rgb(0x2B1427), rgb(0xFDF4F9)) };
+        if e.parle { (rgb(0xFFE066), rgb(0x2B1025)) } else { (rgb(0x17121A), rgb(0xF6F2F7)) };
     // Près d'un bord, l'étiquette reste entière.
     let bord = 48_f32.min(largeur / 2.);
     let x = e.x.clamp(bord, largeur - bord);
@@ -326,7 +326,7 @@ fn dessiner_etiquette(e: Etiquette, largeur: f32) -> impl IntoElement {
                     color: rgb(0xFFFFFF).into(),
                     offset: point(px(0.), px(0.)),
                     blur_radius: px(0.),
-                    spread_radius: px(2.5),
+                    spread_radius: px(2.),
                     inset: false,
                 }])
                 .font_family("OndCord Figtree")

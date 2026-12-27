@@ -8,7 +8,7 @@ use gpui_kit::{
     base::{Button, Toggle},
     canvas, div, fill, point,
     prelude::*,
-    px, size,
+    px, rgb, size,
 };
 
 use super::{
@@ -131,13 +131,16 @@ impl RenderOnce for Pad {
             .gap(e(2.5))
             .h(e(13.))
             .px(e(3.))
-            .rounded(jetons::RAYON_LIGNE)
+            .rounded(jetons::RAYON_CONTROLE)
             .bg(fond)
             .text_color(texte)
             .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
             .cursor_pointer()
             .hover(|s| s.opacity(0.92))
+            .when(!self.joue && !c.clair, |b| {
+                b.shadow(filet_interieur(couleur.opacity(0.16), px(1.)))
+            })
             .when(self.joue, |b| b.shadow(anneau_joue))
             .focus_visible(|s| s.shadow(halo))
             .child(icone_pleine(self.icone, dessin).flex_none().size(px(21.)))
@@ -289,9 +292,9 @@ impl RenderOnce for BarreAppel {
             let couleur = if raccroche {
                 c.sur_danger
             } else if actif {
-                c.sur_accent
+                rgb(0xFF9CC9).into()
             } else if coupe {
-                c.danger
+                rgb(0xFF8F95).into()
             } else {
                 c.sur_bulle
             };
