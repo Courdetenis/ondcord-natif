@@ -10,4 +10,6 @@ workspace = true
 
 [dependencies]
 gpui-kit.workspace = true
+# Même version que GPUI, dont `RenderImage` prend ses images.
+image = { version = "0.25.10", default-features = false }
 media-api.workspace = true
