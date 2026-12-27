@@ -44,7 +44,9 @@ impl Porte {
         let ouverte = demandee && !commun.micro_coupe.load(Relaxed);
         let cible = if ouverte { commun.niveau_micro.lire() } else { 0.0 };
         for (x, g) in bloc.iter_mut().zip(Rampe::vers(&mut self.gain, cible, BLOC)) {
-            *x = vers_i16(self.limiteur.passer(g * *x as f32 / 32768.0));
+            let mut y = [g * *x as f32 / 32768.0];
+            self.limiteur.passer(&mut y);
+            *x = vers_i16(y[0]);
         }
         parle && ouverte
     }

@@ -34,6 +34,7 @@ use protocole::AccesVocal;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 
 /// Un appel en cours. Le lâcher raccroche et rend les appareils.
@@ -42,6 +43,7 @@ pub struct Appel {
     apm: mpsc::Sender<ReglagesApm>,
     cibles: mpsc::Sender<Cibles>,
     sons: Sons,
+    partages: UnboundedSender<(i64, bool)>,
     /// Le lâcher raccroche.
     _fin: oneshot::Sender<()>,
 }
@@ -72,6 +74,7 @@ impl Appel {
         let (apm, ordres_apm) = mpsc::channel();
         let (cibles, ordres_cibles) = mpsc::channel();
         let (sons, lecture) = mixage::sons();
+        let (partages, ordres_partages) = tokio::sync::mpsc::unbounded_channel();
         let (fin, fini) = oneshot::channel();
         let depart = salon::Depart {
             acces,
@@ -79,6 +82,7 @@ impl Appel {
             cibles: (&reglages).into(),
             ordres_apm,
             ordres_cibles,
+            ordres_partages,
             lecture,
             commun: commun.clone(),
             signaux: signaux.clone(),
@@ -88,16 +92,25 @@ impl Appel {
         if fil.spawn(move || salon::tenir(depart)).is_err() {
             let _ = signaux.unbounded_send(Signal::Coupe("Le vocal ne démarre pas.".into()));
         }
-        (Appel { commun, apm, cibles, sons, _fin: fin }, recus)
+        (Appel { commun, apm, cibles, sons, partages, _fin: fin }, recus)
     }
 
-    /// Présent une fois connecté. `video` y publie et s'y abonne, avec `Room::subscribe`.
+    /// Présent une fois connecté, jusqu'à la fin de l'appel. `video` y publie et s'y abonne, avec
+    /// `Room::subscribe`.
+    ///
+    /// Le salon n'abonne à rien tout seul : `set_subscribed(true)` est à demander par piste.
+    /// `set_subscribed` et `publish_track` paniquent hors d'un contexte tokio. Garder cette valeur
+    /// ne prolonge pas l'appel.
     pub fn salon(&self) -> Option<Arc<livekit::Room>> {
-        None
+        self.commun.salon().clone()
     }
 
-    /// Écoute ou non le son du partage de cette personne, au volume de `Canal::Partages`.
-    pub fn ecouter_partage(&self, _utilisateur: i64, _actif: bool) {}
+    /// Écoute ou non le son du partage de cette personne, au volume de `Canal::Partages`. Vaut
+    /// aussi pour ses partages suivants, et se demande même avant la connexion.
+    pub fn ecouter_partage(&self, utilisateur: i64, actif: bool) {
+        // Appel déjà coupé : plus rien à écouter.
+        let _ = self.partages.send((utilisateur, actif));
+    }
 }
 
 impl MoteurAudio for Appel {
@@ -133,8 +146,7 @@ impl MoteurAudio for Appel {
             Canal::Voix => self.commun.volume_voix.ecrire(volume),
             Canal::Soundboard => self.commun.volume_sons.ecrire(volume),
             Canal::Personne(id) => self.commun.personne(id).volume.ecrire(volume),
-            // shortcut: le son des partages n'est pas reçu, à brancher avec le partage d'écran
-            Canal::Partages => {}
+            Canal::Partages => self.commun.volume_partages.ecrire(volume),
         }
     }
 
@@ -198,6 +210,7 @@ struct Commun {
     niveau_micro: Reel,
     volume_voix: Reel,
     volume_sons: Reel,
+    volume_partages: Reel,
     capte: Reel,
     envoye: Reel,
     parle: AtomicBool,
@@ -207,6 +220,8 @@ struct Commun {
     termine: AtomicBool,
     /// Jamais pris par le fil audio.
     personnes: Mutex<HashMap<i64, Arc<Personne>>>,
+    /// Jamais pris par le fil audio.
+    salon: Mutex<Option<Arc<livekit::Room>>>,
 }
 
 impl Default for Commun {
@@ -219,12 +234,14 @@ impl Default for Commun {
             niveau_micro: Reel::new(1.0),
             volume_voix: Reel::new(1.0),
             volume_sons: Reel::new(1.0),
+            volume_partages: Reel::new(1.0),
             capte: Reel::new(0.0),
             envoye: Reel::new(0.0),
             parle: AtomicBool::new(false),
             dernier_micro: AtomicI64::new(i64::MIN / 2),
             termine: AtomicBool::new(false),
             personnes: Mutex::default(),
+            salon: Mutex::default(),
         }
     }
 }
@@ -237,6 +254,10 @@ impl Commun {
 
     fn personnes(&self) -> MutexGuard<'_, HashMap<i64, Arc<Personne>>> {
         self.personnes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn salon(&self) -> MutexGuard<'_, Option<Arc<livekit::Room>>> {
+        self.salon.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn personne(&self, id: i64) -> Arc<Personne> {
