@@ -13,6 +13,7 @@ use crate::{
     Ressources,
     appel::{self, Phase},
     branchement,
+    bureau::propose_la_voix,
     composants::*,
     ecrans::{self, partage::PetitLecteur},
     etat::{Ecran, Etat, PageReglages, Superposition, icone_salon, image_serveur, statut},
@@ -458,6 +459,11 @@ fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<impl IntoElement + use<>> {
         _ => return None,
     };
     let fermable = lu.avis.as_ref() == Some(&texte);
+    let voix = propose_la_voix(&texte).then(|| {
+        let etat = etat.clone();
+        Bouton::new("a-la-voix", "Ouvrir quand je parle")
+            .on_click(move |_, _, cx| etat.update(cx, Etat::passer_a_la_voix))
+    });
     let etat = etat.clone();
     Some(
         div()
@@ -471,6 +477,7 @@ fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<impl IntoElement + use<>> {
             .bg(c.b3)
             .child(icone(dessin, c.voix))
             .child(div().min_w_0().child(texte))
+            .children(voix)
             .when(fermable, |d| {
                 d.child(BoutonIcone::new("fermer-avis", "x", "Fermer").on_click(move |_, _, cx| {
                     etat.update(cx, |etat, cx| {

@@ -14,10 +14,7 @@ use media_api::{OuvertureMicro, ProfilEcoute, ReductionBruit, ReglagesAudio};
 use protocole::{Ambiance, Gif};
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    bureau::PARLER,
-    theme::{self, Mode},
-};
+use crate::theme::{self, Mode};
 
 /// Un champ ajouté plus tard prend sa valeur par défaut dans un ancien fichier.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -114,8 +111,8 @@ impl Preferences {
                 1 => ReductionBruit::Douce,
                 _ => ReductionBruit::Forte,
             },
-            // Sans touche choisie, le micro ne s'ouvrirait jamais.
-            ouverture: if self.touche_parler && self.raccourcis[PARLER].is_some() {
+            // Même sans touche choisie : le micro ne s'ouvre jamais à la voix sans accord.
+            ouverture: if self.touche_parler {
                 OuvertureMicro::Touche
             } else {
                 OuvertureMicro::Voix

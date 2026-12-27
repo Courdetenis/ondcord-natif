@@ -11,16 +11,13 @@ use std::{
 
 use futures::{StreamExt as _, channel::mpsc::unbounded};
 use gpui_kit::{App, Context, Keystroke, Modifiers, OperatingSystem, SharedString, Task};
-use media_api::{
-    EtatTouche, Notification, Notifications, OuvertureMicro, Raccourci, RaccourcisGlobaux,
-    ReglagesAudio,
-};
+use media_api::{EtatTouche, Notification, Notifications, Raccourci, RaccourcisGlobaux};
 use protocole::{EtatRelation, IdSalon, IdUtilisateur, Message, MessageClient, Presence};
 
 use crate::{
     ecrans::discussion,
     etat::{Ecran, Etat, Superposition},
-    preferences::{Preferences, preferences},
+    preferences::{Preferences, modifier, preferences},
 };
 
 #[cfg(all(target_os = "linux", not(test)))]
@@ -144,8 +141,8 @@ pub(crate) struct Touches {
     tour: Arc<AtomicU64>,
     demandes: Vec<Raccourci>,
     ecoute: Option<Task<()>>,
-    /// Pourquoi le bureau n'écoute pas. Les raccourcis marchent alors fenêtre devant, et le micro
-    /// s'ouvre à la voix.
+    /// Pourquoi le bureau n'écoute pas. Les raccourcis marchent alors fenêtre devant, mais pas la
+    /// touche pour parler : le micro reste fermé.
     pub refus: Option<SharedString>,
 }
 
@@ -163,9 +160,10 @@ impl Etat {
             return;
         }
         self.demander_touches(voulus, cx);
-        if self.touches.refus.take().is_some() {
-            self.regler_son(cx);
-        }
+        self.touches.refus = None;
+        // L'avis de l'ancienne touche ne vaut plus.
+        self.avis.take_if(|avis| propose_la_voix(avis));
+        self.dire_micro_ferme(cx);
     }
 
     fn demander_touches(&mut self, voulus: Vec<Raccourci>, cx: &mut Context<Self>) {
@@ -208,12 +206,28 @@ impl Etat {
 
     fn sans_touches(&mut self, raison: String, cx: &mut Context<Self>) {
         self.touches.refus = Some(raison.into());
-        if preferences(cx).touche_parler {
-            self.avis = Some(
-                "Ton bureau refuse la touche pour parler : ton micro s'ouvre quand tu parles."
-                    .into(),
-            );
+        self.dire_micro_ferme(cx);
+        cx.notify();
+    }
+
+    /// Prévient, à chaque appel, que rien ne peut ouvrir le micro. Le bandeau propose la voix.
+    pub(crate) fn dire_micro_ferme(&mut self, cx: &App) {
+        let p = preferences(cx);
+        if !p.touche_parler || self.ligne.is_none() {
+            return;
         }
+        if p.raccourcis[PARLER].is_none() {
+            self.avis = Some(MICRO_SANS_TOUCHE.into());
+        } else if self.touches.refus.is_some() {
+            self.avis = Some(MICRO_SANS_BUREAU.into());
+        }
+    }
+
+    /// Le micro s'ouvre à la voix, parce que la personne vient de le demander.
+    pub(crate) fn passer_a_la_voix(&mut self, cx: &mut Context<Self>) {
+        modifier(cx, |p| p.touche_parler = false);
+        self.avis = None;
+        self.accorder_touches(cx);
         self.regler_son(cx);
     }
 
@@ -225,15 +239,6 @@ impl Etat {
             // La fermeture attend le fil du bureau.
             cx.background_executor().spawn(async move { drop(touches.bureau) }).detach();
         }
-    }
-
-    /// Le micro ne suit la touche que si elle est écoutée.
-    pub(crate) fn reglages_audio(&self, cx: &App) -> ReglagesAudio {
-        let mut reglages = preferences(cx).audio();
-        if self.touches.refus.is_some() {
-            reglages.ouverture = OuvertureMicro::Voix;
-        }
-        reglages
     }
 
     fn parler(&mut self, appuyee: bool) {
@@ -287,6 +292,14 @@ impl Etat {
             self.touche(&id, true, cx);
         }
     }
+}
+
+const MICRO_SANS_BUREAU: &str = "Ton bureau refuse la touche pour parler : ton micro reste fermé.";
+const MICRO_SANS_TOUCHE: &str = "Ta touche pour parler n'est pas choisie : ton micro reste fermé.";
+
+/// Cet avis se règle en passant à la voix.
+pub(crate) fn propose_la_voix(avis: &str) -> bool {
+    [MICRO_SANS_BUREAU, MICRO_SANS_TOUCHE].contains(&avis)
 }
 
 /// Au-delà, le bureau coupe de toute façon.
@@ -463,7 +476,10 @@ pub(crate) mod essais {
 #[cfg(test)]
 mod tests {
     use gpui_kit::{AppContext as _, TestAppContext};
-    use media_api::EtatTouche::{Appuyee, Relachee};
+    use media_api::{
+        EtatTouche::{Appuyee, Relachee},
+        OuvertureMicro,
+    };
 
     use super::{
         essais::{BUREAU, toucher},
@@ -473,7 +489,6 @@ mod tests {
         exemple::LE_CANAPE,
         faux_serveur::{FauxServeur, personne, refuser},
         images::essais::Media,
-        preferences::modifier,
     };
 
     #[test]
@@ -516,7 +531,6 @@ mod tests {
             e.vocal = Some(LE_CANAPE);
             e.ligne_d_essai(media.clone(), cx);
             e.accorder_touches(cx);
-            assert_eq!(e.reglages_audio(cx).ouverture, OuvertureMicro::Touche);
         });
         cx.run_until_parked();
         toucher("parler", Appuyee);
@@ -540,12 +554,16 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(BUREAU.with_borrow(|b| b.demandes.len()), 2);
 
-        // Le bureau ferme l'écoute : retour à la voix, et la fenêtre reprend les autres touches.
+        // Le bureau ferme l'écoute : le micro reste fermé, et la fenêtre reprend les autres touches.
+        let ouverture = |cx: &App| preferences(cx).audio().ouverture;
         BUREAU.with_borrow_mut(|b| b.recepteur = None);
         cx.run_until_parked();
         etat.update(cx, |e, cx| {
-            assert!(e.touches.refus.is_some() && e.avis.is_some());
-            assert_eq!(e.reglages_audio(cx).ouverture, OuvertureMicro::Voix);
+            assert!(e.touches.refus.is_some() && propose_la_voix(&e.avis.take().unwrap()));
+            assert_eq!(ouverture(cx), OuvertureMicro::Touche);
+            // Redit à l'appel suivant : parler dans le vide ne se remarque pas.
+            e.dire_micro_ferme(cx);
+            assert!(e.avis.is_some());
             e.touche_fenetre(&Keystroke::parse("ctrl-shift-m").unwrap(), cx);
             assert!(!e.appel.micro_coupe);
         });
@@ -560,6 +578,14 @@ mod tests {
         cx.run_until_parked();
         etat.read_with(cx, |e, _| {
             assert!(e.touches.refus.as_ref().unwrap().contains("pas de portail"));
+        });
+        // Effacer la touche ne l'ouvre pas non plus ; seul le bouton du bandeau le fait.
+        etat.update(cx, |e, cx| {
+            modifier(cx, |p| p.raccourcis[PARLER] = None);
+            assert_eq!(ouverture(cx), OuvertureMicro::Touche);
+            e.passer_a_la_voix(cx);
+            assert_eq!(ouverture(cx), OuvertureMicro::Voix);
+            assert!(e.avis.is_none());
         });
     }
 }

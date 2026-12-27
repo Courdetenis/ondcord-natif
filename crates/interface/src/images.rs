@@ -950,6 +950,20 @@ mod tests {
             &[(1330., 160.)],
         );
         photographier(&faux, "notifications", false, reglages(P::Notifications, false, false), &[]);
+        photographier(
+            &faux,
+            "micro-ferme",
+            false,
+            |e, cx| {
+                modifier(cx, |p| p.touche_parler = true);
+                e.aller(Page::Vocal(LE_CANAPE), cx);
+                entrer(e, &Media::default(), cx);
+                e.touches.refus = Some("non pris en charge : pas de portail".into());
+                e.appel.camera_demandee = true;
+                e.dire_micro_ferme(cx);
+            },
+            &[],
+        );
         photographier(&faux, "arrivee-micro", false, arrivee(Etape::Micro, false), &[]);
         photographier(
             &faux,

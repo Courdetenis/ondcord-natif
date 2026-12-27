@@ -156,7 +156,14 @@ pub struct Reglages {
 
 impl Reglages {
     pub fn new(etat: Entity<Etat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&etat, |_, _, cx| cx.notify()).detach();
+        cx.observe(&etat, |vue: &mut Self, _, cx| {
+            // Le bandeau de l'appel le change aussi.
+            if vue.reel {
+                vue.ouverture = usize::from(preferences(cx).touche_parler);
+            }
+            cx.notify();
+        })
+        .detach();
         let reel = etat.read(cx).client.is_some();
         let gardees = preferences(cx);
         let focus = cx.focus_handle();

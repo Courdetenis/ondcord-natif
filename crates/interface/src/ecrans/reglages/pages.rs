@@ -523,7 +523,7 @@ impl Reglages {
         let texte = match &self.etat.read(cx).touches.refus {
             Some(raison) => format!(
                 "Ton bureau n'écoute pas ces touches : {raison}. Elles marchent quand OndCord est \
-                 devant, et ton micro s'ouvre quand tu parles."
+                 devant, sauf celle pour parler."
             ),
             None if cfg!(windows) => {
                 "Elles marchent aussi derrière un jeu, à partir de ton premier appel.".into()
