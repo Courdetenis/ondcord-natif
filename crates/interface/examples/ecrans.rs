@@ -29,6 +29,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("initialisation : {erreur}");
         }
     });
+    // `FILM=1` garde aussi le mouvement qui suit le dernier clic.
+    let film = std::env::var_os("FILM").is_some();
     // `TAILLE=960x600` photographie une autre fenêtre ; les clics visent toujours 1440 × 900.
     let taille = std::env::var("TAILLE").ok();
     let taille = taille.as_deref().and_then(|t| t.split_once('x'));
@@ -60,6 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(())
             };
         dessiner(&mut cx, 5)?;
+        let mut reste = scene.clics.len();
         for (x, y) in scene.clics {
             let position = point(px(*x), px(*y));
             cx.update_window(fenetre, |_, window, cx| {
@@ -80,6 +83,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     window.dispatch_event(evenement, cx);
                 }
             })?;
+            reste -= 1;
+            // Le mouvement ouvert par le dernier clic, image par image.
+            if film && reste == 0 {
+                for i in 0..7 {
+                    cx.run_until_parked();
+                    cx.update_window(fenetre, |_, window, cx| {
+                        window.refresh();
+                        window.draw(cx).clear(cx);
+                    })?;
+                    let chemin = dossier.join(format!("{}-film-{i}.png", scene.nom));
+                    cx.capture_screenshot(fenetre)?.save(&chemin)?;
+                    cx.advance_clock(Duration::from_millis(40));
+                }
+            }
             dessiner(&mut cx, 4)?;
         }
         let chemin = dossier.join(format!("{}.png", scene.nom));

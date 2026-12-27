@@ -1,5 +1,7 @@
 //! Fenêtre modale : focus retenu à l'intérieur, Échap ou clic sur le voile pour fermer.
 
+use std::time::Instant;
+
 use gpui_kit::{
     App, BoxShadow, Entity, FocusHandle, IntoElement, KeyBinding, NoAction, Pixels, SharedString,
     Window,
@@ -9,6 +11,7 @@ use gpui_kit::{
     px,
 };
 
+use super::mouvement;
 use crate::{
     jetons::{self, e},
     theme::{contour, couleurs},
@@ -27,11 +30,13 @@ pub struct EtatModale {
     focus: FocusHandle,
     retour: Option<FocusHandle>,
     ouverte: bool,
+    /// Début de l'ouverture, pour son mouvement.
+    debut: Option<Instant>,
 }
 
 impl EtatModale {
     pub fn new(cx: &mut App) -> Self {
-        Self { focus: cx.focus_handle(), retour: None, ouverte: false }
+        Self { focus: cx.focus_handle(), retour: None, ouverte: false, debut: None }
     }
 
     pub fn est_ouverte(&self) -> bool {
@@ -41,6 +46,7 @@ impl EtatModale {
     pub fn ouvrir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.ouverte {
             self.ouverte = true;
+            self.debut = Some(cx.background_executor().now());
             self.retour = window.focused(cx);
             window.focus(&self.focus, cx);
             cx.notify();
@@ -68,13 +74,14 @@ pub fn modale(
     cx: &mut App,
 ) -> impl IntoElement {
     let c = couleurs(cx);
-    let (ouverte, focus) = {
+    let (ouverte, focus, debut) = {
         let etat = etat.read(cx);
-        (etat.ouverte, etat.focus.clone())
+        (etat.ouverte, etat.focus.clone(), etat.debut)
     };
     if !ouverte {
         return div().into_any_element();
     }
+    let t = debut.map_or(1., |debut| mouvement::avancee(debut, cx));
     let mut ombre: BoxShadow = contour(c.ombre.opacity(0.5), px(0.));
     ombre.offset.y = e(6.);
     ombre.blur_radius = e(12.);
@@ -85,14 +92,17 @@ pub fn modale(
         // Entrée ne ferme rien toute seule : les boutons de la fenêtre agissent.
         .on_ok(|_, _, _| false)
         .on_close(move |_, window, cx| etat.update(cx, |etat, cx| etat.fermer(window, cx)))
-        .backdrop(DialogBackdrop::new().size_full().bg(c.voile))
+        .backdrop(DialogBackdrop::new().size_full().bg(c.voile).opacity(t))
         .popup(
             DialogPopup::new()
                 .relative()
+                .top(px(16. * (1. - t)))
+                .opacity(t)
                 .w(largeur)
                 .rounded(jetons::RAYON_MODALE)
                 .bg(c.b2)
                 .shadow(vec![ombre, contour(c.filet, px(1.))])
+                .child(mouvement::battement())
                 .child(super::racine(cx).key_context(CONTEXTE).child(contenu)),
         )
         .into_any_element()

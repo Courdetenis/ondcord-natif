@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use super::Changement;
+use crate::composants::mouvement;
 
 use gpui_kit::{
     AnyElement, App, Axis, ElementId, Entity, FontWeight, SharedString, Window,
@@ -60,19 +61,22 @@ impl RenderOnce for Interrupteur {
             .w(e(10.))
             .h(e(6.))
             .rounded(e(3.))
-            .bg(if self.actif { c.succes } else { c.b4 })
+            .bg(c.b4)
             .when(!self.desactive, |s| s.cursor_pointer())
             .when(self.desactive, |s| s.opacity(0.45))
             .focus_visible(|s| s.shadow(halo))
-            .child(
-                div()
-                    .absolute()
-                    .top(e(0.75))
-                    .left(if self.actif { e(4.75) } else { e(0.75) })
-                    .size(e(4.5))
-                    .rounded_full()
-                    .bg(c.blanc),
-            )
+            .child(mouvement::ressort(
+                "fond",
+                self.actif,
+                div().absolute().inset_0().rounded(e(3.)).bg(c.succes),
+                |d, v| d.opacity(v.clamp(0., 1.)),
+            ))
+            .child(mouvement::ressort(
+                "bouton",
+                self.actif,
+                div().absolute().top(e(0.75)).size(e(4.5)).rounded_full().bg(c.blanc),
+                |d, v| d.left(e(0.75) + e(4.) * v),
+            ))
             .when_some(self.changement, |s, f| s.on_change(move |v, _, w, cx| f(v, w, cx)))
     }
 }

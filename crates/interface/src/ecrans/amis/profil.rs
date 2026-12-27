@@ -1,5 +1,6 @@
 //! Panneau de profil à droite (352 px) et son menu « retirer, bloquer ».
 
+use crate::composants::mouvement;
 use gpui_kit::{
     Context, Entity, KeyDownEvent, Window, base::Button, deferred, div, img, prelude::*, px,
 };
@@ -122,11 +123,14 @@ impl Render for Menu {
                         cx.notify();
                     })),
             )
-            .children(
-                menu.map(|menu| {
-                    div().absolute().top_full().right_0().pt(e(1.)).child(deferred(menu))
-                }),
-            )
+            .children(menu.map(|menu| {
+                div()
+                    .absolute()
+                    .top_full()
+                    .right_0()
+                    .pt(e(1.))
+                    .child(deferred(mouvement::menu(menu)))
+            }))
     }
 }
 

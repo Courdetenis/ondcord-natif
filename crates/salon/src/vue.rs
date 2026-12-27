@@ -1,6 +1,7 @@
-//! La vue Salon. Elle ne se redessine que sur un changement : aucune animation permanente.
+//! La vue Salon. Elle ne se redessine que sur un changement : une arrivée, une voix. Au repos, rien
+//! ne bouge.
 
-use std::sync::Arc;
+use std::{f32::consts::TAU, sync::Arc, time::Duration};
 
 use gpui_kit::{prelude::FluentBuilder, *};
 use protocole::{Bonhomme, Decor, IdUtilisateur};
@@ -29,6 +30,13 @@ struct Present {
     place: usize,
     voix: Voix,
 }
+
+/// Arrivée : le bonhomme rebondit sur sa place, en 350 ms environ.
+const REBOND: SpringConfig = SpringConfig::new(420., 24., 1.);
+/// Voix : il se redresse un peu à chaque ouverture de la bouche.
+const ELAN: SpringConfig = SpringConfig::new(500., 26., 1.);
+/// Hauteur de l'élan, en part de celle du bonhomme.
+const ELAN_HAUTEUR: f32 = 0.03;
 
 type Charge = ((Decor, bool), Option<Arc<Fond>>);
 
@@ -216,14 +224,44 @@ fn poser(image: &Arc<RenderImage>, r: Rect) -> impl IntoElement {
         .object_fit(ObjectFit::Fill)
 }
 
-/// Les cinq petites barres de l'étiquette, figées (maquettes, fonction `onde`).
+/// Le bonhomme : tombe sur sa place en arrivant, s'étire quand il parle. Ses pieds ne bougent pas.
+fn bonhomme(
+    image: &Arc<RenderImage>,
+    r: Rect,
+    id: IdUtilisateur,
+    parle: bool,
+) -> impl IntoElement + use<> {
+    let elan = SpringAnimation::new(ELAN).to(if parle { 1. } else { 0. });
+    let assis = img(image.clone())
+        .absolute()
+        .left(px(r.x))
+        .w(px(r.l))
+        .object_fit(ObjectFit::Fill)
+        .with_spring("elan", elan, move |d, v| {
+            let plus = r.h * ELAN_HAUTEUR * v;
+            d.top(px(r.y - plus)).h(px(r.h + plus))
+        });
+    div().absolute().left_0().size_full().child(assis).with_spring(
+        ("arrivee", id.0 as u64),
+        SpringAnimation::new(REBOND).to(1.).from(0.),
+        move |d, v| d.top(px(-r.h * 0.25 * (1. - v))).opacity(v.clamp(0., 1.)),
+    )
+}
+
+/// Les cinq petites barres de l'étiquette. Elles ondulent pendant que la personne parle, et partent
+/// avec l'étiquette jaune.
 fn barres(graine: usize) -> impl IntoElement {
     let graine = graine as f32;
-    div().flex().items_center().gap(px(2.)).h(px(14.)).children((0..5).map(move |i| {
-        let i = i as f32;
-        let v = ((i * 1.3 + graine).sin() * (i * 0.5 + graine).cos()).abs();
-        div().w(px(2.)).h(px(14. * (0.25 + 0.75 * v))).rounded(px(1.)).bg(rgb(0x2B1025))
-    }))
+    let dessin = move |d: Div, t: f32| {
+        d.children((0..5).map(move |i| {
+            let i = i as f32;
+            // Tours entiers : la boucle se referme sans saut. À 0, le dessin des maquettes.
+            let v = ((i * 1.3 + graine + TAU * t).sin() * (i * 0.5 + graine).cos()).abs();
+            div().w(px(2.)).h(px(14. * (0.25 + 0.75 * v))).rounded(px(1.)).bg(rgb(0x2B1025))
+        }))
+    };
+    let boucle = Animation::new(Duration::from_millis(1100)).repeat().with_max_fps(30.);
+    div().flex().items_center().gap(px(2.)).h(px(14.)).with_animation("barres", boucle, dessin)
 }
 
 fn icone(chemin: &'static str, couleur: Rgba) -> impl IntoElement {
@@ -357,7 +395,7 @@ impl Render for VueSalon {
                 let boite = places::boite(place);
                 let [x, y, l, h] = sprite.cadre;
                 let ouverte = voix.bouche_ouverte && personne.bonhomme.bouche_animee;
-                scene = scene.child(poser(
+                scene = scene.child(bonhomme(
                     &sprite.images[usize::from(ouverte)],
                     cadre.appliquer(Rect {
                         x: boite.x + x * boite.l,
@@ -365,6 +403,8 @@ impl Render for VueSalon {
                         l: l * boite.l,
                         h: h * boite.h,
                     }),
+                    personne.id,
+                    ouverte,
                 ));
                 let (x, y) = places::etiquette(decor, place);
                 etiquettes.push(Etiquette {

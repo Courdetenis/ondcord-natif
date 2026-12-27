@@ -1,5 +1,6 @@
 //! Liste déroulante : réglages audio, choix du micro et de la sortie.
 
+use crate::composants::mouvement;
 use gpui_kit::{
     App, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, KeyDownEvent, NoAction, Render,
     Role, ScrollHandle, SharedString, Subscription, Window, base::Select, deferred, div,
@@ -304,7 +305,13 @@ impl Render for ListeDeroulante {
             .child(champ)
             .when(self.ouverte, |d| {
                 d.child(
-                    div().absolute().top_full().left_0().w_full().pt(e(1.)).child(deferred(menu)),
+                    div()
+                        .absolute()
+                        .top_full()
+                        .left_0()
+                        .w_full()
+                        .pt(e(1.))
+                        .child(deferred(mouvement::menu(menu))),
                 )
             })
     }

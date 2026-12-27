@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::composants::mouvement;
 use gpui_kit::{AnyElement, App, Context, ImageSource, SharedString, Window, div, prelude::*, px};
 use protocole::{IdMessage, Role};
 
@@ -21,6 +22,26 @@ const AUTOCOLLANT: f32 = 160.;
 
 impl Discussion {
     pub(super) fn rangee(
+        &mut self,
+        rang: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rangee = self.rangee_posee(rang, window, cx);
+        let maintenant = cx.background_executor().now();
+        match self.arrivee {
+            // Repassé à l'écran plus tard, il ne rejoue rien.
+            Some((id, quand, nom))
+                if self.ids.get(rang) == Some(&id)
+                    && maintenant.saturating_duration_since(quand) < 2 * mouvement::OUVERTURE =>
+            {
+                mouvement::message(rangee, nom).into_any_element()
+            }
+            _ => rangee,
+        }
+    }
+
+    fn rangee_posee(
         &mut self,
         rang: usize,
         window: &mut Window,

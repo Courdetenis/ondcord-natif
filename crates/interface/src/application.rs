@@ -1,8 +1,10 @@
 //! La fenêtre : barre de titre, rail, colonne des salons, écran courant et fenêtre superposée.
 
+use crate::composants::mouvement;
 use gpui_kit::{
-    AnyView, App, Context, Entity, KeystrokeEvent, QuitMode, SharedString, TitlebarOptions, Window,
-    WindowBounds, WindowDecorations, WindowOptions, base::Button, div, prelude::*, px, size,
+    AnyView, App, Context, Div, Entity, KeystrokeEvent, QuitMode, SharedString, TitlebarOptions,
+    Window, WindowBounds, WindowDecorations, WindowOptions, base::Button, div, prelude::*, px,
+    size,
 };
 use protocole::{GenreSalon, IdSalon};
 
@@ -459,7 +461,7 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
 }
 
 /// Ce que la personne doit savoir sur sa connexion, sous la barre de titre.
-fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<impl IntoElement + use<>> {
+fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<Div> {
     let c = couleurs(cx);
     let lu = etat.read(cx);
     let dehors = matches!(lu.ecran, Ecran::Connexion | Ecran::Ouverture | Ecran::Bienvenue(_));
@@ -564,6 +566,8 @@ impl Render for Application {
         let _partante = self.petit.clone();
         let petit = self.petit(window, cx);
         let vue = self.vue(window, cx);
+        // Une page neuve entre en douceur ; la même, mise à jour, ne bouge pas.
+        let page = ("page", vue.entity_id());
         let superposee = self.superposition(window, cx);
         let rail = ecrans::avec_rail(ecran).then(|| self.rail(cx).into_any_element());
         let colonne = ecrans::avec_colonne(self.etat.read(cx))
@@ -575,7 +579,7 @@ impl Render for Application {
             .flex_col()
             .bg(c.b0)
             .child(BarreTitre)
-            .children(bandeau(&self.etat, cx))
+            .children(bandeau(&self.etat, cx).map(|b| mouvement::entree(b, "bandeau")))
             .child(
                 div()
                     .flex()
@@ -583,10 +587,13 @@ impl Render for Application {
                     .min_h_0()
                     .children(rail)
                     .children(colonne)
-                    .child(div().flex_1().min_w_0().h_full().child(vue)),
+                    .child(mouvement::entree(div().flex_1().min_w_0().h_full().child(vue), page)),
             )
             // Au-dessus du champ d'écriture et de la barre d'appel.
-            .children(petit.map(|p| div().absolute().right(e(5.)).bottom(e(22.)).child(p)))
+            .children(petit.map(|p| {
+                let p = mouvement::entree(div().child(p), "petit-lecteur");
+                div().absolute().right(e(5.)).bottom(e(22.)).child(p)
+            }))
             .children(superposee)
             .children(bords(window))
     }

@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use crate::composants::mouvement;
 use client_reseau::Liaison;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, KeystrokeEvent,
@@ -565,7 +566,7 @@ impl Soundboard {
             anchored()
                 .position(point(px(x), px(y)))
                 .snap_to_window_with_margin(e(2.))
-                .child(racine(cx).child(menu)),
+                .child(mouvement::menu(racine(cx).child(menu))),
         ))
     }
 

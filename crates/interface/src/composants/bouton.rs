@@ -119,7 +119,13 @@ impl RenderOnce for Bouton {
             .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
             .shadow(interieur)
-            .when(!self.desactive, |b| b.cursor_pointer().hover(|s| s.opacity(0.92)))
+            .relative()
+            .when(!self.desactive, |b| {
+                b.cursor_pointer()
+                    .hover(|s| s.opacity(0.92))
+                    // S'enfonce sous le doigt.
+                    .active(|s| s.top(px(1.)).opacity(0.85))
+            })
             .when(self.desactive, |b| b.opacity(0.45))
             .focus_visible(|s| s.shadow(halo))
             .when_some(self.icone, |b, nom| b.child(icone_pleine(nom, texte)))

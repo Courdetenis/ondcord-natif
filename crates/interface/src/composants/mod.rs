@@ -10,6 +10,7 @@ mod image;
 mod liste;
 mod message;
 mod modale;
+pub(crate) mod mouvement;
 mod navigation;
 mod parcours;
 mod saisie;

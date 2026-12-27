@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::composants::mouvement;
 use client_reseau::Reponse;
 use gpui_kit::{
     AppContext as _, ClipboardEntry, Context, Entity, ExternalPaths, FocusHandle, Focusable as _,
@@ -69,6 +70,8 @@ pub struct Discussion {
     liste: ListState,
     /// Ce que la liste connaît, pour ne lui signaler que les changements.
     ids: Vec<i64>,
+    /// Dernier message ajouté en bas, quand, et le nom de son mouvement : lui seul en a un.
+    arrivee: Option<(i64, Instant, i64)>,
     survole: Option<i64>,
     focus: HashMap<i64, FocusHandle>,
     panneau: Option<Panneau>,
@@ -191,6 +194,7 @@ impl Discussion {
             saisie,
             liste,
             ids: Vec::new(),
+            arrivee: None,
             survole: None,
             focus: HashMap::new(),
             panneau: None,
@@ -325,6 +329,15 @@ impl Discussion {
             .zip(ids[debut..].iter().rev())
             .take_while(|(a, b)| a == b)
             .count();
+        // Pas l'historique qui se charge. Le message provisoire que le serveur confirme garde le sien.
+        if debut > 0 && debut == self.ids.len() && ids.len() == debut + 1 {
+            self.arrivee = Some((ids[debut], cx.background_executor().now(), ids[debut]));
+        } else if let (Some(arrivee), Some(neuf)) = (&mut self.arrivee, ids.last())
+            && ids.len() == self.ids.len()
+            && self.ids.last() == Some(&arrivee.0)
+        {
+            arrivee.0 = *neuf;
+        }
         self.liste.splice(debut..self.ids.len() - fin, ids.len() - fin - debut);
         self.ids = ids;
     }
@@ -817,7 +830,9 @@ impl Render for Discussion {
                 }
             }))
             .child(self.saisie.clone())
-            .children(self.panneau.map(|p| self.panneau_saisie(p, window, cx)));
+            .children(self.panneau.map(|p| {
+                mouvement::panneau(self.panneau_saisie(p, window, cx), ("panneau", p as usize))
+            }));
 
         let centre = div()
             .group("centre")

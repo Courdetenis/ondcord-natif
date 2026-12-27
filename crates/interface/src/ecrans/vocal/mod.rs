@@ -5,6 +5,7 @@ mod grille;
 
 use std::{collections::HashMap, time::Duration};
 
+use crate::composants::mouvement;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, FontWeight, KeyDownEvent,
     SharedString, Window,
@@ -484,7 +485,7 @@ impl Vocal {
                     v.etat.update(cx, |e, cx| e.ouvrir(Superposition::Profil(id), cx));
                 },
             )));
-        centre().absolute().top_0().left_0().child(panneau)
+        centre().absolute().top_0().left_0().child(mouvement::entree(panneau, "ouverture"))
     }
 
     fn panneau(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {

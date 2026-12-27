@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use crate::composants::mouvement;
 use gpui_kit::{
     App, ClickEvent, ElementId, FontWeight, Hsla, ImageSource, SharedString, Window, base::Button,
     div, img, prelude::*, px,
@@ -94,6 +95,7 @@ impl RenderOnce for PastilleServeur {
             }
         };
         let halo_survol = halo.clone();
+        let id = self.id.clone();
         div()
             .relative()
             .flex()
@@ -114,18 +116,12 @@ impl RenderOnce for PastilleServeur {
                     .when_some(self.action, |b, f| b.on_click(move |e, w, cx| f(e, w, cx)))
                     .child(vignette),
             )
-            .when(self.selectionnee, |b| {
-                b.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top(e(2.5))
-                        .w(px(5.))
-                        .h(e(7.))
-                        .rounded_r(e(1.))
-                        .bg(c.accent),
-                )
-            })
+            .child(mouvement::ressort(
+                (id, "repere"),
+                self.selectionnee,
+                div().absolute().left_0().w(px(5.)).rounded_r(e(1.)).bg(c.accent),
+                |d, v| d.top(e(6.) - e(3.5) * v).h(e(7.) * v.max(0.)),
+            ))
             .when(self.non_lus > 0, |b| {
                 b.child(
                     div()
