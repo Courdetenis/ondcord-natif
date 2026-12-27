@@ -60,7 +60,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Tests
-        run: cargo test --workspace --locked
+        # Le serveur ne tourne que sous Linux, dans Docker.
+        run: cargo test --workspace --locked ${{ runner.os == 'Windows' && '--exclude ondcord-serveur' || '' }}
 
       # Espace Cargo à part, absent de --workspace : lui seul applique le correctif de GPUI.
       - name: Banc de rendu
