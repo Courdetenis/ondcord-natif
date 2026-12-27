@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "prototypes/*"]
-exclude = ["prototypes/rendu-video"]
+exclude = ["prototypes/rendu-video", "correctifs/zbus"]
 
 [workspace.package]
 version = "0.1.0"
@@ -62,3 +62,6 @@ debug = false
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
+
+[patch.crates-io]
+zbus = { path = "correctifs/zbus" }

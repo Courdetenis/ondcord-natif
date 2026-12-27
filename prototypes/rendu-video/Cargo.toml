@@ -57,6 +57,7 @@ windows = { version = "0.62.2", features = [
 ] }
 
 [patch.crates-io]
+zbus = { path = "../../correctifs/zbus" }
 gpui_renderer_wgpu = { path = "correctif/gpui_renderer_wgpu" }
 gpui_renderer_d3d11 = { path = "correctif/gpui_renderer_d3d11" }
 
