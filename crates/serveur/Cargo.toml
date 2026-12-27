@@ -25,6 +25,8 @@ ogg = "0.9.2"
 # libopus, compilé avec le serveur : il choisit ses calculs selon le processeur au démarrage.
 opus = "0.4.0"
 protocole.workspace = true
+# Certificats racines dans le binaire : l'image finale n'en contient pas.
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-webpki-roots"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"

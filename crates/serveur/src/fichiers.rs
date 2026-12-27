@@ -13,7 +13,7 @@ use axum::{
     Json,
     body::{Body, Bytes},
     extract::{Path, Query, State},
-    http::header,
+    http::{HeaderName, header},
     response::{IntoResponse, Response},
 };
 use futures_util::{Stream, StreamExt};
@@ -55,7 +55,7 @@ impl Drop for Temporaire {
 const INCONNU: &str = "application/octet-stream";
 
 /// Type constaté dans les octets. Tout ce qui n'est pas reconnu se télécharge sans s'afficher.
-fn type_reel(debut: &[u8]) -> &'static str {
+pub fn type_reel(debut: &[u8]) -> &'static str {
     match debut {
         [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => "image/png",
         [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
@@ -235,7 +235,7 @@ fn reecrire_gif(entree: &Chemin, sortie: &Chemin) -> anyhow::Result<(u32, u32)> 
 }
 
 /// Pour l'affichage seulement : jamais un chemin.
-fn nom_affiche(nom: &str) -> String {
+pub fn nom_affiche(nom: &str) -> String {
     let nom = nom.rsplit(['/', '\\']).next().unwrap_or_default();
     let nom: String = nom.chars().filter(|c| !c.is_control()).take(200).collect();
     let nom = nom.trim();
@@ -393,8 +393,13 @@ pub async fn lire(State(etat): App, moi: Moi, Path(empreinte): Path<String>) -> 
     let Some((empreinte, type_mime, octets)) = fichier else { return introuvable() };
     let fichier =
         tokio::fs::File::open(etat.reglages.donnees.join(DOSSIER).join(&empreinte)).await?;
-    let entetes = [
-        (header::CONTENT_TYPE, type_mime),
+    let entetes = entetes(&type_mime, octets);
+    Ok((entetes, Body::from_stream(ReaderStream::new(fichier))).into_response())
+}
+
+pub fn entetes(type_mime: &str, octets: impl ToString) -> [(HeaderName, String); 6] {
+    [
+        (header::CONTENT_TYPE, type_mime.into()),
         (header::CONTENT_LENGTH, octets.to_string()),
         // Ouvert dans un navigateur, un fichier piégé se télécharge au lieu de s'exécuter.
         (header::CONTENT_DISPOSITION, "attachment".into()),
@@ -402,8 +407,7 @@ pub async fn lire(State(etat): App, moi: Moi, Path(empreinte): Path<String>) -> 
         (header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'".into()),
         // Le droit de lire peut se perdre : seul le cache de l'application le garde.
         (header::CACHE_CONTROL, "private, no-store".into()),
-    ];
-    Ok((entetes, Body::from_stream(ReaderStream::new(fichier))).into_response())
+    ]
 }
 
 /// Efface les fichiers que plus rien n'utilise. D'abord le disque, puis la base : un fichier reste
