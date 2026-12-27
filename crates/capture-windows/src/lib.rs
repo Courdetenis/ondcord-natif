@@ -11,13 +11,15 @@ mod ecran;
 mod encodeur;
 mod gpu;
 mod h264;
+mod notifications;
 mod son;
 mod systeme;
 mod touches;
 mod webcam;
 
 use media_api::{
-    CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, RaccourcisGlobaux, Resultat,
+    CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, Notifications, RaccourcisGlobaux,
+    Resultat,
 };
 
 /// Écrans et fenêtres, par Windows Graphics Capture.
@@ -46,4 +48,10 @@ pub fn webcam() -> Box<dyn CaptureWebcam> {
 /// Appui et relâchement, même quand OndCord n'est pas devant, par Raw Input.
 pub fn raccourcis() -> Box<dyn RaccourcisGlobaux> {
     Box::<touches::Raccourcis>::default()
+}
+
+/// Notifications de Windows. La première pose l'identifiant `fr.ondcord.OndCord` et le raccourci du
+/// menu Démarrer s'il manque.
+pub fn notifications() -> Box<dyn Notifications> {
+    Box::<notifications::Notifications>::default()
 }
