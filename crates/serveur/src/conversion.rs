@@ -39,6 +39,7 @@ const DEBIT: i32 = 96_000;
 /// Il faut 400 ms pour mesurer un volume : un son plus court est mesuré en boucle.
 const MESURE_MIN: usize = 19_200;
 
+#[cfg(unix)]
 const MEMOIRE_MAX: u64 = 512 * 1024 * 1024;
 /// Commande interne du serveur, voir [`enfant`].
 pub const COMMANDE: &str = "convertir-son";
@@ -386,6 +387,7 @@ mod tests {
         enfant().unwrap();
     }
 
+    #[cfg(unix)]
     /// Un Vorbis valide, avec des tables de 16 Mo ajoutées devant les siennes.
     fn bombe() -> Vec<u8> {
         let mut lecteur = ogg::PacketReader::new(Cursor::new(VORBIS));
