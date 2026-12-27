@@ -2,7 +2,9 @@
 
 use std::collections::HashSet;
 
-use gpui_kit::{AnyElement, Context, Pixels, Window, base::slider::SliderState, div, prelude::*};
+use gpui_kit::{
+    AnyElement, Context, Entity, Pixels, Window, base::slider::SliderState, div, prelude::*,
+};
 use protocole::IdUtilisateur;
 use video::GenreVideo;
 
@@ -38,6 +40,13 @@ impl Vocal {
         cx: &mut Context<Self>,
     ) {
         self.partages.retain(|id, _| affiches.contains(id));
+        self.volumes.retain(|id, _| affiches.contains(id));
+        for &qui in affiches {
+            if !self.volumes.contains_key(&qui) {
+                let curseur = self.curseur_partage(qui, cx);
+                self.volumes.insert(qui, curseur);
+            }
+        }
         if self.etat.read(cx).client.is_none() {
             return;
         }
@@ -161,14 +170,10 @@ impl Vocal {
                     v.etat.update(cx, |e, cx| e.couper_partage(qui, !muet, cx));
                 })),
             )
-            // shortcut: un seul volume pour tous les partages ; le mixage (crate `audio`) n'en
-            // connaît qu'un. Un par partage quand `Canal` le permettra.
-            .child(
-                div()
-                    .flex()
-                    .w(e(24.))
-                    .child(Curseur::new(&self.volume_partages, "Volume des partages")),
-            )
+            .children(self.volumes.get(&qui).map(|volume| {
+                let nom = format!("Volume du partage de {nom}");
+                div().flex().w(e(24.)).child(Curseur::new(volume, nom))
+            }))
             .child(
                 BoutonIcone::new(("plein-partage", id), "corners-out", format!("Agrandir {nom}"))
                     .on_click(cx.listener(move |v, _, _, cx| v.voir(qui, cx))),
@@ -202,15 +207,20 @@ impl Vocal {
             .into_any_element()
     }
 
-    pub(super) fn curseur_partages(cx: &mut Context<Self>) -> gpui_kit::Entity<SliderState> {
-        let depart = preferences::preferences(cx).volumes[2];
+    /// Le volume de ce partage, pour moi seul. Le bouger remet le son.
+    fn curseur_partage(&self, qui: IdUtilisateur, cx: &mut Context<Self>) -> Entity<SliderState> {
+        let depart = preferences::preferences(cx).volume_du_partage(qui.0);
         let curseur =
             cx.new(|_| SliderState::new().min(0.).max(100.).step(5.).default_value(depart));
-        cx.observe(&curseur, |v: &mut Self, curseur, cx| {
+        cx.observe(&curseur, move |v: &mut Self, curseur, cx| {
             let valeur = curseur.read(cx).value().end();
-            preferences::modifier(cx, |p| p.volumes[2] = valeur);
-            v.etat.update(cx, |e, cx| e.regler_volumes(cx));
-            cx.notify();
+            preferences::modifier(cx, |p| {
+                p.partages.insert(qui.0, valeur);
+            });
+            v.etat.update(cx, |e, cx| {
+                e.regler_volumes(cx);
+                e.couper_partage(qui, false, cx);
+            });
         })
         .detach();
         curseur

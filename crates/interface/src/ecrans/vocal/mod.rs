@@ -14,7 +14,7 @@ use std::{
 
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, SharedString, Window, base::slider::SliderState,
-    div, prelude::*, relative,
+    div, prelude::*, px, relative,
 };
 use protocole::{Decor, GenreSalon, IdSalon, IdUtilisateur};
 use salon::{Personne, VueSalon};
@@ -23,7 +23,11 @@ use crate::{
     appel::{Mesure, Phase},
     composants::*,
     dates,
-    ecrans::{Scene, soundboard::Soundboard},
+    ecrans::{
+        Scene,
+        discussion::{Discussion, LARGEUR_PANNEAU, panneau_de_salon},
+        soundboard::Soundboard,
+    },
     etat::{Etat, Superposition, icone_salon},
     images::VueVideo,
     jetons::{self, e},
@@ -37,12 +41,13 @@ pub struct Vocal {
     vue: Entity<VueSalon>,
     soundboard: Entity<Soundboard>,
     grille: bool,
-    discussion: bool,
+    /// Ouverte à droite.
+    discussion: Option<Entity<Discussion>>,
     /// Regarder les partages en grand, et ceux que j'ai refermés.
     tous: bool,
     fermes: HashSet<IdUtilisateur>,
     partages: HashMap<IdUtilisateur, Entity<VueVideo>>,
-    volume_partages: Entity<SliderState>,
+    volumes: HashMap<IdUtilisateur, Entity<SliderState>>,
     /// Les webcams de la vue Grille, abonnées tant qu'elles sont là.
     webcams: HashMap<IdUtilisateur, Entity<VueVideo>>,
 }
@@ -94,11 +99,11 @@ impl Vocal {
             vue,
             soundboard,
             grille: false,
-            discussion: false,
+            discussion: None,
             tous: false,
             fermes: HashSet::new(),
             partages: HashMap::new(),
-            volume_partages: Self::curseur_partages(cx),
+            volumes: HashMap::new(),
             webcams: HashMap::new(),
         };
         vocal.asseoir(cx);
@@ -207,9 +212,12 @@ impl Vocal {
             ))
             .child(
                 BoutonIcone::new("discussion", "chat-circle", "Discussion du salon")
-                    .actif(self.discussion)
-                    .on_click(cx.listener(|v, _, _, cx| {
-                        v.discussion = !v.discussion;
+                    .actif(self.discussion.is_some())
+                    .on_click(cx.listener(|v, _, window, cx| {
+                        v.discussion = match v.discussion.take() {
+                            Some(_) => None,
+                            None => Some(panneau_de_salon(&v.etat, v.salon, window, cx)),
+                        };
                         cx.notify();
                     })),
             )
@@ -353,13 +361,17 @@ impl Vocal {
             .into_any_element()
     }
 
-    fn panneau(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn panneau(
+        &self,
+        vue: &Entity<Discussion>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         div()
             .flex()
             .flex_col()
             .flex_none()
-            .w(jetons::PANNEAU_DROIT)
+            .w(px(LARGEUR_PANNEAU))
             .h_full()
             .bg(c.b1)
             .child(
@@ -374,22 +386,12 @@ impl Vocal {
                     .child(
                         BoutonIcone::new("fermer-discussion", "x", "Fermer la discussion")
                             .on_click(cx.listener(|v, _, _, cx| {
-                                v.discussion = false;
+                                v.discussion = None;
                                 cx.notify();
                             })),
                     ),
             )
-            .child(div().flex_1().min_h_0().child(self.contenu_discussion(cx)))
-    }
-
-    /// Provisoire. Le lot D3 fournit la vue du salon `self.salon` : la créer à l'ouverture du
-    /// panneau et la rendre ici.
-    fn contenu_discussion(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .px(e(4.))
-            .text_color(couleurs(cx).discret)
-            .child("La discussion de ce salon arrive bientôt.")
-            .into_any_element()
+            .child(div().flex_1().min_h_0().child(vue.clone()))
     }
 }
 
@@ -458,7 +460,7 @@ impl Render for Vocal {
                         )
                     }),
             )
-            .when(self.discussion, |d| d.child(self.panneau(cx)))
+            .children(self.discussion.as_ref().map(|vue| self.panneau(vue, cx)))
     }
 }
 

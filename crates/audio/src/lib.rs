@@ -140,6 +140,7 @@ impl MoteurAudio for Appel {
             Canal::Voix => self.commun.volume_voix.ecrire(volume),
             Canal::Soundboard => self.commun.volume_sons.ecrire(volume),
             Canal::Personne(id) => self.commun.personne(id).volume.ecrire(volume),
+            Canal::Partage(id) => self.commun.personne(id).volume_partage.ecrire(volume),
             Canal::Partages => self.commun.volume_partages.ecrire(volume),
         }
     }
@@ -192,6 +193,7 @@ impl Reel {
 
 struct Personne {
     volume: Reel,
+    volume_partage: Reel,
     niveau: Reel,
 }
 
@@ -263,7 +265,13 @@ impl Commun {
     }
 
     fn personne(&self, id: i64) -> Arc<Personne> {
-        let neuve = || Arc::new(Personne { volume: Reel::new(1.0), niveau: Reel::new(0.0) });
+        let neuve = || {
+            Arc::new(Personne {
+                volume: Reel::new(1.0),
+                volume_partage: Reel::new(1.0),
+                niveau: Reel::new(0.0),
+            })
+        };
         self.personnes().entry(id).or_insert_with(neuve).clone()
     }
 }

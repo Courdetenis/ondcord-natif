@@ -518,6 +518,9 @@ impl Etat {
         for qui in p.personnes.keys().chain(&p.muets) {
             moteur.volume(Canal::Personne(*qui), p.volume_de(*qui));
         }
+        for (qui, volume) in &p.partages {
+            moteur.volume(Canal::Partage(*qui), volume / 100.);
+        }
     }
 
     /// Les niveaux ne se lisent que pendant un appel et fenêtre visible.

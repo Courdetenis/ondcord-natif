@@ -36,6 +36,8 @@ pub(crate) struct Preferences {
     pub volumes: [f32; 3],
     /// Volume choisi pour une personne, par identifiant.
     pub personnes: BTreeMap<i64, f32>,
+    /// Volume choisi pour le partage d'une personne. S'ajoute au volume des partages.
+    pub partages: BTreeMap<i64, f32>,
     /// Absent : le choix du système.
     pub animations_reduites: Option<bool>,
     /// Le feu, la guirlande et les étoiles bougent.
@@ -81,6 +83,7 @@ impl Default for Preferences {
             niveau_micro: 100.,
             volumes: [100.; 3],
             personnes: BTreeMap::new(),
+            partages: BTreeMap::new(),
             animations_reduites: None,
             decors_animes: true,
             // Sur un second écran, tout continue (décision d'Alexis).
@@ -142,6 +145,11 @@ impl Preferences {
         } else {
             self.personnes.get(&qui).copied().unwrap_or(100.) / 100.
         }
+    }
+
+    /// En pourcentage.
+    pub fn volume_du_partage(&self, qui: i64) -> f32 {
+        self.partages.get(&qui).copied().unwrap_or(100.)
     }
 }
 

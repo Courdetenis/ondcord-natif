@@ -74,6 +74,8 @@ pub enum Canal {
     Partages,
     /// Identifiant de l'utilisateur. S'ajoute au volume de [`Canal::Voix`].
     Personne(i64),
+    /// Le son du partage de cette personne. S'ajoute au volume de [`Canal::Partages`].
+    Partage(i64),
 }
 
 /// Valeurs crêtes de 0 à 1 depuis la lecture précédente.

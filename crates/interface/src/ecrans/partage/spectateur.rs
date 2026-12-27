@@ -59,13 +59,15 @@ impl Spectateur {
     ) -> Self {
         cx.observe(&etat, |_, _, cx| cx.notify()).detach();
         let reel = etat.read(cx).client.is_some();
-        let depart = if reel { preferences(cx).volumes[2] } else { 70. };
+        let depart = if reel { preferences(cx).volume_du_partage(qui.0) } else { 70. };
         let muet = etat.read(cx).partages_muets.contains(&qui);
         let volume = cx.new(|_| SliderState::new().default_value(depart));
         cx.observe(&volume, move |vue: &mut Self, volume, cx| {
             let valeur = volume.read(cx).value().end();
             if reel {
-                modifier(cx, |p| p.volumes[2] = valeur);
+                modifier(cx, |p| {
+                    p.partages.insert(qui.0, valeur);
+                });
                 vue.etat.update(cx, |etat, cx| etat.regler_volumes(cx));
             }
             vue.rendre_muet(false, cx);

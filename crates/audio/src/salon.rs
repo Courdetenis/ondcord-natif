@@ -227,8 +227,9 @@ async fn suivre(
                     let Some(entree) = places[rang].pop() else { continue };
                     let (fin, arret) = oneshot::channel();
                     let sid = piste.sid();
-                    let personne = (rang == 0).then(|| commun.personne(id));
-                    let reception = tokio::spawn(recevoir(piste, entree, personne, arret));
+                    let personne = commun.personne(id);
+                    let reception =
+                        tokio::spawn(recevoir(piste, entree, personne, rang == 0, arret));
                     receptions.insert(sid, (fin, rang, reception));
                 }
                 Some(RoomEvent::TrackUnsubscribed { track, .. }) => {
@@ -258,25 +259,26 @@ fn expliquer(raison: DisconnectReason) -> &'static str {
     }
 }
 
-/// Une piste du réseau vers sa file, jusqu'à `arret`. Rend la file. `personne` : pour une voix, son
-/// volume et son niveau ; celui des partages se règle au mixage.
+/// Une piste du réseau vers sa file, jusqu'à `arret`. Rend la file. `voix` : sinon,
+/// c'est le son de son partage, qui a son volume et pas de niveau à l'écran.
 async fn recevoir(
     piste: RemoteAudioTrack,
     mut entree: Entree,
-    personne: Option<Arc<Personne>>,
+    personne: Arc<Personne>,
+    voix: bool,
     mut arret: oneshot::Receiver<()>,
 ) -> Entree {
     let canaux = entree.canaux;
     let mut flux = NativeAudioStream::new(piste.rtc_track(), CADENCE as i32, canaux as i32);
     let mut bloc = Vec::with_capacity(BLOC * canaux);
-    let volume = || personne.as_ref().map_or(1.0, |p| p.volume.lire());
+    let volume = || if voix { personne.volume.lire() } else { personne.volume_partage.lire() };
     let mut gain = volume();
     loop {
         let trame = tokio::select! {
             _ = &mut arret => break,
             Some(trame) = flux.next() => trame,
         };
-        if let Some(personne) = &personne {
+        if voix {
             // Avant le volume : une personne baissée à zéro parle quand même à l'écran.
             let crete = trame.data.iter().fold(0, |c, x| x.unsigned_abs().max(c)) as f32 / 32768.0;
             personne.niveau.ecrire(crete.max(0.8 * personne.niveau.lire()));
@@ -286,7 +288,7 @@ async fn recevoir(
         bloc.extend(trame.data.iter().zip(rampe).map(|(x, g)| g * *x as f32 / 32768.0));
         entree.deposer(&bloc, maintenant());
     }
-    if let Some(personne) = &personne {
+    if voix {
         personne.niveau.ecrire(0.0);
     }
     entree

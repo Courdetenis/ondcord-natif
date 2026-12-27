@@ -448,10 +448,13 @@ fn son_d_un_partage() {
     let ecart = normal - a_droite;
     assert!(normal > -35.0 && (ecart.abs() < 1.5 || (ecart - 12.0).abs() < 1.5));
 
-    b.volume(Canal::Partages, 0.25);
+    // Le volume général et celui de ce partage se multiplient.
+    b.volume(Canal::Partages, 0.5);
+    b.volume(Canal::Partage(1), 0.5);
     dormir(0.5);
     let (quart, _) = ecouter(6.0);
     b.volume(Canal::Partages, 1.0);
+    b.volume(Canal::Partage(1), 1.0);
     b.volume(Canal::Voix, 0.0);
     b.volume(Canal::Personne(1), 0.0);
     dormir(0.5);
