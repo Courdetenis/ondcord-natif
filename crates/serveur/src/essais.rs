@@ -1900,6 +1900,10 @@ impl Essai {
         let requete = Request::builder()
             .method(methode)
             .uri(format!("/api/v1{chemin}"))
+            .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                8080,
+            ))))
             .header("x-forwarded-for", ip)
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(corps.to_string()))

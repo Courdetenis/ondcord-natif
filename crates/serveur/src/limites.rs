@@ -3,15 +3,15 @@
 use crate::echec::{Resultat, echec, refus};
 use argon2::{Argon2, PasswordHasher, PasswordVerifier, password_hash::phc::PasswordHash};
 use axum::{
-    extract::FromRequestParts,
+    extract::{ConnectInfo, FromRequestParts},
     http::{HeaderMap, request::Parts},
 };
 use protocole::{CodeErreur, Secret};
 use std::{
     collections::HashMap,
     convert::Infallible,
-    net::IpAddr,
-    sync::{Mutex, PoisonError},
+    net::{IpAddr, SocketAddr},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 use tokio::sync::Semaphore;
@@ -30,22 +30,31 @@ pub fn alea<const N: usize>() -> anyhow::Result<[u8; N]> {
     Ok(octets)
 }
 
-/// Adresse du client. Le serveur n'écoute que sur la machine : l'en-tête vient toujours de Caddy ou
-/// de Cloudflare, qui écrivent l'adresse constatée en dernier.
+/// Seul un relais sur la boucle locale peut transmettre une adresse de client.
 pub struct Ip(pub String);
 
 impl Ip {
-    fn lire(entetes: &HeaderMap) -> String {
+    fn lire(pair: Option<SocketAddr>, entetes: &HeaderMap) -> String {
+        let Some(pair) = pair else {
+            return "locale".into();
+        };
+        let ip = pair.ip().to_canonical();
+        if !ip.is_loopback() {
+            return Self::groupe(ip);
+        }
         let derniere = entetes.get_all("x-forwarded-for").iter().next_back();
         let adresse = derniere
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.rsplit(',').next())
             .and_then(|v| v.trim().parse::<IpAddr>().ok());
+        adresse.map_or_else(|| "locale".into(), |a| Self::groupe(a.to_canonical()))
+    }
+
+    fn groupe(adresse: IpAddr) -> String {
         match adresse {
             // Un abonné IPv6 reçoit souvent plusieurs /64, au plus un /48.
-            Some(IpAddr::V6(v6)) => format!("{:x?}", &v6.segments()[..3]),
-            Some(v4) => v4.to_string(),
-            None => "locale".into(),
+            IpAddr::V6(v6) => format!("{:x?}", &v6.segments()[..3]),
+            IpAddr::V4(v4) => v4.to_string(),
         }
     }
 }
@@ -53,7 +62,8 @@ impl Ip {
 impl<S: Send + Sync> FromRequestParts<S> for Ip {
     type Rejection = Infallible;
     async fn from_request_parts(parties: &mut Parts, _: &S) -> Result<Self, Infallible> {
-        Ok(Self(Self::lire(&parties.headers)))
+        let pair = parties.extensions.get::<ConnectInfo<SocketAddr>>().map(|p| p.0);
+        Ok(Self(Self::lire(pair, &parties.headers)))
     }
 }
 
@@ -108,25 +118,35 @@ pub fn hacher_maintenant(mot_de_passe: &[u8]) -> anyhow::Result<String> {
 }
 
 pub struct Hacheur {
-    places: Semaphore,
+    places: Arc<Semaphore>,
     /// Comparée quand le pseudo n'existe pas, pour que la réponse prenne le même temps.
     factice: String,
 }
 
 impl Hacheur {
     pub fn new() -> anyhow::Result<Self> {
-        Ok(Self { places: Semaphore::new(HACHAGES), factice: hacher_maintenant(&alea::<32>()?)? })
+        Ok(Self {
+            places: Arc::new(Semaphore::new(HACHAGES)),
+            factice: hacher_maintenant(&alea::<32>()?)?,
+        })
     }
 
     async fn calculer<T: Send + 'static>(
         &self,
         calcul: impl FnOnce() -> T + Send + 'static,
     ) -> Resultat<T> {
-        let place = tokio::time::timeout(Duration::from_secs(10), self.places.acquire()).await;
-        let _place = place.map_err(|_| {
+        let place =
+            tokio::time::timeout(Duration::from_secs(10), self.places.clone().acquire_owned())
+                .await;
+        let place = place.map_err(|_| {
             echec(CodeErreur::TropRapide, "Le serveur est occupé. Réessaie dans un instant.")
         })??;
-        Ok(tokio::task::spawn_blocking(calcul).await?)
+        // En cas d’annulation de la requête, le calcul déjà lancé garde sa place.
+        Ok(tokio::task::spawn_blocking(move || {
+            let _place = place;
+            calcul()
+        })
+        .await?)
     }
 
     pub async fn hacher(&self, mot_de_passe: Secret) -> Resultat<String> {
@@ -182,13 +202,24 @@ mod tests {
     }
 
     #[test]
+    fn adresse_directe_et_relais_local() {
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", "192.0.2.1".parse().unwrap());
+        for pair in ["192.0.2.2:80", "[::ffff:192.0.2.2]:80"] {
+            assert_eq!(Ip::lire(Some(pair.parse().unwrap()), &h), "192.0.2.2");
+        }
+        assert_eq!(Ip::lire(Some("[::1]:80".parse().unwrap()), &h), "192.0.2.1");
+        assert_eq!(Ip::lire(None, &h), "locale");
+    }
+
+    #[test]
     fn adresse_du_client() {
         let lue = |valeurs: &[&str]| {
             let mut entetes = HeaderMap::new();
             for v in valeurs {
                 entetes.append("x-forwarded-for", v.parse().unwrap());
             }
-            Ip::lire(&entetes)
+            Ip::lire(Some("127.0.0.1:8080".parse().unwrap()), &entetes)
         };
         assert_eq!(lue(&["1.1.1.1, 2.2.2.2"]), "2.2.2.2");
         assert_eq!(lue(&["1.1.1.1", "3.3.3.3"]), "3.3.3.3");

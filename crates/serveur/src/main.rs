@@ -300,7 +300,7 @@ async fn ecouter(ecoute: TcpListener, routes: Router) -> std::io::Result<()> {
             tracing::warn!(%erreur, "TCP_NODELAY refusé");
         }
     });
-    axum::serve(ecoute, routes).await
+    axum::serve(ecoute, routes.into_make_service_with_connect_info::<SocketAddr>()).await
 }
 
 /// L'image finale n'a ni shell ni curl : le binaire interroge lui-même le serveur.
