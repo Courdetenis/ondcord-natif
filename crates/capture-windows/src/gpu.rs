@@ -1,13 +1,14 @@
 //! Appareil Direct3D 11 et textures.
 
+use crate::encodeur::lister;
 use anyhow::{Context, Result, bail};
 use std::{
-    os::windows::io::{FromRawHandle, OwnedHandle},
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     sync::Arc,
 };
 use windows::{
     Win32::{
-        Foundation::{HMODULE, LUID, WAIT_ABANDONED, WAIT_OBJECT_0},
+        Foundation::{HANDLE, HMODULE, LUID, WAIT_ABANDONED, WAIT_OBJECT_0},
         Graphics::{
             Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1},
             Direct3D11::{
@@ -34,6 +35,7 @@ use windows::{
 pub struct Gpu {
     pub appareil: ID3D11Device1,
     pub contexte: ID3D11DeviceContext,
+    pub luid: LUID,
 }
 
 /// Cartes graphiques, celle de l'écran principal en premier.
@@ -58,10 +60,16 @@ impl Gpu {
     /// cartes. Windows y amène lui-même l'image d'un écran branché sur une autre.
     pub fn de_partage() -> Result<Self> {
         let cartes = cartes()?;
-        Self::nouveau(&cartes.first().context("aucune carte graphique")?.0)
+        let encode = |luid| lister(Some(luid)).is_ok_and(|encodeurs| !encodeurs.is_empty());
+        let (carte, luid) = cartes
+            .iter()
+            .find(|(_, luid)| encode(*luid))
+            .or(cartes.first())
+            .context("aucune carte graphique")?;
+        Self::nouveau(carte, *luid)
     }
 
-    fn nouveau(carte: &IDXGIAdapter1) -> Result<Self> {
+    fn nouveau(carte: &IDXGIAdapter1, luid: LUID) -> Result<Self> {
         let essai = |options| {
             let (mut appareil, mut contexte) = (None, None);
             // SAFETY: D3D_DRIVER_TYPE_UNKNOWN est obligatoire avec un adaptateur ; les sorties sont
@@ -92,7 +100,7 @@ impl Gpu {
         // SAFETY: l'interface est valide. Media Foundation et Windows Graphics Capture se servent
         // de l'appareil depuis leurs propres fils.
         let _ = unsafe { protection.SetMultithreadProtected(true) };
-        Ok(Self { appareil: appareil.cast().context("ID3D11Device1")?, contexte })
+        Ok(Self { appareil: appareil.cast().context("ID3D11Device1")?, contexte, luid })
     }
 
     fn creer(&self, d: &D3D11_TEXTURE2D_DESC) -> Result<ID3D11Texture2D> {
@@ -163,11 +171,19 @@ impl Partagee {
                 .context("CreateSharedHandle")?;
             OwnedHandle::from_raw_handle(brut.0)
         };
-        Ok(Self {
-            verrou: texture.cast().context("IDXGIKeyedMutex")?,
-            texture,
-            partage: Arc::new(partage),
-        })
+        Self::depuis(texture, Arc::new(partage))
+    }
+
+    /// Ouvre sur `gpu` une texture créée par un autre appareil de la même carte.
+    pub fn ouvrir(gpu: &Gpu, partage: Arc<OwnedHandle>) -> Result<Self> {
+        // SAFETY: `partage` garde le descripteur ouvert.
+        let texture = unsafe { gpu.appareil.OpenSharedResource1(HANDLE(partage.as_raw_handle())) }
+            .context("OpenSharedResource1")?;
+        Self::depuis(texture, partage)
+    }
+
+    fn depuis(texture: ID3D11Texture2D, partage: Arc<OwnedHandle>) -> Result<Self> {
+        Ok(Self { verrou: texture.cast().context("IDXGIKeyedMutex")?, texture, partage })
     }
 
     /// Exécute `action` pendant que l'autre appareil attend. `None` : texture encore prise.

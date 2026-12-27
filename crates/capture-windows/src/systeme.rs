@@ -4,6 +4,7 @@ use media_api::ErreurMedia;
 use std::sync::{Once, OnceLock};
 use windows::Win32::{
     Foundation::E_ACCESSDENIED,
+    Media::MediaFoundation::{MF_VERSION, MFSTARTUP_FULL, MFStartup},
     System::{
         Com::CoIncrementMTAUsage,
         Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
@@ -15,6 +16,14 @@ pub fn preparer_com() {
     static UNE_FOIS: Once = Once::new();
     // SAFETY: sans précondition. Le jeton rendu n'est jamais donné à CoDecrementMTAUsage.
     UNE_FOIS.call_once(|| drop(unsafe { CoIncrementMTAUsage() }));
+}
+
+/// Media Foundation, ouvert une fois et gardé jusqu'à la fin du programme.
+pub fn preparer_mf() -> windows::core::Result<()> {
+    static ETAT: OnceLock<windows::core::Result<()>> = OnceLock::new();
+    preparer_com();
+    // SAFETY: version de la crate. MFShutdown n'est jamais appelé.
+    ETAT.get_or_init(|| unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL) }).clone()
 }
 
 /// Temps de QueryPerformanceCounter en centaines de ns : l'horloge des images capturées.

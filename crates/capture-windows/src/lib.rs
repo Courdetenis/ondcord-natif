@@ -8,12 +8,22 @@
 mod calcul;
 mod conversion;
 mod ecran;
+mod encodeur;
 mod gpu;
+mod h264;
 mod systeme;
 
-use media_api::CaptureEcran;
+use media_api::{CaptureEcran, Encodeur, Resultat};
 
 /// Écrans et fenêtres, par Windows Graphics Capture.
 pub fn capture_ecran() -> Box<dyn CaptureEcran> {
     Box::<ecran::Capture>::default()
+}
+
+/// Encodeur H.264 de la carte graphique, par Media Foundation. À créer et utiliser sur un seul fil.
+///
+/// Lit seulement les images que [`capture_ecran`] laisse dans la carte graphique, et les met à la
+/// taille demandée.
+pub fn encodeur() -> Resultat<Box<dyn Encodeur>> {
+    Ok(Box::new(encodeur::Encodeur::nouveau().map_err(systeme::erreur)?))
 }
