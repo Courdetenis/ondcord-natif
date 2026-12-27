@@ -99,7 +99,7 @@ Règles :
 
 - La vague D (retours du premier essai à deux) et la maquette V6 sont dans `main`. Le détail est dans `docs/etat.md`.
 - Vérifié ici : tests de l'interface, du salon, du serveur, du client et du protocole ; clippy Linux et Windows ; appel réel ; les dix parties de `essai-reel.sh`.
-- CI de `b46c547` : Linux vert, applications construites. La vérification Windows a échoué sur le test cité plus haut, puis a été relancée. **Regarde son résultat :** `gh run view 52142769680`.
+- CI de `b46c547` : Linux vert, applications construites. La vérification Windows a échoué sur le test cité plus haut, et sa relance a été annulée par l'envoi suivant : ce test n'a donc pas repassé. **Regarde d'abord la CI du dernier commit :** `gh run list --branch main -L3`.
 - Paquets prêts dans `essais/` : NAS en `c6edd04`, applications en `b46c547`. Le serveur est identique entre les deux. Protocole version 2 : le NAS et les applications se mettent à jour ensemble.
 - À ma connaissance, Alexis n'a pas encore installé cette version. **Ses retours d'essai passent avant la suite.**
 
