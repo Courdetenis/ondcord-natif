@@ -6,6 +6,8 @@
 #![allow(unsafe_code)]
 
 mod ecran;
+#[cfg(test)]
+mod essais;
 mod gpu;
 mod identite;
 mod portail;

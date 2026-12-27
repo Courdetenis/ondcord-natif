@@ -2,7 +2,7 @@
 
 use std::{
     ffi::{CStr, c_void},
-    os::fd::{FromRawFd, OwnedFd, RawFd},
+    os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
     ptr::null,
     rc::Rc,
     sync::{Arc, OnceLock},
@@ -548,4 +548,35 @@ unsafe fn ouvrir_carte(egl: &Egl) -> Result<egl::Display> {
         }
     }
     Err(anyhow!("aucune carte graphique avec un nœud de rendu"))
+}
+
+/// Plans d'une image de `media-api`, pour [`Gpu::importer`].
+pub fn plans(dmabuf: &DmaBuf) -> Vec<(RawFd, u32, u32)> {
+    dmabuf.plans.iter().map(|p| (p.fd.as_raw_fd(), p.decalage, p.pas)).collect()
+}
+
+#[cfg(test)]
+impl Gpu {
+    pub fn remplir(&self, toile: &Toile, z: [u32; 4], c: [f32; 3]) {
+        toile.viser();
+        // SAFETY: voir `impl Gpu`.
+        unsafe {
+            self.gl.enable(glow::SCISSOR_TEST);
+            self.gl.scissor(z[0] as i32, z[1] as i32, z[2] as i32, z[3] as i32);
+            self.gl.clear_color(c[0], c[1], c[2], 1.0);
+            self.gl.clear(glow::COLOR_BUFFER_BIT);
+            self.gl.disable(glow::SCISSOR_TEST);
+        }
+    }
+
+    pub fn lire_rgba(&self, toile: &Toile, pixels: &mut [u8]) {
+        toile.viser();
+        let (l, h) = toile.taille();
+        assert!(pixels.len() >= (l * h * 4) as usize);
+        // SAFETY: voir `impl Gpu`. `pixels` contient toute l'image.
+        unsafe {
+            let sortie = glow::PixelPackData::Slice(Some(pixels));
+            self.gl.read_pixels(0, 0, l as i32, h as i32, glow::RGBA, glow::UNSIGNED_BYTE, sortie);
+        }
+    }
 }
