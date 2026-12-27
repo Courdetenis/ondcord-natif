@@ -1,10 +1,11 @@
 //! Champ d'écriture d'un salon : plusieurs lignes, Entrée envoie, Maj+Entrée va à la ligne.
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Render,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Render, Role,
     SharedString, Subscription, Window,
     base::input::{
-        IndentInline, InputEditorStyle, InputEvent, OutdentInline, Textarea, TextareaState,
+        IndentInline, InputAccessibility, InputEditorStyle, InputEvent, OutdentInline, Textarea,
+        TextareaState,
     },
     div,
     prelude::*,
@@ -134,6 +135,11 @@ impl Render for Saisie {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = couleurs(cx);
         self.etat.update(cx, |etat, _| {
+            let vu = etat.presentation();
+            etat.set_accessibility(
+                InputAccessibility::new(Some(Role::MultilineTextInput))
+                    .with_label(Some(vu.placeholder().clone())),
+            );
             etat.set_editor_style(InputEditorStyle {
                 foreground: c.texte,
                 muted_foreground: c.discret,

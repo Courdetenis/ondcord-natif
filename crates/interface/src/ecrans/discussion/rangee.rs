@@ -197,6 +197,7 @@ impl Discussion {
             || focus.contains_focused(window, cx);
         let actions =
             (montrer && id > 0).then(|| self.actions(id, auteur == moi, message.epingle, cx));
+        let nom_lu = format!("Message de {}", self.etat.read(cx).nom(auteur));
         let jour = message.jour();
         let jour = (jour_avant.as_ref() != Some(&jour)).then(|| SeparateurDate::new(jour));
         let dernier = rang + 1 == self.ids.len();
@@ -211,6 +212,8 @@ impl Discussion {
             .child(
                 div()
                     .id(("rangee", id as usize))
+                    .role(gpui_kit::Role::ListItem)
+                    .aria_label(nom_lu)
                     .relative()
                     .flex()
                     .flex_col()

@@ -515,6 +515,7 @@ impl Soundboard {
         let ligne = |cle: &'static str, texte: &'static str, dessin, couleur, supprimer| {
             let vue = cx.entity();
             Button::new(cle)
+                .accessibility_label(texte)
                 .justify_start()
                 .gap(e(2.5))
                 .h(jetons::CONTROLE)
