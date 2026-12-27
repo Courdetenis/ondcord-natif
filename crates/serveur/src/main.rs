@@ -31,6 +31,7 @@ use axum::{
     middleware::from_fn,
     response::Html,
     routing::{delete, get, patch, post, put},
+    serve::ListenerExt,
 };
 use livekit_api::{
     access_token::TokenVerifier, services::room::RoomClient, webhooks::WebhookReceiver,
@@ -233,6 +234,12 @@ async fn servir(adresse: SocketAddr) -> anyhow::Result<()> {
     });
     let ecoute = tokio::net::TcpListener::bind(adresse).await?;
     tracing::info!(%adresse, protocole = protocole::VERSION, "serveur prêt");
+    // Sans cela, un petit message attend parfois 40 ms le suivant.
+    let ecoute = ecoute.tap_io(|prise| {
+        if let Err(erreur) = prise.set_nodelay(true) {
+            tracing::warn!(%erreur, "TCP_NODELAY refusé");
+        }
+    });
     axum::serve(ecoute, application(etat)?).await?;
     Ok(())
 }
