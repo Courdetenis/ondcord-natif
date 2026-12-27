@@ -8,6 +8,7 @@ use super::{
     exemple,
 };
 use crate::{
+    appel::Phase,
     composants::*,
     jetons::{self, e},
     theme::{CouleurPad, couleurs},
@@ -42,12 +43,18 @@ impl Reglages {
         let c = couleurs(cx);
         let (voix, retour) = (c.anneau, CouleurPad::Ciel.couleur());
         let silence = if c.clair { c.b4 } else { c.blanc.opacity(0.22) };
-        let actif = self.test;
+        let en_appel = self.etat.read(cx).phase() == Some(Phase::Dedans);
+        let actif = self.test && (!self.reel || en_appel);
+        let mesures: Option<Vec<_>> = self.reel.then(|| self.mesures.iter().copied().collect());
+        let entendues = mesures.clone();
         let vue = cx.entity();
         let bouton = if actif {
             Bouton::new("test", "Arrêter le test").icone("stop")
         } else {
-            Bouton::new("test", "Tester le micro").icone("play").principal()
+            Bouton::new("test", "Tester le micro")
+                .icone("play")
+                .principal()
+                .desactive(self.reel && !en_appel)
         };
         let rangee = |nom: &'static str, detail: &'static str, courbe: AnyElement| {
             div()
@@ -91,13 +98,16 @@ impl Reglages {
                             .child(div().titre(jetons::TITRE_18).child("Anti-écho"))
                             .child(div().text_color(c.secondaire).child(if actif {
                                 "Ce que ton micro capte, et ce que tes amis entendent"
+                            } else if self.reel && !en_appel {
+                                "Rejoins un salon vocal pour comparer les deux courbes"
                             } else {
                                 "Lance le test et parle pour comparer les deux courbes"
                             })),
                     )
                     .child(bouton.on_click(move |_, _, cx| {
                         vue.update(cx, |v, cx| {
-                            v.test = !v.test;
+                            v.test = !actif;
+                            v.mesures.clear();
                             cx.notify();
                         });
                     })),
@@ -105,10 +115,16 @@ impl Reglages {
             .child(rangee(
                 "Ton micro",
                 "Ta voix et tes enceintes",
-                courbe(move |i| match exemple::micro(i) {
-                    _ if !actif => (0., silence),
-                    (h, true) => (h, retour),
-                    (h, false) => (h, voix),
+                courbe(move |i| match &mesures {
+                    Some(m) => m
+                        .get(i)
+                        .filter(|_| actif)
+                        .map_or((0., silence), |n| (n.capte, if n.parle { voix } else { retour })),
+                    None => match exemple::micro(i) {
+                        _ if !actif => (0., silence),
+                        (h, true) => (h, retour),
+                        (h, false) => (h, voix),
+                    },
                 })
                 .into_any_element(),
             ))
@@ -116,9 +132,15 @@ impl Reglages {
             .child(rangee(
                 "Tes amis",
                 "Ta voix seule",
-                courbe(move |i| match exemple::amis(i) {
-                    (h, true) if actif => (h, voix),
-                    _ => (0., silence),
+                courbe(move |i| match &entendues {
+                    Some(m) => m
+                        .get(i)
+                        .filter(|n| actif && n.parle)
+                        .map_or((0., silence), |n| (n.envoye, voix)),
+                    None => match exemple::amis(i) {
+                        (h, true) if actif => (h, voix),
+                        _ => (0., silence),
+                    },
                 })
                 .into_any_element(),
             ))
@@ -165,6 +187,10 @@ impl Reglages {
                 self.ouverture,
                 cx,
             ))
+            .when(self.reel, |d| {
+                let texte = "Avec une touche : pas encore disponible";
+                d.child(explication(texte, cx).mt(e(2.)))
+            })
             .when(self.ouverture == 1, |d| {
                 d.child(explication("La touche se choisit dans Raccourcis", cx).mt(e(2.)))
             });

@@ -503,10 +503,12 @@ impl Render for Spectateur {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = couleurs(cx);
         let flux = self.flux(cx);
-        let ecran = self.etat.read(cx).ecran;
         // La maquette n'a pas la colonne des salons : la vue la recouvre.
-        let colonne =
-            if crate::ecrans::avec_colonne(ecran) { jetons::COLONNE_SALONS } else { px(0.) };
+        let colonne = if crate::ecrans::avec_colonne(self.etat.read(cx)) {
+            jetons::COLONNE_SALONS
+        } else {
+            px(0.)
+        };
         let (gauche, haut) = if self.plein {
             (colonne + jetons::RAIL, jetons::BARRE_TITRE)
         } else {

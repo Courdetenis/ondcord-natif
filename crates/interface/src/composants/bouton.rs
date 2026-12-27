@@ -11,6 +11,9 @@ use crate::{
     theme::{contour, couleurs, filet_interieur},
 };
 
+/// Ce que dit une fonction pas encore branchée au serveur ou au média.
+pub(crate) const INDISPONIBLE: &str = "Pas encore disponible";
+
 pub(crate) type Action = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -125,6 +128,7 @@ pub struct BoutonIcone {
     actif: bool,
     /// Largeur et taille d'icône dans un champ, icône en texte discret.
     champ: Option<(Pixels, Pixels)>,
+    indisponible: bool,
     action: Option<Action>,
 }
 
@@ -134,12 +138,26 @@ impl BoutonIcone {
         icone: &'static str,
         nom: impl Into<SharedString>,
     ) -> Self {
-        Self { id: id.into(), icone, nom: nom.into(), actif: false, champ: None, action: None }
+        Self {
+            id: id.into(),
+            icone,
+            nom: nom.into(),
+            actif: false,
+            champ: None,
+            indisponible: false,
+            action: None,
+        }
     }
 
     /// Élément sélectionné : fond et icône pleine.
     pub fn actif(mut self, actif: bool) -> Self {
         self.actif = actif;
+        self
+    }
+
+    /// Grisé, avec « Pas encore disponible ».
+    pub(crate) fn indisponible(mut self, indisponible: bool) -> Self {
+        self.indisponible = indisponible;
         self
     }
 
@@ -174,11 +192,13 @@ impl RenderOnce for BoutonIcone {
             .w(largeur)
             .h(jetons::CONTROLE)
             .rounded(jetons::RAYON_LIGNE)
-            .cursor_pointer()
+            .disabled(self.indisponible)
+            .when(self.indisponible, |b| b.opacity(0.45))
+            .when(!self.indisponible, |b| b.cursor_pointer())
             .when(self.actif, |b| b.bg(c.b3))
             .hover(|s| s.bg(c.b3))
             .focus_visible(|s| s.shadow(halo))
-            .tooltip(infobulle(self.nom))
+            .tooltip(infobulle(if self.indisponible { INDISPONIBLE.into() } else { self.nom }))
             .child(dessin.size(taille))
             .when_some(self.action, |b, action| b.on_click(move |ev, w, cx| action(ev, w, cx)))
     }

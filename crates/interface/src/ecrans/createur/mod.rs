@@ -15,8 +15,8 @@ use protocole::{Accessoire, Bonhomme, CouleurAccessoire, CouleurCorps, CouleurJo
 pub use choix::Choix;
 
 use crate::{
-    composants::{Etapes, Typo as _, cerne, icone},
-    ecrans::Scene,
+    composants::{Typo as _, cerne, icone},
+    ecrans::{Scene, bienvenue::etapes},
     etat::{Ecran, Etape, Etat},
     jetons::{self, e},
     theme::{couleurs, filet_interieur},
@@ -96,6 +96,7 @@ impl Createur {
         let c = couleurs(cx);
         let halo = c.halo(c.b0, c.accent);
         let (avant, apres) = voisines(etape);
+        let reel = self.etat.read(cx).client.is_some();
         let aller = |vers: Etape| {
             let etat = self.etat.clone();
             move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
@@ -123,12 +124,15 @@ impl Createur {
             .justify_between()
             .mt_auto()
             .pt(e(4.))
-            .child(
-                bouton("retour", "Retour")
-                    .child(icone("arrow-left", c.texte))
-                    .child("Retour")
-                    .on_click(aller(avant)),
-            )
+            // Le compte existe déjà : on ne revient pas à sa création.
+            .child(div().when(!(reel && avant == Etape::Compte), |d| {
+                d.child(
+                    bouton("retour", "Retour")
+                        .child(icone("arrow-left", c.texte))
+                        .child("Retour")
+                        .on_click(aller(avant)),
+                )
+            }))
             .child(
                 bouton("continuer", "Continuer")
                     .px(e(7.))
@@ -173,6 +177,7 @@ fn au_hasard(actuel: Bonhomme, mut de: u64) -> Bonhomme {
 impl Render for Createur {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = couleurs(cx);
+        let reel = self.etat.read(cx).client.is_some();
         let etape = match self.etat.read(cx).ecran {
             Ecran::Bienvenue(etape) => etape,
             _ => Etape::Couleur,
@@ -198,7 +203,7 @@ impl Render for Createur {
                     .pb(e(10.))
                     .pl(gauche)
                     .pr(droite)
-                    .child(Etapes::new(["Bonhomme", "Micro", "Webcam", "Prêt"], 0))
+                    .child(etapes(0, reel))
                     .child(
                         div()
                             .mt(e(10.))

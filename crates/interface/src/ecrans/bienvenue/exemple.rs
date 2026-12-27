@@ -1,5 +1,4 @@
-//! Données d'exemple du groupe et situations à photographier. À retirer quand `client-reseau` et
-//! le moteur audio les fourniront.
+//! Données d'exemple du groupe et situations à photographier.
 
 use gpui_kit::Context;
 

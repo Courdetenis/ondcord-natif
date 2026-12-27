@@ -1,18 +1,24 @@
 //! La fenêtre : barre de titre, rail, colonne des salons, écran courant et fenêtre superposée.
 
 use gpui_kit::{
-    AnyView, App, Context, Entity, SharedString, TitlebarOptions, Window, WindowBounds,
+    AnyView, App, Context, Entity, QuitMode, SharedString, TitlebarOptions, Window, WindowBounds,
     WindowDecorations, WindowOptions, base::Button, div, prelude::*, px, size,
 };
 use protocole::{GenreSalon, IdSalon};
 
+use client_reseau::{Client, Liaison, Nouvelle};
+use futures::{StreamExt as _, channel::mpsc::UnboundedReceiver};
+
 use crate::{
     Ressources,
+    appel::{self, Phase},
+    branchement,
     composants::*,
     ecrans,
     etat::{Ecran, Etat, PageReglages, Superposition, icone_salon, image_serveur, statut},
     exemple,
     jetons::{self, e},
+    preferences,
     theme::{self, couleurs},
 };
 
@@ -23,13 +29,22 @@ pub struct Application {
     superposee: Option<(Superposition, AnyView)>,
 }
 
-/// Ouvre l'application avec les données d'exemple.
+/// Ouvre l'application sur la session gardée, ou sur l'écran de connexion.
 pub fn lancer() {
     gpui_kit::application().with_assets(Ressources).run(|cx| {
         if let Err(erreur) = crate::initialiser(cx) {
             eprintln!("démarrage impossible : {erreur}");
             return cx.quit();
         }
+        let (config, cache) = branchement::dossiers();
+        preferences::charger(config.join("reglages.json"), cx);
+        let (client, nouvelles) = match Client::demarrer(cache) {
+            Ok(pret) => pret,
+            Err(erreur) => {
+                eprintln!("démarrage impossible : {erreur}");
+                return cx.quit();
+            }
+        };
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1440.), px(900.)), cx)),
             window_min_size: Some(size(px(960.), px(600.))),
@@ -46,9 +61,10 @@ pub fn lancer() {
         let fenetre = gpui_kit::open_window(options, cx, |window, cx| {
             window.set_window_title("OndCord");
             theme::suivre_systeme(window, cx);
-            cx.new(Application::exemple)
+            cx.new(|cx| Application::reelle(client, nouvelles, window, cx))
         });
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        // C'est `Application` qui quitte, une fois l'appel raccroché.
+        cx.set_quit_mode(QuitMode::Explicit);
         cx.spawn(async move |cx| {
             if let Err(erreur) = fenetre.await {
                 eprintln!("fenêtre impossible : {erreur:#}");
@@ -60,8 +76,52 @@ pub fn lancer() {
 }
 
 impl Application {
+    /// Reliée au serveur : chaque nouvelle passe par [`branchement::recevoir`].
+    pub(crate) fn reelle(
+        client: Client,
+        mut nouvelles: UnboundedReceiver<Nouvelle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let etat = cx.new(|_| Etat::reel(client));
+        // Selon le système, la fenêtre naît déjà devant et rien ne le signale ensuite.
+        etat.update(cx, |etat, _| etat.fenetre_active = window.is_window_active());
+        let suivi = etat.clone();
+        cx.spawn(async move |_, cx| {
+            while let Some(nouvelle) = nouvelles.next().await {
+                cx.update(|cx| branchement::recevoir(&suivi, nouvelle, cx));
+            }
+        })
+        .detach();
+        let suivi = etat.clone();
+        cx.on_window_closed(move |cx, _| {
+            let fin = appel::raccrocher_et_attendre(&suivi, cx);
+            cx.spawn(async move |cx| {
+                fin.await;
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        })
+        .detach();
+        let devant = |vue: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            let active = window.is_window_active();
+            vue.etat.update(cx, |etat, cx| {
+                etat.fenetre_active = active;
+                etat.accorder_lecture(cx);
+            });
+            branchement::marquer_lu(&vue.etat, cx);
+        };
+        cx.observe_window_activation(window, devant).detach();
+        Self::avec(etat, cx)
+    }
+
+    /// Données d'exemple, pour les photos et les essais.
     pub fn exemple(cx: &mut Context<Self>) -> Self {
         let etat = cx.new(|_| exemple::etat());
+        Self::avec(etat, cx)
+    }
+
+    fn avec(etat: Entity<Etat>, cx: &mut Context<Self>) -> Self {
         cx.observe(&etat, |_, etat, cx| {
             accorder(&etat, cx);
             cx.notify();
@@ -110,24 +170,27 @@ impl Application {
         let etat = self.etat.read(cx);
         let prive = matches!(etat.ecran, Ecran::Amis | Ecran::Prive(_));
         let ajout = self.etat.clone();
+        let en_attente = etat.prives_en_attente();
         RailServeurs::default()
             .child(
                 PastilleServeur::new("prives", "Messages privés")
                     .icone("chats-circle")
                     .selectionnee(prive)
-                    .non_lus(2)
+                    .non_lus(en_attente)
                     .on_click(self.aller(Ecran::Amis)),
             )
             .child(separateur_rail(cx))
             .children(etat.serveurs.iter().map(|s| {
                 let non_lus = etat.salons_de(s.id, false).map(|salon| etat.non_lus(salon.id)).sum();
                 let actif = !prive && etat.serveur == s.id;
-                let premier = etat.salons_de(s.id, false).next().map(|s| s.id);
+                let (montrer, id) = (self.etat.clone(), s.id);
                 PastilleServeur::new(("serveur", s.id.0 as usize), s.nom.clone())
                     .image(image_serveur(&s.image, cx))
                     .selectionnee(actif)
                     .non_lus(if actif { 0 } else { non_lus })
-                    .when_some(premier, |p, id| p.on_click(self.aller(Ecran::Texte(id))))
+                    .on_click(move |_, _, cx| {
+                        montrer.update(cx, |etat, cx| etat.montrer_serveur(id, cx));
+                    })
             }))
             .child(
                 PastilleServeur::new("ajouter", "Créer ou rejoindre un serveur")
@@ -221,11 +284,13 @@ fn icone_vocal(salon: &protocole::Salon) -> &'static str {
 /// Donne à la fenêtre l'ambiance du serveur montré.
 pub(crate) fn accorder(etat: &Entity<Etat>, cx: &mut App) {
     let etat = etat.read(cx);
-    if etat.superposition == Some(Superposition::CreerServeur) {
+    if let Some(Superposition::CreerServeur | Superposition::Rejoindre) = etat.superposition {
         return; // Cette fenêtre fait essayer les ambiances.
     }
     let serveur = match etat.ecran {
-        Ecran::Texte(_) | Ecran::Vocal(_) | Ecran::Partage(..) => Some(etat.serveur),
+        Ecran::Texte(_) | Ecran::Vocal(_) | Ecran::Partage(..) | Ecran::Accueil => {
+            Some(etat.serveur)
+        }
         Ecran::ReglagesServeur(id) => Some(id),
         _ => None,
     };
@@ -236,7 +301,7 @@ pub(crate) fn accorder(etat: &Entity<Etat>, cx: &mut App) {
 /// Bas de la colonne de gauche, commun aux serveurs et aux messages privés.
 pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElement + use<> {
     let c = couleurs(cx);
-    let (nom, image, presence, appel, salon, nombre, dans_le_vocal) = etat.update(cx, |etat, _| {
+    let (nom, image, presence, appel, salon, detail, dans_le_vocal) = etat.update(cx, |etat, _| {
         let moi = etat.moi;
         (
             etat.nom(moi),
@@ -244,7 +309,19 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
             etat.utilisateur(moi).map(|u| u.presence),
             etat.appel,
             etat.vocal.and_then(|id| etat.salon(id)).cloned(),
-            etat.vocal.map_or(0, |id| etat.presents_dans(id).count()),
+            etat.vocal.map_or_else(String::new, |id| {
+                let nombre = etat.presents_dans(id).count();
+                match (etat.client.is_some(), nombre) {
+                    (false, _) => format!("18 ms, {nombre} personnes"),
+                    (true, _) if etat.phase() != Some(Phase::Dedans) => match etat.phase() {
+                        Some(Phase::Entree) => "Connexion…".into(),
+                        Some(_) => "Nouvel essai en cours…".into(),
+                        None => "Connexion perdue".into(),
+                    },
+                    (true, 2..) => format!("{nombre} personnes"),
+                    (true, _) => "Tu es seul pour l'instant".into(),
+                }
+            }),
             matches!(etat.ecran, Ecran::Vocal(_) | Ecran::Partage(..)),
         )
     });
@@ -285,7 +362,7 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
                                 div()
                                     .taille(jetons::TEXTE_SECONDAIRE)
                                     .text_color(c.discret)
-                                    .child(format!("18 ms, {nombre} personnes")),
+                                    .child(detail),
                             ),
                     )
                     .child(
@@ -345,6 +422,47 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
         )
 }
 
+/// Ce que la personne doit savoir sur sa connexion, sous la barre de titre.
+fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<impl IntoElement + use<>> {
+    let c = couleurs(cx);
+    let lu = etat.read(cx);
+    let dehors = matches!(lu.ecran, Ecran::Connexion | Ecran::Ouverture | Ecran::Bienvenue(_));
+    let (dessin, texte): (_, SharedString) = match (lu.liaison, &lu.avis) {
+        (Some(Liaison::VersionIncompatible), _) => (
+            "warning-circle",
+            "OndCord et ton serveur n'ont pas la même version. Installe la dernière.".into(),
+        ),
+        (Some(Liaison::Reconnexion), _) if !dehors => {
+            ("wifi-slash", "Connexion perdue. Nouvel essai en cours…".into())
+        }
+        (_, Some(avis)) => ("warning-circle", avis.clone()),
+        _ => return None,
+    };
+    let fermable = lu.avis.as_ref() == Some(&texte);
+    let etat = etat.clone();
+    Some(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .gap(e(2.))
+            .min_h(jetons::CONTROLE)
+            .px(e(4.))
+            .bg(c.b3)
+            .child(icone(dessin, c.voix))
+            .child(div().min_w_0().child(texte))
+            .when(fermable, |d| {
+                d.child(BoutonIcone::new("fermer-avis", "x", "Fermer").on_click(move |_, _, cx| {
+                    etat.update(cx, |etat, cx| {
+                        etat.avis = None;
+                        cx.notify();
+                    });
+                }))
+            }),
+    )
+}
+
 /// Sans barre du système, Linux ne donne pas de bords : on les fournit.
 #[cfg(target_os = "linux")]
 fn bords(window: &Window) -> Vec<gpui_kit::Div> {
@@ -398,8 +516,8 @@ impl Render for Application {
         let vue = self.vue(window, cx);
         let superposee = self.superposition(window, cx);
         let rail = ecrans::avec_rail(ecran).then(|| self.rail(cx).into_any_element());
-        let colonne =
-            ecrans::avec_colonne(ecran).then(|| self.colonne(window, cx).into_any_element());
+        let colonne = ecrans::avec_colonne(self.etat.read(cx))
+            .then(|| self.colonne(window, cx).into_any_element());
         racine(cx)
             .relative()
             .size_full()
@@ -407,6 +525,7 @@ impl Render for Application {
             .flex_col()
             .bg(c.b0)
             .child(BarreTitre)
+            .children(bandeau(&self.etat, cx))
             .child(
                 div()
                     .flex()

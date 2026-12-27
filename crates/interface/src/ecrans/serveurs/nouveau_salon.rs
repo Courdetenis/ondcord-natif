@@ -10,13 +10,14 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use protocole::{Decor, GenreSalon};
+use protocole::{CreationSalon, Decor, GenreSalon};
 
 use super::{
     choix::{champ_texte, image},
     operations::{ajouter_salon, nom_valide},
 };
 use crate::{
+    branchement::attendre,
     composants::*,
     etat::{Ecran, Etat},
     jetons::{self, e},
@@ -30,6 +31,7 @@ pub struct CreerSalon {
     vocal: bool,
     decor: Decor,
     erreur: Option<SharedString>,
+    occupe: bool,
     _abonnements: [Subscription; 2],
 }
 
@@ -54,7 +56,16 @@ impl CreerSalon {
                 cx.notify();
             }),
         ];
-        Self { etat, modale, nom, vocal: false, decor: Decor::Salon, erreur: None, _abonnements }
+        Self {
+            etat,
+            modale,
+            nom,
+            vocal: false,
+            decor: Decor::Salon,
+            erreur: None,
+            occupe: false,
+            _abonnements,
+        }
     }
 
     fn creer(&mut self, cx: &mut Context<Self>) {
@@ -67,6 +78,28 @@ impl CreerSalon {
         };
         let genre =
             if self.vocal { GenreSalon::Vocal { decor: self.decor } } else { GenreSalon::Texte };
+        let (client, serveur) = {
+            let etat = self.etat.read(cx);
+            (etat.client.clone(), etat.serveur)
+        };
+        if let Some(client) = client {
+            if std::mem::replace(&mut self.occupe, true) {
+                return;
+            }
+            self.erreur = None;
+            let demande = client.creer_salon(serveur, CreationSalon { nom, genre });
+            return attendre(demande, cx, |vue, reponse, cx| match reponse {
+                Ok(salon) => vue.etat.update(cx, |etat, cx| {
+                    let (id, texte) = (salon.id, salon.genre == GenreSalon::Texte);
+                    etat.ajouter_salon(salon);
+                    match texte {
+                        true => etat.aller(Ecran::Texte(id), cx),
+                        false => etat.fermer(cx),
+                    }
+                }),
+                Err(erreur) => (vue.occupe, vue.erreur) = (false, Some(erreur)),
+            });
+        }
         self.etat.update(cx, |etat, cx| {
             let id = ajouter_salon(etat, etat.serveur, nom, genre);
             if matches!(genre, GenreSalon::Texte) {
@@ -168,6 +201,7 @@ impl Render for CreerSalon {
                         Bouton::new("creer", "Créer le salon")
                             .principal()
                             .grand()
+                            .desactive(self.occupe)
                             .on_click(cx.listener(|vue, _, _, cx| vue.creer(cx))),
                     ),
             );

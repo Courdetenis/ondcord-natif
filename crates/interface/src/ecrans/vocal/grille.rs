@@ -69,7 +69,7 @@ impl Vocal {
     ) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         let id = p.id;
-        let muet = self.muets.contains(&id);
+        let muet = crate::preferences::preferences(cx).muets.contains(&id.0);
         let parle = p.niveau > 0. && !muet;
         // Webcam simulée : le visage en grand à la place de la vidéo.
         let taille = if p.camera { e(44.) } else { e(24.) };

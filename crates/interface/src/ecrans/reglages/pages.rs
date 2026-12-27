@@ -5,7 +5,7 @@ use gpui_kit::{
     SharedString, Window, div, img, prelude::*,
 };
 use protocole::{
-    Presence,
+    ChangementMotDePasse, EtatRelation, ModificationProfil, Presence, Secret,
     limites::{
         DESCRIPTION_MAX, MOT_DE_PASSE_MIN, PIECE_JOINTE_MAX_OCTETS, PSEUDO_MAX, PSEUDO_MIN,
         SONS_PAR_SERVEUR, mot_de_passe_valide, pseudo_valide,
@@ -18,6 +18,7 @@ use super::{
     exemple,
 };
 use crate::{
+    branchement::{agir, attendre, attendre_dans},
     composants::*,
     etat::{Ecran, Superposition},
     jetons::{self, e},
@@ -88,6 +89,10 @@ fn conflit<'a>(
 }
 
 impl Reglages {
+    pub(super) fn indisponible(&self, titre: &'static str, cx: &Context<Self>) -> AnyElement {
+        page(titre).child(explication(INDISPONIBLE, cx)).into_any_element()
+    }
+
     fn enregistrer_profil(&mut self, cx: &mut Context<Self>) {
         let pseudo = self.pseudo.read(cx).value().trim().to_string();
         let description = self.description.read(cx).value().to_string();
@@ -99,6 +104,23 @@ impl Reglages {
             .into())
         } else if description.chars().count() > DESCRIPTION_MAX {
             Err(format!("Description trop longue. Reste sous {DESCRIPTION_MAX} caractères.").into())
+        } else if let Some(client) = self.etat.read(cx).client.clone() {
+            let demande = client.modifier_profil(ModificationProfil {
+                pseudo: Some(pseudo),
+                description: Some(description),
+                ..Default::default()
+            });
+            attendre(demande, cx, |vue, reponse, cx| {
+                vue.avis_profil = Some(reponse.map(|utilisateur| {
+                    vue.etat.update(cx, |etat, cx| {
+                        etat.recevoir_utilisateur(utilisateur);
+                        cx.notify();
+                    });
+                    "Profil enregistré.".into()
+                }));
+            });
+            self.avis_profil = None;
+            return cx.notify();
         } else {
             self.etat.update(cx, |etat, cx| {
                 let moi = etat.moi;
@@ -114,10 +136,33 @@ impl Reglages {
 
     fn changer_mot_de_passe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let [actuel, nouveau] = self.mots_de_passe.clone();
+        if self.envoi_mot_de_passe {
+            return;
+        }
         self.avis_mot_de_passe = Some(if actuel.read(cx).value().is_empty() {
             Err("Entre ton mot de passe actuel.".into())
         } else if !mot_de_passe_valide(&nouveau.read(cx).value()) {
             Err(format!("Trop court. Prends au moins {MOT_DE_PASSE_MIN} caractères.").into())
+        } else if let Some(client) = self.etat.read(cx).client.clone() {
+            let secret = |champ: &gpui_kit::Entity<_>, cx: &Context<Self>| {
+                let champ: &gpui_kit::base::input::InputState = champ.read(cx);
+                Secret(champ.value().to_string())
+            };
+            let demande = client.changer_mot_de_passe(ChangementMotDePasse {
+                ancien: secret(&actuel, cx),
+                nouveau: secret(&nouveau, cx),
+            });
+            attendre_dans(demande, window, cx, |vue, reponse, window, cx| {
+                vue.envoi_mot_de_passe = false;
+                if reponse.is_ok() {
+                    for champ in &vue.mots_de_passe {
+                        champ.update(cx, |champ, cx| champ.set_value("", window, cx));
+                    }
+                }
+                vue.avis_mot_de_passe = Some(reponse.map(|()| "Mot de passe changé.".into()));
+            });
+            (self.envoi_mot_de_passe, self.avis_mot_de_passe) = (true, None);
+            return cx.notify();
         } else {
             for champ in [actuel, nouveau] {
                 champ.update(cx, |champ, cx| champ.set_value("", window, cx));
@@ -207,7 +252,11 @@ impl Reglages {
                     .items_center()
                     .gap(e(4.))
                     .child(portrait)
-                    .child(bouton("photo", "Choisir une photo", |v, _, cx| v.choisir_photo(cx)))
+                    .child(
+                        bouton("photo", "Choisir une photo", |v, _, cx| v.choisir_photo(cx))
+                            .desactive(self.reel),
+                    )
+                    .when(self.reel, |d| d.child(explication(INDISPONIBLE, cx)))
                     .when(self.photo.is_some(), |d| {
                         d.child(bouton("bonhomme", "Reprendre le bonhomme", |v, _, cx| {
                             v.photo = None;
@@ -235,6 +284,14 @@ impl Reglages {
             .child(libelle("Présence").mt(e(8.)))
             .child(Segmente::new("presence", PRESENCES.map(|(_, nom)| nom), rang).on_change(
                 move |i, _, cx| {
+                    if let Some(client) = presences.read(cx).client.clone() {
+                        let presence = Some(PRESENCES[i].0);
+                        let demande = client
+                            .modifier_profil(ModificationProfil { presence, ..Default::default() });
+                        return agir(&presences, demande, cx, |etat, utilisateur, _| {
+                            etat.recevoir_utilisateur(utilisateur);
+                        });
+                    }
                     presences.update(cx, |etat, cx| {
                         let moi = etat.moi;
                         if let Some(u) = etat.utilisateurs.iter_mut().find(|u| u.id == moi) {
@@ -253,15 +310,21 @@ impl Reglages {
                     .child(Champ::new(&self.mots_de_passe[0]))
                     .child(Champ::new(&self.mots_de_passe[1])),
             )
-            .child(div().flex().mt(e(3.)).child(bouton(
-                "mot-de-passe",
-                "Changer le mot de passe",
-                |v, window, cx| v.changer_mot_de_passe(window, cx),
-            )))
+            .child(
+                div().flex().mt(e(3.)).child(
+                    bouton("mot-de-passe", "Changer le mot de passe", |v, window, cx| {
+                        v.changer_mot_de_passe(window, cx)
+                    })
+                    .desactive(self.envoi_mot_de_passe),
+                ),
+            )
             .children(avis(&self.avis_mot_de_passe, cx))
             .child(div().flex().mt(e(8.)).child(
                 Bouton::new("deconnexion", "Se déconnecter").danger().on_click(move |_, _, cx| {
-                    etat.update(cx, |etat, cx| etat.aller(Ecran::Connexion, cx));
+                    etat.update(cx, |etat, cx| match etat.client {
+                        Some(_) => etat.deconnecter(cx),
+                        None => etat.aller(Ecran::Connexion, cx),
+                    });
                 }),
             ))
             .into_any_element()
@@ -548,9 +611,15 @@ impl Reglages {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = couleurs(cx);
-        let personnes: Vec<_> = self
-            .bloques
-            .clone()
+        let lu = self.etat.read(cx);
+        let bloques: Vec<_> = match self.reel {
+            true => {
+                let bloques = lu.relations.iter().filter(|r| r.etat == EtatRelation::Bloque);
+                bloques.map(|r| r.avec).collect()
+            }
+            false => self.bloques.clone(),
+        };
+        let personnes: Vec<_> = bloques
             .into_iter()
             .map(|id| {
                 let (nom, image) = self
@@ -579,6 +648,9 @@ impl Reglages {
                 .child(Bouton::new(("debloquer", id.0 as usize), "Débloquer").on_click(
                     move |_, _, cx| {
                         vue.update(cx, |v, cx| {
+                            if let Some(client) = v.etat.read(cx).client.clone() {
+                                return agir(&v.etat, client.bloquer(id, false), cx, |_, (), _| {});
+                            }
                             v.bloques.retain(|b| *b != id);
                             cx.notify();
                         });

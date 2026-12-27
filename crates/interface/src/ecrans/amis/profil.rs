@@ -6,8 +6,7 @@ use gpui_kit::{
 use protocole::IdUtilisateur;
 
 use super::{
-    commun::{Ton, appeler, bouton, description, portrait},
-    exemple,
+    commun::{Ton, amis_depuis, appeler, bouton, description, duree_vocal, en_commun, portrait},
     relations::retirer,
 };
 use crate::{
@@ -147,14 +146,15 @@ pub(super) fn panneau(
     let nom = lu.nom(qui);
     let pseudo = protocole::limites::cle_pseudo(&nom);
     let texte = description(lu, qui);
-    let ami = lu.amis.contains(&qui);
+    let ami = lu.amis.contains(&qui).then(|| amis_depuis(lu, qui));
+    let reel = lu.client.is_some();
     let vocal = lu
         .presents
         .iter()
         .find(|p| p.id == qui)
         .and_then(|p| lu.salon(p.salon))
-        .map(|s| format!("{}, {}", s.nom, exemple::duree_vocal(qui)));
-    let communs: Vec<_> = exemple::en_commun(qui)
+        .map(|s| format!("{}, {}", s.nom, duree_vocal(lu, qui)));
+    let communs: Vec<_> = en_commun(lu, qui)
         .iter()
         .filter_map(|id| lu.serveur(*id))
         .map(|s| {
@@ -208,7 +208,9 @@ pub(super) fn panneau(
                         .child(
                             bouton("appeler", "Appeler", Ton::Neutre, jetons::CONTROLE_GRAND, c)
                                 .w(jetons::CONTROLE_GRAND + e(0.5))
-                                .tooltip(infobulle("Appeler"))
+                                .tooltip(infobulle(if reel { INDISPONIBLE } else { "Appeler" }))
+                                .disabled(reel)
+                                .when(reel, |b| b.opacity(0.45))
                                 .child(icone("phone", c.texte))
                                 .on_click(move |_, _, cx| appeler(&appel, qui, cx)),
                         )
@@ -216,7 +218,7 @@ pub(super) fn panneau(
                 )
                 .child(div().h(px(1.)).w_full().mt(e(6.)).mb(e(4.)).bg(c.filet))
                 .children(vocal.map(|vocal| fiche("En vocal", 9.).child(vocal)))
-                .children(ami.then(|| fiche("Amis depuis", 9.).child(exemple::amis_depuis(qui))))
+                .children(ami.map(|depuis| fiche("Amis depuis", 9.).child(depuis)))
                 .when(!communs.is_empty(), |d| {
                     d.child(fiche("En commun", 11.).child(div().flex().gap(e(1.5)).children(
                         communs.into_iter().map(|(id, nom, image, premier)| {

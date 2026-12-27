@@ -4,8 +4,7 @@ use gpui_kit::{Context, Entity, ObjectFit, Window, div, img, prelude::*, px};
 use protocole::IdUtilisateur;
 
 use super::{
-    commun::{Ton, activite, bouton, description, ecrire_a, nom_presence, portrait},
-    exemple,
+    commun::{Ton, activite, bouton, description, ecrire_a, en_commun, nom_presence, portrait},
     profil::Menu,
     relations::relations,
 };
@@ -57,7 +56,7 @@ impl Render for CarteProfil {
         let presence = lu.utilisateur(qui).map_or("", |u| nom_presence(u.presence));
         let activite = activite(lu, qui);
         let texte = description(lu, qui);
-        let communs: Vec<_> = exemple::en_commun(qui)
+        let communs: Vec<_> = en_commun(lu, qui)
             .iter()
             .filter_map(|id| lu.serveur(*id))
             .map(|s| (s.nom.clone(), image_serveur(&s.image, cx)))

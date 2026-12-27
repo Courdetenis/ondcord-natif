@@ -3,7 +3,7 @@
 mod exemple;
 mod grille;
 
-use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, FontWeight, KeyDownEvent,
@@ -20,10 +20,13 @@ use protocole::{CouleurCorps, Decor, GenreSalon, IdSalon, IdUtilisateur};
 use salon::{Personne, VueSalon};
 
 use crate::{
+    appel::{Mesure, Phase},
     composants::*,
+    dates,
     ecrans::{Scene, soundboard::Soundboard},
     etat::{Etat, Superposition, icone_salon},
     jetons::{self, e},
+    preferences::{self, preferences},
     theme::couleurs,
 };
 
@@ -43,9 +46,6 @@ pub struct Vocal {
     menu: Option<IdUtilisateur>,
     focus_menu: FocusHandle,
     volume: Entity<SliderState>,
-    // Réglages locaux, à garder dans `client-reseau` quand il existera.
-    volumes: HashMap<IdUtilisateur, f32>,
-    muets: HashSet<IdUtilisateur>,
 }
 
 impl Vocal {
@@ -69,8 +69,8 @@ impl Vocal {
         .detach();
         cx.observe(&volume, |vocal, volume, cx| {
             if let Some(id) = vocal.menu {
-                vocal.volumes.insert(id, volume.read(cx).value().end());
-                cx.notify();
+                let volume = volume.read(cx).value().end();
+                vocal.regler(cx, |p| _ = p.personnes.insert(id.0, volume));
             }
         })
         .detach();
@@ -80,7 +80,35 @@ impl Vocal {
             }
         })
         .detach();
-        let messages = exemple::MESSAGES.map(|(id, texte)| (id, texte.into())).into();
+        // Les bouches se referment avec le temps : la vue suit chaque lecture, même sans changement.
+        cx.subscribe(&etat, |vocal, etat, _: &Mesure, cx| {
+            let etat = etat.read(cx);
+            let niveaux: Vec<_> =
+                etat.presents_dans(vocal.salon).map(|p| (p.id, p.niveau)).collect();
+            vocal.vue.update(cx, |vue, cx| {
+                for (id, niveau) in niveaux {
+                    vue.niveau(id, niveau, cx);
+                }
+            });
+        })
+        .detach();
+        let reel = etat.read(cx).client.is_some();
+        if reel {
+            // La durée de l'appel, à la minute.
+            cx.spawn(async move |vue, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(60)).await;
+                    if vue.update(cx, |_, cx| cx.notify()).is_err() {
+                        return;
+                    }
+                }
+            })
+            .detach();
+        }
+        let messages = match reel {
+            true => Vec::new(),
+            false => exemple::MESSAGES.map(|(id, texte)| (id, texte.into())).into(),
+        };
         let mut vocal = Self {
             etat,
             salon,
@@ -93,8 +121,6 @@ impl Vocal {
             menu: None,
             focus_menu: cx.focus_handle(),
             volume,
-            volumes: HashMap::new(),
-            muets: HashSet::new(),
         };
         vocal.asseoir(cx);
         vocal
@@ -140,8 +166,19 @@ impl Vocal {
         cx.notify();
     }
 
+    /// Garde un volume, puis l'applique à l'appel.
+    fn regler(
+        &mut self,
+        cx: &mut Context<Self>,
+        changer: impl FnOnce(&mut preferences::Preferences),
+    ) {
+        preferences::modifier(cx, changer);
+        self.etat.update(cx, |etat, cx| etat.regler_volumes(cx));
+        cx.notify();
+    }
+
     fn ouvrir_menu(&mut self, id: IdUtilisateur, window: &mut Window, cx: &mut Context<Self>) {
-        let valeur = self.volumes.get(&id).copied().unwrap_or(100.);
+        let valeur = preferences(cx).personnes.get(&id.0).copied().unwrap_or(100.);
         // D'abord aucun menu : la valeur posée ne doit pas s'écrire sur la personne précédente.
         self.menu = None;
         self.volume.update(cx, |v, cx| v.set_value(valeur, window, cx));
@@ -196,10 +233,13 @@ impl Vocal {
         let nom: SharedString = salon.map_or("Salon supprimé".into(), |s| s.nom.clone().into());
         let dessin = salon.map_or("warning", icone_salon);
         let presents = etat.presents_dans(self.salon).count();
-        let duree = match presents {
-            0 => None,
-            1 => Some("à l'instant"),
-            _ => Some(exemple::DUREE),
+        let reel = etat.client.is_some();
+        let debut = etat.presents_dans(self.salon).map(|p| p.depuis).min();
+        let duree: Option<SharedString> = match (debut, presents) {
+            (None, _) => None,
+            (Some(debut), _) if reel => Some(format!("depuis {}", dates::duree(debut)).into()),
+            (_, 1) => Some("à l'instant".into()),
+            _ => Some(exemple::DUREE.into()),
         };
         let vue = cx.entity();
         div()
@@ -240,6 +280,8 @@ impl Vocal {
             .child(
                 BoutonIcone::new("discussion", "chat-circle", "Discussion du salon")
                     .actif(self.discussion)
+                    // Le serveur n'a pas de messages dans un salon vocal.
+                    .indisponible(reel)
                     .on_click(cx.listener(|v, _, _, cx| {
                         v.discussion = !v.discussion;
                         cx.notify();
@@ -257,7 +299,7 @@ impl Vocal {
         &self,
         titre: &'static str,
         texte: &'static str,
-        bouton: Bouton,
+        bouton: Option<Bouton>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let c = couleurs(cx);
@@ -273,7 +315,7 @@ impl Vocal {
             .text_center()
             .child(div().titre(jetons::TITRE_18).child(titre))
             .child(div().text_color(c.secondaire).child(texte))
-            .child(div().pt(e(2.)).child(bouton))
+            .children(bouton.map(|b| div().pt(e(2.)).child(b)))
     }
 
     fn scene(&mut self, grille: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -284,6 +326,7 @@ impl Vocal {
         let nombre = etat.presents_dans(self.salon).count();
         let appel = etat.appel;
         let dedans = etat.vocal == Some(self.salon);
+        let (reel, phase) = (etat.client.is_some(), etat.phase().filter(|_| dedans));
         let salon = self.salon;
         let rejoindre = cx.listener(move |v: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
             v.etat.update(cx, |e, cx| e.rejoindre(salon, cx));
@@ -302,13 +345,19 @@ impl Vocal {
                 .child(self.vue.clone())
                 .into_any_element()
         };
-        let carte = if dedans && !present {
+        let carte = if let Some(phase @ (Phase::Entree | Phase::Reconnexion)) = phase {
+            let (titre, texte) = match phase {
+                Phase::Reconnexion => ("Connexion perdue", "Nouvel essai en cours…"),
+                _ => ("Connexion au salon", "Encore un instant…"),
+            };
+            Some(self.message(titre, texte, None, cx).into_any_element())
+        } else if dedans && !present {
             let bouton = Bouton::new("reconnecter", "Se reconnecter").principal();
             Some(
                 self.message(
                     "Connexion perdue",
                     "Le salon ne répond plus. Vérifie ton réseau, puis reconnecte-toi.",
-                    bouton.on_click(rejoindre),
+                    Some(bouton.on_click(rejoindre)),
                     cx,
                 )
                 .into_any_element(),
@@ -319,7 +368,7 @@ impl Vocal {
                 self.message(
                     "Personne ici pour l'instant",
                     "Entre le premier, les autres suivront.",
-                    bouton.on_click(rejoindre),
+                    Some(bouton.on_click(rejoindre)),
                     cx,
                 )
                 .into_any_element(),
@@ -336,10 +385,11 @@ impl Vocal {
             ))
         });
         let vue = cx.entity();
-        let barre = present.then(|| {
+        let barre = (present || phase.is_some()).then(|| {
             BarreAppel::new(appel, move |action, _, cx| {
                 vue.update(cx, |v, cx| v.appel(action, cx));
             })
+            .sans_images(reel)
         });
         let menu = self.menu.map(|id| self.menu_personne(id, cx).into_any_element());
 
@@ -365,8 +415,9 @@ impl Vocal {
         let etat = self.etat.read(cx);
         let nom = etat.nom(id);
         let moi = etat.moi == id;
-        let muet = self.muets.contains(&id);
-        let volume = self.volumes.get(&id).copied().unwrap_or(100.);
+        let gardees = preferences(cx);
+        let muet = gardees.muets.contains(&id.0);
+        let volume = gardees.personnes.get(&id.0).copied().unwrap_or(100.);
         let vue = cx.entity();
         let ligne = || div().flex().items_center().gap(e(3.));
         let panneau = div()
@@ -416,12 +467,12 @@ impl Vocal {
                         Interrupteur::new("muet", "Couper pour moi", muet).on_change(
                             move |coupe, _, cx| {
                                 vue.update(cx, |v, cx| {
-                                    if coupe {
-                                        v.muets.insert(id);
-                                    } else {
-                                        v.muets.remove(&id);
-                                    }
-                                    cx.notify();
+                                    v.regler(cx, |p| {
+                                        _ = match coupe {
+                                            true => p.muets.insert(id.0),
+                                            false => p.muets.remove(&id.0),
+                                        };
+                                    });
                                 });
                             },
                         ),

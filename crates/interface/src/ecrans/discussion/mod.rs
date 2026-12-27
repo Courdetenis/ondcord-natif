@@ -5,23 +5,37 @@ mod fil;
 mod panneaux;
 mod rangee;
 
-use std::{collections::HashMap, path::PathBuf, time::Duration};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
+use client_reseau::Reponse;
 use gpui_kit::{
     AppContext as _, ClipboardEntry, Context, Entity, ExternalPaths, FocusHandle, Focusable as _,
-    ListAlignment, ListOffset, ListState, PathPromptOptions, SharedString, Window,
+    ListAlignment, ListOffset, ListScrollEvent, ListState, PathPromptOptions, SharedString, Task,
+    Window,
     base::input::{Enter, InputEvent, InputState, Paste},
     div, list,
     prelude::*,
     px,
 };
-use protocole::IdSalon;
+use protocole::{
+    IdMessage, IdSalon, IdUtilisateur, MessageClient,
+    limites::{MESSAGE_MAX, cle_pseudo},
+};
 
 use self::{
-    fil::{Charge, Depot, Envoi, Genre, Piece},
+    fil::{Charge, Envoi, Genre, Piece},
     panneaux::{Droite, Fenetre, Panneau},
 };
+pub(crate) use self::{
+    fil::{Depot, cle},
+    panneaux::annonce,
+};
 use crate::{
+    branchement::{attendre, marquer_lu},
     composants::*,
     ecrans::Scene,
     etat::{Ecran, Etat},
@@ -32,6 +46,10 @@ use crate::{
 /// Délais qui imitent le serveur.
 const ENVOI: Duration = Duration::from_millis(600);
 const LECTURE: Duration = Duration::from_millis(900);
+/// « Untel écrit » part au plus toutes les trois secondes.
+const SIGNAL: Duration = Duration::from_secs(3);
+/// Pause dans la frappe avant de chercher.
+const RECHERCHE: Duration = Duration::from_millis(300);
 /// En dessous, le panneau de droite ne s'ouvre que sur demande.
 const LARGEUR_AVEC_MEMBRES: f32 = 1200.;
 
@@ -40,24 +58,33 @@ pub struct Discussion {
     salon: IdSalon,
     nom: SharedString,
     depot: Entity<Depot>,
-    saisie: Entity<Saisie>,
+    pub(crate) saisie: Entity<Saisie>,
     liste: ListState,
     /// Ce que la liste connaît, pour ne lui signaler que les changements.
-    ids: Vec<u32>,
-    survole: Option<u32>,
-    focus: HashMap<u32, FocusHandle>,
+    ids: Vec<i64>,
+    survole: Option<i64>,
+    focus: HashMap<i64, FocusHandle>,
     panneau: Option<Panneau>,
     /// `None` : les membres si la fenêtre est assez large.
     droite: Option<Droite>,
-    reagir: Option<u32>,
-    reponse: Option<u32>,
-    edition: Option<u32>,
-    surligne: Option<u32>,
-    enregistres: Vec<(u32, usize)>,
+    reagir: Option<i64>,
+    reponse: Option<i64>,
+    edition: Option<i64>,
+    surligne: Option<i64>,
+    enregistres: Vec<(i64, usize)>,
     erreur: Option<SharedString>,
     modale: Entity<EtatModale>,
     fenetre: Option<Fenetre>,
     recherche: Entity<InputState>,
+    /// Réponse du serveur à la recherche, et la demande en cours.
+    trouves: Vec<fil::Message>,
+    cherche: Option<Task<()>>,
+    /// Message à montrer dès qu'il sera chargé.
+    cible: Option<i64>,
+    /// Dernier « écrit » envoyé.
+    signale: Option<Instant>,
+    /// Conversation privée : l'écran autour a son en-tête et son profil.
+    privee: bool,
 }
 
 impl Discussion {
@@ -69,14 +96,42 @@ impl Discussion {
     ) -> Self {
         let nom: SharedString =
             etat.read(cx).salon(salon).map(|s| s.nom.clone()).unwrap_or_default().into();
+        let indication = format!("Écrire dans {nom}");
+        Self::ouvrir(etat, salon, nom, indication, false, window, cx)
+    }
+
+    pub(crate) fn privee(
+        etat: Entity<Etat>,
+        salon: IdSalon,
+        avec: IdUtilisateur,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let nom = etat.read(cx).nom(avec);
+        let indication = format!("Écrire à {nom}");
+        Self::ouvrir(etat, salon, nom, indication, true, window, cx)
+    }
+
+    fn ouvrir(
+        etat: Entity<Etat>,
+        salon: IdSalon,
+        nom: SharedString,
+        indication: String,
+        privee: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let depot = Depot::de(&etat, cx);
-        let saisie = cx.new(|cx| Saisie::new(format!("Écrire dans {nom}"), window, cx));
+        let reel = etat.read(cx).client.is_some();
+        let saisie = cx.new(|cx| Saisie::new(indication, window, cx));
         let brouillon = depot.update(cx, |d, _| d.fil(salon).brouillon.clone());
         saisie.update(cx, |s, cx| {
             if !brouillon.is_empty() {
                 s.definir_texte(&brouillon, window, cx);
             }
-            s.ecrivent(exemple::ecrivent(salon), cx);
+            if !reel {
+                s.ecrivent(exemple::ecrivent(salon), cx);
+            }
         });
         let recherche = cx.new(|cx| InputState::new(window, cx).placeholder("Chercher un mot"));
         let modale = cx.new(|cx| EtatModale::new(cx));
@@ -87,8 +142,9 @@ impl Discussion {
         })
         .detach();
         cx.observe(&modale, |_, _, cx| cx.notify()).detach();
-        cx.subscribe(&recherche, |_, _, evenement, cx| {
+        cx.subscribe(&recherche, |vue, _, evenement, cx| {
             if matches!(evenement, InputEvent::Change) {
+                vue.chercher(cx);
                 cx.notify();
             }
         })
@@ -109,13 +165,20 @@ impl Discussion {
         })
         .detach();
 
+        let liste = ListState::new(0, ListAlignment::Bottom, px(400.));
+        let faible = cx.weak_entity();
+        liste.set_scroll_handler(move |ev: &ListScrollEvent, _, cx| {
+            if ev.visible_range.start < 5 {
+                let _ = faible.update(cx, |vue, cx| vue.remonter(cx));
+            }
+        });
         let mut vue = Self {
             etat,
             salon,
             nom,
             depot,
             saisie,
-            liste: ListState::new(0, ListAlignment::Bottom, px(400.)),
+            liste,
             ids: Vec::new(),
             survole: None,
             focus: HashMap::new(),
@@ -130,9 +193,14 @@ impl Discussion {
             modale,
             fenetre: None,
             recherche,
+            trouves: Vec::new(),
+            cherche: None,
+            cible: None,
+            signale: None,
+            privee,
         };
         vue.accorder(cx);
-        if vue.charge(cx) == Charge::EnCours {
+        if !reel && vue.charge(cx) == Charge::EnCours {
             vue.lire(cx);
         }
         vue
@@ -142,9 +210,92 @@ impl Discussion {
         self.depot.read(cx).fils.get(&self.salon).map_or(Charge::Pret, |f| f.charge)
     }
 
-    /// Signale à la liste les messages ajoutés ou retirés.
+    /// Suit le dépôt : relit s'il le faut, puis met à jour la liste.
     fn accorder(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<u32> = self
+        if self.etat.read(cx).client.is_some() {
+            let (salon, moi) = (self.salon, self.etat.read(cx).moi);
+            self.depot.update(cx, |d, cx| d.preparer(salon, moi, cx));
+            let noms = {
+                let etat = self.etat.read(cx);
+                self.depot.read(cx).ecrivent(salon).map(|qui| etat.nom(qui)).collect()
+            };
+            self.saisie.update(cx, |s, cx| s.ecrivent(noms, cx));
+            marquer_lu(&self.etat, cx);
+        }
+        self.accorder_liste(cx);
+        if let Some(cible) = self.cible {
+            self.aller_au_message(cible, cx);
+        }
+    }
+
+    fn remonter(&mut self, cx: &mut Context<Self>) {
+        let (salon, moi) = (self.salon, self.etat.read(cx).moi);
+        self.depot.update(cx, |d, cx| d.remonter(salon, moi, cx));
+    }
+
+    /// Lance une action ; l'échec se montre au-dessus du champ, l'effet revient par un événement.
+    fn demander(&mut self, demande: Reponse<()>, cx: &mut Context<Self>) {
+        attendre(demande, cx, |vue, reponse, _| vue.erreur = reponse.err());
+    }
+
+    fn chercher(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.etat.read(cx).client.clone() else { return };
+        let mot = self.recherche.read(cx).value().trim().to_string();
+        if mot.is_empty() {
+            (self.cherche, self.trouves) = (None, Vec::new());
+            return;
+        }
+        let (salon, moi) = (self.salon, self.etat.read(cx).moi);
+        // Remplacer la tâche abandonne la recherche précédente.
+        self.cherche = Some(cx.spawn(async move |vue, cx| {
+            cx.background_executor().timer(RECHERCHE).await;
+            let page = client.rechercher(&mot, None, Some(salon), None).await;
+            let _ = vue.update(cx, |vue, cx| {
+                vue.cherche = None;
+                match page {
+                    Ok(page) => {
+                        let messages = page.messages.into_iter();
+                        vue.trouves = messages.map(|m| fil::Message::recu(m, moi)).collect();
+                    }
+                    Err(echec) => vue.erreur = Some(echec.message.into()),
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// `@zoé` devient la mention du compte, si la personne peut lire ce salon.
+    fn avec_mentions(&self, texte: &str, cx: &Context<Self>) -> String {
+        let etat = self.etat.read(cx);
+        if etat.client.is_none() {
+            return texte.into();
+        }
+        let ici: Vec<_> = etat
+            .utilisateurs
+            .iter()
+            .filter(|u| {
+                etat.conversation(u.id) == Some(self.salon)
+                    || (!self.privee && etat.role(etat.serveur, u.id).is_some())
+            })
+            .map(|u| (u.id, cle_pseudo(&u.pseudo)))
+            .collect();
+        mentionner(texte, &ici)
+    }
+
+    /// L'inverse, pour modifier un message.
+    fn avec_pseudos(&self, texte: &str, cx: &Context<Self>) -> String {
+        let etat = self.etat.read(cx);
+        if etat.client.is_none() {
+            return texte.into();
+        }
+        etat.utilisateurs.iter().fold(texte.to_string(), |texte, u| {
+            texte.replace(&format!("<@{}>", u.id.0), &format!("@{}", u.pseudo))
+        })
+    }
+
+    /// Signale à la liste les messages ajoutés ou retirés.
+    fn accorder_liste(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<i64> = self
             .depot
             .read(cx)
             .fils
@@ -169,6 +320,10 @@ impl Discussion {
     fn lire(&mut self, cx: &mut Context<Self>) {
         let salon = self.salon;
         let depot = self.depot.clone();
+        if self.etat.read(cx).client.is_some() {
+            let moi = self.etat.read(cx).moi;
+            return depot.update(cx, |d, cx| d.charger(salon, moi, cx));
+        }
         depot.update(cx, |d, cx| {
             d.fil(salon).charge = Charge::EnCours;
             cx.notify();
@@ -194,7 +349,7 @@ impl Discussion {
     }
 
     /// Imite la réponse du serveur à un envoi.
-    fn confirmer(&self, id: u32, cx: &mut Context<Self>) {
+    fn confirmer(&self, id: i64, cx: &mut Context<Self>) {
         let salon = self.salon;
         let depot = self.depot.clone();
         cx.spawn(async move |_, cx| {
@@ -213,20 +368,48 @@ impl Discussion {
         let salon = self.salon;
         let moi = self.etat.read(cx).moi;
         let reponse = self.reponse.take();
-        let id = self.depot.update(cx, |d, cx| {
-            cx.notify();
-            d.envoyer(salon, moi, texte, reponse, pieces)
-        });
-        self.accorder(cx);
+        let id = self.depot.update(cx, |d, cx| d.envoyer(salon, moi, texte, reponse, pieces, cx));
+        self.accorder_liste(cx);
         self.liste.scroll_to(ListOffset { item_ix: self.ids.len(), offset_in_item: px(0.) });
         self.surligne = None;
-        self.confirmer(id, cx);
+        if self.etat.read(cx).client.is_none() {
+            self.confirmer(id, cx);
+        }
         cx.notify();
     }
 
     /// Envoie ce qui est écrit avec les pièces en attente, ou termine la modification.
     fn valider(&mut self, texte: String, window: &mut Window, cx: &mut Context<Self>) {
         let salon = self.salon;
+        let ecrit = texte;
+        let texte = self.avec_mentions(&ecrit, cx);
+        if texte.chars().count() > MESSAGE_MAX {
+            // Une mention est parfois plus longue que le pseudo tapé.
+            self.erreur = Some(format!("Reste sous {MESSAGE_MAX} caractères.").into());
+            self.saisie.update(cx, |s, cx| s.definir_texte(&ecrit, window, cx));
+            return cx.notify();
+        }
+        if let Some(id) = self.edition
+            && let Some(client) = self.etat.read(cx).client.clone()
+        {
+            self.edition = None;
+            self.reprendre_brouillon(window, cx);
+            let demande = client.modifier_message(IdMessage(id), &texte);
+            cx.spawn_in(window, async move |vue, cx| {
+                let Err(echec) = demande.await else { return };
+                let _ = vue.update_in(cx, |vue, window, cx| {
+                    vue.erreur = Some(echec.message.into());
+                    // Le texte refusé revient, sauf si autre chose est en cours.
+                    if vue.edition.is_none() && vue.saisie.read(cx).texte(cx).is_empty() {
+                        vue.edition = Some(id);
+                        vue.saisie.update(cx, |s, cx| s.definir_texte(&ecrit, window, cx));
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return cx.notify();
+        }
         if let Some(id) = self.edition.take() {
             self.depot.update(cx, |d, cx| {
                 if let Some(m) = d.message(salon, id)
@@ -268,7 +451,14 @@ impl Discussion {
             EvenementSaisie::Gif => self.basculer(Panneau::Gif, cx),
             EvenementSaisie::Autocollant => self.basculer(Panneau::Autocollant, cx),
             EvenementSaisie::Emoji => self.basculer(Panneau::Emoji, cx),
-            EvenementSaisie::Ecrit => {}
+            EvenementSaisie::Ecrit => {
+                if self.signale.is_none_or(|quand| quand.elapsed() >= SIGNAL)
+                    && let Some(client) = &self.etat.read(cx).client
+                {
+                    client.signaler(MessageClient::EntrainDEcrire { salon: self.salon });
+                    self.signale = Some(Instant::now());
+                }
+            }
         }
     }
 
@@ -361,9 +551,11 @@ impl Discussion {
                     pris = true;
                 }
                 ClipboardEntry::Image(image) => {
+                    let image = std::sync::Arc::new(image);
                     let piece = Piece {
                         octets: image.bytes.len() as u64,
-                        source: Some(std::sync::Arc::new(image).into()),
+                        source: Some(image.clone().into()),
+                        image: Some(image),
                         ..exemple::image(
                             "image collée.png",
                             exemple::carte_salon(false, false),
@@ -403,6 +595,9 @@ impl Discussion {
     }
 
     fn droite(&self, window: &Window) -> Droite {
+        if self.privee {
+            return Droite::Rien;
+        }
         self.droite.unwrap_or(if f32::from(window.viewport_size().width) < LARGEUR_AVEC_MEMBRES {
             Droite::Rien
         } else {
@@ -419,11 +614,18 @@ impl Discussion {
         cx.notify();
     }
 
-    fn aller_au_message(&mut self, id: u32, cx: &mut Context<Self>) {
+    fn aller_au_message(&mut self, id: i64, cx: &mut Context<Self>) {
         if let Some(rang) = self.ids.iter().position(|i| *i == id) {
             self.liste.scroll_to_reveal_item(rang);
-            self.surligne = Some(id);
+            (self.surligne, self.cible) = (Some(id), None);
             cx.notify();
+            return;
+        }
+        // Plus haut dans l'historique : remonte page par page jusqu'à lui.
+        let reste = self.depot.read(cx).fils.get(&self.salon).is_some_and(|f| f.reste_avant);
+        self.cible = (reste && self.ids.iter().any(|i| *i > id)).then_some(id);
+        if self.cible.is_some() {
+            self.remonter(cx);
         }
     }
 
@@ -438,14 +640,23 @@ impl Discussion {
             )
         };
         EnTete::new(Some("hash"), self.nom.clone())
-            .child(bouton(Droite::Epingles, "push-pin", "Messages épinglés"))
+            .child(
+                bouton(Droite::Epingles, "push-pin", "Messages épinglés")
+                    .indisponible(self.etat.read(cx).client.is_some()),
+            )
             .child(bouton(Droite::Recherche, "magnifying-glass", "Rechercher"))
             .child(bouton(Droite::Membres, "users-three", "Membres"))
     }
 
     fn contenu(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        match self.charge(cx) {
-            Charge::EnCours => panneaux::chargement(cx),
+        // Pendant une relecture, ce qui était affiché le reste.
+        let reel = self.etat.read(cx).client.is_some();
+        let charge = match self.charge(cx) {
+            Charge::EnCours if reel && !self.ids.is_empty() => Charge::Pret,
+            charge => charge,
+        };
+        match charge {
+            Charge::EnCours | Charge::Absent => panneaux::chargement(cx),
             Charge::Echec => {
                 let vue = cx.entity();
                 panneaux::annonce(
@@ -464,7 +675,11 @@ impl Discussion {
             Charge::Pret if self.ids.is_empty() => panneaux::annonce(
                 "hash",
                 "C'est calme ici",
-                format!("Écris le premier message dans {}.", self.nom).into(),
+                if self.privee {
+                    format!("Dis bonjour à {}.", self.nom).into()
+                } else {
+                    format!("Écris le premier message dans {}.", self.nom).into()
+                },
                 cx,
             )
             .into_any_element(),
@@ -495,7 +710,7 @@ impl Render for Discussion {
             .flex_1()
             .min_h_0()
             .on_any_mouse_down(fermer_panneau)
-            .child(self.entete(window, cx))
+            .children((!self.privee).then(|| self.entete(window, cx)))
             .child(div().flex_1().min_h_0().child(self.contenu(cx)));
 
         let bas = div()
@@ -556,6 +771,34 @@ impl Render for Discussion {
     }
 }
 
+/// Remplace `@pseudo` par la mention. Un point ou un tiret final appartient à la phrase.
+fn mentionner(texte: &str, ici: &[(IdUtilisateur, String)]) -> String {
+    let mut morceaux = texte.split('@');
+    let mut sortie = morceaux.next().unwrap_or_default().to_string();
+    for morceau in morceaux {
+        // Une adresse e-mail n'est pas une mention, ni un compte déjà mentionné.
+        let colle = sortie.chars().last().is_some_and(|c| c.is_alphanumeric() || c == '<');
+        let fin = morceau
+            .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.')))
+            .unwrap_or(morceau.len());
+        let mot = &morceau[..fin];
+        let trouve = [mot, mot.trim_end_matches(['.', '-'])].into_iter().find_map(|mot| {
+            let cle = cle_pseudo(mot);
+            ici.iter().find(|(_, c)| !colle && *c == cle).map(|(id, _)| (id, mot.len()))
+        });
+        match trouve {
+            Some((id, longueur)) => {
+                sortie.push_str(&format!("<@{}>{}", id.0, &morceau[longueur..]));
+            }
+            None => {
+                sortie.push('@');
+                sortie.push_str(morceau);
+            }
+        }
+    }
+    sortie
+}
+
 pub fn scenes() -> Vec<Scene> {
     macro_rules! scene {
         ($nom:literal, $salon:expr, $clair:literal, $clics:expr) => {
@@ -596,6 +839,15 @@ mod tests {
     use gpui_kit::{TestAppContext, base::Root};
 
     use super::*;
+
+    #[test]
+    fn mentions_tapees() {
+        let ici = [(IdUtilisateur(2), "zoe".to_string()), (IdUtilisateur(3), "a.b".to_string())];
+        let dit = |texte| mentionner(texte, &ici);
+        assert_eq!(dit("salut @Zoé, et @a.b."), "salut <@2>, et <@3>.");
+        assert_eq!(dit("@zoe"), "<@2>");
+        assert_eq!(dit("moi@zoe.fr <@2> @inconnu @"), "moi@zoe.fr <@2> @inconnu @");
+    }
 
     #[gpui_kit::test]
     fn ecrire_envoyer_et_echap(cx: &mut TestAppContext) {

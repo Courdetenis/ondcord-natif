@@ -1,18 +1,37 @@
 //! Le contenu des salons et ce qu'on en fait, sans rien dessiner.
 
-use std::{collections::HashMap, path::PathBuf, rc::Rc};
+use std::{
+    collections::HashMap,
+    hash::{BuildHasher, Hasher, RandomState},
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
-use gpui_kit::{App, AppContext as _, Entity, EntityId, Global, ImageSource, SharedString};
-use protocole::{IdSalon, IdUtilisateur, limites::PIECE_JOINTE_MAX_OCTETS};
+use client_reseau::{Client, Echec};
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, EntityId, Global, Image, ImageSource, SharedString, Task,
+};
+use protocole::{
+    EnvoiMessage, Horodatage, IdFichier, IdMessage, IdSalon, IdUtilisateur, PieceJointe,
+    limites::PIECE_JOINTE_MAX_OCTETS,
+};
 
 pub use crate::composants::Envoi;
 use crate::{
+    dates,
+    ecrans::serveurs::format_image,
     etat::Etat,
     markdown::{Bloc, analyser},
 };
 
 /// Identifiants des messages écrits ici, au-delà de ceux des exemples.
-const PREMIER_ENVOI: u32 = 1000;
+const PREMIER_ENVOI: i64 = 1000;
+/// Messages demandés à la fois.
+const PAGE: u32 = 50;
+/// Sans nouvelle frappe, on considère que la personne n'écrit plus.
+const ECRITURE: Duration = Duration::from_secs(6);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Genre {
@@ -30,6 +49,10 @@ pub struct Piece {
     pub source: Option<ImageSource>,
     /// Fichier choisi sur ce PC.
     pub chemin: Option<PathBuf>,
+    /// Image collée : rien n'est sur le disque.
+    pub image: Option<Arc<Image>>,
+    /// Déjà sur le serveur.
+    pub fichier: Option<IdFichier>,
     pub octets: u64,
     /// 0 si inconnues.
     pub largeur: u32,
@@ -66,11 +89,32 @@ impl Piece {
             nom: nom.into(),
             genre,
             chemin: Some(chemin),
+            image: None,
+            fichier: None,
             octets: donnees.len(),
             largeur: 0,
             hauteur: 0,
             duree_ms: 0,
         })
+    }
+
+    fn recue(piece: PieceJointe) -> Self {
+        Self {
+            nom: piece.nom.into(),
+            // Une vidéo se télécharge : elle n'a pas encore de vignette.
+            genre: match piece.type_mime.as_str() {
+                "image/png" | "image/jpeg" | "image/gif" | "image/webp" => Genre::Image,
+                _ => Genre::Fichier,
+            },
+            source: None,
+            chemin: None,
+            image: None,
+            fichier: Some(piece.fichier),
+            octets: piece.octets,
+            largeur: piece.largeur.unwrap_or(0),
+            hauteur: piece.hauteur.unwrap_or(0),
+            duree_ms: piece.duree_ms.unwrap_or(0),
+        }
     }
 }
 
@@ -93,25 +137,32 @@ pub fn ajuster(largeur: u32, hauteur: u32, place: f32) -> (u32, u32) {
 
 #[derive(Clone)]
 pub struct Message {
-    pub id: u32,
+    /// Celui du serveur ; négatif tant que le message n'est pas parti.
+    pub id: i64,
     pub auteur: IdUtilisateur,
-    pub jour: SharedString,
+    jour: SharedString,
     pub heure: SharedString,
+    /// 0 pour un exemple.
+    envoye_le: Horodatage,
+    /// Relie un message envoyé à la réponse du serveur.
+    cle: String,
     pub texte: String,
     /// Analysé une fois, au premier affichage et après chaque modification.
     pub blocs: Option<Rc<[Bloc]>>,
-    pub reponse_a: Option<u32>,
+    pub reponse_a: Option<i64>,
     pub pieces: Vec<Piece>,
     /// Icône, nombre, la mienne.
-    pub reactions: Vec<(&'static str, u32, bool)>,
+    pub reactions: Vec<(SharedString, u32, bool)>,
     pub envoi: Envoi,
+    /// Pourquoi l'envoi a échoué.
+    pub refus: Option<SharedString>,
     pub modifie: bool,
     pub epingle: bool,
 }
 
 impl Message {
     pub fn new(
-        id: u32,
+        id: i64,
         auteur: IdUtilisateur,
         jour: impl Into<SharedString>,
         heure: impl Into<SharedString>,
@@ -122,21 +173,55 @@ impl Message {
             auteur,
             jour: jour.into(),
             heure: heure.into(),
+            envoye_le: 0,
+            cle: String::new(),
             texte: texte.into(),
             blocs: None,
             reponse_a: None,
             pieces: Vec::new(),
             reactions: Vec::new(),
             envoi: Envoi::Recu,
+            refus: None,
             modifie: false,
             epingle: false,
         }
     }
 
+    pub fn recu(message: protocole::Message, moi: IdUtilisateur) -> Self {
+        let mut m = Self::new(
+            message.id.0,
+            message.auteur,
+            "",
+            dates::heure(message.envoye_le),
+            &message.texte,
+        );
+        m.envoye_le = message.envoye_le;
+        m.cle = message.cle;
+        m.reponse_a = message.reponse_a.map(|r| r.0);
+        m.pieces = message.pieces_jointes.into_iter().map(Piece::recue).collect();
+        m.reactions = message
+            .reactions
+            .into_iter()
+            .map(|r| (r.symbole.into(), r.par.len() as u32, r.par.contains(&moi)))
+            .collect();
+        m.modifie = message.modifie_le.is_some();
+        m
+    }
+
+    /// « Aujourd'hui », « Hier », « lundi 3 mars ».
+    pub fn jour(&self) -> SharedString {
+        if self.envoye_le == 0 { self.jour.clone() } else { dates::jour(self.envoye_le).into() }
+    }
+
+    pub fn jour_exemple(mut self, jour: &'static str) -> Self {
+        self.jour = jour.into();
+        self
+    }
+
     /// Ajoute ou retire ma réaction.
-    pub fn reagir(&mut self, icone: &'static str) {
+    pub fn reagir(&mut self, icone: &str) {
         match self.reactions.iter().position(|r| r.0 == icone) {
-            None => self.reactions.push((icone, 1, true)),
+            None => self.reactions.push((icone.to_string().into(), 1, true)),
             Some(i) => {
                 let (_, nombre, mienne) = &mut self.reactions[i];
                 *nombre = if *mienne { *nombre - 1 } else { *nombre + 1 };
@@ -181,6 +266,8 @@ impl Message {
 pub enum Charge {
     #[default]
     Pret,
+    /// Rien de lu, ou à relire après une resynchronisation.
+    Absent,
     EnCours,
     Echec,
 }
@@ -193,6 +280,18 @@ pub struct Fil {
     pub brouillon: String,
     /// Pièces pas encore envoyées.
     pub pieces: Vec<Piece>,
+    /// Le serveur a des messages plus anciens.
+    pub reste_avant: bool,
+    pub(super) remonte: bool,
+    /// Qui écrit ; la tâche oublie la personne après un silence.
+    pub(super) ecrivent: Vec<(IdUtilisateur, Task<()>)>,
+}
+
+impl Fil {
+    /// Où ranger ce message : par identifiant, avant ceux qui ne sont pas partis.
+    fn place(&self, id: i64) -> usize {
+        self.messages.iter().position(|m| m.id < 0 || m.id > id).unwrap_or(self.messages.len())
+    }
 }
 
 /// Survit au changement de salon, qui recrée la vue.
@@ -200,7 +299,11 @@ pub struct Depot {
     pub fils: HashMap<IdSalon, Fil>,
     pub gifs: Vec<Piece>,
     pub autocollants: Vec<Piece>,
-    suivant: u32,
+    suivant: i64,
+    /// Absent : données d'exemple.
+    client: Option<Client>,
+    /// Images reçues ; vide pendant le téléchargement ou après un échec.
+    images: HashMap<IdFichier, Option<Arc<Image>>>,
 }
 
 struct Courant(EntityId, Entity<Depot>);
@@ -208,29 +311,53 @@ struct Courant(EntityId, Entity<Depot>);
 impl Global for Courant {}
 
 impl Depot {
-    /// Le dépôt de cet état commun, créé avec les exemples la première fois.
+    /// Le dépôt de cet état commun. Sans serveur, créé avec les exemples la première fois.
     pub fn de(etat: &Entity<Etat>, cx: &mut App) -> Entity<Self> {
         if let Some(courant) = cx.try_global::<Courant>()
             && courant.0 == etat.entity_id()
         {
             return courant.1.clone();
         }
+        let lu = etat.read(cx);
+        let client = lu.client.clone();
+        // Les essais du suivi n'ont ni client ni exemple.
+        let exemple = client.is_none() && lu.moi != IdUtilisateur(0);
         let depot = cx.new(|_| Self {
-            fils: super::exemple::fils(),
-            gifs: super::exemple::gifs(),
-            autocollants: super::exemple::autocollants(),
+            fils: if exemple { super::exemple::fils() } else { HashMap::new() },
+            gifs: if exemple { super::exemple::gifs() } else { Vec::new() },
+            autocollants: if exemple { super::exemple::autocollants() } else { Vec::new() },
             suivant: PREMIER_ENVOI,
+            client,
+            images: HashMap::new(),
         });
         cx.set_global(Courant(etat.entity_id(), depot.clone()));
         depot
     }
 
-    pub fn fil(&mut self, salon: IdSalon) -> &mut Fil {
-        self.fils.entry(salon).or_default()
+    /// Changement de compte : plus rien de l'ancien.
+    pub fn oublier(cx: &mut App) {
+        if cx.has_global::<Courant>() {
+            cx.remove_global::<Courant>();
+        }
     }
 
-    pub fn message(&mut self, salon: IdSalon, id: u32) -> Option<&mut Message> {
+    pub fn fil(&mut self, salon: IdSalon) -> &mut Fil {
+        let charge = if self.client.is_some() { Charge::Absent } else { Charge::Pret };
+        self.fils.entry(salon).or_insert_with(|| Fil { charge, ..Fil::default() })
+    }
+
+    pub fn message(&mut self, salon: IdSalon, id: i64) -> Option<&mut Message> {
         self.fil(salon).messages.iter_mut().find(|m| m.id == id)
+    }
+
+    /// Le dernier message du serveur dans ce salon.
+    pub fn dernier(&self, salon: IdSalon) -> Option<IdMessage> {
+        let fil = self.fils.get(&salon).filter(|f| f.charge == Charge::Pret)?;
+        fil.messages.iter().rev().find(|m| m.id > 0).map(|m| IdMessage(m.id))
+    }
+
+    pub fn ecrivent(&self, salon: IdSalon) -> impl Iterator<Item = IdUtilisateur> {
+        self.fils.get(&salon).into_iter().flat_map(|f| &f.ecrivent).map(|(qui, _)| *qui)
     }
 
     /// Ajoute mon message, en cours d'envoi.
@@ -239,20 +366,28 @@ impl Depot {
         salon: IdSalon,
         moi: IdUtilisateur,
         texte: &str,
-        reponse_a: Option<u32>,
+        reponse_a: Option<i64>,
         pieces: Vec<Piece>,
-    ) -> u32 {
+        cx: &mut Context<Self>,
+    ) -> i64 {
         self.suivant += 1;
         // Un GIF envoyé rejoint mes GIF récents.
         for piece in pieces.iter().filter(|p| p.nom.to_lowercase().ends_with(".gif")) {
             self.gifs.retain(|g| g.nom != piece.nom);
             self.gifs.insert(0, piece.clone());
         }
-        let id = self.suivant;
-        // shortcut: heure fixe d'exemple ; l'horodatage du serveur la remplacera.
+        let reel = self.client.is_some();
+        let id = if reel { -self.suivant } else { self.suivant };
         let mut message = Message::new(id, moi, "Aujourd'hui", "21:03", texte);
+        if reel {
+            message.envoye_le = dates::maintenant();
+            message.heure = dates::heure(message.envoye_le).into();
+            message.cle = cle();
+        }
         (message.reponse_a, message.pieces, message.envoi) = (reponse_a, pieces, Envoi::EnCours);
         self.fil(salon).messages.push(message);
+        self.expedier(salon, id, moi, cx);
+        cx.notify();
         id
     }
 
@@ -260,6 +395,284 @@ impl Depot {
         if message.blocs.is_none() {
             message.blocs = Some(analyser(&message.texte, nom).into());
         }
+    }
+
+    /// Envoie les pièces puis le message. Après un échec, un nouvel essai garde la même clé et ne
+    /// renvoie que les pièces qui manquent.
+    pub fn expedier(
+        &mut self,
+        salon: IdSalon,
+        id: i64,
+        moi: IdUtilisateur,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(client) = self.client.clone() else { return };
+        let Some(message) = self.message(salon, id) else { return };
+        (message.envoi, message.refus) = (Envoi::EnCours, None);
+        let message = message.clone();
+        cx.spawn(async move |depot, cx| {
+            let envoi = async {
+                let mut pieces_jointes = Vec::with_capacity(message.pieces.len());
+                for (rang, piece) in message.pieces.iter().enumerate() {
+                    let fichier = match &piece.fichier {
+                        Some(fichier) => fichier.clone(),
+                        None => {
+                            let lire = lire(piece);
+                            let octets = cx.background_executor().spawn(lire).await?;
+                            let recue = client.envoyer_fichier(&piece.nom, octets).await?;
+                            let fichier = recue.fichier.clone();
+                            let _ = depot.update(cx, |d, _| {
+                                if let Some(m) = d.message(salon, id)
+                                    && let Some(p) = m.pieces.get_mut(rang)
+                                {
+                                    p.fichier = Some(recue.fichier);
+                                }
+                            });
+                            fichier
+                        }
+                    };
+                    pieces_jointes.push(fichier);
+                }
+                let demande = EnvoiMessage {
+                    cle: message.cle.clone(),
+                    texte: message.texte.clone(),
+                    reponse_a: message.reponse_a.map(IdMessage),
+                    pieces_jointes,
+                };
+                client.envoyer_message(salon, demande).await
+            };
+            let reponse: Result<_, Echec> = envoi.await;
+            let _ = depot.update(cx, |d, cx| match reponse {
+                Ok(message) => d.recevoir(message, moi, cx),
+                Err(echec) => {
+                    if let Some(m) = d.message(salon, id) {
+                        (m.envoi, m.refus) = (Envoi::Echec, Some(echec.message.into()));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Un nouveau message, ou la réponse à un des miens.
+    pub fn recevoir(
+        &mut self,
+        message: protocole::Message,
+        moi: IdUtilisateur,
+        cx: &mut Context<Self>,
+    ) {
+        // Un salon jamais ouvert lira sa page en s'ouvrant.
+        let Some(fil) = self.fils.get_mut(&message.salon) else { return };
+        fil.ecrivent.retain(|(qui, _)| *qui != message.auteur);
+        let neuf = Message::recu(message, moi);
+        let connu = fil
+            .messages
+            .iter()
+            .position(|m| m.id == neuf.id || (m.id < 0 && m.auteur == moi && m.cle == neuf.cle));
+        match connu {
+            Some(rang) => {
+                let ancien = fil.messages.remove(rang);
+                fil.messages.retain(|m| m.id != neuf.id);
+                Self::remplacer(fil, neuf, &ancien);
+            }
+            None => {
+                let place = fil.place(neuf.id);
+                fil.messages.insert(place, neuf);
+            }
+        }
+        cx.notify();
+    }
+
+    fn remplacer(fil: &mut Fil, mut neuf: Message, ancien: &Message) {
+        // Mon image reste celle de ce PC : pas de téléchargement ni de clignotement.
+        for (n, a) in neuf.pieces.iter_mut().zip(&ancien.pieces) {
+            (n.source, n.chemin) = (a.source.clone(), a.chemin.clone());
+        }
+        let place = fil.place(neuf.id);
+        fil.messages.insert(place, neuf);
+    }
+
+    pub fn modifier(
+        &mut self,
+        message: protocole::Message,
+        moi: IdUtilisateur,
+        cx: &mut Context<Self>,
+    ) {
+        let connu = |f: &Fil| f.messages.iter().any(|m| m.id == message.id.0);
+        // Pas chargé : la page le rendra à jour.
+        if self.fils.get(&message.salon).is_some_and(connu) {
+            self.recevoir(message, moi, cx);
+        }
+    }
+
+    pub fn retirer(&mut self, salon: IdSalon, id: i64, cx: &mut Context<Self>) {
+        if let Some(fil) = self.fils.get_mut(&salon) {
+            fil.messages.retain(|m| m.id != id);
+            cx.notify();
+        }
+    }
+
+    pub fn oublier_blocs(&mut self) {
+        for m in self.fils.values_mut().flat_map(|f| &mut f.messages) {
+            m.blocs = None;
+        }
+    }
+
+    /// Des messages ont pu manquer : chaque salon se relit quand on l'ouvre.
+    pub fn tout_relire(&mut self, cx: &mut Context<Self>) {
+        if self.client.is_some() {
+            for fil in self.fils.values_mut() {
+                (fil.charge, fil.remonte) = (Charge::Absent, false);
+                fil.ecrivent.clear();
+            }
+            self.images.retain(|_, image| image.is_some());
+            cx.notify();
+        }
+    }
+
+    pub fn ecrit(&mut self, salon: IdSalon, qui: IdUtilisateur, cx: &mut Context<Self>) {
+        let oubli = cx.spawn(async move |depot, cx| {
+            cx.background_executor().timer(ECRITURE).await;
+            let _ = depot.update(cx, |d, cx| {
+                d.fil(salon).ecrivent.retain(|(q, _)| *q != qui);
+                cx.notify();
+            });
+        });
+        let fil = self.fil(salon);
+        fil.ecrivent.retain(|(q, _)| *q != qui);
+        fil.ecrivent.push((qui, oubli));
+        cx.notify();
+    }
+
+    /// Lit le salon s'il ne l'a jamais été, ou s'il faut le relire.
+    pub fn preparer(&mut self, salon: IdSalon, moi: IdUtilisateur, cx: &mut Context<Self>) {
+        if self.client.is_some() && self.fil(salon).charge == Charge::Absent {
+            self.charger(salon, moi, cx);
+        }
+    }
+
+    /// Date et début du dernier message, pour la liste des conversations.
+    pub fn apercu(&self, salon: IdSalon, moi: IdUtilisateur) -> Option<(Horodatage, SharedString)> {
+        let m = self.fils.get(&salon)?.messages.last()?;
+        let texte = match (m.texte.lines().next(), m.pieces.first()) {
+            (Some(ligne), _) if !ligne.is_empty() => ligne.to_string().into(),
+            (_, Some(_)) if m.auteur == moi => "Tu as envoyé un fichier".into(),
+            _ => "Fichier reçu".into(),
+        };
+        Some((m.envoye_le, texte))
+    }
+
+    /// Lit les derniers messages. Ceux déjà affichés restent jusqu'à la réponse.
+    pub fn charger(&mut self, salon: IdSalon, moi: IdUtilisateur, cx: &mut Context<Self>) {
+        let Some(client) = &self.client else { return };
+        let demande = client.messages(salon, None, PAGE);
+        self.fil(salon).charge = Charge::EnCours;
+        cx.notify();
+        cx.spawn(async move |depot, cx| {
+            let page = demande.await;
+            let _ = depot.update(cx, |d, cx| {
+                let fil = d.fil(salon);
+                match page {
+                    Ok(page) => {
+                        fil.reste_avant = page.reste_avant;
+                        let fin = page.messages.last().map_or(0, |m| m.id.0);
+                        // Gardés : ceux arrivés pendant la lecture, et les miens pas encore partis.
+                        let suite = std::mem::take(&mut fil.messages).into_iter();
+                        let suite = suite.filter(|m| m.id < 0 || m.id > fin);
+                        let page = page.messages.into_iter().map(|m| Message::recu(m, moi));
+                        fil.messages = page.chain(suite).collect();
+                        fil.charge = Charge::Pret;
+                    }
+                    Err(_) if !fil.messages.is_empty() => fil.charge = Charge::Pret,
+                    Err(_) => fil.charge = Charge::Echec,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Lit la page d'avant, une seule fois à la fois.
+    pub fn remonter(&mut self, salon: IdSalon, moi: IdUtilisateur, cx: &mut Context<Self>) {
+        let Some(client) = self.client.clone() else { return };
+        let fil = self.fil(salon);
+        let premier = fil.messages.iter().map(|m| m.id).find(|id| *id > 0);
+        let Some(premier) = premier else { return };
+        if !fil.reste_avant || fil.remonte || fil.charge != Charge::Pret {
+            return;
+        }
+        fil.remonte = true;
+        let demande = client.messages(salon, Some(IdMessage(premier)), PAGE);
+        cx.spawn(async move |depot, cx| {
+            let page = demande.await;
+            let _ = depot.update(cx, |d, cx| {
+                let fil = d.fil(salon);
+                // Une relecture a tout remplacé entre-temps.
+                if !std::mem::take(&mut fil.remonte) {
+                    return;
+                }
+                // En cas d'échec, remonter encore réessaie.
+                if let Ok(page) = page {
+                    fil.reste_avant = page.reste_avant && !page.messages.is_empty();
+                    let page = page.messages.into_iter().map(|m| Message::recu(m, moi));
+                    let page: Vec<_> = page.filter(|m| m.id < premier).collect();
+                    fil.messages.splice(..0, page);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Une image du serveur, demandée au premier appel. Rien tant qu'elle n'est pas là.
+    pub fn image(&mut self, id: &IdFichier, cx: &mut Context<Self>) -> Option<ImageSource> {
+        if let Some(image) = self.images.get(id) {
+            return image.clone().map(ImageSource::Image);
+        }
+        let demande = self.client.as_ref()?.fichier(id);
+        // shortcut: images gardées toute la session ; à borner si la mémoire dépasse l'objectif.
+        self.images.insert(id.clone(), None);
+        let id = id.clone();
+        cx.spawn(async move |depot, cx| {
+            // En cas d'échec la place reste grise ; redemandée après une resynchronisation.
+            let Ok(octets) = demande.await else { return };
+            let Some(format) = format_image(&octets) else { return };
+            let image = Arc::new(Image::from_bytes(format, octets.to_vec()));
+            let _ = depot.update(cx, |d, cx| {
+                d.images.insert(id, Some(image));
+                // Le rail et les réglages montrent aussi ces images.
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+        None
+    }
+
+    pub fn image_prete(id: &IdFichier, cx: &App) -> Option<Arc<Image>> {
+        cx.try_global::<Courant>()?.1.read(cx).images.get(id)?.clone()
+    }
+}
+
+/// 128 bits tirés au hasard par le système.
+pub(crate) fn cle() -> String {
+    let tirage = || RandomState::new().build_hasher().finish();
+    format!("{:016x}{:016x}", tirage(), tirage())
+}
+
+/// À exécuter hors du fil d'affichage.
+fn lire(piece: &Piece) -> impl Future<Output = Result<Vec<u8>, Echec>> + Send + use<> {
+    let (nom, image, chemin) = (piece.nom.clone(), piece.image.clone(), piece.chemin.clone());
+    async move {
+        let lu = match (image, chemin) {
+            (Some(image), _) => Some(image.bytes.clone()),
+            (None, Some(chemin)) => std::fs::read(chemin).ok(),
+            (None, None) => None,
+        };
+        lu.ok_or_else(|| Echec {
+            code: None,
+            message: format!("Impossible de lire « {nom} ». Choisis un autre fichier."),
+        })
     }
 }
 
@@ -285,12 +698,12 @@ mod tests {
     fn reagir_deux_fois_ne_change_rien() {
         let mut m = Message::new(1, IdUtilisateur(1), "", "", "**Salut**\nÀ <@2>");
         m.reagir("fire");
-        assert_eq!(m.reactions, [("fire", 1, true)]);
+        assert_eq!(m.reactions, [("fire".into(), 1, true)]);
         m.reagir("fire");
         assert!(m.reactions.is_empty());
-        m.reactions = vec![("fire", 4, false)];
+        m.reactions = vec![("fire".into(), 4, false)];
         m.reagir("fire");
-        assert_eq!(m.reactions, [("fire", 5, true)]);
+        assert_eq!(m.reactions, [("fire".into(), 5, true)]);
         assert_eq!(m.extrait(|_| Some("Nono".into())), "Salut À \u{2009}@Nono\u{2009}");
         assert!(m.contient("à <@") && !m.contient("bonsoir"));
     }

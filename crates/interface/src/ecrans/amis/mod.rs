@@ -12,6 +12,7 @@ mod relations;
 pub use carte::CarteProfil;
 pub use page::Amis;
 pub use prive::Prive;
+pub(crate) use relations::oublier;
 
 use gpui_kit::Context;
 use protocole::Presence;

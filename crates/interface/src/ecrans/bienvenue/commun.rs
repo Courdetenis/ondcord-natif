@@ -235,7 +235,7 @@ pub(super) fn deux_choix(
     textes: [&'static str; 2],
     second: bool,
     fond: gpui_kit::Hsla,
-    changer: fn(&mut super::Choix, bool),
+    changer: impl Fn(bool, &mut App) + Clone + 'static,
     cx: &App,
 ) -> impl IntoElement {
     let c = couleurs(cx);
@@ -248,6 +248,7 @@ pub(super) fn deux_choix(
         .bg(fond)
         .children(textes.into_iter().enumerate().map(|(i, texte)| {
             let choisi = (i == 1) == second;
+            let changer = changer.clone();
             let halo = c.halo(fond, c.texte);
             Radio::new((ElementId::from(id), i.to_string()))
                 .checked(choisi)
@@ -271,7 +272,7 @@ pub(super) fn deux_choix(
                 })
                 .focus_visible(|s| s.shadow(halo))
                 .child(texte)
-                .on_change(move |_, _, _, cx| super::choisir(cx, |ch| changer(ch, i == 1)))
+                .on_change(move |_, _, _, cx| changer(i == 1, cx))
         }))
 }
 

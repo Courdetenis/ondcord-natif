@@ -58,6 +58,7 @@ fn present(id: IdUtilisateur) -> Present {
         enceintes: false,
         partage: false,
         camera: false,
+        depuis: 0,
     }
 }
 
