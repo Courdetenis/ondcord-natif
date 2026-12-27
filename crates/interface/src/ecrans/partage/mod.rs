@@ -8,6 +8,7 @@ mod spectateur;
 use gpui_kit::{App, Context};
 
 use self::exemple::Simulation;
+pub(crate) use self::lancer::texte_du_son;
 pub(crate) use self::petit::PetitLecteur;
 pub use self::{lancer::LancerPartage, spectateur::Spectateur};
 use crate::{
@@ -93,6 +94,24 @@ pub fn scenes() -> Vec<Scene> {
 #[cfg(test)]
 mod tests {
     use gpui_kit::{AppContext as _, TestAppContext};
+
+    use super::*;
+
+    /// L'application se figeait : le petit lecteur se prévenait lui-même sans fin.
+    #[gpui_kit::test]
+    fn un_partage_fini_ferme_le_petit_lecteur(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).unwrap());
+        let etat = cx.new(|_| crate::exemple::etat());
+        etat.update(cx, |e, _| e.petit = Some((LE_CANAPE, NONO)));
+        let (_petit, cx) = cx.add_window_view(|window, cx| {
+            PetitLecteur::new(etat.clone(), (LE_CANAPE, NONO), window, cx)
+        });
+        etat.update(cx, |e, cx| {
+            e.presents.iter_mut().for_each(|p| p.partage = false);
+            cx.notify();
+        });
+        assert_eq!(etat.read_with(cx, |e, _| e.petit), None);
+    }
 
     #[gpui_kit::test]
     fn exemple_partager_met_a_jour_l_appel_et_ma_presence(cx: &mut TestAppContext) {

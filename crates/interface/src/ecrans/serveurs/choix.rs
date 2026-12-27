@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, Context, ElementId, Entity, Image, ImageSource, PathPromptOptions, SharedString, Window,
+    App, Context, ElementId, Entity, ImageSource, PathPromptOptions, SharedString, Window,
     base::{Button, input::InputState},
     div, img,
     prelude::*,
@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use protocole::{Ambiance, IdFichier, ImageServeur};
 
-use super::operations::lire_image;
+use super::operations::{ImageLue, lire_image};
 use crate::{
     composants::{cerne, icone, icone_pleine, infobulle},
     etat::image_serveur,
@@ -79,7 +79,7 @@ pub(super) fn choisir_fichier<V: 'static, T: Send + 'static>(
 /// L'image choisie, et l'envoi personnel tant que la fenêtre vit.
 pub(super) struct ImageChoisie {
     pub image: ImageServeur,
-    pub envoyee: Option<Arc<Image>>,
+    pub envoyee: Option<Arc<ImageLue>>,
     pub erreur: Option<SharedString>,
 }
 
@@ -90,7 +90,7 @@ impl ImageChoisie {
 
     pub fn source(&self, cx: &App) -> ImageSource {
         match (&self.image, &self.envoyee) {
-            (ImageServeur::Envoyee(_), Some(image)) => ImageSource::Image(image.clone()),
+            (ImageServeur::Envoyee(_), Some(image)) => image.source(),
             _ => image_serveur(&self.image, cx),
         }
     }
@@ -139,10 +139,9 @@ pub(super) fn images<V: 'static>(
     }
     let envoyee = matches!(choix.image, ImageServeur::Envoyee(_));
     let dedans = match &choix.envoyee {
-        Some(image) if envoyee => img(ImageSource::Image(image.clone()))
-            .size(e(18.))
-            .rounded(jetons::RAYON_IMAGE)
-            .into_any_element(),
+        Some(image) if envoyee => {
+            img(image.source()).size(e(18.)).rounded(jetons::RAYON_IMAGE).into_any_element()
+        }
         // Envoyée une autre fois : elle vient du serveur.
         None if envoyee => {
             img(choix.source(cx)).size(e(18.)).rounded(jetons::RAYON_IMAGE).into_any_element()

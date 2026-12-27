@@ -27,7 +27,7 @@ pub(super) fn sources() -> Vec<Source> {
     let source = |nom: &str, vignette| Source {
         id: String::new(),
         nom: SharedString::new(nom),
-        son: ModeSon::ToutSaufOndCord,
+        son: ModeSon::Application { processus: 0 },
         vignette,
     };
     vec![

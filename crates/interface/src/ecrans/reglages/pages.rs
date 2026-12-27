@@ -21,7 +21,8 @@ use crate::{
     branchement::{agir, attendre, attendre_dans},
     bureau::{ACTIONS, SONS, ecriture, lisible},
     composants::*,
-    etat::{Ecran, Superposition},
+    ecrans::partage::texte_du_son,
+    etat::{Ecran, Etat, Superposition},
     jetons::{self, e},
     theme::couleurs,
 };
@@ -327,6 +328,7 @@ impl Reglages {
     }
 
     pub(super) fn partage(&self, cx: &Context<Self>) -> AnyElement {
+        let (nom_son, detail_son) = texte_du_son(self.son_du_pc);
         page("Partage d'écran")
             .child(libelle("Définition"))
             .child(self.segmente(
@@ -360,10 +362,10 @@ impl Reglages {
             })
             .child(div().h(e(5.)))
             .child(self.bascule(
-                "Son du jeu",
-                "Part avec l'image",
-                |v| &mut v.son_du_jeu,
-                self.son_du_jeu,
+                nom_son,
+                detail_son,
+                |v| &mut v.son_du_partage,
+                self.son_du_partage,
                 cx,
             ))
             .child(match self.reel {
@@ -521,7 +523,7 @@ impl Reglages {
         let texte = match &self.etat.read(cx).touches.refus {
             Some(raison) => format!(
                 "Ton bureau n'écoute pas ces touches : {raison}. Elles marchent quand OndCord est \
-                 devant, et ton micro s'ouvre quand tu parles."
+                 devant, sauf celle pour parler."
             ),
             None if cfg!(windows) => {
                 "Elles marchent aussi derrière un jeu, à partir de ton premier appel.".into()
@@ -531,7 +533,16 @@ impl Reglages {
                      réglages."
                 .into(),
         };
-        explication(texte, cx).mt(e(3.))
+        let refus = self.etat.read(cx).touches.refus.is_some();
+        let etat = self.etat.clone();
+        div().child(explication(texte, cx).mt(e(3.))).when(refus, |d| {
+            d.child(
+                div().flex().mt(e(3.)).child(
+                    Bouton::new("reessayer-touches", "Réessayer")
+                        .on_click(move |_, _, cx| etat.update(cx, Etat::reessayer_touches)),
+                ),
+            )
+        })
     }
 
     pub(super) fn notifications(&self, cx: &Context<Self>) -> AnyElement {

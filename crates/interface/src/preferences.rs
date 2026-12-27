@@ -14,10 +14,7 @@ use media_api::{OuvertureMicro, ProfilEcoute, ReductionBruit, ReglagesAudio};
 use protocole::{Ambiance, Gif};
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    bureau::PARLER,
-    theme::{self, Mode},
-};
+use crate::theme::{self, Mode};
 
 /// Un champ ajouté plus tard prend sa valeur par défaut dans un ancien fichier.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -50,6 +47,8 @@ pub(crate) struct Preferences {
     pub partage_haut: bool,
     pub partage_fluide: bool,
     pub partage_son: bool,
+    /// Quand le partage ne peut prendre que tout le son du PC : éteint tant qu'on ne le veut pas.
+    pub partage_son_pc: bool,
     pub gifs_recents: Vec<Gif>,
     /// Le micro s'ouvre avec une touche plutôt qu'à la voix.
     pub touche_parler: bool,
@@ -81,6 +80,7 @@ impl Default for Preferences {
             partage_haut: true,
             partage_fluide: true,
             partage_son: true,
+            partage_son_pc: false,
             gifs_recents: Vec::new(),
             touche_parler: false,
             notifier_messages: true,
@@ -111,8 +111,8 @@ impl Preferences {
                 1 => ReductionBruit::Douce,
                 _ => ReductionBruit::Forte,
             },
-            // Sans touche choisie, le micro ne s'ouvrirait jamais.
-            ouverture: if self.touche_parler && self.raccourcis[PARLER].is_some() {
+            // Même sans touche choisie : le micro ne s'ouvre jamais à la voix sans accord.
+            ouverture: if self.touche_parler {
                 OuvertureMicro::Touche
             } else {
                 OuvertureMicro::Voix

@@ -130,7 +130,7 @@ impl Etat {
                 }
             };
             let signaux = etat.update(cx, |etat, cx| {
-                let (appel, signaux) = Appel::rejoindre(acces, etat.reglages_audio(cx));
+                let (appel, signaux) = Appel::rejoindre(acces, preferences(cx).audio());
                 etat.brancher(Box::new(appel), cx);
                 signaux
             });
@@ -150,6 +150,8 @@ impl Etat {
             lecture: None,
         });
         self.accorder_touches(cx);
+        self.reessayer_touches(cx);
+        self.dire_micro_ferme(cx);
         self.annoncer(cx);
         cx.notify();
     }
@@ -205,6 +207,7 @@ impl Etat {
         let moi = self.moi;
         self.presents.retain(|p| p.id != moi);
         (self.appel.camera, self.appel.partage) = (false, false);
+        self.appel.camera_demandee = false;
         self.encodeur = None;
         self.partages_muets.clear();
         if self.ligne.take().is_some() {
@@ -297,7 +300,7 @@ impl Etat {
 
     /// Reprend les réglages gardés : appareils, traitement du micro, profil d'écoute et volumes.
     pub(crate) fn regler_son(&mut self, cx: &mut Context<Self>) {
-        let reglages = self.reglages_audio(cx);
+        let reglages = preferences(cx).audio();
         if let Some(moteur) = self.ligne.as_mut().and_then(|l| l.moteur.as_mut())
             && let Err(erreur) = moteur.regler(reglages)
         {

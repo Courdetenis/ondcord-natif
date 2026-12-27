@@ -11,7 +11,6 @@ mod reglages;
 pub use invitation::Inviter;
 pub use nouveau_salon::CreerSalon;
 pub use nouveau_serveur::CreerServeur;
-pub(crate) use operations::format_image;
 pub use reglages::ReglagesServeur;
 
 use crate::{

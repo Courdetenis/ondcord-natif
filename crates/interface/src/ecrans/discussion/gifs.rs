@@ -270,6 +270,9 @@ mod tests {
                 |v, _| matches!(&v.gifs.refus, Some(Refus::SansCle(m)) if m == "Pas de clé."),
             )
         });
+        // Le champ de recherche n'est plus là : Échap ferme quand même.
+        cx.simulate_keystrokes("escape");
+        assert!(vue.read_with(cx, |v, _| v.panneau.is_none()));
     }
 
     #[test]

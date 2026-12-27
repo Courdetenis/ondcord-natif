@@ -20,7 +20,7 @@ use gpui_kit::{
     prelude::*,
 };
 
-use media_api::{NiveauxMicro, Peripheriques, Webcam};
+use media_api::{ChoixSource, NiveauxMicro, Peripheriques, Webcam};
 use video::GenreVideo;
 
 use crate::{
@@ -30,7 +30,7 @@ use crate::{
     ecrans::Scene,
     essai_micro::{EssaiMicro, SignalEssai},
     etat::{Ecran, Etat, PageReglages, Superposition, image_serveur},
-    images::{ApercuWebcam, VueVideo, lister_cameras, noms_des_cameras, regarder},
+    images::{ApercuWebcam, VueVideo, lister_cameras, noms_des_cameras, regarder, systeme},
     jetons::e,
     preferences::{modifier, preferences},
     theme::{CouleurPad, couleurs},
@@ -128,7 +128,9 @@ pub struct Reglages {
     definition: usize,
     cadence: usize,
     encodeur: usize,
-    son_du_jeu: bool,
+    /// Celui du jeu, ou de tout le PC quand le système choisit la source.
+    son_du_partage: bool,
+    son_du_pc: bool,
     sans_voix: bool,
 
     // Performances
@@ -154,7 +156,14 @@ pub struct Reglages {
 
 impl Reglages {
     pub fn new(etat: Entity<Etat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&etat, |_, _, cx| cx.notify()).detach();
+        cx.observe(&etat, |vue: &mut Self, _, cx| {
+            // Le bandeau de l'appel le change aussi.
+            if vue.reel {
+                vue.ouverture = usize::from(preferences(cx).touche_parler);
+            }
+            cx.notify();
+        })
+        .detach();
         let reel = etat.read(cx).client.is_some();
         let gardees = preferences(cx);
         let focus = cx.focus_handle();
@@ -216,6 +225,7 @@ impl Reglages {
             Self::suivre_la_camera(&camera, window, cx);
         }
         let choix = cx.new(|cx| crate::ecrans::createur::Choix::new(etat.clone(), window, cx));
+        let son_du_pc = reel && systeme::choix_source() == ChoixSource::Systeme;
         Self {
             choix,
             etat,
@@ -255,7 +265,8 @@ impl Reglages {
             definition: usize::from(gardees.partage_haut),
             cadence: usize::from(gardees.partage_fluide),
             encodeur: 0,
-            son_du_jeu: gardees.partage_son,
+            son_du_partage: if son_du_pc { gardees.partage_son_pc } else { gardees.partage_son },
+            son_du_pc,
             releve: performances::Releve::default(),
             _releve: None,
             sans_voix: true,
@@ -355,7 +366,7 @@ impl Reglages {
             if let EvenementListe::Choix(rang) = *ev {
                 let choisie = vue.cameras.get(rang).map(|c| c.id.clone());
                 modifier(cx, |p| p.camera = choisie);
-                vue.etat.read(cx).changer_camera(cx);
+                vue.etat.update(cx, Etat::changer_camera);
                 // L'aperçu repart sur la nouvelle.
                 vue.vue_camera = None;
                 vue.accorder_page(Some(PageReglages::Webcam), window, cx);
@@ -418,14 +429,16 @@ impl Reglages {
         let (touche, raccourcis) = (self.ouverture == 1, self.raccourcis.clone());
         let notifier = (self.notifier_messages, self.notifier_mentions, self.notifier_arrivees);
         let camera_coupee = self.camera_coupee;
-        let partage = (self.definition == 1, self.cadence == 1, self.son_du_jeu);
+        let partage = (self.definition == 1, self.cadence == 1);
+        let (son, son_du_pc) = (self.son_du_partage, self.son_du_pc);
         modifier(cx, |p| {
             (p.enceintes, p.bruit, p.gain_automatique) = (enceintes, bruit, gain);
             (p.niveau_micro, p.volumes) = (niveau, [voix, sons, partages]);
             (p.touche_parler, p.raccourcis) = (touche, raccourcis);
             (p.notifier_messages, p.notifier_mentions, p.notifier_arrivees) = notifier;
             p.camera_coupee = camera_coupee;
-            (p.partage_haut, p.partage_fluide, p.partage_son) = partage;
+            (p.partage_haut, p.partage_fluide) = partage;
+            *(if son_du_pc { &mut p.partage_son_pc } else { &mut p.partage_son }) = son;
         });
         if preferences(cx) != avant {
             // Le test reprend avec les nouveaux réglages au prochain dessin.

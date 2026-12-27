@@ -221,6 +221,8 @@ pub struct EtatAppel {
     pub micro_coupe: bool,
     pub casque_coupe: bool,
     pub camera: bool,
+    /// Elle s'allume, ou le bureau demande l'accord : personne ne voit encore rien.
+    pub camera_demandee: bool,
     pub partage: bool,
     pub soundboard: bool,
 }
@@ -273,7 +275,8 @@ impl RenderOnce for BarreAppel {
                 icone(dessin, couleur)
             };
             let action = self.action.clone();
-            Button::new(nom)
+            // Le nom change avec l'état ; l'identifiant non, sinon le clavier perd le bouton.
+            Button::new(("appel", quoi as usize))
                 .accessibility_label(nom)
                 .selected(actif)
                 .flex()
@@ -288,6 +291,8 @@ impl RenderOnce for BarreAppel {
                         b.bg(c.danger).hover(|s| s.opacity(0.92))
                     } else if actif {
                         b.bg(c.accent)
+                    } else if quoi == ActionAppel::Camera && s.camera_demandee {
+                        b.bg(c.accent.opacity(0.4))
                     } else {
                         b.hover(|s| s.bg(c.blanc.opacity(0.1)))
                     }
@@ -324,7 +329,17 @@ impl RenderOnce for BarreAppel {
                 false,
                 s.casque_coupe,
             ))
-            .child(bouton(ActionAppel::Camera, "Caméra", "video-camera", s.camera, false))
+            .child(bouton(
+                ActionAppel::Camera,
+                match (s.camera, s.camera_demandee) {
+                    (true, _) => "Couper la caméra",
+                    (_, true) => "La caméra s'allume, annuler",
+                    _ => "Activer la caméra",
+                },
+                "video-camera",
+                s.camera,
+                false,
+            ))
             .child(bouton(ActionAppel::Partage, "Partager l'écran", "screencast", s.partage, false))
             .child(bouton(
                 ActionAppel::Soundboard,

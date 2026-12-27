@@ -13,10 +13,11 @@ use crate::{
     Ressources,
     appel::{self, Phase},
     branchement,
+    bureau::{Manque, manque},
     composants::*,
     ecrans::{self, partage::PetitLecteur},
     etat::{Ecran, Etat, PageReglages, Superposition, icone_salon, image_serveur, statut},
-    exemple,
+    exemple, images,
     jetons::{self, e},
     preferences,
     theme::{self, couleurs},
@@ -96,9 +97,12 @@ impl Application {
         .detach();
         let suivi = etat.clone();
         cx.on_window_closed(move |cx, _| {
+            // Plus rien ne se dessine ; le micro, la caméra et le partage s'arrêtent tout de suite.
             let fin = appel::raccrocher_et_attendre(&suivi, cx);
+            let affichage = images::laisser_finir(cx);
             cx.spawn(async move |cx| {
                 fin.await;
+                affichage.await;
                 cx.update(|cx| cx.quit());
             })
             .detach();
@@ -458,6 +462,14 @@ fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<impl IntoElement + use<>> {
         _ => return None,
     };
     let fermable = lu.avis.as_ref() == Some(&texte);
+    let manque = manque(&texte);
+    let remede = |id: &'static str, nom: &'static str, agir: fn(&mut Etat, &mut Context<Etat>)| {
+        let etat = etat.clone();
+        Bouton::new(id, nom).on_click(move |_, _, cx| etat.update(cx, agir))
+    };
+    let encore = (manque == Some(Manque::Bureau))
+        .then(|| remede("reessayer-touches", "Réessayer", Etat::reessayer_touches));
+    let voix = manque.map(|_| remede("a-la-voix", "Ouvrir quand je parle", Etat::passer_a_la_voix));
     let etat = etat.clone();
     Some(
         div()
@@ -468,9 +480,12 @@ fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<impl IntoElement + use<>> {
             .gap(e(2.))
             .min_h(jetons::CONTROLE)
             .px(e(4.))
+            .when(manque.is_some(), |d| d.py(e(1.)))
             .bg(c.b3)
             .child(icone(dessin, c.voix))
             .child(div().min_w_0().child(texte))
+            .children(encore)
+            .children(voix)
             .when(fermable, |d| {
                 d.child(BoutonIcone::new("fermer-avis", "x", "Fermer").on_click(move |_, _, cx| {
                     etat.update(cx, |etat, cx| {

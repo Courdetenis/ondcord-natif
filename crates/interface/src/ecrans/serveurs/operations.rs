@@ -8,13 +8,16 @@ use std::{
 };
 
 use client_reseau::{Client, Echec};
-use gpui_kit::{Image, ImageFormat};
+use gpui_kit::{ImageSource, RenderImage};
 use protocole::{
     Ambiance, Decor, GenreSalon, IdSalon, IdServeur, ImageServeur, Membre, Role, Salon, Serveur,
     limites::PIECE_JOINTE_MAX_OCTETS,
 };
 
-use crate::etat::{Ecran, Etat};
+use crate::{
+    etat::{Ecran, Etat},
+    photos,
+};
 
 /// Longueur la plus longue d'un nom de serveur ou de salon.
 pub(super) const NOM_MAX: usize = 40;
@@ -128,16 +131,6 @@ pub(super) fn nouveau_code() -> String {
     code
 }
 
-pub(crate) fn format_image(octets: &[u8]) -> Option<ImageFormat> {
-    match octets {
-        [0x89, b'P', b'N', b'G', ..] => Some(ImageFormat::Png),
-        [0xFF, 0xD8, 0xFF, ..] => Some(ImageFormat::Jpeg),
-        [b'G', b'I', b'F', b'8', ..] => Some(ImageFormat::Gif),
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some(ImageFormat::Webp),
-        _ => None,
-    }
-}
-
 fn est_un_son(octets: &[u8]) -> bool {
     matches!(
         octets,
@@ -161,21 +154,34 @@ fn lire(chemin: &Path) -> Result<Vec<u8>, &'static str> {
     fs::read(chemin).map_err(|_| illisible)
 }
 
-pub(super) fn lire_image(chemin: &Path) -> Result<Arc<Image>, &'static str> {
+/// Une image choisie sur ce PC : le fichier à envoyer, et de quoi le montrer.
+pub(super) struct ImageLue {
+    octets: Vec<u8>,
+    apercu: Arc<RenderImage>,
+}
+
+impl ImageLue {
+    pub fn source(&self) -> ImageSource {
+        ImageSource::Render(self.apercu.clone())
+    }
+}
+
+pub(super) fn lire_image(chemin: &Path) -> Result<Arc<ImageLue>, &'static str> {
     let octets = lire(chemin)?;
-    let format = format_image(&octets).ok_or("Choisis une image PNG, JPEG, GIF ou WebP.")?;
-    Ok(Arc::new(Image::from_bytes(format, octets)))
+    let apercu = photos::serveur(&octets)
+        .ok_or("Image abîmée ou trop grande. Choisis un PNG, un JPEG, un GIF ou un WebP.")?;
+    Ok(Arc::new(ImageLue { octets, apercu }))
 }
 
 /// Envoie l'image choisie s'il le faut, et rend celle à enregistrer.
 pub(super) async fn envoyer_image(
     client: &Client,
     image: ImageServeur,
-    envoyee: Option<Arc<Image>>,
+    envoyee: Option<Arc<ImageLue>>,
 ) -> Result<ImageServeur, Echec> {
     match (&image, envoyee) {
-        (ImageServeur::Envoyee(nom), Some(octets)) => {
-            let piece = client.envoyer_fichier(&nom.0, octets.bytes.clone()).await?;
+        (ImageServeur::Envoyee(nom), Some(lue)) => {
+            let piece = client.envoyer_fichier(&nom.0, lue.octets.clone()).await?;
             Ok(ImageServeur::Envoyee(piece.fichier))
         }
         _ => Ok(image),
@@ -221,7 +227,7 @@ mod tests {
         assert!(nom_valide("  ").is_err());
         assert!(nom_valide(&"é".repeat(41)).is_err());
         assert_eq!(nom_valide(" Raclette ").as_deref(), Ok("Raclette"));
-        assert!(format_image(b"<svg/>").is_none());
+        assert!(photos::serveur(b"<svg/>").is_none());
         assert!(!est_un_son(b"MZ\x90\0"));
         let code = nouveau_code();
         assert_eq!(code.len(), 9);

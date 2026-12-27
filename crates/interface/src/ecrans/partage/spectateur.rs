@@ -379,9 +379,17 @@ impl Spectateur {
             .child(
                 simple(
                     "camera",
-                    if appel.camera { "Couper la caméra" } else { "Activer la caméra" },
+                    match (appel.camera, appel.camera_demandee) {
+                        (true, _) => "Couper la caméra",
+                        (_, true) => "La caméra s'allume, annuler",
+                        _ => "Activer la caméra",
+                    },
                     "video-camera",
-                    if appel.camera { c.accent } else { c.texte },
+                    match (appel.camera, appel.camera_demandee) {
+                        (true, _) => c.accent,
+                        (_, true) => c.accent.opacity(0.6),
+                        _ => c.texte,
+                    },
                 )
                 .on_click(agir(Etat::basculer_camera)),
             )

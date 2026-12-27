@@ -22,9 +22,9 @@ use super::klipy::Klipy;
 pub use crate::composants::Envoi;
 use crate::{
     dates,
-    ecrans::serveurs::format_image,
     etat::Etat,
     markdown::{Bloc, analyser},
+    photos,
     preferences::modifier,
 };
 
@@ -88,8 +88,7 @@ impl Piece {
         }
         let genre = genre(&nom);
         Ok(Self {
-            source: matches!(genre, Genre::Image | Genre::Video)
-                .then(|| ImageSource::from(chemin.clone())),
+            source: None,
             nom: nom.into(),
             genre,
             chemin: Some(chemin),
@@ -334,7 +333,7 @@ pub struct Depot {
     pub(super) client: Option<Client>,
     pub(super) klipy: Klipy,
     /// Images reçues ; vide pendant le téléchargement ou après un échec.
-    images: HashMap<IdFichier, Option<Arc<Image>>>,
+    images: HashMap<IdFichier, Option<ImageSource>>,
 }
 
 struct Courant(EntityId, Entity<Depot>);
@@ -528,7 +527,7 @@ impl Depot {
     fn remplacer(fil: &mut Fil, mut neuf: Message, ancien: &Message) {
         // Mon image reste celle de ce PC : pas de téléchargement ni de clignotement.
         for (n, a) in neuf.pieces.iter_mut().zip(&ancien.pieces) {
-            (n.source, n.chemin) = (a.source.clone(), a.chemin.clone());
+            (n.source, n.chemin, n.image) = (a.source.clone(), a.chemin.clone(), a.image.clone());
         }
         let place = fil.place(neuf.id);
         fil.messages.insert(place, neuf);
@@ -668,20 +667,24 @@ impl Depot {
         .detach();
     }
 
-    /// Une image du serveur, demandée au premier appel. Rien tant qu'elle n'est pas là.
+    /// L'image d'un serveur, demandée au premier appel. Rien tant qu'elle n'est pas là.
     pub fn image(&mut self, id: &IdFichier, cx: &mut Context<Self>) -> Option<ImageSource> {
         if let Some(image) = self.images.get(id) {
-            return image.clone().map(ImageSource::Image);
+            return image.clone();
         }
         let demande = self.client.as_ref()?.fichier(id);
-        // shortcut: images gardées toute la session ; à borner si la mémoire dépasse l'objectif.
+        let decodage = self.klipy.decodage.clone();
+        // Gardées toute la session : une par serveur, et 8 Mo au plus chacune.
         self.images.insert(id.clone(), None);
         let id = id.clone();
         cx.spawn(async move |depot, cx| {
             // En cas d'échec la place reste grise ; redemandée après une resynchronisation.
             let Ok(octets) = demande.await else { return };
-            let Some(format) = format_image(&octets) else { return };
-            let image = Arc::new(Image::from_bytes(format, octets.to_vec()));
+            let tour = decodage.lock_owned().await;
+            // Montrée en petit : GPUI la garderait entière.
+            let lire = async move { (photos::serveur(&octets), tour) };
+            let (Some(image), _) = cx.background_executor().spawn(lire).await else { return };
+            let image = ImageSource::Render(image);
             let _ = depot.update(cx, |d, cx| {
                 d.images.insert(id, Some(image));
                 // Le rail et les réglages montrent aussi ces images.
@@ -692,7 +695,7 @@ impl Depot {
         None
     }
 
-    pub fn image_prete(id: &IdFichier, cx: &App) -> Option<Arc<Image>> {
+    pub fn image_prete(id: &IdFichier, cx: &App) -> Option<ImageSource> {
         cx.try_global::<Courant>()?.1.read(cx).images.get(id)?.clone()
     }
 }
@@ -704,7 +707,7 @@ pub(crate) fn cle() -> String {
 }
 
 /// À exécuter hors du fil d'affichage.
-fn lire(piece: &Piece) -> impl Future<Output = Result<Vec<u8>, Echec>> + Send + use<> {
+pub(super) fn lire(piece: &Piece) -> impl Future<Output = Result<Vec<u8>, Echec>> + Send + use<> {
     let (nom, image, chemin) = (piece.nom.clone(), piece.image.clone(), piece.chemin.clone());
     async move {
         let lu = match (image, chemin) {

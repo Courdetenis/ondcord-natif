@@ -11,16 +11,13 @@ use std::{
 
 use futures::{StreamExt as _, channel::mpsc::unbounded};
 use gpui_kit::{App, Context, Keystroke, Modifiers, OperatingSystem, SharedString, Task};
-use media_api::{
-    EtatTouche, Notification, Notifications, OuvertureMicro, Raccourci, RaccourcisGlobaux,
-    ReglagesAudio,
-};
+use media_api::{EtatTouche, Notification, Notifications, Raccourci, RaccourcisGlobaux};
 use protocole::{EtatRelation, IdSalon, IdUtilisateur, Message, MessageClient, Presence};
 
 use crate::{
     ecrans::discussion,
     etat::{Ecran, Etat, Superposition},
-    preferences::{Preferences, preferences},
+    preferences::{Preferences, modifier, preferences},
 };
 
 #[cfg(all(target_os = "linux", not(test)))]
@@ -47,7 +44,25 @@ const SYSTEME: OperatingSystem =
 /// Chiffres du haut d'un clavier français, sans Maj.
 const AZERTY: [&str; 9] = ["&", "é", "\"", "'", "(", "-", "è", "_", "ç"];
 
-/// Rang du son visé par une touche.
+/// Ce que GPUI écrit sous Linux quand la touche ne donne aucun signe ASCII.
+const NOMMES: [(&str, &str); 4] =
+    [("eacute", "é"), ("egrave", "è"), ("ccedilla", "ç"), ("agrave", "à")];
+
+/// Le signe d'une touche. GPUI nomme `ù` et `²` d'après leur place sur un clavier américain, `'` et
+/// `` ` `` : seul le texte qu'elles écrivent les distingue.
+pub(crate) fn signe(touche: &Keystroke) -> String {
+    let ecrit = touche.key_char.as_deref().unwrap_or_default();
+    let mut signes = ecrit.chars();
+    match (signes.next(), signes.next()) {
+        (Some(c), None) if !c.is_ascii() && !c.is_whitespace() => ecrit.to_lowercase(),
+        _ => {
+            let nomme = NOMMES.iter().find(|(nom, _)| *nom == touche.key);
+            nomme.map_or(touche.key.as_str(), |(_, signe)| signe).to_owned()
+        }
+    }
+}
+
+/// Rang du son visé par un signe.
 pub(crate) fn rang_du_son(touche: &str) -> Option<usize> {
     match touche.parse::<usize>() {
         Ok(n @ 1..=9) => Some(n - 1),
@@ -85,20 +100,22 @@ pub(crate) fn combinaison(mods: Modifiers, touche: &str) -> SharedString {
 /// La même chose, depuis l'écriture gardée : `ctrl-shift-m`.
 pub(crate) fn lisible(touches: &str) -> SharedString {
     match Keystroke::parse_with_os(touches, SYSTEME) {
-        Ok(k) => combinaison(k.modifiers, &k.key),
+        Ok(k) => combinaison(k.modifiers, &signe(&k)),
         Err(_) => touches.to_owned().into(),
     }
 }
 
 /// L'écriture à garder.
 pub(crate) fn ecriture(touche: &Keystroke) -> String {
-    touche.unparse(SYSTEME)
+    Keystroke { key: signe(touche), ..touche.clone() }.unparse(SYSTEME)
 }
 
 /// « Alt+1 » donne aussi « Alt+2 » à « Alt+9 » aux sons suivants. Une autre touche ne sert qu'au
 /// premier.
 fn touches_des_sons(premiere: &str) -> Vec<String> {
-    let (avant, touche) = premiere.split_at(premiere.len() - 1);
+    // « ² » et « é » tiennent sur plusieurs octets.
+    let fin = premiere.char_indices().next_back().map_or(0, |(i, _)| i);
+    let (avant, touche) = premiere.split_at(fin);
     let serie = avant.is_empty() || avant.ends_with('-');
     match touche {
         "1" if serie => (1..=9).map(|n| format!("{avant}{n}")).collect(),
@@ -142,8 +159,8 @@ pub(crate) struct Touches {
     tour: Arc<AtomicU64>,
     demandes: Vec<Raccourci>,
     ecoute: Option<Task<()>>,
-    /// Pourquoi le bureau n'écoute pas. Les raccourcis marchent alors fenêtre devant, et le micro
-    /// s'ouvre à la voix.
+    /// Pourquoi le bureau n'écoute pas. Les raccourcis marchent alors fenêtre devant, mais pas la
+    /// touche pour parler : le micro reste fermé.
     pub refus: Option<SharedString>,
 }
 
@@ -161,14 +178,23 @@ impl Etat {
             return;
         }
         self.demander_touches(voulus, cx);
-        if self.touches.refus.take().is_some() {
-            self.regler_son(cx);
+    }
+
+    /// Redemande les touches que le bureau n'écoute plus : refusées, ou son portail s'est arrêté.
+    pub(crate) fn reessayer_touches(&mut self, cx: &mut Context<Self>) {
+        if self.touches.refus.is_some() {
+            self.demander_touches(voulus(&preferences(cx)), cx);
         }
     }
 
     fn demander_touches(&mut self, voulus: Vec<Raccourci>, cx: &mut Context<Self>) {
         // Tenue pendant le changement, elle ne donnerait jamais son relâchement.
         self.parler(false);
+        self.touches.refus = None;
+        // L'avis de l'ancienne touche ne vaut plus.
+        self.avis.take_if(|avis| manque(avis).is_some());
+        self.dire_micro_ferme(cx);
+        cx.notify();
         self.touches.demandes.clone_from(&voulus);
         let (bureau, tour) = (self.touches.bureau.clone(), self.touches.tour.clone());
         let numero = tour.fetch_add(1, SeqCst) + 1;
@@ -206,12 +232,28 @@ impl Etat {
 
     fn sans_touches(&mut self, raison: String, cx: &mut Context<Self>) {
         self.touches.refus = Some(raison.into());
-        if preferences(cx).touche_parler {
-            self.avis = Some(
-                "Ton bureau refuse la touche pour parler : ton micro s'ouvre quand tu parles."
-                    .into(),
-            );
+        self.dire_micro_ferme(cx);
+        cx.notify();
+    }
+
+    /// Prévient, à chaque appel, que rien ne peut ouvrir le micro. Le bandeau propose la voix.
+    pub(crate) fn dire_micro_ferme(&mut self, cx: &App) {
+        let p = preferences(cx);
+        if !p.touche_parler || self.ligne.is_none() {
+            return;
         }
+        if p.raccourcis[PARLER].is_none() {
+            self.avis = Some(MICRO_SANS_TOUCHE.into());
+        } else if self.touches.refus.is_some() {
+            self.avis = Some(MICRO_SANS_BUREAU.into());
+        }
+    }
+
+    /// Le micro s'ouvre à la voix, parce que la personne vient de le demander.
+    pub(crate) fn passer_a_la_voix(&mut self, cx: &mut Context<Self>) {
+        modifier(cx, |p| p.touche_parler = false);
+        self.avis = None;
+        self.accorder_touches(cx);
         self.regler_son(cx);
     }
 
@@ -223,15 +265,6 @@ impl Etat {
             // La fermeture attend le fil du bureau.
             cx.background_executor().spawn(async move { drop(touches.bureau) }).detach();
         }
-    }
-
-    /// Le micro ne suit la touche que si elle est écoutée.
-    pub(crate) fn reglages_audio(&self, cx: &App) -> ReglagesAudio {
-        let mut reglages = preferences(cx).audio();
-        if self.touches.refus.is_some() {
-            reglages.ouverture = OuvertureMicro::Voix;
-        }
-        reglages
     }
 
     fn parler(&mut self, appuyee: bool) {
@@ -272,18 +305,39 @@ impl Etat {
             return;
         }
         // Le même chiffre s'écrit « 1 » ou « & » selon le clavier.
+        let recu = signe(touche);
+        let rang = rang_du_son(&recu);
         let meme = |voulue: &str| {
             Keystroke::parse_with_os(voulue, SYSTEME).is_ok_and(|v| {
-                let chiffre = rang_du_son(&v.key);
+                let voulu = signe(&v);
                 v.modifiers == mods
-                    && (v.key == touche.key
-                        || chiffre.is_some() && chiffre == rang_du_son(&touche.key))
+                    && (voulu == recu || rang.is_some() && rang == rang_du_son(&voulu))
             })
         };
         let trouvee = self.touches.demandes.iter().find(|r| meme(&r.touches));
         if let Some(id) = trouvee.map(|r| r.id.clone()).filter(|id| id != "parler") {
             self.touche(&id, true, cx);
         }
+    }
+}
+
+const MICRO_SANS_BUREAU: &str =
+    "Ton bureau n'écoute pas ta touche pour parler : ton micro reste fermé.";
+const MICRO_SANS_TOUCHE: &str = "Ta touche pour parler n'est pas choisie : ton micro reste fermé.";
+
+/// Ce qui empêche d'ouvrir le micro.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Manque {
+    Touche,
+    Bureau,
+}
+
+/// Cet avis dit que le micro reste fermé : le bandeau propose alors d'y remédier.
+pub(crate) fn manque(avis: &str) -> Option<Manque> {
+    match avis {
+        MICRO_SANS_TOUCHE => Some(Manque::Touche),
+        MICRO_SANS_BUREAU => Some(Manque::Bureau),
+        _ => None,
     }
 }
 
@@ -445,11 +499,20 @@ pub(crate) mod essais {
         }
     }
 
+    // Dans le bac à sable, le vrai chemin mène à un faux bureau.
     pub fn notifications() -> Box<dyn Notifications> {
+        #[cfg(target_os = "linux")]
+        if crate::essai_reel::bac() {
+            return capture_linux::notifications();
+        }
         Box::new(Faux)
     }
 
     pub fn raccourcis() -> Box<dyn RaccourcisGlobaux> {
+        #[cfg(target_os = "linux")]
+        if crate::essai_reel::bac() {
+            return capture_linux::raccourcis();
+        }
         Box::new(Faux)
     }
 
@@ -461,7 +524,10 @@ pub(crate) mod essais {
 #[cfg(test)]
 mod tests {
     use gpui_kit::{AppContext as _, TestAppContext};
-    use media_api::EtatTouche::{Appuyee, Relachee};
+    use media_api::{
+        EtatTouche::{Appuyee, Relachee},
+        OuvertureMicro,
+    };
 
     use super::{
         essais::{BUREAU, toucher},
@@ -471,7 +537,6 @@ mod tests {
         exemple::LE_CANAPE,
         faux_serveur::{FauxServeur, personne, refuser},
         images::essais::Media,
-        preferences::modifier,
     };
 
     #[test]
@@ -481,9 +546,31 @@ mod tests {
         assert_eq!(lisible("alt--").as_ref(), "Alt+-");
         assert_eq!(rang_du_son("ç"), Some(8));
         assert_eq!(rang_du_son("0"), None);
+        // Un clavier français, comme `keystroke_from_xkb` de GPUI le raconte.
+        for (nom, ecrit, garde, rang) in [
+            ("&", "&", "alt-&", Some(0)),
+            ("eacute", "é", "alt-é", Some(1)),
+            ("'", "'", "alt-'", Some(3)),
+            ("-", "-", "alt--", Some(5)),
+            ("egrave", "è", "alt-è", Some(6)),
+            ("ccedilla", "ç", "alt-ç", Some(8)),
+            ("agrave", "à", "alt-à", None),
+            ("'", "ù", "alt-ù", None),
+            ("`", "²", "alt-²", None),
+        ] {
+            let modifiers = Modifiers { alt: true, ..Default::default() };
+            let touche = Keystroke { modifiers, key: nom.into(), key_char: Some(ecrit.into()) };
+            assert_eq!(ecriture(&touche), garde);
+            assert_eq!(rang_du_son(&signe(&touche)), rang, "{ecrit}");
+            let relue = Keystroke::parse_with_os(garde, SYSTEME).unwrap();
+            assert_eq!((signe(&relue).as_str(), relue.modifiers.alt), (ecrit, true));
+        }
+        assert_eq!(lisible("alt-eacute").as_ref(), "Alt+É");
         assert_eq!(touches_des_sons("alt-1")[8], "alt-9");
         assert_eq!(touches_des_sons("alt-&")[5], "alt--");
-        assert_eq!(touches_des_sons("f1"), ["f1"]);
+        for seule in ["f1", "²", "alt-é", "ctrl-œ", ""] {
+            assert_eq!(touches_des_sons(seule), [seule]);
+        }
 
         let mut p = Preferences::default();
         let ids = |p: &Preferences| voulus(p).into_iter().map(|r| r.id).collect::<Vec<_>>();
@@ -512,7 +599,6 @@ mod tests {
             e.vocal = Some(LE_CANAPE);
             e.ligne_d_essai(media.clone(), cx);
             e.accorder_touches(cx);
-            assert_eq!(e.reglages_audio(cx).ouverture, OuvertureMicro::Touche);
         });
         cx.run_until_parked();
         toucher("parler", Appuyee);
@@ -536,15 +622,33 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(BUREAU.with_borrow(|b| b.demandes.len()), 2);
 
-        // Le bureau ferme l'écoute : retour à la voix, et la fenêtre reprend les autres touches.
+        // Le bureau ferme l'écoute : le micro reste fermé, et la fenêtre reprend les autres touches.
+        let ouverture = |cx: &App| preferences(cx).audio().ouverture;
         BUREAU.with_borrow_mut(|b| b.recepteur = None);
         cx.run_until_parked();
         etat.update(cx, |e, cx| {
-            assert!(e.touches.refus.is_some() && e.avis.is_some());
-            assert_eq!(e.reglages_audio(cx).ouverture, OuvertureMicro::Voix);
+            assert!(e.touches.refus.is_some());
+            assert_eq!(manque(&e.avis.take().unwrap()), Some(Manque::Bureau));
+            assert_eq!(ouverture(cx), OuvertureMicro::Touche);
+            // Redit à l'appel suivant : parler dans le vide ne se remarque pas.
+            e.dire_micro_ferme(cx);
+            assert!(e.avis.is_some());
             e.touche_fenetre(&Keystroke::parse("ctrl-shift-m").unwrap(), cx);
             assert!(!e.appel.micro_coupe);
         });
+
+        // « Réessayer », ou l'appel suivant : le bureau écoute de nouveau.
+        etat.update(cx, |e, cx| {
+            e.reessayer_touches(cx);
+            assert!(e.touches.refus.is_none() && e.avis.is_none());
+        });
+        cx.run_until_parked();
+        assert_eq!(BUREAU.with_borrow(|b| b.demandes.len()), 3);
+        toucher("parler", Appuyee);
+        cx.run_until_parked();
+        assert!(tenue());
+        toucher("parler", Relachee);
+        cx.run_until_parked();
 
         // Un refus net au changement suivant se dit aussi.
         BUREAU.with_borrow_mut(|b| b.refuse = true);
@@ -556,6 +660,14 @@ mod tests {
         cx.run_until_parked();
         etat.read_with(cx, |e, _| {
             assert!(e.touches.refus.as_ref().unwrap().contains("pas de portail"));
+        });
+        // Effacer la touche ne l'ouvre pas non plus ; seul le bouton du bandeau le fait.
+        etat.update(cx, |e, cx| {
+            modifier(cx, |p| p.raccourcis[PARLER] = None);
+            assert_eq!(ouverture(cx), OuvertureMicro::Touche);
+            e.passer_a_la_voix(cx);
+            assert_eq!(ouverture(cx), OuvertureMicro::Voix);
+            assert!(e.avis.is_none());
         });
     }
 }
