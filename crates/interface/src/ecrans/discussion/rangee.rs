@@ -95,9 +95,11 @@ impl Discussion {
         // La place des images : la colonne moins l'avatar et les marges.
         let droite =
             if self.droite(window) == super::Droite::Rien { px(0.) } else { jetons::PANNEAU_DROIT };
-        let place = f32::from(
-            window.viewport_size().width - jetons::RAIL - jetons::COLONNE_SALONS - droite - e(26.),
-        );
+        let colonne = match self.etroit {
+            true => px(super::LARGEUR_PANNEAU),
+            false => window.viewport_size().width - jetons::RAIL - jetons::COLONNE_SALONS - droite,
+        };
+        let place = f32::from(colonne - e(26.));
 
         let mut ligne = LigneMessage::new(
             ("message", id as usize),

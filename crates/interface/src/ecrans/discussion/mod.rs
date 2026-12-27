@@ -16,9 +16,9 @@ use std::{
 use crate::composants::mouvement;
 use client_reseau::Reponse;
 use gpui_kit::{
-    AppContext as _, ClipboardEntry, Context, Entity, ExternalPaths, FocusHandle, Focusable as _,
-    ListAlignment, ListOffset, ListScrollEvent, ListState, PathPromptOptions, SharedString, Task,
-    Window,
+    App, AppContext as _, ClipboardEntry, Context, Entity, EntityId, ExternalPaths, FocusHandle,
+    Focusable as _, Global, ListAlignment, ListOffset, ListScrollEvent, ListState,
+    PathPromptOptions, SharedString, Task, Window,
     base::input::{Enter, InputEvent, InputState, Paste},
     div, list,
     prelude::*,
@@ -96,7 +96,33 @@ pub struct Discussion {
     signale: Option<Instant>,
     /// Conversation privée : l'écran autour a son en-tête et son profil.
     privee: bool,
+    /// Dans un panneau latéral : ni en-tête ni colonne de droite.
+    etroit: bool,
 }
+
+/// Largeur du panneau de discussion d'un salon vocal.
+pub const LARGEUR_PANNEAU: f32 = 352.;
+
+/// La discussion d'un salon, texte ou vocal, pour un panneau de [`LARGEUR_PANNEAU`] points.
+/// La vue se garde d'une image à l'autre : en créer une par salon, pas à chaque rendu.
+pub fn panneau_de_salon(
+    etat: &Entity<Etat>,
+    salon: IdSalon,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<Discussion> {
+    let etat = etat.clone();
+    cx.new(|cx| {
+        let mut vue = Discussion::new(etat, salon, window, cx);
+        vue.etroit = true;
+        vue
+    })
+}
+
+/// La scène photographiée du panneau : l'écran texte de cet état s'affiche en étroit.
+struct Demonstration(EntityId);
+
+impl Global for Demonstration {}
 
 impl Discussion {
     pub fn new(
@@ -132,6 +158,7 @@ impl Discussion {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let id_etat = etat.entity_id();
         let depot = Depot::de(&etat, cx);
         depot.update(cx, |d, _| d.fil_ouvert());
         let reel = etat.read(cx).client.is_some();
@@ -214,6 +241,7 @@ impl Discussion {
             cible: None,
             signale: None,
             privee,
+            etroit: cx.try_global::<Demonstration>().is_some_and(|d| d.0 == id_etat),
         };
         vue.accorder(cx);
         if !reel && vue.charge(cx) == Charge::EnCours {
@@ -677,7 +705,7 @@ impl Discussion {
     }
 
     fn droite(&self, window: &Window) -> Droite {
-        if self.privee {
+        if self.privee || self.etroit {
             return Droite::Rien;
         }
         self.droite.unwrap_or(if f32::from(window.viewport_size().width) < LARGEUR_AVEC_MEMBRES {
@@ -809,7 +837,7 @@ impl Render for Discussion {
             .flex_1()
             .min_h_0()
             .on_any_mouse_down(fermer_panneau)
-            .children((!self.privee).then(|| self.entete(window, cx)))
+            .children((!self.privee && !self.etroit).then(|| self.entete(window, cx)))
             .child(div().flex_1().min_h_0().child(self.contenu(cx)));
 
         let bas = div()
@@ -856,9 +884,12 @@ impl Render for Discussion {
             .child(bas)
             .child(panneaux::depose(&self.nom, cx));
 
+        let demonstration = self.etroit
+            && cx.try_global::<Demonstration>().is_some_and(|d| d.0 == self.etat.entity_id());
         div()
             .flex()
             .size_full()
+            .when(demonstration, |d| d.justify_end().bg(c.b0))
             .on_action(cx.listener(|vue, _: &gpui_kit::base::actions::Cancel, window, cx| {
                 vue.echapper(window, cx);
             }))
@@ -867,7 +898,7 @@ impl Render for Discussion {
                     vue.echapper(window, cx);
                 }
             }))
-            .child(centre)
+            .child(centre.when(demonstration, |d| d.flex_none().w(px(LARGEUR_PANNEAU))))
             .children(self.panneau_droit(window, cx))
             .children(self.fenetre_ouverte(window, cx))
     }
@@ -912,7 +943,19 @@ pub fn scenes() -> Vec<Scene> {
             }
         };
     }
+    let panneau = |nom, clair| Scene {
+        nom,
+        clair,
+        preparer: |etat, cx| {
+            let id = cx.entity_id();
+            cx.set_global(Demonstration(id));
+            etat.aller(Ecran::Texte(GENERAL), cx);
+        },
+        clics: &[],
+    };
     vec![
+        panneau("01-panneau-vocal", false),
+        panneau("01-panneau-vocal-clair", true),
         scene!("01-chat", GENERAL, false, &[]),
         scene!("01-chat-clair", GENERAL, true, &[]),
         scene!("01-medias", IdSalon(2), false, &[]),
