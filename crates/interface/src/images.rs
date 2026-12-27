@@ -59,11 +59,23 @@ pub(crate) mod systeme {
         Ok(["a", "b"].map(|id| Webcam { id: id.into(), nom: format!("Caméra {id}") }).into())
     }
 
+    thread_local! {
+        /// Caméras allumées par cet essai.
+        pub static ALLUMEES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    impl Drop for EssaiWebcam {
+        fn drop(&mut self) {
+            ALLUMEES.set(ALLUMEES.get() - 1);
+        }
+    }
+
     /// Une image et plus rien ; aucune pour la caméra « b ».
     pub struct EssaiWebcam(Mutex<Option<ImageVideo>>, Option<String>);
 
     impl EssaiWebcam {
         pub fn demarrer(camera: Option<String>, reveil: Box<dyn Fn() + Send + Sync>) -> Self {
+            ALLUMEES.set(ALLUMEES.get() + 1);
             reveil();
             match camera.as_deref() {
                 Some("b") => Self(Mutex::new(None), Some("La caméra est prise.".into())),
@@ -402,42 +414,73 @@ impl Render for VueVideo {
     }
 }
 
-/// L'aperçu de ma caméra, hors appel. Personne d'autre ne le voit. Le lâcher l'éteint.
+/// L'aperçu de ma caméra, hors appel. Personne d'autre ne le voit. Le lâcher l'éteint, passer
+/// derrière une autre fenêtre aussi.
 pub(crate) struct ApercuWebcam {
-    essai: systeme::EssaiWebcam,
+    camera: Option<String>,
+    allumee: Option<Allumee>,
     ecran: Ecran,
     recue: bool,
     erreur: Option<SharedString>,
+}
+
+struct Allumee {
+    essai: systeme::EssaiWebcam,
     _suivi: Task<()>,
 }
 
 impl ApercuWebcam {
     pub fn new(camera: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.on_release_in(window, |vue, window, cx| vue.ecran.vider(window, cx)).detach();
+        cx.observe_window_activation(window, |vue, window, cx| {
+            match window.is_window_active() {
+                true if vue.allumee.is_none() => vue.allumer(window, cx),
+                // Pas avant la première image : la fenêtre qui passe devant est peut-être celle où
+                // le bureau demande l'accord.
+                false if vue.recue => vue.eteindre(window, cx),
+                _ => {}
+            }
+        })
+        .detach();
+        let mut vue =
+            Self { camera, allumee: None, ecran: Ecran::default(), recue: false, erreur: None };
+        vue.allumer(window, cx);
+        vue
+    }
+
+    fn eteindre(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.allumee, self.recue) = (None, false);
+        self.ecran.vider(window, cx);
+        cx.notify();
+    }
+
+    fn allumer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (reveil, mut reveils) = unbounded();
         let reveil = Box::new(move || _ = reveil.unbounded_send(()));
-        let essai = systeme::EssaiWebcam::demarrer(camera, reveil);
+        let essai = systeme::EssaiWebcam::demarrer(self.camera.clone(), reveil);
         let suivi = cx.spawn_in(window, async move |vue, cx| {
             while reveils.next().await.is_some() {
                 let suite = vue.update_in(cx, |vue, window, cx| {
-                    let Some(image) = vue.essai.image() else {
-                        vue.erreur = vue.essai.erreur().map(Into::into);
+                    let Some(Allumee { essai, .. }) = &vue.allumee else { return };
+                    let Some(image) = essai.image() else {
+                        vue.erreur = essai.erreur().map(Into::into);
                         return cx.notify();
                     };
-                    // La caméra reste ouverte derrière une autre fenêtre : l'éteindre redemanderait
-                    // l'accord à chaque retour.
-                    if window.is_window_active() || !vue.recue {
-                        vue.ecran.presenter(image, window, cx);
-                        vue.recue = true;
-                        cx.notify();
+                    if !window.is_window_active() {
+                        return vue.eteindre(window, cx);
                     }
+                    vue.ecran.presenter(image, window, cx);
+                    vue.recue = true;
+                    cx.notify();
                 });
                 if suite.is_err() {
                     return;
                 }
             }
         });
-        cx.on_release_in(window, |vue, window, cx| vue.ecran.vider(window, cx)).detach();
-        Self { essai, ecran: Ecran::default(), recue: false, erreur: None, _suivi: suivi }
+        self.allumee = Some(Allumee { essai, _suivi: suivi });
+        self.erreur = None;
+        cx.notify();
     }
 }
 
@@ -446,6 +489,9 @@ impl Render for ApercuWebcam {
         let c = couleurs(cx);
         let phrase = match &self.erreur {
             Some(raison) => Some(raison.clone()),
+            None if self.allumee.is_none() => {
+                Some("En pause tant qu'OndCord est derrière une autre fenêtre.".into())
+            }
             None => (!self.recue).then(|| "La caméra s'allume…".into()),
         };
         div()
@@ -606,7 +652,7 @@ pub(crate) mod essais {
 #[cfg(test)]
 mod tests {
     use audio::Signal;
-    use gpui_kit::{TestAppContext, base::Root};
+    use gpui_kit::{TestAppContext, base::Root, test::TestWindowExt as _};
     use media_api::{GenreSource, InfosEncodeur, SourceEcran};
     use video::{MesuresEnvoi, MesuresReception};
 
@@ -740,6 +786,49 @@ mod tests {
             assert!(e.encodeur.is_none());
         });
         assert_eq!(media.ordres(), ["fin de la vidéo"]);
+    }
+
+    #[gpui_kit::test]
+    fn l_apercu_s_eteint_avec_la_fenetre_et_avec_la_page(cx: &mut TestAppContext) {
+        use crate::etat::PageReglages;
+        let allumees = || systeme::ALLUMEES.get();
+        let faux = serveur();
+        cx.executor().allow_parking();
+        cx.update(|cx| crate::initialiser(cx).unwrap());
+        let mut etat = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let vue = cx.new(Application::exemple);
+            etat = Some(vue.read(cx).etat.clone());
+            Root::new(vue, window, cx)
+        });
+        let etat = etat.unwrap();
+        cx.update(|window, _| window.activate_window());
+        etat.update(cx, |e, cx| {
+            e.client = Some(faux.client.clone());
+            e.aller(Page::Reglages(PageReglages::Webcam), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(allumees(), 0);
+        cx.update(|window, cx| window.click("apercu", cx));
+        cx.run_until_parked();
+        assert_eq!(allumees(), 1);
+        cx.deactivate_window();
+        cx.run_until_parked();
+        assert_eq!(allumees(), 0, "derrière");
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert_eq!(allumees(), 1, "revenue devant");
+        etat.update(cx, |e, cx| e.aller(Page::Reglages(PageReglages::Apparence), cx));
+        cx.run_until_parked();
+        assert_eq!(allumees(), 0, "autre page");
+        etat.update(cx, |e, cx| e.aller(Page::Reglages(PageReglages::Webcam), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.click("apercu", cx));
+        cx.run_until_parked();
+        assert_eq!(allumees(), 1);
+        etat.update(cx, |e, cx| e.aller(Page::Amis, cx));
+        cx.run_until_parked();
+        assert_eq!(allumees(), 0, "réglages quittés");
     }
 
     #[gpui_kit::test]
