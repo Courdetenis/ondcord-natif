@@ -16,6 +16,7 @@ mod navigation;
 mod parcours;
 mod saisie;
 
+pub(crate) use appel::bandeau_appel;
 pub use appel::*;
 pub use avatar::*;
 pub use bouton::*;

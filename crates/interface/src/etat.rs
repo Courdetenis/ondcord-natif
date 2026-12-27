@@ -18,7 +18,7 @@ use protocole::{
 };
 
 use crate::{
-    appel::{Ligne, Phase},
+    appel::{AppelPrive, Ligne, Phase, Sonnerie},
     bureau::{Bulles, Touches},
     composants::{EtatAppel, Statut},
     images::{Cle, VueVideo},
@@ -141,6 +141,8 @@ pub struct Etat {
     pub(crate) micro_avant: bool,
     /// L'appel réel. Absent dans un salon : la liaison s'est coupée.
     pub(crate) ligne: Option<Ligne>,
+    pub(crate) appel_prive: Option<AppelPrive>,
+    pub(crate) sonnerie: Option<Sonnerie>,
     /// Dernier bonhomme choisi, pas encore envoyé.
     pub(crate) bonhomme_en_route: Option<Task<()>>,
     pub(crate) avatars: salon::Avatars,
@@ -188,6 +190,8 @@ impl Etat {
             appel: EtatAppel::default(),
             micro_avant: false,
             ligne: None,
+            appel_prive: None,
+            sonnerie: None,
             bonhomme_en_route: None,
             avatars: salon::Avatars::default(),
             photos: HashMap::new(),

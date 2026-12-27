@@ -21,11 +21,23 @@ pub(super) struct Volume {
     pub gain: f32,
     /// Hauteur de la courbe d'arrivée rapportée à l'autre.
     pub echelle: f32,
+    /// Plus haut sommet du passage, de 0 à 1.
+    sommet: f32,
 }
 
 impl Volume {
+    /// Valeurs de la maquette.
+    pub(super) fn exemple(courbe: Vec<f32>, lufs: f32, gain: f32, echelle: f32) -> Self {
+        Self { courbe, lufs, gain, echelle, sommet: echelle }
+    }
+
     pub fn silencieux(&self) -> bool {
         self.lufs <= SILENCE
+    }
+
+    /// Facteur appliqué au volume choisi (1 : volume commun), sous le même plafond que le serveur.
+    pub fn au_volume(&self, volume: f32) -> f32 {
+        (self.echelle * volume).min(10f32.powf(PLAFOND_DB / 20.) / self.sommet.max(1e-6))
     }
 }
 
@@ -45,7 +57,7 @@ pub(super) fn mesurer(passage: &[f32], barres: usize) -> Volume {
     let lufs = lufs(passage);
     let sommet = passage.iter().fold(0f32, |m, x| m.max(x.abs()));
     let gain = (SON_VOLUME_LUFS - lufs).min(PLAFOND_DB - 20. * sommet.max(1e-6).log10());
-    Volume { courbe: sommets(passage, barres), lufs, gain, echelle: 10f32.powf(gain / 20.) }
+    Volume { courbe: sommets(passage, barres), lufs, gain, echelle: 10f32.powf(gain / 20.), sommet }
 }
 
 /// Un filtre du second ordre appliqué sur place.
@@ -95,6 +107,17 @@ pub(super) fn son_pur(decibels: f32, secondes: f32) -> Arc<[f32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn le_volume_choisi_reste_sous_le_plafond() {
+        let v = Volume { sommet: 0.5, echelle: 1., ..Volume::exemple(Vec::new(), -14., 0., 1.) };
+        assert_eq!(v.au_volume(0.5), 0.5);
+        assert_eq!(v.au_volume(0.), 0.);
+        // Sommet à 0,5 : 1,5 fois le volume commun reste sous -1 dB.
+        assert_eq!(v.au_volume(1.5), 1.5);
+        let fort = Volume { sommet: 0.8, ..v };
+        assert!((fort.au_volume(1.5) * 0.8 - 10f32.powf(-1. / 20.)).abs() < 1e-6);
+    }
 
     #[test]
     fn volume_de_la_norme() {

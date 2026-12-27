@@ -44,6 +44,8 @@ pub(crate) struct Preferences {
     pub decors_en_pause: bool,
     /// Personnes coupées pour moi seul.
     pub muets: BTreeSet<i64>,
+    /// Leur soundboard ne sonne pas chez moi.
+    pub sons_coupes: BTreeSet<i64>,
     /// Identifiant de la caméra ; absent : la première.
     pub camera: Option<String>,
     pub camera_coupee: bool,
@@ -82,6 +84,7 @@ impl Default for Preferences {
             // Sur un second écran, tout continue (décision d'Alexis).
             decors_en_pause: false,
             muets: BTreeSet::new(),
+            sons_coupes: BTreeSet::new(),
             camera: None,
             camera_coupee: true,
             partage_haut: true,
