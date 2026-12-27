@@ -21,7 +21,7 @@ Les sept fonctions demandées par Alexis sont dans `main` : partage d'écran, we
 
 Ajoutés ensuite dans `main` : autocollants par serveur, messages épinglés, clic sur une notification, parcours au clavier. Serveur et notifications relus ; le reste de l'interface de cet ajout ne l'est pas. Clippy et tests passent ici après la fusion.
 
-Les paquets sont dans `essais/`. Version `82afd4d`, avec les autocollants, les épingles et le clavier.
+Les paquets sont dans `essais/`. Applications en version `7dedf99` (animations, affichage sur second écran), NAS en version `82afd4d` : le serveur n'a pas changé entre les deux.
 - `ondcord-nas.tar.gz`, fait par `outils/paquet-nas.sh` ;
 - `OndCord-Linux/OndCord.AppImage`, artefact `ondcord-linux` de la CI (glibc 2.39 au moins) ;
 - `OndCord-Windows/OndCord-Installeur.exe` et `OndCord-portable.exe`, artefacts `ondcord-windows-installeur` et `ondcord-windows`.
