@@ -7,6 +7,8 @@ mod appel;
 pub mod application;
 mod branchement;
 mod bureau;
+#[cfg(test)]
+mod clavier;
 pub mod composants;
 mod dates;
 pub mod ecrans;
