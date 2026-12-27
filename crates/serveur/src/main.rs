@@ -2,6 +2,7 @@
 //! `protocole::routes`, les commandes d'administration dans [`admin`].
 
 mod admin;
+mod autocollants;
 mod base;
 mod comptes;
 mod conversion;
@@ -180,6 +181,8 @@ fn application(etat: Arc<Etat>) -> anyhow::Result<Router> {
             post(sons::ajouter).layer(DefaultBodyLimit::max(SON_CORPS_MAX)),
         )
         .route("/sons/{id}", delete(sons::supprimer))
+        .route("/serveurs/{id}/autocollants", post(autocollants::ajouter))
+        .route("/autocollants/{id}", delete(autocollants::supprimer))
         .route("/salons/{id}", patch(serveurs::modifier_salon).delete(serveurs::supprimer_salon))
         .route("/salons/{id}/messages", get(messages::messages).post(messages::envoyer))
         .route("/salons/{id}/lecture/{message}", put(messages::lire))

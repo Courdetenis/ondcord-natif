@@ -16,6 +16,9 @@ use crate::{
     theme::{contour, couleurs},
 };
 
+/// Grand côté d'un autocollant dans le fil.
+const AUTOCOLLANT: f32 = 160.;
+
 impl Discussion {
     pub(super) fn rangee(
         &mut self,
@@ -98,6 +101,18 @@ impl Discussion {
         let mut fichiers = Vec::new();
         for (i, piece) in message.pieces.iter().enumerate() {
             let piece = piece.clone();
+            if piece.genre == Genre::Autocollant {
+                let grand = piece.largeur.max(piece.hauteur).max(1) as f32;
+                let echelle = (AUTOCOLLANT / grand).min(1.);
+                let taille =
+                    [piece.largeur, piece.hauteur].map(|c| (c as f32 * echelle).ceil() as u32);
+                let cote = taille[0].min(taille[1]) as f32 * window.scale_factor();
+                let image = self.depot.update(cx, |d, cx| d.joint(&piece, cote as u32, cx));
+                let (nom, taille) = (format!("Autocollant {}", piece.nom).into(), taille.into());
+                ligne = ligne.piece(composants::Piece::Autocollant { image, nom, taille });
+                visuels.push(piece);
+                continue;
+            }
             let (largeur, hauteur) = fil::ajuster(piece.largeur, piece.hauteur, place);
             let cote = largeur.min(hauteur) as f32 * window.scale_factor();
             let source = match self.depot.update(cx, |d, cx| d.joint(&piece, cote as u32, cx)) {

@@ -14,8 +14,8 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, EntityId, Global, Image, ImageSource, SharedString, Task,
 };
 use protocole::{
-    EnvoiMessage, Gif, Horodatage, IdFichier, IdMessage, IdSalon, IdUtilisateur, PieceJointe,
-    limites::PIECE_JOINTE_MAX_OCTETS,
+    Autocollant, EnvoiMessage, Gif, Horodatage, IdAutocollant, IdFichier, IdMessage, IdSalon,
+    IdUtilisateur, PieceJointe, limites::PIECE_JOINTE_MAX_OCTETS,
 };
 
 use super::klipy::Klipy;
@@ -119,6 +119,21 @@ impl Piece {
             duree_ms: piece.duree_ms.unwrap_or(0),
         }
     }
+
+    pub(crate) fn autocollant(nom: &str, fichier: &IdFichier, (l, h): (u32, u32)) -> Self {
+        Self {
+            nom: SharedString::new(nom),
+            genre: Genre::Autocollant,
+            source: None,
+            chemin: None,
+            image: None,
+            fichier: Some(fichier.clone()),
+            octets: 0,
+            largeur: l,
+            hauteur: h,
+            duree_ms: 0,
+        }
+    }
 }
 
 /// Ce que dit un message, en une ligne, pour une notification.
@@ -165,6 +180,8 @@ pub struct Message {
     pub reponse_a: Option<i64>,
     pub pieces: Vec<Piece>,
     pub gif: Option<Gif>,
+    /// Celui à envoyer ; reçu, il n'est plus que dans `pieces`.
+    autocollant: Option<IdAutocollant>,
     /// Icône, nombre, la mienne.
     pub reactions: Vec<(SharedString, u32, bool)>,
     pub envoi: Envoi,
@@ -194,6 +211,7 @@ impl Message {
             reponse_a: None,
             pieces: Vec::new(),
             gif: None,
+            autocollant: None,
             reactions: Vec::new(),
             envoi: Envoi::Recu,
             refus: None,
@@ -214,6 +232,9 @@ impl Message {
         m.cle = message.cle;
         m.reponse_a = message.reponse_a.map(|r| r.0);
         m.pieces = message.pieces_jointes.into_iter().map(Piece::recue).collect();
+        if let Some(a) = message.autocollant {
+            m.pieces.push(Piece::autocollant(&a.nom, &a.fichier, (a.largeur, a.hauteur)));
+        }
         m.gif = message.gif;
         m.reactions = message
             .reactions
@@ -299,6 +320,7 @@ pub struct Joint {
     pub reponse_a: Option<i64>,
     pub pieces: Vec<Piece>,
     pub gif: Option<Gif>,
+    pub autocollant: Option<Autocollant>,
 }
 
 /// Un salon : ses messages et ce que j'y préparais.
@@ -397,7 +419,7 @@ impl Depot {
         salon: IdSalon,
         moi: IdUtilisateur,
         texte: &str,
-        Joint { reponse_a, pieces, gif }: Joint,
+        Joint { reponse_a, mut pieces, gif, autocollant }: Joint,
         cx: &mut Context<Self>,
     ) -> i64 {
         self.suivant += 1;
@@ -414,6 +436,9 @@ impl Depot {
                 p.gifs_recents.truncate(GIFS_RECENTS);
             });
         }
+        if let Some(a) = &autocollant {
+            pieces.push(Piece::autocollant(&a.nom, &a.fichier, (a.largeur, a.hauteur)));
+        }
         let reel = self.client.is_some();
         let id = if reel { -self.suivant } else { self.suivant };
         let mut message = Message::new(id, moi, "Aujourd'hui", "21:03", texte);
@@ -424,6 +449,7 @@ impl Depot {
         }
         (message.reponse_a, message.pieces, message.envoi) = (reponse_a, pieces, Envoi::EnCours);
         message.gif = gif;
+        message.autocollant = autocollant.map(|a| a.id);
         self.fil(salon).messages.push(message);
         self.expedier(salon, id, moi, cx);
         cx.notify();
@@ -452,7 +478,8 @@ impl Depot {
         cx.spawn(async move |depot, cx| {
             let envoi = async {
                 let mut pieces_jointes = Vec::with_capacity(message.pieces.len());
-                for (rang, piece) in message.pieces.iter().enumerate() {
+                let pieces = message.pieces.iter().enumerate();
+                for (rang, piece) in pieces.filter(|(_, p)| p.genre != Genre::Autocollant) {
                     let fichier = match &piece.fichier {
                         Some(fichier) => fichier.clone(),
                         None => {
@@ -478,6 +505,7 @@ impl Depot {
                     reponse_a: message.reponse_a.map(IdMessage),
                     pieces_jointes,
                     gif: message.gif.clone(),
+                    autocollant: message.autocollant,
                 };
                 client.envoyer_message(salon, demande).await
             };
@@ -599,6 +627,10 @@ impl Depot {
             (Some(ligne), _) if !ligne.is_empty() => ligne.to_string().into(),
             _ if m.gif.is_some() && m.auteur == moi => "Tu as envoyé un GIF".into(),
             _ if m.gif.is_some() => "GIF reçu".into(),
+            (_, Some(p)) if p.genre == Genre::Autocollant => match m.auteur == moi {
+                true => "Tu as envoyé un autocollant".into(),
+                false => "Autocollant reçu".into(),
+            },
             (_, Some(_)) if m.auteur == moi => "Tu as envoyé un fichier".into(),
             _ => "Fichier reçu".into(),
         };

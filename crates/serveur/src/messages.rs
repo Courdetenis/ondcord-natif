@@ -144,6 +144,28 @@ async fn ranger_mentions(a: &mut Action, message: i64, salon: i64, texte: &str) 
     Ok(())
 }
 
+/// Nom et fichier de cet autocollant : du serveur du salon, ou d'un des miens en privé.
+async fn autocollant_permis(
+    cx: &mut SqliteConnection,
+    id: i64,
+    serveur: Option<i64>,
+    moi: i64,
+) -> Resultat<(String, String)> {
+    let trouve: Option<(String, String)> = sqlx::query_as(
+        "SELECT a.nom, a.fichier FROM autocollants a JOIN membres m ON m.serveur = a.serveur
+         WHERE a.id = ? AND m.utilisateur = ? AND a.serveur = coalesce(?, a.serveur)",
+    )
+    .bind(id)
+    .bind(moi)
+    .bind(serveur)
+    .fetch_optional(cx)
+    .await?;
+    match trouve {
+        Some(trouve) => Ok(trouve),
+        None => refus(CodeErreur::Invalide, "Cet autocollant n'est plus là. Choisis-en un autre."),
+    }
+}
+
 pub async fn envoyer(
     State(etat): App,
     moi: Moi,
@@ -159,7 +181,9 @@ pub async fn envoyer(
     if demande.gif.as_ref().is_some_and(|gif| !gif_valide(gif)) {
         return refus(CodeErreur::Invalide, "Ce GIF ne vient pas de KLIPY. Choisis-en un autre.");
     }
-    let sans_texte = !demande.pieces_jointes.is_empty() || demande.gif.is_some();
+    let sans_texte = !demande.pieces_jointes.is_empty()
+        || demande.gif.is_some()
+        || demande.autocollant.is_some();
     let texte = texte_valide(&demande.texte, sans_texte)?;
     let mut a = etat.base.ecrire().await?;
     let serveur = exiger_ecriture(&mut a, salon, moi.id).await?;
@@ -182,9 +206,15 @@ pub async fn envoyer(
     {
         return refus(CodeErreur::Invalide, "Le message auquel tu réponds n'existe plus.");
     }
+    let autocollant = match demande.autocollant {
+        Some(id) => Some(autocollant_permis(&mut a, id.0, serveur, moi.id).await?),
+        None => None,
+    };
+    let (autocollant_nom, autocollant_fichier) = autocollant.unzip();
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO messages (salon, auteur, texte, cherchable, reponse_a, gif, envoye_le, cle)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO messages (salon, auteur, texte, cherchable, reponse_a, gif, autocollant_nom,
+            autocollant_fichier, envoye_le, cle)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(salon)
     .bind(moi.id)
@@ -192,6 +222,8 @@ pub async fn envoyer(
     .bind(cle_pseudo(texte))
     .bind(demande.reponse_a.map(|r| r.0))
     .bind(demande.gif.map(sqlx::types::Json))
+    .bind(autocollant_nom)
+    .bind(autocollant_fichier)
     .bind(maintenant())
     .bind(&demande.cle)
     .fetch_one(&mut *a)
@@ -246,7 +278,9 @@ pub async fn modifier(
     if message.auteur.0 != moi.id {
         return refus(CodeErreur::Interdit, "Seul son auteur peut modifier un message.");
     }
-    let sans_texte = !message.pieces_jointes.is_empty() || message.gif.is_some();
+    let sans_texte = !message.pieces_jointes.is_empty()
+        || message.gif.is_some()
+        || message.autocollant.is_some();
     let texte = texte_valide(&demande.texte, sans_texte)?;
     sqlx::query("UPDATE messages SET texte = ?, cherchable = ?, modifie_le = ? WHERE id = ?")
         .bind(texte)

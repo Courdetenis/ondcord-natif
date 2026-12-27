@@ -116,6 +116,7 @@ impl Faux {
             reponse_a: None,
             pieces_jointes: vec![],
             gif: envoi.gif,
+            autocollant: None,
             reactions: vec![],
             envoye_le: 0,
             modifie_le: None,
@@ -168,6 +169,7 @@ async fn etat(State(faux): Etat, entetes: HeaderMap) -> Result<Json<EtatComplet>
         conversations: vec![],
         lectures: vec![],
         sons: vec![],
+        autocollants: vec![],
         vocaux: vec![PresenceVocale {
             salon: IdSalon(8),
             utilisateur: IdUtilisateur(moi),
@@ -560,6 +562,7 @@ fn envoi(n: usize) -> EnvoiMessage {
         reponse_a: None,
         pieces_jointes: vec![],
         gif: None,
+        autocollant: None,
     }
 }
 

@@ -4,7 +4,7 @@
 # usage : ./crates/interface/essai-reel.sh <ondcord-serveur> [partie...]
 # Chaque partie repart de zéro et dure une minute au plus. Sans argument, toutes y passent.
 set -euo pipefail
-toutes=(parcours photo soundboard partage webcam touche notifications gif)
+toutes=(parcours photo soundboard partage webcam touche notifications gif autocollants)
 
 if [[ "${1:-}" == --dans-le-bac ]]; then
   # Cargo passe le programme d'essai de `capture-linux` : c'est lui qui montre la mire.

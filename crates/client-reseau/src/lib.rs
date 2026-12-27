@@ -418,6 +418,23 @@ impl Client {
         self.appeler(Appel::new(Method::DELETE, &[&"sons", &id.0]))
     }
 
+    pub fn ajouter_autocollant(
+        &self,
+        serveur: IdServeur,
+        nom: &str,
+        image: Vec<u8>,
+    ) -> Reponse<Autocollant> {
+        self.appeler(
+            Appel::new(Method::POST, &[&"serveurs", &serveur.0, &"autocollants"])
+                .parametre("nom", Some(nom))
+                .octets(image),
+        )
+    }
+
+    pub fn supprimer_autocollant(&self, id: IdAutocollant) -> Reponse<()> {
+        self.appeler(Appel::new(Method::DELETE, &[&"autocollants", &id.0]))
+    }
+
     /// Par le WebSocket, sans réponse. Hors ligne, seuls le dernier état vocal et la dernière
     /// activité partent à la reconnexion.
     pub fn signaler(&self, message: MessageClient) {

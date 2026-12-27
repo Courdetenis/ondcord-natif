@@ -197,6 +197,7 @@ async fn envoyer_code(
         reponse_a: None,
         pieces_jointes: Vec::new(),
         gif: None,
+        autocollant: None,
     };
     client.envoyer_message(conversation.salon, message).await?;
     Ok(())

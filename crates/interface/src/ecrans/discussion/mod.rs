@@ -29,17 +29,20 @@ use protocole::{
 };
 
 use self::{
-    fil::{Charge, Envoi, Genre, Joint, Piece},
+    fil::{Charge, Envoi, Genre, Joint},
     panneaux::{Droite, Fenetre, Panneau},
 };
 pub(crate) use self::{
-    fil::{Depot, cle, extrait},
+    fil::{Depot, Piece, cle, extrait},
     panneaux::{actions, annonce},
 };
 use crate::{
     branchement::{attendre, marquer_lu},
     composants::*,
-    ecrans::Scene,
+    ecrans::{
+        Scene,
+        serveurs::{lire_autocollant, nom_autocollant},
+    },
     etat::{Ecran, Etat},
     exemple::GENERAL,
     theme::couleurs,
@@ -536,9 +539,39 @@ impl Discussion {
         cx.notify();
     }
 
+    /// L'événement du serveur le fera apparaître dans le panneau.
+    fn ajouter_autocollant(&mut self, chemin: PathBuf, cx: &mut Context<Self>) {
+        let etat = self.etat.read(cx);
+        let Some(client) = etat.client.clone() else { return };
+        let Some(serveur) = etat.salon(self.salon).map(|s| s.serveur) else { return };
+        self.erreur = None;
+        self.panneau = Some(Panneau::Autocollant);
+        cx.spawn(async move |vue, cx| {
+            let nom = nom_autocollant(&chemin);
+            let lu = cx.background_executor().spawn(async move { lire_autocollant(&chemin) }).await;
+            let ajoute = match lu {
+                Ok(image) => client
+                    .ajouter_autocollant(serveur, &nom, image)
+                    .await
+                    .map_err(|echec| echec.message.into()),
+                Err(raison) => Err(SharedString::from(raison)),
+            };
+            // Changer de salon n'annule pas l'ajout.
+            let _ = vue.update(cx, |vue, cx| {
+                vue.erreur = ajoute.err();
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn choisis(&mut self, pour: Panneau, chemins: &[PathBuf], cx: &mut Context<Self>) {
         match (pour, chemins.first().map(|c| Piece::depuis(c.clone()))) {
             (Panneau::Plus, _) => self.joindre(chemins, cx),
+            (Panneau::Autocollant, Some(_)) if self.etat.read(cx).client.is_some() => {
+                self.ajouter_autocollant(chemins[0].clone(), cx);
+            }
             (Panneau::Autocollant, Some(Ok(mut piece))) if piece.genre == Genre::Image => {
                 piece.genre = Genre::Autocollant;
                 (piece.largeur, piece.hauteur) = (160, 160);

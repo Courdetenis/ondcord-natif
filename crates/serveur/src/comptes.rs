@@ -433,6 +433,11 @@ pub async fn etat_complet(State(etat): App, moi: Moi) -> Resultat<Json<EtatCompl
              WHERE serveur IN (SELECT serveur FROM membres WHERE utilisateur = ?)
              ORDER BY serveur, position, id"
         ),
+        autocollants: lire!(
+            "SELECT json FROM autocollants_json
+             WHERE serveur IN (SELECT serveur FROM membres WHERE utilisateur = ?)
+             ORDER BY serveur, id"
+        ),
         vocaux: lire!(
             "SELECT json FROM vocaux_json
              WHERE serveur IN (SELECT serveur FROM membres WHERE utilisateur = ?)"

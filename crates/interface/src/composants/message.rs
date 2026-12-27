@@ -76,6 +76,12 @@ pub enum Piece {
         nom: SharedString,
         taille: (u32, u32),
     },
+    /// Posé dans le fil, sans cadre : il ne s'ouvre pas non plus.
+    Autocollant {
+        image: Result<Option<ImageSource>, SharedString>,
+        nom: SharedString,
+        taille: (u32, u32),
+    },
 }
 
 /// Où en est un message que l'on vient d'écrire.
@@ -198,16 +204,22 @@ impl LigneMessage {
 }
 
 /// Sa place est réservée d'avance : rien ne bouge quand l'image arrive, ou n'arrive pas.
-fn gif(
+fn fixe(
     rang: usize,
     image: Result<Option<ImageSource>, SharedString>,
     nom: SharedString,
-    (largeur, hauteur): (Pixels, Pixels),
+    taille: (u32, u32),
+    fond: bool,
     cx: &App,
 ) -> impl IntoElement {
     let c = couleurs(cx);
+    let (largeur, hauteur) = cadre(taille.0, taille.1);
+    let (rayon, pose) = match fond {
+        true => (jetons::RAYON_CONTROLE, ObjectFit::Cover),
+        false => (px(0.), ObjectFit::Contain),
+    };
     div()
-        .id(("gif", rang))
+        .id(("fixe", rang))
         .role(Role::Image)
         .aria_label(nom)
         .flex()
@@ -218,19 +230,17 @@ fn gif(
         .w(largeur)
         .h(hauteur)
         .rounded(jetons::RAYON_CONTROLE)
-        .bg(c.b3)
+        .when(fond || image.is_err(), |d| d.bg(c.b3))
         .overflow_hidden()
         .map(|d| match image {
             Ok(None) => d,
-            Ok(Some(image)) => {
-                d.child(ImageAnimee::new(image, jetons::RAYON_CONTROLE, ObjectFit::Cover))
-            }
+            Ok(Some(image)) => d.child(ImageAnimee::new(image, rayon, pose)),
             Err(raison) => d
                 .p(e(3.))
                 .text_center()
                 .taille(jetons::TEXTE_SECONDAIRE)
                 .text_color(c.secondaire)
-                .child(raison),
+                .child(div().w_full().child(raison)),
         })
 }
 
@@ -302,10 +312,6 @@ impl RenderOnce for LigneMessage {
             .collect::<Vec<_>>();
 
         let pieces = self.pieces.into_iter().enumerate().map(|(i, piece)| {
-            if let Piece::Gif { image, nom, taille } = piece {
-                let (largeur, hauteur) = cadre(taille.0, taille.1);
-                return gif(i, image, nom, (largeur, hauteur), cx).into_any_element();
-            }
             let (source, nom, (largeur, hauteur), duree_ms) = match piece {
                 Piece::Image { source, nom, largeur, hauteur } => {
                     (source, format!("Ouvrir l'image {nom}"), cadre(largeur, hauteur), None)
@@ -316,7 +322,12 @@ impl RenderOnce for LigneMessage {
                     cadre(largeur, hauteur),
                     Some(duree_ms),
                 ),
-                Piece::Gif { .. } => return div().into_any_element(),
+                Piece::Gif { image, nom, taille } => {
+                    return fixe(i, image, nom, taille, true, cx).into_any_element();
+                }
+                Piece::Autocollant { image, nom, taille } => {
+                    return fixe(i, image, nom, taille, false, cx).into_any_element();
+                }
             };
             Button::new(("piece", i))
                 .accessibility_label(nom)

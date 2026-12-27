@@ -11,9 +11,9 @@ use client_reseau::{Client, Liaison};
 use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Task, WeakEntity, Window};
 use media_api::InfosEncodeur;
 use protocole::{
-    Bonhomme, ConversationPrivee, Decor, EtatRelation, GenreSalon, Horodatage, IdFichier, IdSalon,
-    IdServeur, IdUtilisateur, ImageServeur, Membre, ModificationProfil, Presence, Relation, Role,
-    Salon, Serveur, Son, Utilisateur,
+    Autocollant, Bonhomme, ConversationPrivee, Decor, EtatRelation, GenreSalon, Horodatage,
+    IdFichier, IdSalon, IdServeur, IdUtilisateur, ImageServeur, Membre, ModificationProfil,
+    Presence, Relation, Role, Salon, Serveur, Son, Utilisateur,
 };
 
 use crate::{
@@ -140,6 +140,7 @@ pub struct Etat {
     pub(crate) photos: HashMap<IdFichier, Option<Photo>>,
     /// Les soundboards de tous les serveurs, dans l'ordre des pads.
     pub(crate) sons: Vec<Son>,
+    pub(crate) autocollants: Vec<Autocollant>,
     /// Les vidéos à l'écran, et les partages que j'ai rendus muets.
     pub(crate) regards: HashMap<Cle, WeakEntity<VueVideo>>,
     pub(crate) partages_muets: HashSet<IdUtilisateur>,
@@ -180,6 +181,7 @@ impl Etat {
             avatars: salon::Avatars::default(),
             photos: HashMap::new(),
             sons: Vec::new(),
+            autocollants: Vec::new(),
             regards: HashMap::new(),
             partages_muets: HashSet::new(),
             petit: None,
@@ -374,9 +376,9 @@ impl Etat {
         self.sons.iter().filter(move |s| s.serveur == serveur)
     }
 
-    /// Un son se retire par qui l'a ajouté, ou par l'administration.
-    pub(crate) fn peut_retirer(&self, son: &Son) -> bool {
-        son.ajoute_par == self.moi || self.role(son.serveur, self.moi) >= Some(Role::Administrateur)
+    /// Un son ou un autocollant se retire par qui l'a ajouté, ou par l'administration.
+    pub(crate) fn peut_retirer(&self, serveur: IdServeur, ajoute_par: IdUtilisateur) -> bool {
+        ajoute_par == self.moi || self.role(serveur, self.moi) >= Some(Role::Administrateur)
     }
 
     pub fn presents_dans(&self, salon: IdSalon) -> impl Iterator<Item = &Present> {

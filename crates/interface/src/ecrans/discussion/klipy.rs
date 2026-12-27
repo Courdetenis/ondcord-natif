@@ -70,7 +70,9 @@ impl Depot {
         // La même avant et après l'envoi. Une fenêtre qu'on élargit ne redécode pas à chaque pixel.
         let cote = cote.next_multiple_of(64);
         let cle = match (&piece.image, &piece.chemin, &piece.fichier) {
-            _ if piece.genre != Genre::Image => return Ok(piece.source.clone()),
+            _ if !matches!(piece.genre, Genre::Image | Genre::Autocollant) => {
+                return Ok(piece.source.clone());
+            }
             (Some(image), ..) => format!("{cote} {:p}", Arc::as_ptr(image)),
             (_, Some(chemin), _) => format!("{cote} {}", chemin.display()),
             (.., Some(fichier)) => format!("{cote} {}", fichier.0),

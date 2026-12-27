@@ -1,4 +1,6 @@
-use crate::{Horodatage, IdFichier, IdMessage, IdSalon, IdUtilisateur, Secret};
+use crate::{
+    Horodatage, IdAutocollant, IdFichier, IdMessage, IdSalon, IdServeur, IdUtilisateur, Secret,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -33,6 +35,8 @@ pub struct Message {
     pub pieces_jointes: Vec<PieceJointe>,
     #[serde(default)]
     pub gif: Option<Gif>,
+    #[serde(default)]
+    pub autocollant: Option<AutocollantEnvoye>,
     pub reactions: Vec<Reaction>,
     pub envoye_le: Horodatage,
     pub modifie_le: Option<Horodatage>,
@@ -50,6 +54,31 @@ pub struct EnvoiMessage {
     /// Le texte peut alors être vide.
     #[serde(default)]
     pub gif: Option<Gif>,
+    /// Du serveur de ce salon. Dans une conversation privée, d'un serveur où la personne est.
+    /// Le texte peut alors être vide.
+    #[serde(default)]
+    pub autocollant: Option<IdAutocollant>,
+}
+
+/// Image prête à envoyer, partagée par les membres d'un serveur.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Autocollant {
+    pub id: IdAutocollant,
+    pub serveur: IdServeur,
+    pub nom: String,
+    pub fichier: IdFichier,
+    pub largeur: u32,
+    pub hauteur: u32,
+    pub ajoute_par: IdUtilisateur,
+}
+
+/// Dans un message : reste après la suppression de l'autocollant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutocollantEnvoye {
+    pub nom: String,
+    pub fichier: IdFichier,
+    pub largeur: u32,
+    pub hauteur: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

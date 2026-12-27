@@ -736,6 +736,7 @@ fn appliquer(etat: &mut EtatComplet, contenu: &ContenuEvenement) -> bool {
             etat.membres.retain(|m| m.serveur != *serveur);
             etat.salons.retain(|s| s.serveur != *serveur);
             etat.sons.retain(|s| s.serveur != *serveur);
+            etat.autocollants.retain(|a| a.serveur != *serveur);
         }
         MembreChange { membre } => {
             mettre(&mut etat.membres, membre, |m| (m.serveur, m.utilisateur));
@@ -747,6 +748,10 @@ fn appliquer(etat: &mut EtatComplet, contenu: &ContenuEvenement) -> bool {
         SalonSupprime { salon, .. } => etat.salons.retain(|s| s.id != *salon),
         SonChange { son } => mettre(&mut etat.sons, son, |s| s.id),
         SonSupprime { son, .. } => etat.sons.retain(|s| s.id != *son),
+        AutocollantChange { autocollant } => mettre(&mut etat.autocollants, autocollant, |a| a.id),
+        AutocollantSupprime { autocollant, .. } => {
+            etat.autocollants.retain(|a| a.id != *autocollant);
+        }
     }
     true
 }

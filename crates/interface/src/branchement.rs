@@ -281,6 +281,7 @@ impl Etat {
         self.membres = complet.membres;
         self.salons = complet.salons;
         self.sons = complet.sons;
+        self.autocollants = complet.autocollants;
         self.conversations = complet.conversations;
         self.non_lus = complet
             .lectures
@@ -354,6 +355,12 @@ impl Etat {
             }
             C::SonChange { son } => self.ajouter_son(son),
             C::SonSupprime { son, .. } => self.sons.retain(|s| s.id != son),
+            C::AutocollantChange { autocollant } => {
+                poser(&mut self.autocollants, autocollant, |a| a.id);
+            }
+            C::AutocollantSupprime { autocollant, .. } => {
+                self.autocollants.retain(|a| a.id != autocollant);
+            }
             // Traités par `appliquer`.
             C::MessageCree { .. }
             | C::MessageModifie { .. }
@@ -405,6 +412,7 @@ impl Etat {
         self.membres.retain(|m| m.serveur != id);
         self.salons.retain(|s| s.serveur != id);
         self.sons.retain(|s| s.serveur != id);
+        self.autocollants.retain(|a| a.serveur != id);
     }
 
     /// Une personne n'est que dans un salon vocal à la fois.
@@ -536,6 +544,7 @@ mod tests {
             reponse_a: None,
             pieces_jointes: Vec::new(),
             gif: None,
+            autocollant: None,
             reactions: Vec::new(),
             envoye_le: 1,
             modifie_le: None,
@@ -559,6 +568,7 @@ mod tests {
             conversations: Vec::new(),
             lectures: Vec::new(),
             sons: Vec::new(),
+            autocollants: Vec::new(),
             vocaux: Vec::new(),
         }
     }

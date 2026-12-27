@@ -45,5 +45,7 @@
 //! | `POST /salons/{id}/vocal` | | [`AccesVocal`](crate::AccesVocal) |
 //! | `POST /serveurs/{id}/sons` | `multipart` : `infos` ([`AjoutSon`](crate::AjoutSon)), `fichier` | [`Son`](crate::Son) |
 //! | `DELETE /sons/{id}` | | |
+//! | `POST /serveurs/{id}/autocollants?nom={nom}` | octets de l'image | [`Autocollant`](crate::Autocollant) |
+//! | `DELETE /autocollants/{id}` | | |
 
 pub const PREFIXE: &str = "/api/v1";

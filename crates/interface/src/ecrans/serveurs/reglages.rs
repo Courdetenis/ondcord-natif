@@ -10,21 +10,23 @@ use gpui_kit::{
     px,
 };
 use protocole::{
-    Ambiance, CreationSalon, GenreSalon, IdSalon, IdServeur, IdSon, IdUtilisateur,
-    ModificationSalon, ModificationServeur, Role, limites::SONS_PAR_SERVEUR,
+    Ambiance, CreationSalon, GenreSalon, IdAutocollant, IdSalon, IdServeur, IdSon, IdUtilisateur,
+    ModificationSalon, ModificationServeur, Role,
+    limites::{AUTOCOLLANTS_PAR_SERVEUR, SONS_PAR_SERVEUR},
 };
 
 use super::{
     choix::{ImageChoisie, ambiances, champ_texte, choisir_fichier, images},
     exemple::{Invitation, donnees},
     operations::{
-        ImageLue, deplacer_salon, envoyer_image, lire_image, lire_son, nom_valide, supprimer_salon,
-        supprimer_serveur,
+        ImageLue, deplacer_salon, envoyer_image, lire_autocollant, lire_image, lire_son,
+        nom_autocollant, nom_valide, supprimer_salon, supprimer_serveur,
     },
 };
 use crate::{
     branchement::{attendre, attendre_dans},
     composants::*,
+    ecrans::discussion::{Depot, Piece},
     etat::{Ecran, Etat, Superposition, icone_salon},
     jetons::{self, e},
     theme::{CouleurPad, contour, couleurs},
@@ -56,6 +58,7 @@ const PAGES: [(Page, &str, &str, CouleurPad); 6] = [
 enum AConfirmer {
     Salon(IdSalon),
     Son(IdSon),
+    Autocollant(IdAutocollant),
     Membre(IdUtilisateur),
 }
 
@@ -81,6 +84,7 @@ impl Render for Glisse {
 
 pub struct ReglagesServeur {
     etat: Entity<Etat>,
+    depot: Entity<Depot>,
     serveur: IdServeur,
     page: Page,
     focus: FocusHandle,
@@ -96,7 +100,7 @@ pub struct ReglagesServeur {
     info: Option<SharedString>,
     /// Lues sur le serveur en ouvrant la page.
     invitations: Option<Vec<Invitation>>,
-    _abonnements: [Subscription; 5],
+    _abonnements: [Subscription; 6],
 }
 
 impl ReglagesServeur {
@@ -118,7 +122,10 @@ impl ReglagesServeur {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let entree = |e: &InputEvent| matches!(e, InputEvent::PressEnter { .. });
+        // Les images des autocollants arrivent par lui.
+        let depot = Depot::de(&etat, cx);
         let _abonnements = [
+            cx.observe(&depot, |_, _, cx| cx.notify()),
             cx.observe(&etat, |vue: &mut Self, etat, cx| {
                 // Un code a pu être créé dans la fenêtre d'invitation.
                 if etat.read(cx).superposition == Some(Superposition::Inviter) {
@@ -155,6 +162,7 @@ impl ReglagesServeur {
         ];
         Self {
             etat,
+            depot,
             serveur,
             page: Page::Ensemble,
             focus,
@@ -806,7 +814,14 @@ impl ReglagesServeur {
         let lu = self.etat.read(cx);
         let sons: Vec<_> = lu
             .sons_de(self.serveur)
-            .map(|s| (s.id, s.nom.clone(), lu.nom(s.ajoute_par), lu.peut_retirer(s)))
+            .map(|s| {
+                (
+                    s.id,
+                    s.nom.clone(),
+                    lu.nom(s.ajoute_par),
+                    lu.peut_retirer(s.serveur, s.ajoute_par),
+                )
+            })
             .collect();
         let etat = self.etat.clone();
         let ajouter = Bouton::new("son-ajouter", "Ajouter un son")
@@ -912,8 +927,98 @@ impl ReglagesServeur {
         .children(self.erreur.clone().map(|e| erreur(e, cx)))
     }
 
-    fn autocollants(&self, admin: bool, cx: &mut Context<Self>) -> Div {
+    /// Ceux que le serveur connaît. Un membre en ajoute, et retire les siens.
+    fn autocollants_recus(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let c = couleurs(cx);
+        let lu = self.etat.read(cx);
+        let autocollants: Vec<_> = lu
+            .autocollants
+            .iter()
+            .filter(|a| a.serveur == self.serveur)
+            .map(|a| (a.clone(), lu.peut_retirer(a.serveur, a.ajoute_par)))
+            .collect();
+        let nombre = autocollants.len();
+        let cote = (f32::from(e(24.)) * window.scale_factor()).ceil() as u32;
+        let mut grille = div().flex().flex_wrap().gap(e(3.));
+        for (a, retirer) in autocollants {
+            let (id, cle) = (a.id, a.id.0 as usize);
+            let piece = Piece::autocollant(&a.nom, &a.fichier, (a.largeur, a.hauteur));
+            let image = self.depot.update(cx, |d, cx| d.joint(&piece, cote, cx));
+            let case =
+                tuile(cx)
+                    .child(div().size(e(24.)).children(image.ok().flatten().map(|image| {
+                        ImageAnimee::new(image, px(0.), gpui_kit::ObjectFit::Contain)
+                    })))
+                    .child(div().w_full().truncate().text_center().child(a.nom.clone()));
+            grille = grille.child(if !retirer {
+                case
+            } else if self.a_confirmer != Some(AConfirmer::Autocollant(id)) {
+                let nom = format!("Supprimer « {} »", a.nom);
+                case.child(BoutonIcone::new(("collant", cle), "trash", nom).on_click(cx.listener(
+                    move |v, _, _, cx| {
+                        v.a_confirmer = Some(AConfirmer::Autocollant(id));
+                        cx.notify();
+                    },
+                )))
+            } else {
+                case.child(Bouton::new(("oui-collant", cle), "Supprimer").danger().on_click(
+                    cx.listener(move |v, _, _, cx| {
+                        v.a_confirmer = None;
+                        if let Some(client) = v.client(cx) {
+                            v.demander(client.supprimer_autocollant(id), cx, |_, (), _| {});
+                        }
+                    }),
+                ))
+                .child(Bouton::new(("garder-collant", cle), "Garder").on_click(
+                    cx.listener(|v, _, _, cx| {
+                        v.a_confirmer = None;
+                        cx.notify();
+                    }),
+                ))
+            });
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .mb(e(3.))
+                    .text_color(c.secondaire)
+                    .child(format!("{nombre} / {AUTOCOLLANTS_PAR_SERVEUR} autocollants")),
+            )
+            .map(|d| match nombre {
+                0 => d.child(vide("Aucun autocollant. Ajoute un PNG, un WebP ou un GIF.", cx)),
+                _ => d.child(grille),
+            })
+            .child(
+                div().flex().mt(e(4.)).child(
+                    Bouton::new("collant-ajouter", "Ajouter un autocollant")
+                        .principal()
+                        .desactive(nombre >= AUTOCOLLANTS_PAR_SERVEUR)
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.erreur = None;
+                            choisir_fichier(
+                                |chemin| {
+                                    lire_autocollant(chemin)
+                                        .map(|image| (nom_autocollant(chemin), image))
+                                },
+                                |v: &mut Self, lu, _, cx| match (lu, v.client(cx)) {
+                                    (Ok((nom, image)), Some(client)) => {
+                                        let envoi =
+                                            client.ajouter_autocollant(v.serveur, &nom, image);
+                                        v.demander(envoi, cx, |_, _, _| {});
+                                    }
+                                    (Err(raison), _) => v.erreur = Some(raison.into()),
+                                    _ => {}
+                                },
+                                cx,
+                            );
+                        })),
+                ),
+            )
+    }
+
+    fn autocollants(&self, admin: bool, cx: &mut Context<Self>) -> Div {
         let autocollants = donnees(self.serveur, cx).autocollants.clone();
         let mut page = div().flex().flex_col();
         if autocollants.is_empty() {
@@ -922,15 +1027,7 @@ impl ReglagesServeur {
         let mut grille = div().flex().flex_wrap().gap(e(3.));
         for (i, (nom, image)) in autocollants.into_iter().enumerate() {
             grille = grille.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(e(1.))
-                    .w(e(32.))
-                    .p(e(2.))
-                    .rounded(jetons::RAYON_CONTROLE)
-                    .bg(c.b3)
+                tuile(cx)
                     .children(image.map(|image| {
                         img(image.source()).size(e(24.)).object_fit(gpui_kit::ObjectFit::Contain)
                     }))
@@ -1059,6 +1156,18 @@ fn rangee(cx: &App) -> Div {
         .bg(couleurs(cx).b1)
 }
 
+fn tuile(cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(e(1.))
+        .w(e(32.))
+        .p(e(2.))
+        .rounded(jetons::RAYON_CONTROLE)
+        .bg(couleurs(cx).b3)
+}
+
 impl Render for ReglagesServeur {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = couleurs(cx);
@@ -1069,16 +1178,15 @@ impl Render for ReglagesServeur {
         let role = self.mon_role(cx);
         let admin = role >= Role::Administrateur;
         let reel = self.client(cx).is_some();
-        let indisponible = |cx: &App| div().flex().flex_col().child(vide(INDISPONIBLE, cx));
         // Les autres pages placent leur erreur près du champ.
         let echec = matches!(
             self.page,
             Page::Membres | Page::Invitations | Page::Soundboard | Page::Supprimer | Page::Quitter
-        );
+        ) || reel && self.page == Page::Autocollants;
         let echec = self.erreur.clone().filter(|_| echec).map(|texte| erreur(texte, cx));
         let (titre, corps) = match self.page {
             Page::Soundboard if reel => ("Soundboard", self.sons_recus(cx)),
-            Page::Autocollants if reel => ("Autocollants", indisponible(cx)),
+            Page::Autocollants if reel => ("Autocollants", self.autocollants_recus(window, cx)),
             Page::Ensemble => ("Vue d'ensemble", self.ensemble(admin, cx)),
             Page::Salons => ("Salons", self.salons(admin, cx)),
             Page::Membres => ("Membres et rôles", self.membres(role, window, cx)),

@@ -582,6 +582,7 @@ fn notifications(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
             reponse_a: None,
             pieces_jointes: Vec::new(),
             gif: None,
+            autocollant: None,
         };
         drop(client_b.envoyer_message(salon, envoi));
     };
@@ -678,4 +679,57 @@ fn gif(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
         })
     });
     assert!(demandees.lock().unwrap().contains("B https://static.klipy.com/danse.gif"));
+}
+
+#[gpui_kit::test]
+#[ignore = "demande essai-reel.sh"]
+fn autocollants(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
+    let mut banc = Banc::new(cx_a, cx_b);
+    let (general, serveur) = (banc.general, banc.a.lire(|e| e.serveur));
+    let images = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/discussion");
+    banc.a.aller(Ecran::Texte(general));
+    banc.b.aller(Ecran::Texte(general));
+
+    // B, simple membre, en ajoute deux depuis le panneau ; A les reçoit.
+    for (nombre, image) in ["autocollant-joie.png", "gif-danse.gif"].iter().enumerate() {
+        if nombre == 0 {
+            banc.b.cliquer("Envoyer un autocollant");
+        }
+        banc.jusqu_a("bouton d'ajout", 5, |banc| banc.b.montre("ajouter-autocollant"));
+        banc.b.cliquer("ajouter-autocollant");
+        banc.b.choisir(images.join(image));
+        banc.jusqu_a("ajouté", 10, |banc| banc.a.lire(|e| e.autocollants.len() == nombre + 1));
+    }
+    let colles = banc.a.lire(|e| e.autocollants.clone());
+    assert_eq!(colles[1].nom, "gif-danse");
+
+    // A envoie l'animé ; B l'affiche, décodé depuis le serveur.
+    banc.a.cliquer("Envoyer un autocollant");
+    let vignette = ("autocollant", colles[1].id.0 as usize);
+    banc.jusqu_a("vignette", 5, |banc| banc.a.montre(vignette));
+    banc.a.cliquer(vignette);
+    let etat = banc.b.etat.clone();
+    let affiche = move |banc: &mut Banc| {
+        banc.b.cx.update(|window, cx| {
+            window.render_frame(cx);
+            let depot = Depot::de(&etat, cx);
+            let recu = depot.read(cx).fils.get(&general).and_then(|f| f.messages.last().cloned());
+            let piece = recu.and_then(|m| m.pieces.first().cloned());
+            piece.is_some_and(|p| {
+                p.nom == "gif-danse"
+                    && depot.update(cx, |d, cx| matches!(d.joint(&p, 160, cx), Ok(Some(_))))
+            })
+        })
+    };
+    banc.jusqu_a("B affiche l'autocollant", 10, &affiche);
+
+    // A, propriétaire, le supprime : plus dans le panneau, toujours dans le fil.
+    banc.a.aller(Ecran::ReglagesServeur(serveur));
+    banc.a.cliquer("Autocollants");
+    let cle = colles[1].id.0 as usize;
+    banc.jusqu_a("page des autocollants", 5, |banc| banc.a.montre(("collant", cle)));
+    banc.a.cliquer(("collant", cle));
+    banc.a.cliquer(("oui-collant", cle));
+    banc.jusqu_a("supprimé", 5, |banc| banc.b.lire(|e| e.autocollants.len() == 1));
+    banc.jusqu_a("toujours dans le fil", 5, &affiche);
 }
