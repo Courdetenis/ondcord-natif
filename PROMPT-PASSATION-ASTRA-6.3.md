@@ -17,9 +17,11 @@ Alternative à Discord pour 10 amis au plus. Client natif en Rust (GPUI), Linux 
 
 # Où on en est (27 décembre 2026)
 
-Les sept fonctions demandées par Alexis sont dans `main` : partage d'écran, webcam, soundboard, touche pour parler, notifications, photo de profil, recherche de GIF. Le parcours complet passe entre deux applications, un vrai serveur et un vrai LiveKit, avec un bureau, une caméra et un KLIPY simulés. La CI est verte sur Linux et Windows (`06ff16f`).
+Les sept fonctions demandées par Alexis sont dans `main` : partage d'écran, webcam, soundboard, touche pour parler, notifications, photo de profil, recherche de GIF. Le parcours complet passe entre deux applications, un vrai serveur et un vrai LiveKit, avec un bureau, une caméra et un KLIPY simulés. La CI est verte sur Linux et Windows pour `06ff16f`.
 
-Les paquets de cette version sont dans `essais/` :
+Ajoutés ensuite dans `main` : autocollants par serveur, messages épinglés, clic sur une notification, parcours au clavier. Serveur et notifications relus ; le reste de l'interface de cet ajout ne l'est pas. Clippy et tests passent ici après la fusion.
+
+Les paquets sont dans `essais/`. Compare leur date avec le dernier commit de `main` : ils peuvent avoir une version de retard.
 - `ondcord-nas.tar.gz`, fait par `outils/paquet-nas.sh` ;
 - `OndCord-Linux/OndCord.AppImage`, artefact `ondcord-linux` de la CI (glibc 2.39 au moins) ;
 - `OndCord-Windows/OndCord-Installeur.exe` et `OndCord-portable.exe`, artefacts `ondcord-windows-installeur` et `ondcord-windows`.
@@ -28,13 +30,10 @@ Alexis ne les a pas encore essayés, à ma connaissance.
 
 # Ce que tu dois faire maintenant
 
-1. **Relire puis fusionner la branche `worktree-agent-a929d45ae5d96aab4`** (copie : `.claude/worktrees/agent-a929d45ae5d96aab4`). Elle ajoute les autocollants, le clic sur une notification, les messages épinglés et le clavier. Personne ne l'a relue. Regarde surtout les droits de chaque route, le contrôle des images envoyées et la migration de la base.
-2. **Après la fusion :**
-   - rafraîchis `prototypes/rendu-video/Cargo.lock`, car la CI le vérifie avec `--locked` : `cargo metadata --offline --format-version 1 --manifest-path prototypes/rendu-video/Cargo.toml` ;
-   - lance mise en forme, clippy, tests, puis `crates/interface/essai-reel.sh <binaire ondcord-serveur>` ;
-   - envoie `main`, attends la CI et refais les trois paquets.
+1. **Vérifie la CI du dernier commit de `main`** (`gh run list -L3`). Si elle est verte, dépose ses artefacts dans `essais/` et refais le paquet du NAS avec `outils/paquet-nas.sh`. Le NAS se met à jour avant les applications.
+2. **Après chaque changement de dépendance**, rafraîchis `prototypes/rendu-video/Cargo.lock`, que la CI vérifie avec `--locked` : `cargo metadata --offline --format-version 1 --manifest-path prototypes/rendu-video/Cargo.toml`. Avant chaque envoi : mise en forme, clippy, tests, puis `crates/interface/essai-reel.sh <binaire ondcord-serveur>`.
 3. **Corrige ce qu'Alexis trouve en essayant.** Ses retours passent avant la suite.
-4. **Continue la phase 3** de `docs/06-plan.md` : mémoire, clavier et accessibilité, mise à jour intégrée, Flatpak.
+4. **Continue la phase 3** de `docs/06-plan.md` : mémoire, mise à jour intégrée, Flatpak. Clavier : un lien dans un message ne s'ouvre encore qu'à la souris, et Tab passe par chaque message avant le champ d'écriture.
 
 # Pièges connus
 
@@ -51,6 +50,7 @@ Alexis ne les a pas encore essayés, à ma connaissance.
 - Vrai NAS avec cette version, vraie clé KLIPY, vrais micros, webcams et écrans, vrais portails KDE, GNOME et Hyprland.
 - OndCord sur un PC Windows 11 : la CI l'installe et l'ouvre, sans appel ni partage.
 - Encodage sur cartes AMD et Intel, HDR.
+- Le clic sur une vraie notification, sous un vrai bureau et sous Windows 11.
 - Le lanceur du menu Linux créé depuis l'AppImage.
 
 # À trancher par Alexis
