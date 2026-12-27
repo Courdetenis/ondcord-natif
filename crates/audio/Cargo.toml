@@ -43,4 +43,5 @@ cc = "1"
 webrtc-sys-build = "=0.3.22"
 
 [dev-dependencies]
+futures-executor = "0.3.34"
 livekit-token = "0.6.3"

@@ -723,6 +723,7 @@ dependencies = [
  "anyhow",
  "cc",
  "futures-channel",
+ "futures-executor",
  "futures-util",
  "livekit",
  "livekit-token",

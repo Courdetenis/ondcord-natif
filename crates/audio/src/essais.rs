@@ -359,6 +359,46 @@ fn le_mixage_suit_les_volumes_sans_allouer() {
 }
 
 #[test]
+fn un_partage_reste_stereo_et_suit_son_volume() {
+    let commun = Arc::new(Commun::default());
+    let (mut entree, sortie) = file(2, CADENCE);
+    let (_sons, lecture) = mixage::sons();
+    let mut mixage = Mixage::new(vec![], vec![sortie], lecture, commun.clone());
+    let mut ns = 0;
+    // Niveaux à gauche et à droite pendant 300 ms, après 200 ms de mise en place.
+    let mut entendre = |volume: f32| {
+        commun.volume_partages.ecrire(volume);
+        let mut rendu = [const { Vec::new() }; 2];
+        for tour in 0..50 {
+            let depart = ns as usize / 10_000_000 * BLOC;
+            let gauche = |n: usize| 0.25 * (TAU * 500.0 * n as f32 / CADENCE as f32).sin();
+            let bloc: Vec<f32> =
+                (depart..depart + BLOC).flat_map(|n| [gauche(n), 0.5 * gauche(n)]).collect();
+            ns += 10_000_000;
+            let mut trames = [0.0; 2 * BLOC];
+            let avant = MEMOIRE.get();
+            entree.deposer(&bloc, ns);
+            mixage.remplir(&mut trames, ns);
+            assert_eq!(MEMOIRE.get(), avant, "le fil audio a alloué ou libéré");
+            if tour >= 20 {
+                for trame in trames.as_chunks::<2>().0 {
+                    rendu[0].push(trame[0]);
+                    rendu[1].push(trame[1]);
+                }
+            }
+        }
+        rendu.map(|canal| dbfs(&canal))
+    };
+    let [gauche, droite] = entendre(1.0);
+    assert!((gauche + 15.05).abs() < 0.3 && (gauche - droite - 6.02).abs() < 0.1);
+    let [double, _] = entendre(2.0);
+    assert!((double - gauche - 6.02).abs() < 0.3);
+    assert!(entendre(0.0)[0] < -100.0);
+    commun.sourdine.store(true, Relaxed);
+    assert!(entendre(1.0)[0] < -100.0);
+}
+
+#[test]
 fn une_personne_garde_son_volume_avant_d_arriver() {
     let commun = Commun::default();
     commun.personne(7).volume.ecrire(0.5);

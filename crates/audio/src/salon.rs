@@ -118,7 +118,7 @@ fn identifiant(participant: &RemoteParticipant) -> Option<i64> {
     participant.identity().as_str().parse().ok()
 }
 
-/// Toutes les voix, et le son des partages qu'on regarde.
+/// Toutes les voix, et le son des partages qu'on regarde. Redemande ce qui n'est pas encore là.
 fn abonner(
     participant: &RemoteParticipant,
     publication: &RemoteTrackPublication,
@@ -130,8 +130,16 @@ fn abonner(
         TrackSource::ScreenshareAudio => ecoutes.contains(&id),
         _ => return,
     };
-    if voulue != publication.is_desired() {
+    if voulue != (publication.is_desired() && publication.is_subscribed()) {
         publication.set_subscribed(voulue);
+    }
+}
+
+fn abonner_tous(salon: &Room, ecoutes: &HashSet<i64>) {
+    for participant in salon.remote_participants().values() {
+        for publication in participant.track_publications().values() {
+            abonner(participant, publication, ecoutes);
+        }
     }
 }
 
@@ -205,24 +213,24 @@ async fn suivre(
             }
             Some((id, actif)) = ordres_partages.recv() => {
                 if actif { ecoutes.insert(id) } else { ecoutes.remove(&id) };
-                for participant in salon.remote_participants().values() {
-                    for publication in participant.track_publications().values() {
-                        abonner(participant, publication, &ecoutes);
-                    }
-                }
+                abonner_tous(&salon, &ecoutes);
             }
             evenement = evenements.recv() => match evenement {
                 None => break Some(DisconnectReason::UnknownReason),
                 Some(RoomEvent::Disconnected { reason }) => break Some(reason.into()),
                 Some(RoomEvent::Reconnecting) => signaler(Signal::Reconnexion),
-                Some(RoomEvent::Reconnected) => en_ligne(&sans_micro),
+                Some(RoomEvent::Reconnected) => {
+                    // Après une reconnexion complète, le SDK annonce les pistes avant de pouvoir
+                    // s'y abonner : ces demandes-là sont perdues.
+                    abonner_tous(&salon, &ecoutes);
+                    en_ligne(&sans_micro);
+                }
                 // Les pistes déjà là à l'arrivée.
                 Some(RoomEvent::Connected { participants_with_tracks }) => {
                     for (participant, publications) in &participants_with_tracks {
                         publications.iter().for_each(|p| abonner(participant, p, &ecoutes));
                     }
                 }
-                // Reviennent aussi après une reconnexion complète.
                 Some(RoomEvent::TrackPublished { publication, participant }) => {
                     abonner(&participant, &publication, &ecoutes);
                 }

@@ -6,6 +6,10 @@ use crate::chaine::{CADENCE, LecteurVoix, file, maintenant};
 use crate::essais::{dbfs, voix};
 use crate::natif::{self, Flux, Role};
 use crate::*;
+use livekit::options::{AudioEncoding, TrackPublishOptions};
+use livekit::prelude::*;
+use livekit::webrtc::audio_frame::AudioFrame;
+use livekit::webrtc::audio_source::{AudioSourceOptions, native::NativeAudioSource};
 use livekit_token::{AccessToken, VideoGrants};
 use protocole::Secret;
 use std::process::{Child, Command, Stdio};
@@ -74,13 +78,17 @@ struct Oreille {
 
 impl Oreille {
     fn new(cible: &str) -> Self {
+        Self::canal(cible, 0)
+    }
+
+    fn canal(cible: &str, canal: usize) -> Self {
         let recu = Arc::new(Mutex::new((0, Vec::new())));
         let role = Role::Reference(Box::new({
             let recu = recu.clone();
             move |trames, ns| {
                 let mut recu = recu.lock().unwrap();
                 recu.0 = ns;
-                recu.1.extend(trames.as_chunks::<2>().0.iter().map(|t| t[0]));
+                recu.1.extend(trames.as_chunks::<2>().0.iter().map(|t| t[canal]));
             }
         }));
         Self { _flux: natif::ouvrir(role, Some(cible.into())).expect("oreille"), recu }
@@ -153,6 +161,65 @@ fn attendre(signaux: &mut UnboundedReceiver<Signal>, secondes: u64, voulu: fn(&S
                 dormir(0.02);
             }
         }
+    }
+}
+
+/// Le moteur tokio de `video`. Il vit autant que le salon : le SDK y négocie encore après le retrait
+/// d'une piste, et une négociation interrompue bloque toutes les suivantes.
+fn moteur() -> &'static tokio::runtime::Runtime {
+    static MOTEUR: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    MOTEUR.get_or_init(|| {
+        let mut moteur = tokio::runtime::Builder::new_multi_thread();
+        moteur.worker_threads(1).enable_all().build().unwrap()
+    })
+}
+
+/// Le son d'un partage, publié comme le fera `video`. Le lâcher retire la piste.
+struct Partage {
+    salon: Arc<Room>,
+    envoi: tokio::task::JoinHandle<()>,
+    piste: TrackSid,
+}
+
+impl Partage {
+    fn new(appel: &Appel, gauche: Vec<f32>, droite: Vec<f32>) -> Self {
+        let salon = appel.salon().expect("connecté");
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 2, 0);
+        let piste =
+            LocalAudioTrack::create_audio_track("son", RtcAudioSource::Native(source.clone()));
+        let options = TrackPublishOptions {
+            source: TrackSource::ScreenshareAudio,
+            audio_encoding: Some(AudioEncoding { max_bitrate: 128_000 }),
+            dtx: false,
+            red: false,
+            ..Default::default()
+        };
+        let publication = moteur()
+            .block_on(salon.local_participant().publish_track(LocalTrack::Audio(piste), options))
+            .unwrap();
+        let envoi = moteur().spawn(async move {
+            let mut rythme = tokio::time::interval(Duration::from_millis(10));
+            for (gauche, droite) in gauche.as_chunks::<480>().0.iter().zip(droite.chunks(480)) {
+                rythme.tick().await;
+                let paires = gauche.iter().zip(droite).flat_map(|(g, d)| [*g, *d]);
+                let trame = AudioFrame {
+                    data: paires.map(chaine::vers_i16).collect::<Vec<_>>().into(),
+                    sample_rate: 48_000,
+                    num_channels: 2,
+                    samples_per_channel: 480,
+                };
+                let _ = source.capture_frame(&trame).await;
+            }
+        });
+        Self { salon, envoi, piste: publication.sid() }
+    }
+}
+
+impl Drop for Partage {
+    fn drop(&mut self) {
+        self.envoi.abort();
+        let retrait = self.salon.local_participant();
+        let _ = moteur().block_on(retrait.unpublish_track(&self.piste));
     }
 }
 
@@ -330,6 +397,134 @@ fn appel_a_deux() {
     drop(micro_a);
 }
 
+/// Le son d'un partage ne vient que si on le regarde, en stéréo, à son volume.
+#[test]
+#[ignore = "demande essai-appel.sh"]
+fn son_d_un_partage() {
+    verifier_isolement();
+    for nom in ["a", "b"] {
+        sortie_fictive(&format!("{nom}-sortie"), 1000);
+    }
+    let _micros = (micro_fictif("a", 1000), micro_fictif("b", 1000));
+    let (a, mut signaux_a) = Appel::rejoindre(jeton("1", "partage"), reglages("a"));
+    let (mut b, mut signaux_b) = Appel::rejoindre(jeton("2", "partage"), reglages("b"));
+    attendre(&mut signaux_a, 10, |s| *s == Signal::Connecte);
+    attendre(&mut signaux_b, 10, |s| *s == Signal::Connecte);
+    // Un exécuteur sans tokio, comme celui de l'interface.
+    let salon = b.salon().expect("connecté");
+    let suivi = std::thread::spawn({
+        let mut evenements = salon.subscribe();
+        move || {
+            futures_executor::block_on(async {
+                let mut vus = Vec::new();
+                while let Some(evenement) = evenements.recv().await {
+                    let nom = format!("{evenement:?}");
+                    vus.push(nom.split([' ', '(', '{']).next().unwrap().to_owned());
+                    if matches!(evenement, RoomEvent::Disconnected { .. }) {
+                        break;
+                    }
+                }
+                vus
+            })
+        }
+    });
+    let (gauche, droite) = (Oreille::new("b-sortie"), Oreille::canal("b-sortie", 1));
+    let ecouter = |secondes: f32| {
+        let gauche = gauche.niveau(secondes);
+        let droite = droite.recu.lock().unwrap();
+        let fin = droite.1.len().saturating_sub((secondes * CADENCE as f32) as usize);
+        (gauche, dbfs(&droite.1[fin..]))
+    };
+    let son = || voix(5, 130.0, 120.0, -8.0);
+    let partage = Partage::new(&a, son(), son().iter().map(|x| 0.25 * x).collect());
+    let abonne = || {
+        let personnes = salon.remote_participants();
+        let pistes = personnes.values().flat_map(|p| p.track_publications().into_values());
+        pistes.filter(|p| p.source() == TrackSource::ScreenshareAudio && p.is_subscribed()).count()
+    };
+
+    dormir(1.0);
+    let (sans, _) = ecouter(3.0);
+    println!("sans regarder : {sans:.0} dBFS, {} abonnement", abonne());
+    assert!(sans < -80.0 && abonne() == 0);
+
+    b.ecouter_partage(1, true);
+    let demande = maintenant();
+    dormir(1.0);
+    let retard = gauche.attaque(demande).unwrap() - demande;
+    let (normal, a_droite) = ecouter(6.0);
+    println!("en regardant : {normal:.0} dBFS à gauche, {a_droite:.0} à droite");
+    println!("    entendu {} ms après la demande", retard / 1_000_000);
+    // Le SDK 0.15.0 publie en mono ; en stéréo avec le correctif d'outils/stereo.sh.
+    let ecart = normal - a_droite;
+    assert!(normal > -35.0 && (ecart.abs() < 1.5 || (ecart - 12.0).abs() < 1.5));
+
+    b.volume(Canal::Partages, 0.25);
+    dormir(0.5);
+    let (quart, _) = ecouter(6.0);
+    b.volume(Canal::Partages, 1.0);
+    b.volume(Canal::Voix, 0.0);
+    b.volume(Canal::Personne(1), 0.0);
+    dormir(0.5);
+    let (autres, _) = ecouter(6.0);
+    b.sourdine(true);
+    dormir(0.5);
+    let (sourd, _) = ecouter(2.0);
+    b.sourdine(false);
+    println!("25 % : {quart:.0}, voix à zéro : {autres:.0}, sourdine : {sourd:.0} dBFS");
+    assert!((normal - quart - 12.0).abs() < 4.0 && autres > -35.0 && sourd < -80.0);
+
+    b.ecouter_partage(1, false);
+    dormir(1.0);
+    let (arrete, _) = ecouter(2.0);
+    println!("arrêté : {arrete:.0} dBFS, {} abonnement", abonne());
+    assert!(arrete < -80.0 && abonne() == 0);
+    for tour in 0..12 {
+        b.ecouter_partage(1, tour % 2 == 0);
+    }
+    dormir(1.0);
+    assert_eq!(abonne(), 0);
+    b.ecouter_partage(1, true);
+    dormir(1.0);
+    let (repris, _) = ecouter(4.0);
+    println!("repris après douze bascules : {repris:.0} dBFS");
+    assert!(repris > -35.0 && abonne() == 1);
+
+    drop(partage);
+    dormir(1.0);
+    let (fini, _) = ecouter(2.0);
+    let partage = Partage::new(&a, son(), son());
+    dormir(1.0);
+    let (nouveau, _) = ecouter(4.0);
+    println!(
+        "partage fini : {fini:.0}, partage suivant : {nouveau:.0} dBFS, {} abonnement",
+        abonne()
+    );
+    assert!(fini < -80.0 && nouveau > -35.0);
+
+    println!("reconnexion complète de B");
+    moteur().block_on(salon.simulate_scenario(livekit::SimulateScenario::FullReconnect)).unwrap();
+    attendre(&mut signaux_b, 30, |s| *s == Signal::Connecte);
+    dormir(2.0);
+    let (revenu, _) = ecouter(4.0);
+    println!("    {revenu:.0} dBFS, {} abonnement", abonne());
+    assert!(revenu > -35.0 && abonne() == 1);
+    gauche.ecrire("partage-gauche");
+    droite.ecrire("partage-droite");
+
+    // Garder le salon ne retient pas l'appel.
+    drop(b);
+    while !matches!(signaux_b.try_recv(), Err(e) if e.is_closed()) {
+        dormir(0.01);
+    }
+    let vus = suivi.join().unwrap();
+    println!("vus par l'autre exécuteur : {vus:?}");
+    for attendu in ["TrackPublished", "TrackSubscribed", "TrackUnsubscribed", "Disconnected"] {
+        assert!(vus.iter().any(|v| v == attendu), "{attendu} manque");
+    }
+    drop((partage, a));
+}
+
 fn noeuds_ondcord() -> usize {
     let sortie = Command::new("pw-cli").args(["ls", "Node"]).output().unwrap().stdout;
     String::from_utf8_lossy(&sortie).matches("node.name = \"ondcord-audio-").count()
@@ -488,6 +683,21 @@ fn echo_des_enceintes() {
              premières secondes, puis {ensuite:.0}"
         );
         assert!(ensuite < capte - 15.0);
+        // Le son d'un partage sort des mêmes enceintes : l'anti-écho doit aussi le connaître.
+        drop(_parole);
+        _b.ecouter_partage(1, true);
+        let _partage = Partage::new(&_a, voix(21, 160.0, 60.0, -8.0), voix(22, 240.0, 60.0, -8.0));
+        dormir(4.0);
+        let retour = chez_a.niveau(10.0);
+        let capte =
+            dbfs(&micro_b.recu.lock().unwrap().1.split_last_chunk::<480_000>().unwrap().1[..]);
+        println!("    partage : micro de B {capte:.0} dBFS, A s'entend à {retour:.0}");
+        assert!(capte > -45.0 && retour < capte - 15.0);
+        // Témoin : le silence chez A ne vient pas d'un micro muet.
+        let _reponse = parler("b-bouche", voix(7, 180.0, 60.0, -8.0));
+        let reponse = chez_a.niveau(6.0);
+        println!("    B parle par-dessus : {reponse:.0} dBFS chez A");
+        assert!(reponse > -40.0);
         chez_a.ecrire(&format!("echo-chez-a-{profil:?}"));
         micro_b.ecrire(&format!("echo-micro-b-{profil:?}"));
     }
