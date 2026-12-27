@@ -27,7 +27,7 @@ WHERE EXISTS (SELECT 1 FROM messages m WHERE m.salon = x.salon AND m.auteur = u.
 CREATE TEMP VIEW vus AS
 SELECT moi, id, json_object(
     'id', id, 'pseudo', pseudo, 'description', description, 'bonhomme', json(bonhomme),
-    'photo', NULL,
+    'photo', photo,
     'presence', CASE WHEN moi = id OR visible THEN presence ELSE 'hors_ligne' END,
     'activite', CASE WHEN moi = id OR visible THEN activite END,
     'vu_le', CASE WHEN moi = id OR proche THEN vu_le END
@@ -87,6 +87,7 @@ SELECT m.id, m.salon, json_object(
         ) ORDER BY p.rang)
         FROM pieces_jointes p JOIN fichiers f ON f.empreinte = p.fichier WHERE p.message = m.id
     )),
+    'gif', json(m.gif),
     'reactions', json((
         SELECT json_group_array(json_object('symbole', symbole, 'par', json(par)) ORDER BY rang)
         FROM (
@@ -114,6 +115,13 @@ SELECT a.utilisateur, a.salon, a.serveur, json_object(
 FROM acces a
 JOIN salons s ON s.id = a.salon AND json_extract(s.genre, '$.type') = 'texte'
 LEFT JOIN lectures l ON l.salon = a.salon AND l.utilisateur = a.utilisateur;
+
+CREATE TEMP VIEW sons_json AS
+SELECT id, serveur, position, json_object(
+    'id', id, 'serveur', serveur, 'nom', nom, 'icone', icone, 'couleur', couleur,
+    'position', position, 'duree_ms', duree_ms, 'fichier', fichier, 'ajoute_par', ajoute_par
+) AS json
+FROM sons;
 
 CREATE TEMP VIEW vocaux_json AS
 SELECT v.utilisateur, v.salon, s.serveur, json_object(

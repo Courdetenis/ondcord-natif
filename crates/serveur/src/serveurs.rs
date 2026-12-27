@@ -35,7 +35,7 @@ pub async fn role(cx: &mut SqliteConnection, serveur: i64, id: i64) -> Resultat<
 }
 
 /// Un non-membre apprend seulement que le serveur est « introuvable ».
-async fn exiger(
+pub async fn exiger(
     cx: &mut SqliteConnection,
     serveur: i64,
     moi: Moi,
@@ -51,7 +51,7 @@ async fn exiger(
     }
 }
 
-fn nom_valide(nom: &str) -> Resultat<String> {
+pub fn nom_valide(nom: &str) -> Resultat<String> {
     let nom = nom.trim();
     if nom.is_empty() || nom.chars().count() > NOM_MAX || nom.contains(char::is_control) {
         return refus(CodeErreur::Invalide, format!("Un nom a de 1 à {NOM_MAX} caractères."));
@@ -122,6 +122,8 @@ async fn ajouter_membre(a: &mut Action, serveur: i64, id: i64, role: Role) -> Re
             .into_iter()
             .map(|lecture| C::LectureChangee { lecture }),
     );
+    let sons = "SELECT json FROM sons_json WHERE serveur = ? ORDER BY position, id";
+    contenus.extend(liste(a, sons, &[serveur]).await?.into_iter().map(|son| C::SonChange { son }));
     let vocaux = "SELECT json FROM vocaux_json WHERE serveur = ?";
     contenus.extend(
         liste(a, vocaux, &[serveur])

@@ -54,7 +54,8 @@ impl IntoResponse for Echec {
 /// Une demande va jusqu'au bout même si le client raccroche : sinon, une écriture validée pourrait
 /// ne réveiller personne. Une panique devient une erreur interne.
 pub async fn encadrer(requete: Request, suite: Next) -> Response {
-    let envoi = requete.uri().path().ends_with("/fichiers");
+    let envoi =
+        ["/fichiers", "/photo", "/sons"].iter().any(|fin| requete.uri().path().ends_with(fin));
     let delai = Duration::from_secs(if envoi { 600 } else { 30 });
     let tache = tokio::spawn(async move { tokio::time::timeout(delai, suite.run(requete)).await });
     let mut reponse = match tache.await {

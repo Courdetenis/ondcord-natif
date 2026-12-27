@@ -1,4 +1,4 @@
-use crate::{Horodatage, IdFichier, IdMessage, IdSalon, IdUtilisateur};
+use crate::{Horodatage, IdFichier, IdMessage, IdSalon, IdUtilisateur, Secret};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -31,6 +31,8 @@ pub struct Message {
     pub mentions: Vec<IdUtilisateur>,
     pub reponse_a: Option<IdMessage>,
     pub pieces_jointes: Vec<PieceJointe>,
+    #[serde(default)]
+    pub gif: Option<Gif>,
     pub reactions: Vec<Reaction>,
     pub envoye_le: Horodatage,
     pub modifie_le: Option<Horodatage>,
@@ -45,6 +47,9 @@ pub struct EnvoiMessage {
     pub texte: String,
     pub reponse_a: Option<IdMessage>,
     pub pieces_jointes: Vec<IdFichier>,
+    /// Le texte peut alors être vide.
+    #[serde(default)]
+    pub gif: Option<Gif>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -59,13 +64,15 @@ pub struct PageMessages {
     pub reste_avant: bool,
 }
 
-/// Résultat de recherche. Le serveur interroge le service de GIF : personne d'autre ne voit qui cherche.
+/// Un GIF de KLIPY. Ses règles : adresses jamais réécrites, chargées par chaque application, sans
+/// copie. Voir [`gif_valide`](crate::limites::gif_valide).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Gif {
-    /// Valable une heure après la recherche.
-    pub id: String,
+    pub adresse: String,
+    /// Le même, plus petit, pour la grille de recherche.
+    pub apercu: String,
     pub description: String,
-    /// Taille de l'aperçu.
+    /// Taille de `adresse` ; l'aperçu a les mêmes proportions.
     pub largeur: u32,
     pub hauteur: u32,
 }
@@ -74,6 +81,12 @@ pub struct Gif {
 pub struct PageGifs {
     pub gifs: Vec<Gif>,
     pub reste_apres: bool,
+}
+
+/// De quoi interroger KLIPY depuis l'application. Tout membre du serveur peut la lire.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CleGifs {
+    pub cle: Secret,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
