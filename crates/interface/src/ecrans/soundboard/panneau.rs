@@ -334,14 +334,9 @@ impl Soundboard {
 
     fn pad(&self, son: &Son, max: usize, cx: &mut Context<Self>) -> AnyElement {
         let id = son.id;
-        // `Pad` ne coupe pas un nom trop long.
-        let court: SharedString = if son.nom.chars().count() > max {
-            format!("{}…", son.nom.chars().take(max - 1).collect::<String>()).into()
-        } else {
-            son.nom.clone().into()
-        };
+        // Un nom que `Pad` coupera s'affiche en entier dans l'infobulle.
+        let coupe = son.nom.chars().count() > max;
         let complet: SharedString = son.nom.clone().into();
-        let coupe = court != complet;
         let vue = cx.entity();
         div()
             .id(("son", id as usize))
@@ -362,9 +357,9 @@ impl Soundboard {
                     v.ouvrir_menu(id, point(centre.width / 2., centre.height / 2.), window, cx);
                 }
             }))
-            .when(coupe, |d| d.tooltip(infobulle(complet)))
+            .when(coupe, |d| d.tooltip(infobulle(complet.clone())))
             .child(
-                Pad::new(("pad", id as usize), court, son.icone, son.couleur)
+                Pad::new(("pad", id as usize), complet, son.icone, son.couleur)
                     .joue(self.joue.as_ref().is_some_and(|(_, j)| *j == id))
                     .on_click(move |_, _, cx| vue.update(cx, |v, cx| v.jouer(id, cx))),
             )

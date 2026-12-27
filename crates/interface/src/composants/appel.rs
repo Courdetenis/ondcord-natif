@@ -135,7 +135,8 @@ impl RenderOnce for Pad {
             .when(self.joue, |b| b.shadow(anneau_joue))
             .focus_visible(|s| s.shadow(halo))
             .child(icone_pleine(self.icone, dessin).flex_none().size(px(21.)))
-            .child(div().min_w_0().truncate().child(self.nom))
+            // L'interligne d'un bouton couperait le bas des « g ».
+            .child(div().min_w_0().line_height(jetons::TEXTE.1).truncate().child(self.nom))
             .when_some(self.action, |b, f| b.on_click(move |ev, w, cx| f(ev, w, cx)))
     }
 }
