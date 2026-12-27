@@ -7514,7 +7514,11 @@ version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "image",
+ "livekit",
+ "livekit-token",
  "media-api",
+ "tokio",
+ "video",
 ]
 
 [[package]]
