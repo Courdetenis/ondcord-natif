@@ -27,6 +27,14 @@ use media_api::{
     RaccourcisGlobaux, Resultat,
 };
 
+/// À appeler au démarrage, avant tout autre fil. Chaque fil garde sinon sa propre réserve de mémoire :
+/// regarder un partage montait de 146 à 241 Mo en dix minutes, contre 131 Mo avec deux réserves.
+#[cfg(target_env = "gnu")]
+pub fn limiter_memoire() {
+    // SAFETY: `mallopt` n'a pas de condition d'emploi ; un refus laisse le réglage d'origine.
+    unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
+}
+
 pub fn capture_ecran() -> Box<dyn CaptureEcran> {
     Box::new(ecran::Ecran::default())
 }
