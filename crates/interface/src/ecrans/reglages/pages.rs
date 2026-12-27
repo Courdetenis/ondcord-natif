@@ -21,6 +21,7 @@ use crate::{
     branchement::{agir, attendre, attendre_dans},
     bureau::{ACTIONS, SONS, ecriture, lisible},
     composants::*,
+    ecrans::partage::texte_du_son,
     etat::{Ecran, Superposition},
     jetons::{self, e},
     theme::couleurs,
@@ -327,6 +328,7 @@ impl Reglages {
     }
 
     pub(super) fn partage(&self, cx: &Context<Self>) -> AnyElement {
+        let (nom_son, detail_son) = texte_du_son(self.son_du_pc);
         page("Partage d'écran")
             .child(libelle("Définition"))
             .child(self.segmente(
@@ -360,10 +362,10 @@ impl Reglages {
             })
             .child(div().h(e(5.)))
             .child(self.bascule(
-                "Son du jeu",
-                "Part avec l'image",
-                |v| &mut v.son_du_jeu,
-                self.son_du_jeu,
+                nom_son,
+                detail_son,
+                |v| &mut v.son_du_partage,
+                self.son_du_partage,
                 cx,
             ))
             .child(match self.reel {

@@ -54,6 +54,14 @@ fn variante() -> Variante {
     }
 }
 
+/// Nom et explication de l'interrupteur, selon le son qui partira vraiment.
+pub(crate) fn texte_du_son(du_pc: bool) -> (&'static str, &'static str) {
+    match du_pc {
+        true => ("Son du PC", "Tout ce que tu entends, sauf OndCord"),
+        false => ("Son du jeu", "Part avec l'image"),
+    }
+}
+
 pub struct LancerPartage {
     etat: Entity<Etat>,
     /// Faux : données d'exemple.
@@ -68,7 +76,8 @@ pub struct LancerPartage {
     logiciel: bool,
     haute: bool,
     fluide: bool,
-    son: bool,
+    son_du_jeu: bool,
+    son_du_pc: bool,
     sans_voix: bool,
 }
 
@@ -110,7 +119,8 @@ impl LancerPartage {
             choisie: 0,
             haute: !reel || gardees.partage_haut,
             fluide: !reel || gardees.partage_fluide,
-            son: !reel || gardees.partage_son,
+            son_du_jeu: !reel || gardees.partage_son,
+            son_du_pc: reel && gardees.partage_son_pc,
             sans_voix: true,
         };
         cx.on_release_in(window, |vue, window, cx| vue.vider(window, cx)).detach();
@@ -197,15 +207,31 @@ impl LancerPartage {
         .detach();
     }
 
-    fn demande(&self) -> DemandePartage {
-        let source =
-            self.sources.get(self.choisie).filter(|_| self.variante == Variante::Vignettes);
+    fn source(&self) -> Option<&Source> {
+        self.sources.get(self.choisie).filter(|_| self.variante == Variante::Vignettes)
+    }
+
+    /// Un écran entier, ou un choix fait par le système : le son d'un seul programme est inconnu.
+    fn du_pc(&self) -> bool {
+        match self.source() {
+            Some(source) => source.son == ModeSon::ToutSaufOndCord,
+            None => self.variante == Variante::Systeme,
+        }
+    }
+
+    fn son(&mut self) -> &mut bool {
+        if self.du_pc() { &mut self.son_du_pc } else { &mut self.son_du_jeu }
+    }
+
+    fn demande(&mut self) -> DemandePartage {
+        let son = *self.son();
+        let source = self.source();
         DemandePartage {
             source: source.map(|s| s.id.clone()),
             hauteur: if self.haute { 1080 } else { 720 },
             images_par_seconde: if self.fluide { 60 } else { 30 },
             debit_bits_s: u32::from(self.debit()) * 1_000_000,
-            son: self.son.then(|| source.map_or(ModeSon::ToutSaufOndCord, |s| s.son)),
+            son: son.then(|| source.map_or(ModeSon::ToutSaufOndCord, |s| s.son)),
             curseur: true,
         }
     }
@@ -356,8 +382,10 @@ impl LancerPartage {
             }))
     }
 
-    fn reglages(&self, en_cours: bool, cx: &mut Context<Self>) -> Div {
+    fn reglages(&mut self, en_cours: bool, cx: &mut Context<Self>) -> Div {
         let c = couleurs(cx);
+        let (nom_son, detail_son) = texte_du_son(self.du_pc());
+        let son = *self.son();
         let vue = cx.entity();
         let titre = |texte| div().mb(e(2.)).font_weight(FontWeight::SEMIBOLD).child(texte);
         let filet = || div().flex_none().h(px(1.)).bg(c.filet);
@@ -422,14 +450,7 @@ impl LancerPartage {
             .child(titre("Images par seconde").mt(e(5.)))
             .child(segmente("cadence", ["30", "60"], self.fluide, |v, b| v.fluide = b))
             .child(filet().mt(e(6.)).mb(e(3.)))
-            .child(interrupteur(
-                "son",
-                "Son du jeu",
-                "Part avec l'image",
-                self.son,
-                false,
-                |v, b| v.son = b,
-            ))
+            .child(interrupteur("son", nom_son, detail_son, son, false, |v, b| *v.son() = b))
             .child(interrupteur(
                 "sans-voix",
                 "Sans vos voix",
@@ -478,10 +499,12 @@ impl LancerPartage {
             .child(div().flex().flex_col().flex_1().child(principal.grand().on_click(cx.listener(
                 move |vue, _, window, cx| {
                     let demande = vue.demande();
-                    let (haut, fluide, son) = (vue.haute, vue.fluide, vue.son);
+                    let (haut, fluide) = (vue.haute, vue.fluide);
+                    let son = (vue.son_du_jeu, vue.son_du_pc);
                     if vue.reel && !en_cours {
                         modifier(cx, |p| {
-                            (p.partage_haut, p.partage_fluide, p.partage_son) = (haut, fluide, son)
+                            (p.partage_haut, p.partage_fluide) = (haut, fluide);
+                            (p.partage_son, p.partage_son_pc) = son;
                         });
                     }
                     vue.etat.update(cx, |etat, cx| match en_cours {
@@ -555,5 +578,31 @@ impl Render for LancerPartage {
                     .border_color(c.filet),
             );
         modale(&self.modale, titre, largeur, contenu, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn le_son_du_pc_ne_part_que_si_on_le_demande(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).unwrap());
+        let etat = cx.new(|_| crate::exemple::etat());
+        let (vue, cx) = cx.add_window_view(|window, cx| LancerPartage::new(etat, window, cx));
+        vue.update(cx, |vue, _| {
+            vue.variante = Variante::Vignettes;
+            assert_eq!(vue.demande().son, Some(ModeSon::Application { processus: 0 }));
+            // Un écran entier, puis le choix du système : tout le PC, donc rien sans accord.
+            vue.sources[0].son = ModeSon::ToutSaufOndCord;
+            assert!(vue.du_pc() && vue.demande().son.is_none());
+            vue.variante = Variante::Systeme;
+            assert!(vue.du_pc() && vue.demande().son.is_none());
+            *vue.son() = true;
+            assert_eq!(vue.demande().son, Some(ModeSon::ToutSaufOndCord));
+            assert!(vue.son_du_jeu, "l'autre choix ne bouge pas");
+        });
     }
 }
