@@ -130,3 +130,11 @@ Le service est KLIPY : clé gratuite de 100 recherches par heure, sans publicit�
 ## Sons
 
 Le serveur contrôle et convertit : MP3, WAV, OGG ou FLAC, découpe demandée, 10 s au plus, −14 LUFS, plafond −1 dBTP, Ogg Opus. `MessageClient::JouerSon` vérifie que la personne est dans un salon vocal de ce serveur, limite à un son par seconde, puis diffuse `Ephemere::SonJoue` aux présents, auteur compris.
+
+## Règles communes aux agents
+
+- `git merge main` d'abord. Ne modifier que ses dossiers. Les prototypes de la phase 1 contiennent déjà capture, encodage, son et rendu : les reprendre, pas les refaire.
+- **Rien sur la machine d'Alexis** : aucune capture de son écran, de son micro ou de sa caméra, aucun son, aucune fenêtre, aucune notification, aucun fichier dans son dossier personnel, aucun `.env` lu, aucun portail contourné. Mires, PipeWire et D-Bus privés, KWin virtuel, dossiers HOME et XDG jetables, conteneurs `ondcord-test-…` créés et nettoyés par l'agent.
+- `export RUSTC_WRAPPER=/usr/bin/env`, compilation seulement par `./outils/compiler.sh`, `CARGO_TARGET_DIR` propre à la copie de travail, jamais de `cargo update`. `/tmp` est en mémoire vive : gros fichiers dans `target/`.
+- Le quota peut couper un agent à tout moment, il sera relancé : un commit dès que ça compile, toutes les dix minutes au moins. Messages courts en français, terminés par `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. Pas de push.
+- Le plus petit code complet. Compte rendu de 25 lignes au plus, avec « testé ici », « compilé seulement », « à tester par Alexis », les mesures et les risques.
