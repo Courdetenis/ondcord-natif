@@ -13,14 +13,22 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD, Engine};
-use futures_util::{SinkExt, StreamExt};
+use client_reseau::{Client, Liaison, Nouvelle, Trousseau};
+use futures_util::{SinkExt, StreamExt, stream::BoxStream};
 use hmac::{Hmac, KeyInit, Mac};
 use livekit_api::access_token::{AccessToken, Claims, TokenVerifier};
 use protocole::*;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{fs, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+ collections::HashMap,
+ fs,
+ path::PathBuf,
+ sync::{Arc, Mutex},
+ time::Duration,
+};
+use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::Message as Trame;
 use tower::ServiceExt;
 
@@ -1330,4 +1338,235 @@ fn enumerations_en_texte() {
     assert_eq!(texte(&Role::Proprietaire).unwrap(), "proprietaire");
     assert_eq!(texte(&Presence::HorsLigne).unwrap(), "hors_ligne");
     assert_eq!(texte(&EtatRelation::DemandeEnvoyee).unwrap(), "demande_envoyee");
+}
+
+// ---------- De bout en bout, avec le vrai client ----------
+
+/// Range la session en mémoire, comme le ferait le trousseau du système.
+#[derive(Default)]
+struct Memoire(Mutex<HashMap<String, String>>);
+
+impl Trousseau for Memoire {
+    fn lire(&self, cle: &str) -> Result<Option<String>, String> {
+        Ok(self.0.lock().unwrap().get(cle).cloned())
+    }
+    fn ecrire(&self, cle: &str, secret: &str) -> Result<(), String> {
+        self.0.lock().unwrap().insert(cle.into(), secret.into());
+        Ok(())
+    }
+    fn effacer(&self, cle: &str) -> Result<(), String> {
+        self.0.lock().unwrap().remove(cle);
+        Ok(())
+    }
+}
+
+/// Un relais devant le serveur : `couper` ferme tout ce qui passe et ne laisse plus rien entrer.
+struct Relais {
+    adresse: String,
+    passe: watch::Sender<bool>,
+}
+
+impl Relais {
+    async fn vers(serveur: String) -> Self {
+        let ecoute = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = format!("http://{}", ecoute.local_addr().unwrap());
+        let passe = watch::Sender::new(true);
+        let suivre = passe.clone();
+        tokio::spawn(async move {
+            while let Ok((mut client, _)) = ecoute.accept().await {
+                let (mut etat, serveur) = (suivre.subscribe(), serveur.clone());
+                tokio::spawn(async move {
+                    let relayer = async {
+                        let mut vers = tokio::net::TcpStream::connect(serveur).await.unwrap();
+                        client.set_nodelay(true).unwrap();
+                        vers.set_nodelay(true).unwrap();
+                        let _ = tokio::io::copy_bidirectional(&mut client, &mut vers).await;
+                    };
+                    tokio::select! {
+                        _ = relayer => {}
+                        _ = etat.wait_for(|passe| !passe) => {}
+                    }
+                });
+            }
+        });
+        Self { adresse, passe }
+    }
+}
+
+struct Poste {
+    client: Client,
+    nouvelles: BoxStream<'static, Nouvelle>,
+}
+
+impl Poste {
+    fn ouvrir(dossier: PathBuf, trousseau: Arc<Memoire>) -> Self {
+        let (client, nouvelles) = Client::demarrer_avec(dossier, trousseau).unwrap();
+        Self { client, nouvelles: nouvelles.boxed() }
+    }
+
+    /// La première nouvelle qui convient ; les autres passent.
+    async fn attendre<T>(&mut self, mut choix: impl FnMut(Nouvelle) -> Option<T>) -> T {
+        let recherche = async {
+            loop {
+                if let Some(trouve) = choix(self.nouvelles.next().await.unwrap()) {
+                    return trouve;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(40), recherche).await.expect("rien reçu")
+    }
+
+    async fn etat(&mut self) -> EtatComplet {
+        self.attendre(|n| match n {
+            Nouvelle::Etat(etat) => Some(*etat),
+            _ => None,
+        })
+        .await
+    }
+
+    async fn liaison(&mut self, attendue: Liaison) {
+        self.attendre(|n| matches!(n, Nouvelle::Liaison(l) if l == attendue).then_some(())).await;
+    }
+
+    async fn message(&mut self) -> String {
+        self.attendre(|n| match n {
+            Nouvelle::Evenement(ContenuEvenement::MessageCree { message }) => Some(message.texte),
+            Nouvelle::Etat(_) => panic!("resynchronisation inattendue"),
+            _ => None,
+        })
+        .await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn de_bout_en_bout_avec_le_vrai_client() {
+    let e = Essai::nouveau().await;
+    let ws = e.adresse().await;
+    let serveur = ws.trim_start_matches("ws://").split('/').next().unwrap().to_owned();
+    let relais = Relais::vers(serveur).await;
+    let adresse = relais.adresse.as_str();
+    let mdp = Secret(crate::limites::hexa(&crate::limites::alea::<8>().unwrap()));
+    let mut a = e.etat.base.ecrire().await.unwrap();
+    let hache = hacher_maintenant(mdp.0.as_bytes()).unwrap();
+    comptes::creer(&mut a, "alice", &hache, None).await.unwrap();
+    a.valider().await.unwrap();
+
+    let trousseau = Arc::new(Memoire::default());
+    let mut alice = Poste::ouvrir(e.donnees.join("alice"), trousseau.clone());
+    let connexion =
+        |mdp: &str| Connexion { pseudo: "alice".into(), mot_de_passe: Secret(mdp.into()) };
+    let refus = alice.client.connexion(adresse, connexion("mauvais-mdp")).await.unwrap_err();
+    assert_eq!(refus.code, Some(CodeErreur::IdentifiantsRefuses));
+    alice.client.connexion(adresse, connexion(&mdp.0)).await.unwrap();
+    assert!(alice.etat().await.serveurs.is_empty());
+
+    // Un serveur avec ses salons écrits et vocaux.
+    let demande = CreationServeur {
+        nom: "Raclette".into(),
+        image: ImageServeur::Fromage,
+        ambiance: Ambiance::Cassis,
+        inviter: vec![],
+    };
+    let ici = alice.client.creer_serveur(demande).await.unwrap();
+    let demande = |nom: &str, genre| CreationSalon { nom: nom.into(), genre };
+    let texte = alice.client.creer_salon(ici.id, demande("clips", GenreSalon::Texte));
+    let texte = texte.await.unwrap().id;
+    let genre = GenreSalon::Vocal { decor: Decor::Campement };
+    let vocal = alice.client.creer_salon(ici.id, demande("Feu", genre)).await.unwrap().id;
+    let demande = CreationInvitation { utilisations: Some(1), duree_s: Some(3600) };
+    let invitation = alice.client.creer_invitation(ici.id, demande).await.unwrap();
+
+    // Un ami crée son compte avec le code.
+    let mut bob = Poste::ouvrir(e.donnees.join("bob"), Arc::default());
+    let code = &invitation.code;
+    assert_eq!(bob.client.apercu_invitation(adresse, code).await.unwrap().serveur, "Raclette");
+    assert!(!bob.client.pseudo_libre(adresse, "Alice", code).await.unwrap().libre);
+    assert!(bob.client.pseudo_libre(adresse, "bob", code).await.unwrap().libre);
+    let demande = Inscription {
+        invitation: code.clone(),
+        pseudo: "bob".into(),
+        mot_de_passe: mdp.clone(),
+        email: None,
+    };
+    bob.client.inscription(adresse, demande).await.unwrap();
+    let etat = bob.etat().await;
+    assert_eq!((etat.serveurs.len(), etat.salons.len()), (1, 4));
+    bob.liaison(Liaison::EnLigne).await;
+
+    let envoi = |cle: &str, texte: &str| EnvoiMessage {
+        cle: cle.into(),
+        texte: texte.into(),
+        reponse_a: None,
+        pieces_jointes: vec![],
+    };
+    let debut = std::time::Instant::now();
+    let message = alice.client.envoyer_message(texte, envoi("1", "coucou")).await.unwrap();
+    assert_eq!(bob.message().await, "coucou");
+    println!("message reçu {:?} après l'envoi", debut.elapsed());
+    bob.client.reagir(message.id, "🧀", true).await.unwrap();
+    bob.client.lire(texte, message.id).await.unwrap();
+    let vu = |n| match n {
+        Nouvelle::Evenement(ContenuEvenement::MessageModifie { message }) => {
+            Some(message.reactions.len())
+        }
+        _ => None,
+    };
+    assert_eq!(alice.attendre(vu).await, 1);
+    bob.client.signaler(MessageClient::EntrainDEcrire { salon: texte });
+    alice.attendre(|n| matches!(n, Nouvelle::Ephemere(_)).then_some(())).await;
+    let acces = bob.client.acces_vocal(vocal).await.unwrap();
+    assert_eq!(acces.url, "wss://voix.exemple.fr");
+    let trouve = bob.client.rechercher("COUCOU", Some(ici.id), None, None).await.unwrap();
+    assert_eq!(trouve.messages.len(), 1);
+    let photo = image(image::ImageFormat::Png);
+    let piece = alice.client.envoyer_fichier("photo d'été.png", photo).await.unwrap();
+    assert_eq!((piece.nom.as_str(), piece.largeur), ("photo d'été.png", Some(40)));
+    let mut avec = envoi("2", "");
+    avec.pieces_jointes.push(piece.fichier.clone());
+    alice.client.envoyer_message(texte, avec).await.unwrap();
+    assert_eq!(bob.message().await, "");
+    assert_eq!(bob.client.fichier(&piece.fichier).await.unwrap().len() as u64, piece.octets);
+    assert_eq!(bob.client.modifier_profil(ModificationProfil::default()).await.unwrap().pseudo, "bob");
+
+    // Coupure des deux côtés : chacun reprend là où il en était, sans perte ni doublon.
+    relais.passe.send_replace(false);
+    alice.liaison(Liaison::Reconnexion).await;
+    bob.liaison(Liaison::Reconnexion).await;
+    let retenu = alice.client.envoyer_message(texte, envoi("3", "pendant la coupure"));
+    // Écrit par une session qui n'est pas coupée.
+    let mut a = e.etat.base.ecrire().await.unwrap();
+    let directe = comptes::ouvrir_session(&mut a, message.auteur.0).await.unwrap();
+    a.valider().await.unwrap();
+    let directe = Personne { id: message.auteur.0, jeton: directe.jeton.0 };
+    for i in 0..5 {
+        reussi(e.ecrire(&directe, texte.0, &format!("d{i}"), &format!("manqué {i}")).await);
+    }
+    relais.passe.send_replace(true);
+    retenu.await.unwrap();
+    let mut recus = Vec::new();
+    for _ in 0..6 {
+        recus.push(bob.message().await);
+    }
+    recus.sort();
+    let mut attendus: Vec<_> = (0..5).map(|i| format!("manqué {i}")).collect();
+    attendus.push("pendant la coupure".into());
+    assert_eq!(recus, attendus);
+
+    // Fermer puis rouvrir l'application garde la session.
+    drop(alice);
+    let mut alice = Poste::ouvrir(e.donnees.join("alice"), trousseau);
+    assert!(alice.client.session_gardee());
+    alice.liaison(Liaison::EnLigne).await;
+    assert_eq!(alice.client.messages(texte, None, 50).await.unwrap().messages.len(), 8);
+
+    // Exclu, Bob perd le serveur tout de suite.
+    alice.client.retirer_membre(ici.id, etat.moi).await.unwrap();
+    bob.attendre(|n| {
+        matches!(n, Nouvelle::Evenement(ContenuEvenement::ServeurRetire { .. })).then_some(())
+    })
+    .await;
+    let refus = bob.client.acces_vocal(vocal).await.unwrap_err();
+    assert_eq!(refus.code, Some(CodeErreur::Introuvable));
+    bob.client.deconnexion().await.unwrap();
+    assert!(!bob.client.session_gardee());
 }

@@ -189,8 +189,8 @@ async fn depart(etat: &Etat, utilisateur: i64, sid: &str) -> Resultat<()> {
 /// `revoquer` : ses jetons encore valables ne servent plus. Sinon, la personne a seulement changé de
 /// salon et peut revenir avec le jeton qu'elle vient de demander.
 async fn expulser(etat: &Etat, salon: i64, utilisateur: i64, revoquer: bool) -> Resultat<()> {
-    // LiveKit refuse une date à plus d'une minute de la sienne.
-    let revoke_token_ts = crate::base::maintenant() - if revoquer { 0 } else { 50_000 };
+    // En secondes, quoi qu'en dise livekit-api, et à moins d'une minute de l'heure de LiveKit.
+    let revoke_token_ts = crate::base::maintenant() / 1000 - if revoquer { 0 } else { 50 };
     let sortie = etat
         .livekit
         .remove_participant_with_options(
