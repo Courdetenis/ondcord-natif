@@ -4,7 +4,7 @@ Compter une heure, plus l'installation du serveur. Il faut le NAS, un ami, et un
 
 ## Préparation
 
-1. **Serveur.** Suivre [le guide du NAS](../prototypes/serveur/LISEZ-MOI.md). Il donne une adresse et un code d'accès.
+1. **Serveur.** Suivre [le guide du NAS](../deploiement/LISEZ-MOI.md). Il donne une adresse. Le logiciel d'essais demande aussi un code d'accès : celui de la première installation est gardé et réaffiché. Sur une installation neuve, ajouter une ligne `ONDCORD_CODE_ACCES=` suivie d'un code long dans `/opt/ondcord/.env`, puis `sudo docker compose up -d`.
 2. **Windows.** Envoyer `essais/OndCord-Essais-Windows.zip` à l'ami. Tout décompresser, puis ouvrir `OndCord-Essais.exe`. Le programme n'est pas signé : si Windows affiche « Windows a protégé votre ordinateur », cliquer sur « Informations complémentaires », puis « Exécuter quand même ».
 3. **Linux.** Ouvrir `essais/linux/OndCord-Essais`. Le partage demande une carte NVIDIA.
 4. Entrer l'adresse et le code, puis « Se connecter ».
