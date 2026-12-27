@@ -237,17 +237,24 @@ mod tests {
         cx.simulate_keystrokes("down enter");
         assert!(!ouvert(cx));
         assert_eq!(cx.read(|cx| etat.read(cx).superposition), Some(Superposition::CreerSalon));
-        // À la souris aussi : le clic reste au menu, la fenêtre ne se ferme pas.
-        let choisi = std::rc::Rc::new(std::cell::Cell::new(false));
-        let suivi = choisi.clone();
-        cx.update(|window, cx| {
-            let entrees = vec![Entree::action("Nono", move |_, _| suivi.set(true))];
-            menu::ouvrir(point(px(20.), px(20.)), entrees, window, cx);
+        // Viser le contenu de la modale, pas seulement le voile dans un coin.
+        let centre = cx.update(|window, _| {
+            let taille = window.viewport_size();
+            point(taille.width / 2., taille.height / 2.)
         });
-        assert!(ouvert(cx));
-        cx.simulate_click(point(px(60.), px(44.)), Modifiers::default());
-        assert!(!ouvert(cx) && choisi.get());
-        assert_eq!(cx.read(|cx| etat.read(cx).superposition), Some(Superposition::CreerSalon));
+        let choix = std::rc::Rc::new(std::cell::Cell::new(0));
+        for n in 1..=100 {
+            let suivi = choix.clone();
+            cx.update(|window, cx| {
+                let entrees = vec![Entree::action("Nono", move |_, _| suivi.set(suivi.get() + 1))];
+                menu::ouvrir(centre, entrees, window, cx);
+            });
+            assert!(ouvert(cx));
+            cx.simulate_click(centre + point(px(40.), px(24.)), Modifiers::default());
+            assert!(!ouvert(cx));
+            assert_eq!(choix.get(), n);
+            assert_eq!(cx.read(|cx| etat.read(cx).superposition), Some(Superposition::CreerSalon));
+        }
         cx.simulate_keystrokes("escape");
         cx.executor().advance_clock(crate::composants::mouvement::FERMETURE);
         cx.run_until_parked();
