@@ -441,21 +441,30 @@ impl RenderOnce for LigneMessage {
         let echec = (self.envoi == Envoi::Echec).then(|| {
             div()
                 .flex()
+                .flex_wrap()
+                .min_w_0()
+                .max_w_full()
                 .items_center()
                 .gap(e(2.))
                 .mt(e(2.))
                 .taille(jetons::TEXTE_SECONDAIRE)
                 .text_color(c.erreur)
-                .child(self.refus.unwrap_or_else(|| {
+                .child(div().min_w_0().max_w_full().child(self.refus.unwrap_or_else(|| {
                     "Message non envoyé. Vérifie ta connexion, puis réessaie.".into()
-                }))
+                })))
                 .child(
-                    Bouton::new("reessayer", "Réessayer")
-                        .on_click(demander(ActionMessage::Reessayer)),
-                )
-                .child(
-                    Bouton::new("abandonner", "Supprimer")
-                        .on_click(demander(ActionMessage::Abandonner)),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(e(2.))
+                        .child(
+                            Bouton::new("reessayer", "Réessayer")
+                                .on_click(demander(ActionMessage::Reessayer)),
+                        )
+                        .child(
+                            Bouton::new("abandonner", "Supprimer")
+                                .on_click(demander(ActionMessage::Abandonner)),
+                        ),
                 )
         });
 
