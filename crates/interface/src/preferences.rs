@@ -6,7 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gpui_kit::{App, Global};
+use gpui_kit::{
+    App, Global,
+    base::{ReduceMotionPreference, set_reduce_motion_preference},
+};
 use media_api::{OuvertureMicro, ProfilEcoute, ReductionBruit, ReglagesAudio};
 use protocole::Ambiance;
 use serde::{Deserialize, Serialize};
@@ -33,6 +36,8 @@ pub(crate) struct Preferences {
     pub volumes: [f32; 3],
     /// Volume choisi pour une personne, par identifiant.
     pub personnes: BTreeMap<i64, f32>,
+    /// Absent : le choix du système.
+    pub animations_reduites: Option<bool>,
     /// Personnes coupées pour moi seul.
     pub muets: BTreeSet<i64>,
 }
@@ -51,6 +56,7 @@ impl Default for Preferences {
             niveau_micro: 100.,
             volumes: [100.; 3],
             personnes: BTreeMap::new(),
+            animations_reduites: None,
             muets: BTreeSet::new(),
         }
     }
@@ -109,7 +115,18 @@ fn ecrire(chemin: &Path, preferences: &Preferences) -> io::Result<()> {
 pub(crate) fn charger(chemin: PathBuf, cx: &mut App) {
     let preferences = lire(&chemin);
     theme::choisir(preferences.ambiance, preferences.mode, cx);
+    if let Some(reduites) = preferences.animations_reduites {
+        reduire_animations(reduites, cx);
+    }
     cx.set_global(Gardees(preferences, Some(chemin)));
+}
+
+pub(crate) fn reduire_animations(reduites: bool, cx: &mut App) {
+    let choix = match reduites {
+        true => ReduceMotionPreference::Reduce,
+        false => ReduceMotionPreference::Allow,
+    };
+    set_reduce_motion_preference(choix, cx);
 }
 
 pub(crate) fn preferences(cx: &App) -> Preferences {

@@ -1,6 +1,6 @@
 //! Réglages de l'application (maquettes 07 et 20).
 //!
-//! Les valeurs vivent dans la vue tant que rien ne les enregistre.
+//! Avec un serveur, les valeurs viennent de [`crate::preferences`] et y retournent.
 
 mod apparence;
 mod communs;
@@ -8,7 +8,7 @@ mod exemple;
 mod pages;
 mod voix;
 
-use std::path::PathBuf;
+use std::{collections::VecDeque, path::PathBuf};
 
 use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, SharedString, Subscription,
@@ -18,12 +18,16 @@ use gpui_kit::{
     prelude::*,
 };
 
+use media_api::{NiveauxMicro, Peripheriques};
+
 use crate::{
+    appel::{Mesure, garde, lister, options},
     application::pied,
     composants::*,
     ecrans::Scene,
     etat::{Ecran, Etat, PageReglages, Superposition, image_serveur},
     jetons::e,
+    preferences::{modifier, preferences},
     theme::{CouleurPad, couleurs},
 };
 
@@ -59,7 +63,13 @@ pub struct Reglages {
     soundboard: bool,
     choix: Entity<crate::ecrans::createur::Choix>,
 
+    /// Faux : données d'exemple.
+    reel: bool,
+
     // Voix et son
+    peripheriques: Peripheriques,
+    /// Dernières lectures du micro pendant le test.
+    mesures: VecDeque<NiveauxMicro>,
     micro: Entity<ListeDeroulante>,
     sortie: Entity<ListeDeroulante>,
     /// Niveau d'entrée, voix des amis, soundboard, partages d'écran.
@@ -82,6 +92,7 @@ pub struct Reglages {
     description: Entity<InputState>,
     /// Actuel, nouveau.
     mots_de_passe: [Entity<InputState>; 2],
+    envoi_mot_de_passe: bool,
     photo: Option<PathBuf>,
     avis_photo: Option<SharedString>,
     avis_profil: Option<Result<SharedString, SharedString>>,
@@ -116,11 +127,16 @@ pub struct Reglages {
 impl Reglages {
     pub fn new(etat: Entity<Etat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&etat, |_, _, cx| cx.notify()).detach();
+        let reel = etat.read(cx).client.is_some();
+        let gardees = preferences(cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
 
         let mut liste = |nom: &'static str, options: &[&'static str], cx: &mut Context<Self>| {
-            let options = options.iter().map(|o| SharedString::from(*o)).collect();
+            let options = match reel {
+                true => Vec::new(),
+                false => options.iter().map(|o| SharedString::from(*o)).collect(),
+            };
             cx.new(|cx| ListeDeroulante::new(nom, options, Some(0), window, cx))
         };
         let micro = liste("Micro", &exemple::MICROS, cx);
@@ -129,10 +145,19 @@ impl Reglages {
 
         let curseur = |valeur: f32, cx: &mut Context<Self>| {
             let s = cx.new(|_| SliderState::new().max(100.).step(1.).default_value(valeur));
-            cx.observe(&s, |_, _, cx| cx.notify()).detach();
+            cx.observe(&s, |v: &mut Self, _, cx| {
+                v.garder_voix(cx);
+                cx.notify();
+            })
+            .detach();
             s
         };
-        let volumes = [78., 82., 55., 70.].map(|v| curseur(v, cx));
+        let [voix, sons, partages] = gardees.volumes;
+        let volumes = match reel {
+            true => [gardees.niveau_micro, voix, sons, partages],
+            false => [78., 82., 55., 70.],
+        }
+        .map(|v| curseur(v, cx));
         let lecture = [50., 60.].map(|v| curseur(v, cx));
 
         let (pseudo, description) = {
@@ -158,20 +183,26 @@ impl Reglages {
             champ(String::new(), "Nouveau mot de passe", true, cx),
         ];
 
+        if reel {
+            Self::suivre_le_son(&etat, &micro, &sortie, cx);
+        }
         let choix = cx.new(|cx| crate::ecrans::createur::Choix::new(etat.clone(), window, cx));
         Self {
             choix,
             etat,
             focus,
             soundboard: false,
+            reel,
+            peripheriques: Peripheriques::default(),
+            mesures: VecDeque::new(),
             micro,
             sortie,
             volumes,
-            enceintes: 1,
-            bruit: 1,
+            enceintes: usize::from(!reel || gardees.enceintes),
+            bruit: gardees.bruit.min(2),
             ouverture: 0,
-            gain_auto: false,
-            test: true,
+            gain_auto: gardees.gain_automatique,
+            test: !reel,
             lecture,
             decors_assortis: true,
             decors_animes: true,
@@ -179,6 +210,7 @@ impl Reglages {
             pseudo,
             description,
             mots_de_passe,
+            envoi_mot_de_passe: false,
             photo: None,
             avis_photo: None,
             avis_profil: None,
@@ -203,6 +235,76 @@ impl Reglages {
             notifier_arrivees: false,
             sons: true,
             bloques: exemple::BLOQUES.to_vec(),
+        }
+    }
+
+    fn suivre_le_son(
+        etat: &Entity<Etat>,
+        micro: &Entity<ListeDeroulante>,
+        sortie: &Entity<ListeDeroulante>,
+        cx: &mut Context<Self>,
+    ) {
+        lister(cx, |vue, trouves, cx| {
+            let gardees = preferences(cx);
+            for (liste, appareils, garde) in [
+                (&vue.micro, &trouves.micros, gardees.micro),
+                (&vue.sortie, &trouves.sorties, gardees.sortie),
+            ] {
+                let (noms, rang) = options(appareils, garde.as_deref());
+                liste.update(cx, |l, cx| l.definir(noms, rang, cx));
+            }
+            vue.peripheriques = trouves;
+        });
+        cx.subscribe(micro, |vue, _, ev: &EvenementListe, cx| {
+            if let EvenementListe::Choix(rang) = *ev {
+                let choisi = garde(&vue.peripheriques.micros, rang);
+                modifier(cx, |p| p.micro = choisi);
+                vue.etat.update(cx, |etat, cx| etat.regler_son(cx));
+            }
+        })
+        .detach();
+        cx.subscribe(sortie, |vue, _, ev: &EvenementListe, cx| {
+            if let EvenementListe::Choix(rang) = *ev {
+                let choisie = garde(&vue.peripheriques.sorties, rang);
+                modifier(cx, |p| p.sortie = choisie);
+                vue.etat.update(cx, |etat, cx| etat.regler_son(cx));
+            }
+        })
+        .detach();
+        cx.subscribe(etat, |vue, etat, _: &Mesure, cx| {
+            if let Some(ligne) = etat.read(cx).ligne.as_ref().filter(|_| vue.test) {
+                if vue.mesures.len() == exemple::BARRES {
+                    vue.mesures.pop_front();
+                }
+                vue.mesures.push_back(ligne.micro);
+                cx.notify();
+            }
+        })
+        .detach();
+    }
+
+    /// Enregistre ce que la page « Voix et son » vient de changer et l'applique à l'appel.
+    fn garder_voix(&mut self, cx: &mut Context<Self>) {
+        if !self.reel {
+            return;
+        }
+        // shortcut: les raccourcis globaux ne sont pas branchés, le micro s'ouvre à la voix.
+        self.ouverture = 0;
+        let avant = preferences(cx);
+        let [niveau, voix, sons, partages] =
+            self.volumes.each_ref().map(|v| v.read(cx).value().end());
+        let (enceintes, bruit, gain) = (self.enceintes == 1, self.bruit, self.gain_auto);
+        modifier(cx, |p| {
+            (p.enceintes, p.bruit, p.gain_automatique) = (enceintes, bruit, gain);
+            (p.niveau_micro, p.volumes) = (niveau, [voix, sons, partages]);
+        });
+        if preferences(cx) != avant {
+            self.etat.update(cx, |etat, cx| {
+                etat.regler_son(cx);
+                if enceintes != avant.enceintes {
+                    etat.annoncer(cx);
+                }
+            });
         }
     }
 
@@ -245,15 +347,12 @@ impl Reglages {
             .child(separateur_rail(cx))
             .children(etat.serveurs.iter().map(|s| {
                 let non_lus = etat.salons_de(s.id, false).map(|salon| etat.non_lus(salon.id)).sum();
-                let premier = etat.salons_de(s.id, false).next().map(|s| s.id);
-                let aller = self.etat.clone();
+                let (montrer, id) = (self.etat.clone(), s.id);
                 PastilleServeur::new(("serveur", s.id.0 as usize), s.nom.clone())
                     .image(image_serveur(&s.image, cx))
                     .non_lus(non_lus)
-                    .when_some(premier, |p, id| {
-                        p.on_click(move |_, _, cx| {
-                            aller.update(cx, |etat, cx| etat.aller(Ecran::Texte(id), cx));
-                        })
+                    .on_click(move |_, _, cx| {
+                        montrer.update(cx, |etat, cx| etat.montrer_serveur(id, cx));
                     })
             }))
             .child(PastilleServeur::new("ajouter", "Créer ou rejoindre un serveur").on_click(
@@ -292,6 +391,12 @@ impl Render for Reglages {
         let c = couleurs(cx);
         let page = self.page(cx);
         let contenu = match page {
+            Some(P::Webcam) if self.reel => self.indisponible("Webcam", cx),
+            Some(P::Partage) if self.reel => self.indisponible("Partage d'écran", cx),
+            Some(P::Raccourcis) if self.reel => self.indisponible("Raccourcis", cx),
+            Some(P::Notifications) if self.reel => self.indisponible("Notifications", cx),
+            Some(P::Performances) if self.reel => self.indisponible("Performances", cx),
+            None if self.reel => self.indisponible("Soundboard", cx),
             Some(P::Profil) => self.profil(window, cx),
             Some(P::Bonhomme) => self.bonhomme(window, cx),
             Some(P::VoixEtSon) => self.voix_et_son(cx),

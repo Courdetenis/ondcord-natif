@@ -3,11 +3,7 @@
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::{
-    AnyElement, Context, Image, ImageFormat, ImageSource,
-    base::{Button, ReduceMotionPreference, set_reduce_motion_preference},
-    div, img,
-    prelude::*,
-    px,
+    AnyElement, Context, Image, ImageFormat, ImageSource, base::Button, div, img, prelude::*, px,
 };
 use protocole::Ambiance;
 
@@ -18,7 +14,7 @@ use super::{
 use crate::{
     composants::*,
     jetons::{self, e},
-    preferences::modifier,
+    preferences::{modifier, reduire_animations},
     theme::{self, Mode, Theme, couleurs},
 };
 
@@ -111,44 +107,48 @@ impl Reglages {
             .flex_1()
             .min_w(e(90.))
             .child(titre_section("Décors"))
-            .child(self.bascule(
-                "Assortir les décors au mode",
-                "Chaque lieu a sa version de jour et de nuit",
-                |v| &mut v.decors_assortis,
-                self.decors_assortis,
-                cx,
-            ))
-            .child(self.bascule(
-                "Animer les décors",
-                "Le feu, la guirlande et les étoiles bougent",
-                |v| &mut v.decors_animes,
-                self.decors_animes,
-                cx,
-            ))
-            .child(self.bascule(
-                "Pause en jeu",
-                "Tout se fige quand OndCord passe derrière",
-                |v| &mut v.pause_en_jeu,
-                self.pause_en_jeu,
-                cx,
-            ));
+            .when(self.reel, |d| d.child(explication(INDISPONIBLE, cx)))
+            .when(!self.reel, |d| {
+                d.child(self.bascule(
+                    "Assortir les décors au mode",
+                    "Chaque lieu a sa version de jour et de nuit",
+                    |v| &mut v.decors_assortis,
+                    self.decors_assortis,
+                    cx,
+                ))
+                .child(self.bascule(
+                    "Animer les décors",
+                    "Le feu, la guirlande et les étoiles bougent",
+                    |v| &mut v.decors_animes,
+                    self.decors_animes,
+                    cx,
+                ))
+                .child(self.bascule(
+                    "Pause en jeu",
+                    "Tout se fige quand OndCord passe derrière",
+                    |v| &mut v.pause_en_jeu,
+                    self.pause_en_jeu,
+                    cx,
+                ))
+            });
         let lecture = div()
             .flex_1()
             .min_w(e(90.))
             .child(titre_section("Lecture"))
-            .child(volume("Taille du texte", &self.lecture[0], cx))
-            .child(volume("Contraste", &self.lecture[1], cx))
+            .when(!self.reel, |d| {
+                d.child(volume("Taille du texte", &self.lecture[0], cx)).child(volume(
+                    "Contraste",
+                    &self.lecture[1],
+                    cx,
+                ))
+            })
             .child(ligne(
                 "Réduire les animations",
                 "Garde l'onde de la voix, coupe le reste",
                 Interrupteur::new("reduire", "Réduire les animations", reduit).on_change(
                     move |v, _, cx| {
-                        let choix = if v {
-                            ReduceMotionPreference::Reduce
-                        } else {
-                            ReduceMotionPreference::Allow
-                        };
-                        set_reduce_motion_preference(choix, cx);
+                        reduire_animations(v, cx);
+                        modifier(cx, |p| p.animations_reduites = Some(v));
                         vue.update(cx, |_, cx| cx.notify());
                     },
                 ),

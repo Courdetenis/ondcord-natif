@@ -280,9 +280,7 @@ impl Etat {
         use ContenuEvenement as C;
         match contenu {
             C::ConversationOuverte { conversation } => self.ajouter_conversation(conversation),
-            C::UtilisateurChange { utilisateur } => {
-                poser(&mut self.utilisateurs, utilisateur, |u| u.id);
-            }
+            C::UtilisateurChange { utilisateur } => self.recevoir_utilisateur(utilisateur),
             C::RelationChangee { relation } => {
                 poser(&mut self.relations, relation, |r| r.avec);
                 self.ranger();
@@ -318,6 +316,10 @@ impl Etat {
             | C::MessageSupprime { .. }
             | C::LectureChangee { .. } => {}
         }
+    }
+
+    pub(crate) fn recevoir_utilisateur(&mut self, utilisateur: Utilisateur) {
+        poser(&mut self.utilisateurs, utilisateur, |u| u.id);
     }
 
     /// Entre dans un serveur créé ou rejoint, sans attendre son événement.

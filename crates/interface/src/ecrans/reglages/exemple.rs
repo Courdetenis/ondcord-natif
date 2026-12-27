@@ -1,4 +1,4 @@
-//! Données d'exemple des réglages, en attendant le média et le serveur.
+//! Données d'exemple des réglages, pour les photos et les essais.
 
 use protocole::IdUtilisateur;
 

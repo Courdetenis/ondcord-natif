@@ -32,6 +32,7 @@ pub(super) fn modifier(etat: &Entity<Etat>, cx: &mut gpui_kit::App, f: impl FnOn
         let moi = etat.moi;
         if let Some(u) = etat.utilisateurs.iter_mut().find(|u| u.id == moi) {
             f(&mut u.bonhomme);
+            etat.envoyer_bonhomme(cx);
             cx.notify();
         }
     });

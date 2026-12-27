@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use audio::{Appel, Signal};
 use futures::StreamExt as _;
-use gpui_kit::{Context, EventEmitter, Task};
-use media_api::{Canal, MoteurAudio, NiveauxMicro};
+use gpui_kit::{Context, EventEmitter, SharedString, Task};
+use media_api::{Canal, MoteurAudio, NiveauxMicro, Peripherique, Peripheriques};
 use protocole::{EtatVocal, IdSalon, MessageClient};
 
 use crate::{
@@ -38,6 +38,44 @@ pub(crate) struct Ligne {
 pub(crate) struct Mesure;
 
 impl EventEmitter<Mesure> for Etat {}
+
+/// Cherche les micros et les sorties hors du fil d'affichage.
+pub(crate) fn lister<V: 'static>(
+    cx: &mut Context<V>,
+    suite: impl FnOnce(&mut V, Peripheriques, &mut Context<V>) + 'static,
+) {
+    let recherche = cx.background_executor().spawn(async { audio::peripheriques() });
+    cx.spawn(async move |vue, cx| {
+        let trouves = recherche.await.unwrap_or_else(|erreur| {
+            eprintln!("périphériques audio illisibles : {erreur}");
+            Peripheriques::default()
+        });
+        let _ = vue.update(cx, |vue, cx| {
+            suite(vue, trouves, cx);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// Noms à proposer et rang du choix gardé. Celui du système d'abord : c'est aussi lui qui sert
+/// quand l'appareil gardé est débranché.
+pub(crate) fn options(
+    appareils: &[Peripherique],
+    garde: Option<&str>,
+) -> (Vec<SharedString>, Option<usize>) {
+    if appareils.is_empty() {
+        return (Vec::new(), None);
+    }
+    let rang = appareils.iter().position(|a| Some(a.id.as_str()) == garde).map_or(0, |i| i + 1);
+    let noms = appareils.iter().map(|a| a.nom.clone().into());
+    (std::iter::once("Celui du système".into()).chain(noms).collect(), Some(rang))
+}
+
+/// L'inverse : ce qu'il faut garder pour ce rang.
+pub(crate) fn garde(appareils: &[Peripherique], rang: usize) -> Option<String> {
+    rang.checked_sub(1).and_then(|i| appareils.get(i)).map(|a| a.id.clone())
+}
 
 /// Seize paliers : un bruit de fond ou un tremblement ne redessine rien.
 fn palier(niveau: f32) -> f32 {
@@ -165,7 +203,7 @@ impl Etat {
         }
     }
 
-    /// Reprend les réglages gardés : appareils, traitement du micro et profil d'écoute.
+    /// Reprend les réglages gardés : appareils, traitement du micro, profil d'écoute et volumes.
     pub(crate) fn regler_son(&mut self, cx: &mut Context<Self>) {
         let reglages = preferences(cx).audio();
         if let Some(moteur) = self.ligne.as_mut().and_then(|l| l.moteur.as_mut())
@@ -173,7 +211,7 @@ impl Etat {
         {
             self.avis = Some(erreur.to_string().into());
         }
-        self.annoncer(cx);
+        self.regler_volumes(cx);
         cx.notify();
     }
 
@@ -312,6 +350,17 @@ mod tests {
             self.0.lock().unwrap().voix_de_zoe
         }
         fn jouer_son(&mut self, _: Arc<[f32]>) {}
+    }
+
+    #[test]
+    fn l_appareil_garde_se_retrouve() {
+        let un =
+            |id: &str| Peripherique { id: id.into(), nom: id.to_uppercase(), par_defaut: false };
+        let appareils = [un("a"), un("b")];
+        assert_eq!(options(&appareils, Some("b")).1, Some(2));
+        assert_eq!(options(&appareils, Some("débranché")).1, Some(0));
+        assert_eq!(options(&[], None), (Vec::new(), None));
+        assert_eq!((garde(&appareils, 0), garde(&appareils, 2)), (None, Some("b".into())));
     }
 
     #[gpui_kit::test]

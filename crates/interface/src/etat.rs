@@ -2,11 +2,14 @@
 //!
 //! Rempli par le serveur ([`crate::branchement`]), ou par [`crate::exemple`] pour les photos.
 
+use std::time::Duration;
+
 use client_reseau::{Client, Liaison};
-use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Window};
+use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Task, Window};
 use protocole::{
     ConversationPrivee, Decor, EtatRelation, GenreSalon, Horodatage, IdSalon, IdServeur,
-    IdUtilisateur, ImageServeur, Membre, Presence, Relation, Role, Salon, Serveur, Utilisateur,
+    IdUtilisateur, ImageServeur, Membre, ModificationProfil, Presence, Relation, Role, Salon,
+    Serveur, Utilisateur,
 };
 
 use crate::{
@@ -121,6 +124,8 @@ pub struct Etat {
     pub appel: EtatAppel,
     /// L'appel réel. Absent dans un salon : la liaison s'est coupée.
     pub(crate) ligne: Option<Ligne>,
+    /// Dernier bonhomme choisi, pas encore envoyé.
+    pub(crate) bonhomme_en_route: Option<Task<()>>,
     pub(crate) avatars: salon::Avatars,
 }
 
@@ -148,6 +153,7 @@ impl Etat {
             vocal: None,
             appel: EtatAppel::default(),
             ligne: None,
+            bonhomme_en_route: None,
             avatars: salon::Avatars::default(),
         }
     }
@@ -266,6 +272,25 @@ impl Etat {
         self.accorder_micro();
         self.annoncer(cx);
         cx.notify();
+    }
+
+    /// Envoie mon bonhomme une fois les essais terminés, pas à chaque clic.
+    pub(crate) fn envoyer_bonhomme(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.client.clone() else { return };
+        self.bonhomme_en_route = Some(cx.spawn(async move |etat, cx| {
+            cx.background_executor().timer(Duration::from_millis(400)).await;
+            let demande = etat.read_with(cx, |etat, _| {
+                let bonhomme = etat.utilisateur(etat.moi).map(|u| u.bonhomme);
+                client.modifier_profil(ModificationProfil { bonhomme, ..Default::default() })
+            });
+            let Ok(demande) = demande else { return };
+            if let Err(echec) = demande.await {
+                let _ = etat.update(cx, |etat, cx| {
+                    etat.avis = Some(echec.message.into());
+                    cx.notify();
+                });
+            }
+        }));
     }
 
     pub fn utilisateur(&self, id: IdUtilisateur) -> Option<&Utilisateur> {
