@@ -97,6 +97,7 @@ pub enum Superposition {
     Confirmer(Confirmer),
     Inviter,
     Profil(IdUtilisateur),
+    MonStatut,
 }
 
 /// Ce qui ne se fait qu'après un second clic.
