@@ -19,7 +19,9 @@ use gpui_kit::{
     AppContext as _, Context, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent,
     MouseUpEvent, PlatformInput, VisualTestContext, base::Root, point, px, size,
 };
-use protocole::{Ambiance, Connexion, IdUtilisateur, Secret, Session, Utilisateur};
+use protocole::{
+    Ambiance, CodeErreur, Connexion, Erreur, IdUtilisateur, Secret, Session, Utilisateur,
+};
 
 use crate::{application::Application, etat::Etat, theme};
 
@@ -204,6 +206,15 @@ pub(crate) fn attendre(
         cx.executor().advance_clock(Duration::from_millis(20));
     }
     panic!("{quoi} : rien au bout de dix secondes");
+}
+
+pub(crate) fn refuser(code: CodeErreur, message: &str) -> (u16, Vec<u8>) {
+    let erreur = Erreur { code, message: message.into() };
+    (code.statut_http(), serde_json::to_vec(&erreur).unwrap())
+}
+
+pub(crate) fn repondre(corps: &impl serde::Serialize) -> (u16, Vec<u8>) {
+    (200, serde_json::to_vec(corps).unwrap())
 }
 
 pub(crate) fn personne(id: i64) -> Utilisateur {

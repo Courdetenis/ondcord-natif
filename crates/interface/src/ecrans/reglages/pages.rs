@@ -401,22 +401,39 @@ impl Reglages {
 
     pub(super) fn soundboard(&self, cx: &Context<Self>) -> AnyElement {
         let etat = self.etat.clone();
-        page("Soundboard")
-            .child(volume("Volume des sons", &self.volumes[2], cx))
-            .child(
-                ligne(
-                    format!("{} sons sur {SONS_PAR_SERVEUR}", exemple::SONS),
-                    "Alt+1 à Alt+9 jouent les neuf premiers",
-                    Bouton::new("ajouter-son", "Ajouter un son").principal().on_click(
-                        move |_, _, cx| {
-                            etat.update(cx, |e, cx| e.ouvrir(Superposition::AjoutSon, cx));
-                        },
-                    ),
+        let lu = self.etat.read(cx);
+        let serveur = lu.serveur(lu.serveur_des_sons());
+        let nombre = match serveur.filter(|_| self.reel) {
+            Some(s) => {
+                let nombre = lu.sons_de(s.id).count();
+                let pluriel = if nombre > 1 { "s" } else { "" };
+                format!("{}, {nombre} son{pluriel} sur {SONS_PAR_SERVEUR}", s.nom)
+            }
+            None => format!("{} sons sur {SONS_PAR_SERVEUR}", exemple::SONS),
+        };
+        let page = page("Soundboard").child(volume("Volume des sons", &self.volumes[2], cx));
+        if self.reel && serveur.is_none() {
+            return page
+                .child(explication(
+                    "Les sons s'ajoutent dans un serveur. Rejoins-en un d'abord.",
                     cx,
-                )
-                .mt(e(4.)),
+                ))
+                .into_any_element();
+        }
+        page.child(
+            ligne(
+                nombre,
+                "Alt+1 à Alt+9 jouent les neuf premiers",
+                Bouton::new("ajouter-son", "Ajouter un son").principal().on_click(
+                    move |_, _, cx| {
+                        etat.update(cx, |e, cx| e.ouvrir(Superposition::AjoutSon, cx));
+                    },
+                ),
+                cx,
             )
-            .into_any_element()
+            .mt(e(4.)),
+        )
+        .into_any_element()
     }
 
     /// Écoute la prochaine combinaison, avant tout autre raccourci. Échap annule.

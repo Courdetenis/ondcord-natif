@@ -98,8 +98,9 @@ pub(crate) fn recevoir(etat: &Entity<Etat>, nouvelle: Nouvelle, cx: &mut App) {
                 Depot::de(etat, cx).update(cx, |d, cx| d.ecrit(salon, utilisateur, cx));
             }
         }
-        // La soundboard n'est pas encore branchée.
-        Nouvelle::Ephemere(Ephemere::SonJoue { .. }) => {}
+        Nouvelle::Ephemere(Ephemere::SonJoue { salon, son, par }) => {
+            etat.update(cx, |etat, cx| etat.son_joue(salon, son, par, cx));
+        }
         Nouvelle::Liaison(liaison) => etat.update(cx, |etat, cx| {
             if etat.liaison != Some(liaison) {
                 etat.liaison = Some(liaison);
@@ -274,6 +275,7 @@ impl Etat {
         self.serveurs = complet.serveurs;
         self.membres = complet.membres;
         self.salons = complet.salons;
+        self.sons = complet.sons;
         self.conversations = complet.conversations;
         self.non_lus = complet
             .lectures
@@ -344,8 +346,8 @@ impl Etat {
             C::VocalQuitte { salon, utilisateur } => {
                 self.presents.retain(|p| p.id != utilisateur || p.salon != salon);
             }
-            // La soundboard n'est pas encore branchée.
-            C::SonChange { .. } | C::SonSupprime { .. } => {}
+            C::SonChange { son } => self.ajouter_son(son),
+            C::SonSupprime { son, .. } => self.sons.retain(|s| s.id != son),
             // Traités par `appliquer`.
             C::MessageCree { .. }
             | C::MessageModifie { .. }
@@ -382,6 +384,12 @@ impl Etat {
         self.ranger();
     }
 
+    pub(crate) fn ajouter_son(&mut self, son: Son) {
+        poser(&mut self.sons, son, |s| s.id);
+        self.ranger();
+        self.preparer_sons();
+    }
+
     fn salons_du(&self, serveur: IdServeur) -> Vec<IdSalon> {
         self.salons.iter().filter(|s| s.serveur == serveur).map(|s| s.id).collect()
     }
@@ -390,6 +398,7 @@ impl Etat {
         self.serveurs.retain(|s| s.id != id);
         self.membres.retain(|m| m.serveur != id);
         self.salons.retain(|s| s.serveur != id);
+        self.sons.retain(|s| s.serveur != id);
     }
 
     /// Une personne n'est que dans un salon vocal à la fois.
@@ -409,9 +418,10 @@ impl Etat {
         poser(&mut self.presents, present, |p| p.id);
     }
 
-    /// Salons dans l'ordre choisi ; amis tirés des relations.
+    /// Salons et sons dans l'ordre choisi ; amis tirés des relations.
     fn ranger(&mut self) {
         self.salons.sort_by_key(|s| (s.serveur, s.position, s.id));
+        self.sons.sort_by_key(|s| (s.serveur, s.position, s.id));
         let amis = self.relations.iter().filter(|r| r.etat == EtatRelation::Ami);
         self.amis = amis.map(|r| r.avec).collect();
     }

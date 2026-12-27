@@ -252,7 +252,7 @@ impl BarreAppel {
         Self { etat, sans_images: false, action: Rc::new(action) }
     }
 
-    /// Caméra, partage et soundboard pas encore branchés.
+    /// Caméra et partage pas encore branchés.
     pub fn sans_images(mut self, sans: bool) -> Self {
         self.sans_images = sans;
         self
@@ -266,11 +266,8 @@ impl RenderOnce for BarreAppel {
         let bouton = |quoi: ActionAppel, nom: &'static str, dessin: &'static str, actif, coupe| {
             let halo = c.halo(c.bulle, c.blanc);
             let raccroche = quoi == ActionAppel::Raccrocher;
-            let absent = self.sans_images
-                && matches!(
-                    quoi,
-                    ActionAppel::Camera | ActionAppel::Partage | ActionAppel::Soundboard
-                );
+            let absent =
+                self.sans_images && matches!(quoi, ActionAppel::Camera | ActionAppel::Partage);
             let couleur = if raccroche {
                 c.sur_danger
             } else if actif {

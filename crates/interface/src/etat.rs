@@ -9,7 +9,7 @@ use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Task, Window};
 use protocole::{
     Bonhomme, ConversationPrivee, Decor, EtatRelation, GenreSalon, Horodatage, IdFichier, IdSalon,
     IdServeur, IdUtilisateur, ImageServeur, Membre, ModificationProfil, Presence, Relation, Role,
-    Salon, Serveur, Utilisateur,
+    Salon, Serveur, Son, Utilisateur,
 };
 
 use crate::{
@@ -132,6 +132,8 @@ pub struct Etat {
     pub(crate) avatars: salon::Avatars,
     /// Photos de profil ; vide pendant le téléchargement ou après un échec.
     pub(crate) photos: HashMap<IdFichier, Option<Photo>>,
+    /// Les soundboards de tous les serveurs, dans l'ordre des pads.
+    pub(crate) sons: Vec<Son>,
 }
 
 impl Etat {
@@ -162,6 +164,7 @@ impl Etat {
             bonhomme_en_route: None,
             avatars: salon::Avatars::default(),
             photos: HashMap::new(),
+            sons: Vec::new(),
         }
     }
 
@@ -331,6 +334,26 @@ impl Etat {
         self.salons.iter().filter(move |s| {
             s.serveur == serveur && matches!(s.genre, GenreSalon::Vocal { .. }) == vocaux
         })
+    }
+
+    /// Le serveur dont on montre la soundboard : celui du salon vocal, ou de la page ouverte.
+    pub(crate) fn serveur_des_sons(&self) -> IdServeur {
+        match (self.ecran, self.vocal) {
+            (Ecran::ReglagesServeur(id), _) => id,
+            (Ecran::Vocal(salon), _) | (_, Some(salon)) => {
+                self.salon(salon).map_or(self.serveur, |s| s.serveur)
+            }
+            _ => self.serveur,
+        }
+    }
+
+    pub(crate) fn sons_de(&self, serveur: IdServeur) -> impl Iterator<Item = &Son> {
+        self.sons.iter().filter(move |s| s.serveur == serveur)
+    }
+
+    /// Un son se retire par qui l'a ajouté, ou par l'administration.
+    pub(crate) fn peut_retirer(&self, son: &Son) -> bool {
+        son.ajoute_par == self.moi || self.role(son.serveur, self.moi) >= Some(Role::Administrateur)
     }
 
     pub fn presents_dans(&self, salon: IdSalon) -> impl Iterator<Item = &Present> {

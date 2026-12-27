@@ -397,7 +397,6 @@ impl Render for Reglages {
             Some(P::Raccourcis) if self.reel => self.indisponible("Raccourcis", cx),
             Some(P::Notifications) if self.reel => self.indisponible("Notifications", cx),
             Some(P::Performances) if self.reel => self.indisponible("Performances", cx),
-            None if self.reel => self.indisponible("Soundboard", cx),
             Some(P::Profil) => self.profil(window, cx),
             Some(P::Bonhomme) => self.bonhomme(window, cx),
             Some(P::VoixEtSon) => self.voix_et_son(cx),

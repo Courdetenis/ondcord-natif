@@ -10,8 +10,8 @@ use gpui_kit::{
     px,
 };
 use protocole::{
-    Ambiance, CreationSalon, GenreSalon, IdSalon, IdServeur, IdUtilisateur, ModificationSalon,
-    ModificationServeur, Role, limites::SONS_PAR_SERVEUR,
+    Ambiance, CreationSalon, GenreSalon, IdSalon, IdServeur, IdSon, IdUtilisateur,
+    ModificationSalon, ModificationServeur, Role, limites::SONS_PAR_SERVEUR,
 };
 
 use super::{
@@ -55,6 +55,7 @@ const PAGES: [(Page, &str, &str, CouleurPad); 6] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AConfirmer {
     Salon(IdSalon),
+    Son(IdSon),
     Membre(IdUtilisateur),
 }
 
@@ -799,6 +800,68 @@ impl ReglagesServeur {
         ))
     }
 
+    /// Les sons du serveur. S'ajoutent dans la même fenêtre que depuis le salon vocal.
+    fn sons_recus(&self, cx: &mut Context<Self>) -> Div {
+        let c = couleurs(cx);
+        let lu = self.etat.read(cx);
+        let sons: Vec<_> = lu
+            .sons_de(self.serveur)
+            .map(|s| (s.id, s.nom.clone(), lu.nom(s.ajoute_par), lu.peut_retirer(s)))
+            .collect();
+        let etat = self.etat.clone();
+        let ajouter = Bouton::new("son-ajouter", "Ajouter un son")
+            .principal()
+            .desactive(sons.len() >= SONS_PAR_SERVEUR)
+            .on_click(move |_, _, cx| {
+                etat.update(cx, |etat, cx| etat.ouvrir(Superposition::AjoutSon, cx));
+            });
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .mb(e(3.))
+                    .text_color(c.secondaire)
+                    .child(format!("{} / {SONS_PAR_SERVEUR} sons", sons.len())),
+            )
+            .when(sons.is_empty(), |d| d.child(vide("Aucun son pour l'instant.", cx)))
+            .children(sons.into_iter().map(|(id, nom, par, retirer)| {
+                let ligne = rangee(cx)
+                    .child(icone("music-note", c.secondaire))
+                    .child(div().flex_1().min_w_0().truncate().child(nom.clone()))
+                    .child(div().flex_none().text_color(c.discret).child(par));
+                if !retirer {
+                    return ligne;
+                }
+                let cle = id.0 as usize;
+                if self.a_confirmer != Some(AConfirmer::Son(id)) {
+                    let nom = format!("Supprimer « {nom} »");
+                    return ligne.child(BoutonIcone::new(("son", cle), "trash", nom).on_click(
+                        cx.listener(move |v, _, _, cx| {
+                            v.a_confirmer = Some(AConfirmer::Son(id));
+                            cx.notify();
+                        }),
+                    ));
+                }
+                ligne
+                    .child(Bouton::new(("garder-son", cle), "Garder").on_click(cx.listener(
+                        |v, _, _, cx| {
+                            v.a_confirmer = None;
+                            cx.notify();
+                        },
+                    )))
+                    .child(Bouton::new(("oui-son", cle), "Supprimer").danger().on_click(
+                        cx.listener(move |v, _, _, cx| {
+                            v.a_confirmer = None;
+                            if let Some(client) = v.client(cx) {
+                                v.demander(client.supprimer_son(id), cx, |_, (), _| {});
+                            }
+                        }),
+                    ))
+            }))
+            .child(div().flex().mt(e(4.)).child(ajouter))
+    }
+
     fn soundboard(&self, admin: bool, cx: &mut Context<Self>) -> Div {
         let c = couleurs(cx);
         let sons = donnees(self.serveur, cx).sons.clone();
@@ -1010,11 +1073,11 @@ impl Render for ReglagesServeur {
         // Les autres pages placent leur erreur près du champ.
         let echec = matches!(
             self.page,
-            Page::Membres | Page::Invitations | Page::Supprimer | Page::Quitter
+            Page::Membres | Page::Invitations | Page::Soundboard | Page::Supprimer | Page::Quitter
         );
         let echec = self.erreur.clone().filter(|_| echec).map(|texte| erreur(texte, cx));
         let (titre, corps) = match self.page {
-            Page::Soundboard if reel => ("Soundboard", indisponible(cx)),
+            Page::Soundboard if reel => ("Soundboard", self.sons_recus(cx)),
             Page::Autocollants if reel => ("Autocollants", indisponible(cx)),
             Page::Ensemble => ("Vue d'ensemble", self.ensemble(admin, cx)),
             Page::Salons => ("Salons", self.salons(admin, cx)),

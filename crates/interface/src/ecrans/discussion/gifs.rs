@@ -177,13 +177,13 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use gpui_kit::{Entity, TestAppContext, VisualTestContext, base::Root};
-    use protocole::{Erreur, IdFichier, PageGifs, PieceJointe};
+    use protocole::{IdFichier, PageGifs, PieceJointe};
 
     use super::*;
     use crate::{
         ecrans::discussion::{GENERAL, Panneau},
         etat::Ecran,
-        faux_serveur::{FauxServeur, attendre, personne, photographier},
+        faux_serveur::{FauxServeur, attendre, personne, photographier, refuser, repondre},
     };
 
     fn ouvrir<'a>(
@@ -210,11 +210,6 @@ mod tests {
         (vue, cx)
     }
 
-    fn erreur(code: CodeErreur, message: &str) -> (u16, Vec<u8>) {
-        let erreur = Erreur { code, message: message.into() };
-        (code.statut_http(), serde_json::to_vec(&erreur).unwrap())
-    }
-
     #[gpui_kit::test]
     fn chercher_puis_envoyer(cx: &mut TestAppContext) {
         let gif = |id: &str| Gif {
@@ -225,14 +220,14 @@ mod tests {
         };
         let page = move |ids: &[&str], reste_apres| {
             let gifs = ids.iter().map(|id| gif(id)).collect();
-            (200, serde_json::to_vec(&PageGifs { gifs, reste_apres }).unwrap())
+            repondre(&PageGifs { gifs, reste_apres })
         };
         let panne = AtomicBool::new(true);
         let reponses = move |demande: &str, _: &[u8]| match demande {
             "GET /gifs?texte=&page=1" => page(&["un", "deux"], true),
             "GET /gifs?texte=&page=2" => page(&["deux", "trois"], false),
             "GET /gifs?texte=chat&page=1" if panne.swap(false, Ordering::Relaxed) => {
-                erreur(CodeErreur::TropRapide, "Trop de recherches.")
+                refuser(CodeErreur::TropRapide, "Trop de recherches.")
             }
             "GET /gifs?texte=chat&page=1" => page(&["chat"], false),
             "POST /gifs/chat" => {
@@ -245,12 +240,12 @@ mod tests {
                     hauteur: Some(4),
                     duree_ms: None,
                 };
-                (200, serde_json::to_vec(&piece).unwrap())
+                repondre(&piece)
             }
             d if d.ends_with("/apercu") => {
                 (200, include_bytes!("../../../../../assets/discussion/gif-danse.gif").to_vec())
             }
-            _ => erreur(CodeErreur::Introuvable, "Rien ici."),
+            _ => refuser(CodeErreur::Introuvable, "Rien ici."),
         };
         let faux = FauxServeur::connecte(personne(1), reponses);
         let (vue, cx) = ouvrir(&faux, cx);
@@ -286,7 +281,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn sans_cle_on_le_dit(cx: &mut TestAppContext) {
-        let reponses = |_: &str, _: &[u8]| erreur(CodeErreur::PasDisponible, "Pas de clé.");
+        let reponses = |_: &str, _: &[u8]| refuser(CodeErreur::PasDisponible, "Pas de clé.");
         let faux = FauxServeur::connecte(personne(1), reponses);
         let (vue, cx) = ouvrir(&faux, cx);
         attendre("explication", cx, |cx| {
@@ -312,15 +307,15 @@ mod tests {
                     hauteur: 160,
                 };
                 let page = PageGifs { gifs: (0..12).map(gif).collect(), reste_apres: true };
-                (200, serde_json::to_vec(&page).unwrap())
+                repondre(&page)
             }
             d if d.ends_with("/apercu") => {
                 let id: usize = d.trim_matches(|c: char| !c.is_ascii_digit()).parse().unwrap();
                 (200, gifs[id % 4].to_vec())
             }
-            _ => erreur(CodeErreur::Introuvable, "Rien ici."),
+            _ => refuser(CodeErreur::Introuvable, "Rien ici."),
         };
-        let sans_cle = |_: &str, _: &[u8]| erreur(CodeErreur::PasDisponible, "Pas de clé.");
+        let sans_cle = |_: &str, _: &[u8]| refuser(CodeErreur::PasDisponible, "Pas de clé.");
         let bouton = [(1061., 852.)];
         let salon = |etat: &mut crate::etat::Etat, cx: &mut Context<_>| {
             etat.aller(Ecran::Texte(GENERAL), cx)
