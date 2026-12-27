@@ -1,27 +1,34 @@
 //! Ce que le bureau fait pour l'application : la touche pour parler et les raccourcis qui marchent
-//! même derrière un jeu.
+//! même derrière un jeu, et les notifications.
 
-use std::sync::{
-    Arc, Mutex, PoisonError,
-    atomic::{AtomicU64, Ordering::SeqCst},
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering::SeqCst},
+    },
 };
 
 use futures::{StreamExt as _, channel::mpsc::unbounded};
-use gpui_kit::{Context, Keystroke, Modifiers, OperatingSystem, SharedString, Task};
-use media_api::{EtatTouche, OuvertureMicro, Raccourci, RaccourcisGlobaux, ReglagesAudio};
-use protocole::MessageClient;
+use gpui_kit::{App, Context, Keystroke, Modifiers, OperatingSystem, SharedString, Task};
+use media_api::{
+    EtatTouche, Notification, Notifications, OuvertureMicro, Raccourci, RaccourcisGlobaux,
+    ReglagesAudio,
+};
+use protocole::{EtatRelation, IdSalon, IdUtilisateur, Message, MessageClient, Presence};
 
 use crate::{
-    etat::{Etat, Superposition},
+    ecrans::discussion,
+    etat::{Ecran, Etat, Superposition},
     preferences::{Preferences, preferences},
 };
 
 #[cfg(all(target_os = "linux", not(test)))]
-use capture_linux::raccourcis;
+use capture_linux::{notifications, raccourcis};
 #[cfg(all(windows, not(test)))]
-use capture_windows::raccourcis;
+use capture_windows::{notifications, raccourcis};
 #[cfg(test)]
-use essais::raccourcis;
+use essais::{notifications, raccourcis};
 
 /// Identifiant et nom, dans l'ordre de la page « Raccourcis » et de [`Preferences::raccourcis`].
 pub(crate) const ACTIONS: [(&str, &str); 5] = [
@@ -219,7 +226,7 @@ impl Etat {
     }
 
     /// Le micro ne suit la touche que si elle est écoutée.
-    pub(crate) fn reglages_audio(&self, cx: &gpui_kit::App) -> ReglagesAudio {
+    pub(crate) fn reglages_audio(&self, cx: &App) -> ReglagesAudio {
         let mut reglages = preferences(cx).audio();
         if self.touches.refus.is_some() {
             reglages.ouverture = OuvertureMicro::Voix;
@@ -280,6 +287,116 @@ impl Etat {
     }
 }
 
+/// Au-delà, le bureau coupe de toute façon.
+const CORPS_MAX: usize = 200;
+
+/// Les notifications affichées, pour les retirer une fois lues.
+#[derive(Default)]
+pub(crate) struct Bulles {
+    bureau: Option<Box<dyn Notifications>>,
+    montrees: HashSet<String>,
+}
+
+fn cle_salon(salon: IdSalon) -> String {
+    format!("salon-{}", salon.0)
+}
+
+fn cle_vocal(qui: IdUtilisateur) -> String {
+    format!("vocal-{}", qui.0)
+}
+
+impl Etat {
+    /// Le salon écrit affiché en ce moment.
+    pub(crate) fn salon_montre(&self) -> Option<IdSalon> {
+        match self.ecran {
+            Ecran::Texte(salon) => Some(salon),
+            Ecran::Prive(avec) => self.conversation(avec),
+            _ => None,
+        }
+    }
+
+    fn derangeable(&self) -> bool {
+        self.client.is_some()
+            && self.utilisateur(self.moi).map(|u| u.presence) != Some(Presence::NePasDeranger)
+    }
+
+    /// Un message privé, ou qui me mentionne, sauf dans le salon déjà sous mes yeux.
+    pub(crate) fn notifier_message(&mut self, message: &Message, cx: &mut Context<Self>) {
+        let (salon, auteur) = (message.salon, message.auteur);
+        let sous_les_yeux = self.fenetre_active && self.salon_montre() == Some(salon);
+        let bloque =
+            self.relations.iter().any(|r| r.avec == auteur && r.etat == EtatRelation::Bloque);
+        if !self.derangeable() || sous_les_yeux || bloque {
+            return;
+        }
+        let p = preferences(cx);
+        let nom = self.nom(auteur);
+        let titre = if self.conversations.iter().any(|c| c.salon == salon) {
+            p.notifier_messages.then(|| nom.to_string())
+        } else {
+            let ici = self.salon(salon).map(|s| format!("{nom} dans #{}", s.nom));
+            ici.filter(|_| p.notifier_mentions && message.mentions.contains(&self.moi))
+        };
+        let Some(titre) = titre else { return };
+        let extrait = discussion::extrait(message, self.moi, |id| Some(self.nom(id).to_string()));
+        let mut corps: String = extrait.chars().take(CORPS_MAX).collect();
+        if corps.len() < extrait.len() {
+            corps.push('…');
+        }
+        self.notifier(cle_salon(salon), titre, corps);
+    }
+
+    /// Un ami entre dans un salon vocal pendant que je fais autre chose.
+    pub(crate) fn notifier_arrivee(
+        &mut self,
+        qui: IdUtilisateur,
+        salon: IdSalon,
+        cx: &mut Context<Self>,
+    ) {
+        let voulue = preferences(cx).notifier_arrivees && !self.fenetre_active;
+        if !voulue || !self.derangeable() || !self.amis.contains(&qui) {
+            return;
+        }
+        let Some(ou) = self.salon(salon).map(|s| s.nom.clone()) else { return };
+        let titre = format!("{} est en vocal", self.nom(qui));
+        self.notifier(cle_vocal(qui), titre, format!("Dans {ou}"));
+    }
+
+    fn notifier(&mut self, cle: String, titre: String, corps: String) {
+        let bureau = self.bulles.bureau.get_or_insert_with(notifications);
+        match bureau.afficher(Notification { cle: cle.clone(), titre, corps }) {
+            Ok(()) => _ = self.bulles.montrees.insert(cle),
+            // Rien à faire de plus : le message reste compté comme non lu.
+            Err(erreur) => eprintln!("notification impossible : {erreur}"),
+        }
+    }
+
+    fn retirer_bulle(&mut self, cle: &str) {
+        if self.bulles.montrees.remove(cle)
+            && let Some(bureau) = &mut self.bulles.bureau
+        {
+            bureau.retirer(cle);
+        }
+    }
+
+    pub(crate) fn message_lu(&mut self, salon: IdSalon) {
+        self.retirer_bulle(&cle_salon(salon));
+    }
+
+    pub(crate) fn depart_vocal(&mut self, qui: IdUtilisateur) {
+        self.retirer_bulle(&cle_vocal(qui));
+    }
+
+    /// À la fin de la session, un message affiché ne reste pas sur le bureau.
+    pub(crate) fn retirer_bulles(&mut self) {
+        for cle in std::mem::take(&mut self.bulles.montrees) {
+            if let Some(bureau) = &mut self.bulles.bureau {
+                bureau.retirer(&cle);
+            }
+        }
+    }
+}
+
 /// Un bureau d'essai, propre à chaque test : tout y tourne sur un seul fil.
 #[cfg(test)]
 pub(crate) mod essais {
@@ -294,6 +411,8 @@ pub(crate) mod essais {
         pub refuse: bool,
         pub demandes: Vec<Vec<String>>,
         pub recepteur: Option<RecepteurTouches>,
+        /// Clé, titre et corps.
+        pub bulles: Vec<[String; 3]>,
     }
 
     thread_local! {
@@ -313,6 +432,21 @@ pub(crate) mod essais {
                 Ok(())
             })
         }
+    }
+
+    impl Notifications for Faux {
+        fn afficher(&mut self, n: Notification) -> Resultat<()> {
+            self.retirer(&n.cle);
+            BUREAU.with_borrow_mut(|b| b.bulles.push([n.cle, n.titre, n.corps]));
+            Ok(())
+        }
+        fn retirer(&mut self, cle: &str) {
+            BUREAU.with_borrow_mut(|b| b.bulles.retain(|n| n[0] != cle));
+        }
+    }
+
+    pub fn notifications() -> Box<dyn Notifications> {
+        Box::new(Faux)
     }
 
     pub fn raccourcis() -> Box<dyn RaccourcisGlobaux> {

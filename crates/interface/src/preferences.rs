@@ -55,6 +55,9 @@ pub(crate) struct Preferences {
     pub touche_parler: bool,
     /// Dans l'ordre de [`crate::bureau::ACTIONS`], avec l'écriture de GPUI : `alt-1`.
     pub raccourcis: [Option<String>; 5],
+    pub notifier_messages: bool,
+    pub notifier_mentions: bool,
+    pub notifier_arrivees: bool,
 }
 
 impl Default for Preferences {
@@ -80,6 +83,9 @@ impl Default for Preferences {
             partage_son: true,
             gifs_recents: Vec::new(),
             touche_parler: false,
+            notifier_messages: true,
+            notifier_mentions: true,
+            notifier_arrivees: false,
             // Verr. maj, comme sur la maquette, n'existe pas dans les raccourcis de Windows et
             // changerait la casse à chaque phrase.
             raccourcis: [

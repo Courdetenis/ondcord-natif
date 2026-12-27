@@ -122,6 +122,16 @@ impl Piece {
     }
 }
 
+/// Ce que dit un message, en une ligne, pour une notification.
+pub(crate) fn extrait(
+    message: &protocole::Message,
+    moi: IdUtilisateur,
+    nom: impl Fn(IdUtilisateur) -> Option<String>,
+) -> String {
+    // Les espaces fines posent la mention dans un fil ; un bureau les montrerait en trop.
+    Message::recu(message.clone(), moi).extrait(nom).replace('\u{2009}', "")
+}
+
 /// « 18 Ko », « 2,3 Mo ».
 pub fn taille(octets: u64) -> String {
     match octets {

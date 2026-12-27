@@ -57,10 +57,6 @@ fn conflit(raccourcis: &[Option<String>], rang: usize, touches: &str) -> Option<
 }
 
 impl Reglages {
-    pub(super) fn indisponible(&self, titre: &'static str, cx: &Context<Self>) -> AnyElement {
-        page(titre).child(explication(INDISPONIBLE, cx)).into_any_element()
-    }
-
     fn enregistrer_profil(&mut self, cx: &mut Context<Self>) {
         let pseudo = self.pseudo.read(cx).value().trim().to_string();
         let description = self.description.read(cx).value().to_string();
@@ -559,13 +555,20 @@ impl Reglages {
                 self.notifier_arrivees,
                 cx,
             ))
-            .child(self.bascule(
-                "Sons de l'application",
-                "Arrivées, départs et messages",
-                |v| &mut v.sons,
-                self.sons,
-                cx,
-            ))
+            // Pas encore faits : la ligne ne paraît que sur les photos d'exemple.
+            .when(!self.reel, |d| {
+                d.child(self.bascule(
+                    "Sons de l'application",
+                    "Arrivées, départs et messages",
+                    |v| &mut v.sons,
+                    self.sons,
+                    cx,
+                ))
+            })
+            .when(self.reel, |d| {
+                let texte = "Rien ne s'affiche en « ne pas déranger », ni pour le salon que tu lis";
+                d.child(explication(texte, cx).mt(e(3.)))
+            })
             .into_any_element()
     }
 

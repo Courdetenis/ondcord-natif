@@ -259,9 +259,9 @@ impl Reglages {
             },
             enregistre: None,
             conflit: None,
-            notifier_messages: true,
-            notifier_mentions: true,
-            notifier_arrivees: false,
+            notifier_messages: gardees.notifier_messages,
+            notifier_mentions: gardees.notifier_mentions,
+            notifier_arrivees: gardees.notifier_arrivees,
             sons: true,
             bloques: exemple::BLOQUES.to_vec(),
         }
@@ -380,12 +380,14 @@ impl Reglages {
             self.volumes.each_ref().map(|v| v.read(cx).value().end());
         let (enceintes, bruit, gain) = (self.enceintes == 1, self.bruit, self.gain_auto);
         let (touche, raccourcis) = (self.ouverture == 1, self.raccourcis.clone());
+        let notifier = (self.notifier_messages, self.notifier_mentions, self.notifier_arrivees);
         let camera_coupee = self.camera_coupee;
         let partage = (self.definition == 1, self.cadence == 1, self.son_du_jeu);
         modifier(cx, |p| {
             (p.enceintes, p.bruit, p.gain_automatique) = (enceintes, bruit, gain);
             (p.niveau_micro, p.volumes) = (niveau, [voix, sons, partages]);
             (p.touche_parler, p.raccourcis) = (touche, raccourcis);
+            (p.notifier_messages, p.notifier_mentions, p.notifier_arrivees) = notifier;
             p.camera_coupee = camera_coupee;
             (p.partage_haut, p.partage_fluide, p.partage_son) = partage;
         });
@@ -484,7 +486,6 @@ impl Render for Reglages {
         let page = self.page(cx);
         self.accorder_page(page, window, cx);
         let contenu = match page {
-            Some(P::Notifications) if self.reel => self.indisponible("Notifications", cx),
             Some(P::Profil) => self.profil(window, cx),
             Some(P::Bonhomme) => self.bonhomme(window, cx),
             Some(P::VoixEtSon) => self.voix_et_son(cx),

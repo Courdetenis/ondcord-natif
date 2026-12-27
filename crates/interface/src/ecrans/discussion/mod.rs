@@ -33,7 +33,7 @@ use self::{
     panneaux::{Droite, Fenetre, Panneau},
 };
 pub(crate) use self::{
-    fil::{Depot, cle},
+    fil::{Depot, cle, extrait},
     panneaux::annonce,
 };
 use crate::{
