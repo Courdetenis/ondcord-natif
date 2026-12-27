@@ -108,6 +108,16 @@ pub struct EssaiWebcam;
 
 Encodeur matériel absent ou en échec : encodage logiciel du SDK, signalé par `InfosEncodeur::materiel`.
 
+Ce que `video` attend des captures :
+
+- `encodeur()` est créé et utilisé sur un seul fil. `encoder` met l'image à la taille de `configurer`, paire et parfois plus petite que l'image.
+- Jusqu'à trois images sont gardées à la fois. La dernière est réencodée cinq fois par seconde quand l'écran est immobile.
+- `video` ajoute les deux délimiteurs H.264 de fin d'image ; l'encodeur ne les met pas.
+- L'`id` rendu par `demarrer` est accepté par un nouveau `demarrer` sur le même objet, sans redemander à la personne : c'est le repli vers l'encodage logiciel.
+- Pendant la capture, `apercu(id)` rend la dernière image, petite, en mémoire, sans fenêtre du système.
+
+Le salon est ouvert sans abonnement automatique : `audio` s'abonne aux micros et au son des partages, `video` à ses vidéos.
+
 ## `rendu-video`
 
 ```rust
