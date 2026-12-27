@@ -186,11 +186,11 @@ impl Reglages {
             .child(Champ::new(&self.description))
             .child(
                 explication(format!("{longueur} / {DESCRIPTION_MAX}"), cx)
-                    .mt(e(1.))
+                    .mt(e(2.))
                     .when(longueur > DESCRIPTION_MAX, |d| d.text_color(c.erreur)),
             )
             .child(
-                div().flex().mt(e(3.)).child(
+                div().flex().mt(e(5.)).child(
                     bouton("enregistrer", "Enregistrer", |v, _, cx| v.enregistrer_profil(cx))
                         .principal(),
                 ),
@@ -235,7 +235,7 @@ impl Reglages {
             )
             .children(avis(&self.avis_mot_de_passe, cx))
             .child(div().flex().mt(e(8.)).child(
-                Bouton::new("deconnexion", "Se déconnecter").danger().on_click(move |_, _, cx| {
+                Bouton::new("deconnexion", "Se déconnecter").sortie().on_click(move |_, _, cx| {
                     etat.update(cx, |etat, cx| match etat.client {
                         Some(_) => etat.deconnecter(cx),
                         None => etat.aller(Ecran::Connexion, cx),
