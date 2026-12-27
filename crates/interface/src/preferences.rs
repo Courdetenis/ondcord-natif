@@ -21,6 +21,8 @@ use crate::theme::{self, Mode};
 #[serde(default)]
 pub(crate) struct Preferences {
     pub adresse: String,
+    /// Nom changé avec les maquettes V6 : tout le monde repart de Réglisse une fois.
+    #[serde(rename = "couleur")]
     pub ambiance: Ambiance,
     pub mode: Mode,
     /// Identifiant du périphérique ; absent : celui du système.

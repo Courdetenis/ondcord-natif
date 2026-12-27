@@ -80,7 +80,7 @@ impl Render for CarteProfil {
                 .flex()
                 .gap(e(2.))
                 .child(
-                    bouton("message", "Message", Ton::Voix, jetons::CONTROLE_GRAND, c)
+                    bouton("message", "Message", Ton::Accent, jetons::CONTROLE_GRAND, c)
                         .flex_1()
                         .child("Message")
                         .on_click(move |_, _, cx| ecrire_a(&etat, qui, cx)),

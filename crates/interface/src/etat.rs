@@ -496,8 +496,20 @@ impl Etat {
 pub fn statut(presence: Presence) -> Statut {
     match presence {
         Presence::EnLigne => Statut::EnLigne,
-        Presence::Absent | Presence::NePasDeranger => Statut::Absent,
+        Presence::Absent => Statut::Absent,
+        Presence::NePasDeranger => Statut::Occupe,
         Presence::Invisible | Presence::HorsLigne => Statut::HorsLigne,
+    }
+}
+
+/// La présence écrite sous un nom.
+pub fn mot_presence(presence: Presence) -> &'static str {
+    match presence {
+        Presence::EnLigne => "En ligne",
+        Presence::Absent => "Absent",
+        Presence::NePasDeranger => "Ne pas déranger",
+        Presence::Invisible => "Invisible",
+        Presence::HorsLigne => "Hors ligne",
     }
 }
 

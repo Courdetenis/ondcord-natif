@@ -9,7 +9,7 @@ use gpui_kit::{
 use super::{Typo, icone};
 use crate::{
     jetons::{self, e},
-    theme::{contour, couleurs},
+    theme::{contour, couleurs, filet_interieur},
 };
 
 /// Le texte indicatif sert de nom aux lecteurs d'écran, qui ne lisent jamais un mot de passe.
@@ -64,9 +64,9 @@ impl RenderOnce for Champ {
         let contour_champ = if focus.is_focused(window) {
             vec![contour(c.accent, px(2.))]
         } else if self.erreur.is_some() {
-            vec![contour(c.danger, px(2.))]
+            vec![contour(c.erreur, px(2.))]
         } else {
-            Vec::new()
+            filet_interieur(c.filet, px(1.))
         };
         div()
             .flex()

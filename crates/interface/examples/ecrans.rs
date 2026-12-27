@@ -41,7 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         let mode = if scene.clair { theme::Mode::Clair } else { theme::Mode::Sombre };
-        cx.update(|cx| theme::choisir(Ambiance::Cassis, mode, cx));
+        cx.update(|cx| theme::choisir(Ambiance::Reglisse, mode, cx));
         let fenetre = cx.open_window(taille, |window, cx| {
             let vue = cx.new(Application::exemple);
             vue.read(cx).etat.clone().update(cx, scene.preparer);

@@ -23,7 +23,7 @@ use crate::{
     images::{VueVideo, regarder},
     jetons::{self, e},
     preferences::{modifier, preferences},
-    theme::{couleurs, melanger},
+    theme::couleurs,
 };
 
 /// Ce que le flux permet de montrer.
@@ -232,18 +232,17 @@ impl Spectateur {
         let c = couleurs(cx);
         let etat = self.etat.read(cx);
         let spectateurs = etat.presents_dans(self.salon).filter(|p| p.id != self.qui).count();
-        let rouge = melanger(c.danger, c.blanc, 0.7);
         pastille(cx)
             .absolute()
             .top(e(5.))
             .right(e(5.))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(e(1.5))
-                    .text_color(rouge)
-                    .child(icone_pleine("broadcast", rouge))
+                    .px(e(1.5))
+                    .rounded(px(5.))
+                    .bg(c.danger)
+                    .text_color(c.sur_danger)
+                    .taille((px(12.), px(18.)))
                     .child("Direct"),
             )
             .children(match &self.video {

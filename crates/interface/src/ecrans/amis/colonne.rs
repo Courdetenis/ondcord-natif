@@ -131,14 +131,7 @@ impl Render for Colonne {
                                     .child(apercu),
                             ),
                     )
-                    .when(non_lus > 0, |b| {
-                        b.child(
-                            div()
-                                .taille(jetons::TEXTE_SECONDAIRE)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(non_lus.to_string()),
-                        )
-                    })
+                    .when(non_lus > 0, |b| b.child(pastille(non_lus, c)))
                     .on_click(move |_, _, cx: &mut App| {
                         etat.update(cx, |e, cx| e.aller(Ecran::Prive(avec), cx));
                     })

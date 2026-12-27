@@ -4,7 +4,7 @@ use std::{f32::consts::TAU, time::Duration};
 
 use gpui_kit::{
     AnyElement, App, Context, Hsla, ImageSource, ObjectFit, PathBuilder, Pixels, Render,
-    Subscription, Task, Window, canvas, div, img, point, prelude::*, px,
+    Subscription, Task, Window, canvas, div, img, point, prelude::*, px, rgb,
 };
 
 use super::icone;
@@ -135,6 +135,8 @@ impl Render for Onde {
 pub enum Statut {
     EnLigne,
     Absent,
+    /// Ne pas déranger.
+    Occupe,
     HorsLigne,
 }
 
@@ -206,10 +208,13 @@ impl RenderOnce for Avatar {
                         .rounded_full()
                         .bg(match statut {
                             Statut::EnLigne => c.succes,
-                            Statut::Absent => c.voix,
-                            Statut::HorsLigne => c.b4,
+                            Statut::Absent => rgb(0xFFC861).into(),
+                            Statut::Occupe => c.danger,
+                            Statut::HorsLigne => fond.unwrap_or(c.b1),
                         })
-                        .shadow(vec![contour(fond.unwrap_or(c.b1), px(2.))]),
+                        // Hors ligne : un anneau creux.
+                        .when(statut == Statut::HorsLigne, |d| d.border_3().border_color(c.discret))
+                        .shadow(vec![contour(fond.unwrap_or(c.b1), px(2.5))]),
                 )
             })
     }

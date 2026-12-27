@@ -163,8 +163,8 @@ pub(crate) fn etat() -> Etat {
         utilisateurs,
         amis: vec![ZELIE, NONO, BAPTOU, KIWI, MARLO, INES, TIM],
         serveurs: vec![
-            serveur(CANAPES, "Les Canapés", ImageServeur::Canape, Ambiance::Cassis),
-            serveur(FEU, "Feu de camp", ImageServeur::Feu, Ambiance::Cassis),
+            serveur(CANAPES, "Les Canapés", ImageServeur::Canape, Ambiance::Reglisse),
+            serveur(FEU, "Feu de camp", ImageServeur::Feu, Ambiance::Reglisse),
             serveur(CINE, "Ciné-club", ImageServeur::Clap, Ambiance::BleuNuit),
         ],
         membres: [

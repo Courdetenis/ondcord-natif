@@ -208,10 +208,20 @@ impl RenderOnce for ColonneSalons {
             .w(jetons::COLONNE_SALONS)
             .h_full()
             .px(e(2.))
-            .pb(px(2.))
-            .rounded_tl(jetons::RAYON_CONTROLE)
+            .rounded_tl(jetons::RAYON_IMAGE)
             .bg(c.b1)
-            .child(div().flex().flex_none().items_center().h(jetons::ENTETE).child(entete))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(jetons::ENTETE)
+                    .mx(-e(2.))
+                    .px(e(2.))
+                    .border_b_1()
+                    .border_color(c.filet)
+                    .child(entete),
+            )
             .child(
                 div()
                     .id("colonne")
@@ -300,7 +310,7 @@ impl RenderOnce for CarteSalonVocal {
             Some(source) => img(source)
                 .w_full()
                 .h(e(33.))
-                .rounded_t(jetons::RAYON_CONTROLE)
+                .rounded_t(jetons::RAYON_IMAGE)
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
             None => div()
@@ -322,7 +332,7 @@ impl RenderOnce for CarteSalonVocal {
             .flex_col()
             .flex_none()
             .w_full()
-            .rounded(jetons::RAYON_CONTROLE)
+            .rounded(jetons::RAYON_IMAGE)
             .bg(c.b3)
             .child(visuel)
             .child(

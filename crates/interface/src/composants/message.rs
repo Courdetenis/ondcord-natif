@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// Taille maximale d'une image ou d'une vidéo dans la discussion.
-const PIECE_MAX: (f32, f32) = (576., 324.);
+const PIECE_MAX: (f32, f32) = (500., 281.);
 
 /// Trait de part et d'autre d'une date : « Aujourd'hui ».
 #[derive(IntoElement)]
@@ -481,6 +481,7 @@ impl RenderOnce for LigneMessage {
         div()
             .id(self.id)
             .group(SURVOL)
+            .relative()
             .flex()
             .flex_none()
             .items_start()
@@ -488,7 +489,11 @@ impl RenderOnce for LigneMessage {
             .w_full()
             .px(e(6.))
             .map(|d| match (mentionne, groupe) {
-                (true, _) => d.mt(e(if groupe { 0.5 } else { 3. })).py(e(2.5)).bg(c.fond_mention),
+                (true, _) => d
+                    .mt(e(if groupe { 0.5 } else { 3. }))
+                    .py(e(2.5))
+                    .bg(c.fond_mention)
+                    .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(c.anneau)),
                 (false, true) => d.mt(e(1.)),
                 (false, false) => d.mt(e(5.)),
             })
@@ -702,9 +707,9 @@ mod tests {
         assert_eq!(duree(14_400), "0:14");
         assert_eq!(duree(725_000), "12:05");
         assert_eq!(duree(3_723_000), "1:02:03");
-        assert_eq!(cadre(1920, 1080), (px(576.), px(324.)));
-        assert_eq!(cadre(1080, 1920), (px(182.), px(324.)));
+        assert_eq!(cadre(1920, 1080), (px(500.), px(281.)));
+        assert_eq!(cadre(1080, 1920), (px(158.), px(281.)));
         assert_eq!(cadre(200, 100), (px(200.), px(100.)));
-        assert_eq!(cadre(0, 0), (px(576.), px(324.)));
+        assert_eq!(cadre(0, 0), (px(500.), px(281.)));
     }
 }

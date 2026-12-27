@@ -312,7 +312,7 @@ impl LancerPartage {
 
     fn vignettes(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = couleurs(cx);
-        let choix = c.halo(c.b2, c.texte);
+        let choix = c.halo(c.b2, c.accent);
         let focus = c.focus();
         let rangee = div().id("sources").flex().flex_none().gap(e(4.)).mt(e(5.)).h(e(28.));
         // Au-delà de la maquette, la rangée défile.

@@ -28,11 +28,11 @@ use crate::{
     theme::couleurs,
 };
 
-const ONGLETS: [&str; 4] = ["En ligne", "Tous", "Demandes", "Ajouter"];
-const EN_LIGNE: usize = 0;
-const TOUS: usize = 1;
+const ONGLETS: [&str; 4] = ["Tous", "En ligne", "En attente", "Bloqués"];
+const TOUS: usize = 0;
+const EN_LIGNE: usize = 1;
 const DEMANDES: usize = 2;
-const AJOUTER: usize = 3;
+const BLOQUES: usize = 3;
 
 /// En dessous, le profil s'ouvre en carte au lieu du panneau.
 pub(super) const LARGEUR_PROFIL: gpui_kit::Pixels = px(1180.);
@@ -233,7 +233,6 @@ impl Amis {
         let mut page = Vec::new();
         let recues = self.recues(window, cx);
         let envoyees = self.relations.read(cx).envoyees.clone();
-        let bloques = self.relations.read(cx).bloques.clone();
         if recues.is_empty() && envoyees.is_empty() {
             page.push(vide(
                 "user-plus",
@@ -267,19 +266,30 @@ impl Amis {
                 );
             }
         }
-        if !bloques.is_empty() {
-            page.push(Self::titre("Personnes bloquées", 8., 1.).into_any_element());
-            for qui in bloques {
-                let nom = self.etat.read(cx).nom(qui);
-                let etat = self.etat.clone();
-                let debloquer = Bouton::new(("debloquer", qui.0 as usize), "Débloquer")
-                    .on_click(move |_, _, cx| debloquer(&etat, qui, cx));
-                let avatar = avatar(&self.etat, qui, e(11.), None, window, cx);
-                page.push(
-                    Self::demande(nom, "Bloqué".into(), avatar, vec![debloquer], cx)
-                        .into_any_element(),
-                );
-            }
+        page
+    }
+
+    fn bloques(&self, window: &Window, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+        let bloques = self.relations.read(cx).bloques.clone();
+        if bloques.is_empty() {
+            return vec![vide(
+                "prohibit",
+                "Personne n'est bloqué",
+                "Une personne bloquée ne peut plus t'écrire.",
+                cx,
+            )];
+        }
+        let mut page = Vec::new();
+        page.push(Self::titre("Personnes bloquées", 0., 1.).into_any_element());
+        for qui in bloques {
+            let nom = self.etat.read(cx).nom(qui);
+            let etat = self.etat.clone();
+            let debloquer = Bouton::new(("debloquer", qui.0 as usize), "Débloquer")
+                .on_click(move |_, _, cx| debloquer(&etat, qui, cx));
+            let avatar = avatar(&self.etat, qui, e(11.), None, window, cx);
+            page.push(
+                Self::demande(nom, "Bloqué".into(), avatar, vec![debloquer], cx).into_any_element(),
+            );
         }
         page
     }
@@ -397,18 +407,7 @@ impl Render for Amis {
         let mut page: Vec<gpui_kit::AnyElement> = Vec::new();
         match self.onglet {
             DEMANDES => page = self.demandes(window, cx),
-            AJOUTER => {
-                page.push(Self::titre("Ajouter un ami", 0., 3.).into_any_element());
-                page.push(self.ajout(window, cx).into_any_element());
-                page.push(
-                    div()
-                        .mt(e(3.))
-                        .taille(jetons::TEXTE_SECONDAIRE)
-                        .text_color(c.discret)
-                        .child("Demande son pseudo à ton ami. Les accents et majuscules ne comptent pas.")
-                        .into_any_element(),
-                );
-            }
+            BLOQUES => page = self.bloques(window, cx),
             onglet => {
                 if onglet == TOUS {
                     page.push(self.ajout(window, cx).into_any_element());
@@ -453,6 +452,16 @@ impl Render for Amis {
             panneau(&self.etat, &self.menu, Box::new(ecrire), window, cx)
         });
         let vue = cx.entity();
+        let attente = self.relations.read(cx).recues.len();
+        let onglets = Segmente::new("onglets", ONGLETS, self.onglet)
+            .onglets()
+            .pastille(DEMANDES, attente)
+            .on_change(move |i, _, cx| {
+                vue.update(cx, |v, cx| {
+                    (v.onglet, v.reponse) = (i, None);
+                    cx.notify();
+                });
+            });
         let centre = div()
             .flex()
             .flex_col()
@@ -460,14 +469,22 @@ impl Render for Amis {
             .min_w_0()
             .h_full()
             .bg(c.b2)
-            .child(EnTete::new(None, "Amis").child(div().flex_none().child(
-                Segmente::new("onglets", ONGLETS, self.onglet).on_change(move |i, _, cx| {
-                    vue.update(cx, |v, cx| {
-                        (v.onglet, v.reponse) = (i, None);
-                        cx.notify();
-                    });
-                }),
-            )))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(e(2.5))
+                    .h(jetons::ENTETE)
+                    .pl(e(6.))
+                    .pr(e(3.))
+                    .border_b_1()
+                    .border_color(c.filet)
+                    .child(icone_pleine("users", c.discret).size(e(5.)))
+                    .child(div().titre(jetons::TITRE_20).child("Amis"))
+                    .child(div().w(px(1.)).h(e(5.)).mx(e(2.)).bg(c.filet))
+                    .child(onglets),
+            )
             .child(
                 div()
                     .id(("page", self.onglet))

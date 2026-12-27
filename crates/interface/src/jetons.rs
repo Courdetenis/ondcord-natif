@@ -8,14 +8,14 @@ pub fn e(n: f32) -> Pixels {
 }
 
 pub const RAYON_LIGNE: Pixels = px(8.);
-pub const RAYON_CONTROLE: Pixels = px(12.);
+pub const RAYON_CONTROLE: Pixels = px(10.);
 pub const RAYON_MODALE: Pixels = px(16.);
 /// Sélecteur segmenté, étiquette de nom.
 pub const RAYON_SEGMENT: Pixels = px(10.);
 /// Segment d'un sélecteur, tuile d'icône.
 pub const RAYON_PETIT: Pixels = px(7.);
 /// Image de serveur, carte d'option, barre d'appel.
-pub const RAYON_IMAGE: Pixels = px(14.);
+pub const RAYON_IMAGE: Pixels = px(12.);
 
 pub const BARRE_TITRE: Pixels = px(36.);
 pub const RAIL: Pixels = px(72.);

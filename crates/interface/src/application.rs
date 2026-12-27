@@ -19,7 +19,7 @@ use crate::{
     bureau::{Manque, manque},
     composants::*,
     ecrans::{self, partage::PetitLecteur},
-    etat::{Ecran, Etat, PageReglages, Superposition, statut},
+    etat::{Ecran, Etat, PageReglages, Superposition, mot_presence, statut},
     exemple, images,
     jetons::{self, e},
     preferences,
@@ -259,6 +259,7 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
         let etat = etat.clone();
         move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| etat.update(cx, f)
     };
+    // Le bas de colonne va d'un bord à l'autre, sur son propre fond.
     let filet = || div().h(px(1.)).w_full().bg(c.filet);
     let mut avatar = Avatar::new(e(8.), image);
     if let Some(presence) = presence {
@@ -268,6 +269,9 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
         .flex()
         .flex_col()
         .flex_none()
+        .mx(-e(2.))
+        .px(e(2.))
+        .bg(theme::melanger(c.b0, c.b1, 0.60))
         .children(salon.filter(|_| !dans_le_vocal).map(|salon| {
             div().flex().flex_col().child(filet()).child(
                 div()
@@ -306,7 +310,7 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
                             .cursor_pointer()
                             .hover(|s| s.bg(c.b3))
                             .tooltip(infobulle("Raccrocher"))
-                            .child(icone_pleine("phone-disconnect", c.danger))
+                            .child(icone_pleine("phone-disconnect", c.erreur))
                             .on_click(agir(Etat::raccrocher)),
                     ),
             )
@@ -325,9 +329,16 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
                         .flex_1()
                         .min_w_0()
                         .pl(e(1.5))
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .truncate()
-                        .child(nom),
+                        .child(
+                            div().font_weight(gpui_kit::FontWeight::SEMIBOLD).truncate().child(nom),
+                        )
+                        .children(presence.map(|p| {
+                            div()
+                                .taille(jetons::TEXTE_SECONDAIRE)
+                                .text_color(c.discret)
+                                .truncate()
+                                .child(mot_presence(p))
+                        })),
                 )
                 .child(avec_menu(
                     BoutonIcone::new(

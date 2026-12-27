@@ -14,7 +14,7 @@ use crate::{
     composants::*,
     etat::{Ecran, Etat, image_serveur},
     jetons::{self, e},
-    theme::{contour, couleurs, melanger},
+    theme::{contour, couleurs},
 };
 
 /// Ce que fait « Écrire » depuis le panneau.
@@ -166,7 +166,7 @@ pub(super) fn panneau(
             (s.id, s.nom.clone(), image_serveur(&s.image, cx), premier)
         })
         .collect();
-    let fond = melanger(c.b3, c.b4, 0.5);
+    let fond = c.b1;
     let halo = c.halo(fond, c.accent);
 
     let fiche = |libelle: &'static str, haut: f32| {
@@ -204,7 +204,7 @@ pub(super) fn panneau(
                         .flex()
                         .gap(e(2.))
                         .child(
-                            bouton("ecrire", "Écrire", Ton::Voix, jetons::CONTROLE_GRAND, c)
+                            bouton("ecrire", "Écrire", Ton::Accent, jetons::CONTROLE_GRAND, c)
                                 .flex_1()
                                 .child("Écrire")
                                 .on_click(move |_, window, cx| ecrire(window, cx)),

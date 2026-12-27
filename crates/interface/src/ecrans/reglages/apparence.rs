@@ -34,7 +34,8 @@ macro_rules! vignette {
 /// Proportion des vignettes : 317,3 × 216 points dans la maquette.
 const VIGNETTE: f32 = 635. / 432.;
 /// Ambiances du mode sombre. Lait fraise est celle du mode clair.
-const AMBIANCES: [(Ambiance, &str); 3] = [
+const AMBIANCES: [(Ambiance, &str); 4] = [
+    (Ambiance::Reglisse, "Réglisse"),
     (Ambiance::Cassis, "Cassis"),
     (Ambiance::Caramel, "Caramel"),
     (Ambiance::BleuNuit, "Bleu nuit"),

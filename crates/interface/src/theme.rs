@@ -1,4 +1,4 @@
-//! Jetons de couleur des quatre ambiances, modes clair, sombre et automatique.
+//! Jetons de couleur des cinq ambiances, modes clair, sombre et automatique.
 
 use gpui_kit::{
     App, BoxShadow, Global, Hsla, Pixels, Rgba, Window, WindowAppearance, point, px, rgb, rgba,
@@ -28,6 +28,8 @@ pub struct Couleurs {
     pub b3: Hsla,
     /// État actif.
     pub b4: Hsla,
+    /// Menus et cartes flottantes.
+    pub pop: Hsla,
     pub accent: Hsla,
     pub texte: Hsla,
     pub secondaire: Hsla,
@@ -61,37 +63,48 @@ pub struct Couleurs {
 
 impl Couleurs {
     /// Le mode clair utilise toujours Lait fraise. Lait fraise n'ayant pas de version sombre,
-    /// il y prend Cassis (à valider par Alexis).
+    /// il y prend Réglisse.
     pub fn resoudre(ambiance: Ambiance, clair: bool) -> Self {
         let ambiance = match (clair, ambiance) {
             (true, _) => Ambiance::LaitFraise,
-            (false, Ambiance::LaitFraise) => Ambiance::Cassis,
+            (false, Ambiance::LaitFraise) => Ambiance::Reglisse,
             (false, autre) => autre,
         };
         // b0, b1, b2, b3, b4, accent, texte, secondaire, discret, filet
         let p: [u32; 9];
-        let filet: u32;
-        (p, filet) = match ambiance {
+        let (filet, pop): (u32, u32);
+        (p, filet, pop) = match ambiance {
+            Ambiance::Reglisse => (
+                [
+                    0x0C090E, 0x120E15, 0x18141C, 0x25202A, 0x352E3B, 0xFF9CC9, 0xF6F2F7, 0xC3BAC7,
+                    0x978D9C,
+                ],
+                0xFFFFFF14,
+                0x211B26,
+            ),
             Ambiance::Cassis => (
                 [
                     0x210F1E, 0x2B1427, 0x371B33, 0x4F2A49, 0x6C3D64, 0xFF9CC9, 0xFDF4F9, 0xE6CBDC,
                     0xC3A0B7,
                 ],
                 0xFFDCF01F,
+                0x431F3D,
             ),
             Ambiance::LaitFraise => (
                 [
-                    0xFFCFE1, 0xFFE6EF, 0xFFFAFC, 0xFFE1EB, 0xF4BCD1, 0xFF7FB2, 0x3B1530, 0x6B3E5C,
-                    0x82556F,
+                    0xFFDCE8, 0xFFEEF4, 0xFFFFFF, 0xFFE6EE, 0xFBD0DF, 0xFF7FB2, 0x331329, 0x643B56,
+                    0x7D5169,
                 ],
                 0x5A123A1F,
+                0xFFFFFF,
             ),
             Ambiance::Caramel => (
                 [
-                    0x23140B, 0x2E1B10, 0x3D2516, 0x573722, 0x765035, 0xFFC861, 0xFDF6EE, 0xE6D2BE,
+                    0x1C1009, 0x26160C, 0x321E11, 0x4A2F1D, 0x66452D, 0xFFC861, 0xFDF6EE, 0xE6D2BE,
                     0xC2A78E,
                 ],
                 0xFFECD01F,
+                0x3D2516,
             ),
             Ambiance::BleuNuit => (
                 [
@@ -99,6 +112,7 @@ impl Couleurs {
                     0x93A6C4,
                 ],
                 0xD8E8FF1C,
+                0x1E3154,
             ),
         };
         let c = |i: usize| Hsla::from(rgb(p[i]));
@@ -109,34 +123,30 @@ impl Couleurs {
             b2: c(2),
             b3: c(3),
             b4: c(4),
+            pop: rgb(pop).into(),
             accent: c(5),
             texte: c(6),
             secondaire: c(7),
             discret: c(8),
             filet: rgba(filet).into(),
             voix: rgb(0xFFE066).into(),
-            anneau: rgb(if clair { 0xD99A00 } else { 0xFFE066 }).into(),
-            // La maquette de Cassis mélange avec une teinte à elle ; les autres avec `b2`.
-            fond_mention: melanger(
-                rgb(0xFFE066).into(),
-                rgb(if ambiance == Ambiance::Cassis { 0x33162E } else { p[2] }).into(),
-                0.20,
-            ),
-            succes: rgb(if clair { 0x1B7F58 } else { 0x7BE3B4 }).into(),
-            danger: rgb(0xE5484D).into(),
-            erreur: rgb(if clair { 0xAE1C28 } else { 0xFF9592 }).into(),
+            anneau: rgb(if clair { 0xE3A500 } else { 0xFFE066 }).into(),
+            fond_mention: melanger(rgb(if clair { 0xE3A500 } else { 0xFFE066 }).into(), c(2), 0.09),
+            succes: rgb(if clair { 0x1F8F67 } else { 0x6FDDB0 }).into(),
+            danger: rgb(0xD93A41).into(),
+            erreur: rgb(if clair { 0xB4232E } else { 0xFF8F95 }).into(),
             sur_accent: rgb(0x2B1025).into(),
             sur_danger: rgb(0xFFFFFF).into(),
             blanc: rgb(0xFFFFFF).into(),
-            bulle: rgb(0x2B1427).into(),
-            sur_bulle: rgb(0xFDF4F9).into(),
-            sur_pad: rgb(0x17171A).into(),
-            voile: rgba(0x0A0A0BC7).into(),
+            bulle: rgb(0x17121A).into(),
+            sur_bulle: rgb(0xF6F2F7).into(),
+            sur_pad: rgb(0x1E1420).into(),
+            voile: rgba(0x050307A6).into(),
             ombre: rgba(0x00000066).into(),
         }
     }
 
-    /// Couleur du pseudo, celle du bonhomme. En clair : 42 % de la couleur, le reste en texte.
+    /// Couleur du pseudo, celle du bonhomme. En clair : 40 % de la couleur, le reste en texte.
     pub fn pseudo(&self, corps: CouleurCorps) -> Hsla {
         let couleur = Hsla::from(rgb(match corps {
             CouleurCorps::Corail => 0xFFA19C,
@@ -148,15 +158,15 @@ impl Couleurs {
             CouleurCorps::Pomme => 0xCDEB9B,
             CouleurCorps::Lavande => 0xC9B0FF,
         }));
-        if self.clair { melanger(couleur, self.texte, 0.42) } else { couleur }
+        if self.clair { melanger(couleur, self.texte, 0.40) } else { couleur }
     }
 
     /// Fond d'un pad au repos.
     pub fn fond_pad(&self, pad: CouleurPad) -> Hsla {
         if self.clair {
-            melanger(pad.couleur(), self.blanc, 0.62)
+            melanger(pad.couleur(), self.blanc, 0.55)
         } else {
-            melanger(pad.couleur(), rgb(0x12151B).into(), 0.40)
+            melanger(pad.couleur(), self.b2, 0.20)
         }
     }
 
@@ -168,7 +178,7 @@ impl Couleurs {
 
     /// Fond des menus (`maquettes/html/style.css`).
     pub fn fond_menu(&self) -> Hsla {
-        if self.clair { self.blanc } else { rgb(0x1A0A17).into() }
+        self.pop
     }
 
     /// Icône de la ligne choisie sur fond blanc, en mode clair.
@@ -356,11 +366,13 @@ mod tests {
 
     #[test]
     fn le_clair_prend_toujours_lait_fraise() {
-        for ambiance in [Ambiance::Cassis, Ambiance::Caramel, Ambiance::BleuNuit] {
-            assert_eq!(hexa(Couleurs::resoudre(ambiance, true).b0), 0xFFCFE1);
-            assert_ne!(hexa(Couleurs::resoudre(ambiance, false).b0), 0xFFCFE1);
+        for ambiance in
+            [Ambiance::Reglisse, Ambiance::Cassis, Ambiance::Caramel, Ambiance::BleuNuit]
+        {
+            assert_eq!(hexa(Couleurs::resoudre(ambiance, true).b0), 0xFFDCE8);
+            assert_ne!(hexa(Couleurs::resoudre(ambiance, false).b0), 0xFFDCE8);
         }
-        assert_eq!(hexa(Couleurs::resoudre(Ambiance::LaitFraise, false).b0), 0x210F1E);
+        assert_eq!(hexa(Couleurs::resoudre(Ambiance::LaitFraise, false).b0), 0x0C090E);
     }
 
     /// Rapport de contraste des WCAG.
@@ -375,17 +387,25 @@ mod tests {
     }
 
     #[test]
-    fn une_erreur_se_lit_dans_les_quatre_ambiances() {
+    fn les_textes_se_lisent_dans_les_cinq_ambiances() {
         for (ambiance, clair) in [
+            (Ambiance::Reglisse, false),
             (Ambiance::Cassis, false),
             (Ambiance::Caramel, false),
             (Ambiance::BleuNuit, false),
             (Ambiance::LaitFraise, true),
         ] {
             let c = Couleurs::resoudre(ambiance, clair);
-            for fond in [c.b0, c.b1, c.b2, c.b3] {
-                let lu = contraste(c.erreur, fond);
-                assert!(lu >= 4.5, "{ambiance:?} : {lu:.2}");
+            for fond in [c.b0, c.b1, c.b2, c.b3, c.pop] {
+                for (nom, texte) in [
+                    ("erreur", c.erreur),
+                    ("texte", c.texte),
+                    ("secondaire", c.secondaire),
+                    ("discret", c.discret),
+                ] {
+                    let lu = contraste(texte, fond);
+                    assert!(lu >= 4.5, "{ambiance:?}, {nom} : {lu:.2}");
+                }
             }
         }
     }
@@ -393,9 +413,9 @@ mod tests {
     #[test]
     fn le_melange_oklab_suit_le_css() {
         assert_eq!(hexa(melanger(rgb(0x8FD3FF).into(), rgb(0x8FD3FF).into(), 0.4)), 0x8FD3FF);
-        // Valeur relevée sur le pad « Décollage » de la maquette 10.
-        let fond = Couleurs::resoudre(Ambiance::Cassis, false).fond_pad(CouleurPad::Ciel);
-        let (obtenu, attendu) = (hexa(fond), 0x40586D);
+        // Valeur relevée sur le pad « Décollage » de la maquette 18.
+        let fond = Couleurs::resoudre(Ambiance::Reglisse, false).fond_pad(CouleurPad::Ciel);
+        let (obtenu, attendu) = (hexa(fond), 0x2E3543);
         for decalage in [16, 8, 0] {
             let ecart = ((obtenu >> decalage) & 0xFF).abs_diff((attendu >> decalage) & 0xFF);
             assert!(ecart <= 3, "{obtenu:06X} au lieu de {attendu:06X}");

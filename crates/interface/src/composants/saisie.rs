@@ -25,7 +25,7 @@ use protocole::{
 use super::{Avatar, BoutonIcone, Typo, icone};
 use crate::{
     jetons::{self, e},
-    theme::{contour, couleurs},
+    theme::{contour, couleurs, filet_interieur},
 };
 
 /// À partir de là, le compteur de caractères s'affiche.
@@ -428,7 +428,10 @@ impl Render for Saisie {
             .rounded(jetons::RAYON_CONTROLE)
             .bg(c.b3)
             .cursor_text()
-            .when(focalise, |d| d.shadow(vec![contour(c.accent, e(0.5))]))
+            .shadow(match focalise {
+                true => vec![contour(c.accent, e(0.5))],
+                false => filet_interieur(c.filet, px(1.)),
+            })
             .on_click(move |_, window, cx| window.focus(&focus, cx))
             // La liste « Mentionner » prend les flèches, Entrée, Tab et Échap tant qu'elle est là.
             .capture_action(cx.listener(|s, _: &MoveUp, _, cx| {
@@ -512,7 +515,23 @@ impl Render for Saisie {
                     .justify_between()
                     .taille(jetons::TEXTE_SECONDAIRE)
                     .text_color(c.discret)
-                    .child(phrase_ecriture(&self.ecrivent).unwrap_or_default())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(e(2.))
+                            .when(!self.ecrivent.is_empty(), |d| {
+                                d.child(div().flex().gap(px(3.)).children([1., 0.65, 0.35].map(
+                                    |force| {
+                                        div()
+                                            .size(px(5.))
+                                            .rounded_full()
+                                            .bg(c.secondaire.opacity(force))
+                                    },
+                                )))
+                            })
+                            .children(phrase_ecriture(&self.ecrivent)),
+                    )
                     .when(self.longueur > COMPTEUR_DES, |d| {
                         d.child(
                             div()

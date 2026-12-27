@@ -459,37 +459,38 @@ impl Menu {
                 Contenu::Agir(_) | Contenu::SousMenu(_) => {
                     let choisie = ligne == Some(i) && entree.choisissable();
                     let sous_menu = matches!(entree.contenu, Contenu::SousMenu(_));
-                    let (fond, texte) = match (choisie, entree.danger) {
+                    // Sous-menu ouvert : une seule ligne en accent à l'écran, celle du sous-menu.
+                    let deplie = choisie && !sous && sous_menu && ouvert.sous_ouvert;
+                    let vive = choisie && !deplie;
+                    let (fond, texte) = match (vive, entree.danger) {
+                        _ if deplie => (Some(c.b4), c.texte),
                         (true, true) => (Some(c.danger), c.sur_danger),
                         (true, false) => (Some(c.accent), c.sur_accent),
                         (false, true) => (None, c.erreur),
                         (false, false) => (None, c.texte),
                     };
-                    let discret = if choisie { texte } else { c.discret };
-                    let dessin = match (choisie, entree.danger) {
+                    let discret = if vive { texte } else { c.discret };
+                    let dessin = match (vive, entree.danger) {
                         (false, false) => c.secondaire,
                         _ => texte,
                     };
-                    let enfant = (choisie && !sous && sous_menu && ouvert.sous_ouvert)
-                        .then(|| self.entrees(true))
-                        .flatten()
-                        .map(|entrees| {
-                            div()
-                                .absolute()
-                                .top(px(-6.))
-                                .map(|d| {
-                                    if a_droite {
-                                        d.left(principale - px(8.))
-                                    } else {
-                                        d.left(-secondaire - px(4.))
-                                    }
-                                })
-                                .child(
-                                    anchored()
-                                        .snap_to_window_with_margin(MARGE)
-                                        .child(self.panneau(true, &entrees, window, cx)),
-                                )
-                        });
+                    let enfant = deplie.then(|| self.entrees(true)).flatten().map(|entrees| {
+                        div()
+                            .absolute()
+                            .top(px(-6.))
+                            .map(|d| {
+                                if a_droite {
+                                    d.left(principale - px(8.))
+                                } else {
+                                    d.left(-secondaire - px(4.))
+                                }
+                            })
+                            .child(
+                                anchored()
+                                    .snap_to_window_with_margin(MARGE)
+                                    .child(self.panneau(true, &entrees, window, cx)),
+                            )
+                    });
                     div()
                         .id(("entree", i))
                         .role(Role::MenuItem)
@@ -501,12 +502,12 @@ impl Menu {
                         .items_center()
                         .gap(px(12.))
                         .map(|d| match entree.detail {
-                            None => d.h(jetons::CONTROLE),
+                            None => d.h(e(8.5)),
                             Some(_) => d.py(e(2.)),
                         })
                         .font_weight(FontWeight::MEDIUM)
                         .px(px(10.))
-                        .rounded(px(9.))
+                        .rounded(jetons::RAYON_PETIT)
                         .when_some(fond, |d, fond| d.bg(fond))
                         .text_color(texte)
                         .when(entree.raison.is_some(), |d| d.opacity(0.45))
@@ -589,7 +590,7 @@ impl Menu {
             .flex_col()
             .w(if sous { secondaire } else { principale })
             .p(px(6.))
-            .rounded(px(14.))
+            .rounded(jetons::RAYON_IMAGE)
             .bg(c.fond_menu())
             .shadow(vec![ombre, contour(c.filet, px(1.))])
             .children(lignes);

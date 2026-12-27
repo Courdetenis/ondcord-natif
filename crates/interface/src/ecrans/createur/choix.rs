@@ -15,7 +15,7 @@ use crate::{
     composants::{CartesOption, Interrupteur, Typo as _, cerne, infobulle},
     etat::{Ecran, Etape, Etat},
     jetons::{self, e},
-    theme::couleurs,
+    theme::{couleurs, filet_interieur},
 };
 
 /// Largeur de la colonne de la maquette.
@@ -64,7 +64,8 @@ impl Choix {
             .flex()
             .p(px(3.))
             .rounded(jetons::RAYON_SEGMENT)
-            .bg(c.b1)
+            .bg(c.b2)
+            .shadow(filet_interieur(c.filet, px(1.)))
             .children(choix.into_iter().enumerate().map(|(i, (etape, nom))| {
                 let choisi = self.onglet == etape;
                 let halo = c.halo(c.b1, c.texte);
@@ -80,8 +81,8 @@ impl Choix {
                     .rounded(jetons::RAYON_PETIT)
                     .cursor_pointer()
                     .font_weight(if choisi { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                    .text_color(if choisi { c.sur_accent } else { c.secondaire })
-                    .when(choisi, |r| r.bg(c.accent))
+                    .text_color(if choisi { c.texte } else { c.secondaire })
+                    .when(choisi, |r| r.bg(if c.clair { c.blanc } else { c.b4 }))
                     .focus_visible(|s| s.shadow(halo))
                     .child(nom)
                     .on_change({

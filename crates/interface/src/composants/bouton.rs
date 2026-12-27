@@ -9,7 +9,7 @@ use gpui_kit::{
 use super::{Typo, icone, icone_pleine};
 use crate::{
     jetons::{self, e},
-    theme::{contour, couleurs, filet_interieur},
+    theme::{couleurs, filet_interieur},
 };
 
 /// Ce que dit une fonction pas encore branchée au serveur ou au média.
@@ -96,9 +96,7 @@ impl RenderOnce for Bouton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
         let (fond, texte, interieur) = match self.variante {
-            Variante::Principal => {
-                (c.accent, c.sur_accent, filet_interieur(c.blanc.opacity(0.5), px(1.5)))
-            }
+            Variante::Principal => (c.accent, c.sur_accent, Vec::new()),
             Variante::Secondaire => (c.b3, c.texte, filet_interieur(c.filet, px(1.))),
             Variante::Sortie => (c.b3, c.erreur, filet_interieur(c.filet, px(1.))),
             Variante::Danger => (c.danger, c.sur_danger, Vec::new()),
@@ -231,8 +229,8 @@ impl Render for Infobulle {
             .px(e(2.))
             .py(e(1.))
             .rounded(jetons::RAYON_LIGNE)
-            .bg(c.b0)
-            .shadow(vec![contour(c.filet, px(1.))])
+            .bg(c.texte)
+            .text_color(c.b0)
             .child(div().child(self.0.clone()))
     }
 }

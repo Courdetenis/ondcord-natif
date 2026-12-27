@@ -6,7 +6,7 @@ use gpui_kit::{
 };
 use protocole::{Categorie, GenreSalon, IdCategorie, IdSalon, IdServeur, Role, Salon};
 
-use super::menus;
+use super::{menus, nouveau_salon::PLACES};
 use crate::{
     composants::*,
     ecrans::vocal::menu_personne,
@@ -260,6 +260,10 @@ fn salon(etat: &Entity<Etat>, salon: &Salon, window: &Window, cx: &mut App) -> V
         .non_lus(pastille)
         .muette(muet)
         .vive(!presents.is_empty())
+        .detail(
+            (!presents.is_empty())
+                .then(|| format!("{} sur {}", presents.len(), salon.places.unwrap_or(PLACES))),
+        )
         .on_clic_droit(move |a, window, cx| menus::salon(&menu, id, a, window, cx))
         .on_click(move |_, _, cx| {
             clic.update(cx, |e, cx| match vocal {

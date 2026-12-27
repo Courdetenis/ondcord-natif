@@ -4,7 +4,7 @@ Reçues le 27 décembre 2026. Les 48 images ont changé. Source exacte : `maquet
 
 ## Commun (thème, jetons, composants)
 
-- [ ] Ambiance `Reglisse` dans le protocole et le thème, par défaut en sombre. Lait fraise en mode sombre prend Réglisse. Une base existante garde l'ambiance de ses serveurs.
+- [ ] Ambiance `Reglisse` dans le protocole et le thème, par défaut en sombre. Lait fraise en mode sombre prend Réglisse. La migration 0007 passe les serveurs « Cassis » à Réglisse, et les préférences repartent de Réglisse.
 - [ ] Valeurs de tous les jetons, jeton `pop` (menus, cartes flottantes), voix en clair `#E3A500`, succès, danger `#D93A41`, texte d'erreur, voile `#050307a6`, ombres.
 - [ ] Rayons : lignes 8, boutons, champs et pads 10, images, cartes et menus 12, fenêtres 16. Lignes de menu 34 px, rayon 7.
 - [ ] Accent seulement sur : bouton principal, interrupteur, curseur, champ actif, ligne de menu survolée, pastille de non-lus, icône du salon actif. Segments, onglets, ligne active et sous-menu ouvert en `b4`. Un seul bouton en accent par zone (« Écrire » d'un profil devient rose, « Ajouter » en pointillé).

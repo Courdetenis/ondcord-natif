@@ -83,3 +83,6 @@ CREATE TABLE notes (
     note TEXT NOT NULL,
     PRIMARY KEY (utilisateur, autre)
 ) STRICT;
+
+-- Maquettes V6 : Réglisse remplace Cassis comme couleur de départ. Cassis se choisit de nouveau.
+UPDATE serveurs SET ambiance = 'reglisse' WHERE ambiance = 'cassis';

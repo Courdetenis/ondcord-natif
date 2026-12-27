@@ -31,7 +31,7 @@ use crate::{
     theme::{contour, couleurs},
 };
 
-const PLACES: u32 = PERSONNES_EN_VOCAL as u32;
+pub(super) const PLACES: u32 = PERSONNES_EN_VOCAL as u32;
 
 pub struct CreerSalon {
     etat: Entity<Etat>,

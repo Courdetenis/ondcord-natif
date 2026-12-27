@@ -127,9 +127,9 @@ pub(super) fn champ_etat(
     let halo = if focus.is_focused(window) {
         vec![contour(c.accent, e(0.5))]
     } else if erreur {
-        vec![contour(c.danger, e(0.5))]
+        vec![contour(c.erreur, e(0.5))]
     } else {
-        Vec::new()
+        filet_interieur(c.filet, px(1.))
     };
     div()
         .id(("champ", etat.entity_id()))
@@ -191,12 +191,9 @@ pub(super) fn grand_bouton(
         .cursor_pointer()
         .focus_visible(|s| s.shadow(halo))
         .map(|b| match genre {
-            Genre::Principal => b
-                .px(e(7.))
-                .bg(c.accent)
-                .text_color(c.sur_accent)
-                .shadow(filet_interieur(c.blanc.opacity(0.5), px(1.5)))
-                .hover(|s| s.opacity(0.92)),
+            Genre::Principal => {
+                b.px(e(7.)).bg(c.accent).text_color(c.sur_accent).hover(|s| s.opacity(0.92))
+            }
             Genre::Nu => b.text_color(c.texte).hover(|s| s.bg(c.b2)),
         })
 }
@@ -266,7 +263,9 @@ pub(super) fn deux_choix(
                 .cursor_pointer()
                 .map(|r| {
                     if choisi {
-                        r.bg(c.accent).text_color(c.sur_accent).font_weight(FontWeight::SEMIBOLD)
+                        r.bg(if c.clair { c.blanc } else { c.b4 })
+                            .text_color(c.texte)
+                            .font_weight(FontWeight::SEMIBOLD)
                     } else {
                         r.text_color(c.secondaire).font_weight(FontWeight::MEDIUM)
                     }

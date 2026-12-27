@@ -19,7 +19,7 @@ use crate::{
     appel::Issue,
     etat::Etat,
     jetons::{self, e},
-    theme::{CouleurPad, contour, couleurs, filet_interieur},
+    theme::{CouleurPad, contour, couleurs, filet_interieur, melanger},
 };
 
 /// Nom posé sur le décor, au-dessus d'un bonhomme.
@@ -66,7 +66,7 @@ impl RenderOnce for EtiquetteNom {
             .taille(jetons::TEXTE_PASTILLE)
             .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
-            .child(cerne(jetons::RAYON_SEGMENT, px(0.), px(2.5), c.blanc))
+            .child(cerne(px(9.), px(0.), px(2.), c.blanc))
             .child(self.nom)
             .when(self.parle, |d| {
                 let barres = [0.5, 0.9, 0.65, 1.].map(|n| Barre { niveau: n, couleur: texte });
@@ -200,13 +200,14 @@ impl RenderOnce for Reaction {
             .items_center()
             .gap(e(1.5))
             .h(e(7.))
-            .px(e(2.5))
+            .px(e(2.25))
             .rounded(jetons::RAYON_LIGNE)
-            .bg(if self.mienne { c.b4 } else { c.b3 })
+            .bg(if self.mienne { melanger(c.accent, c.b2, 0.20) } else { c.b3 })
+            .text_color(if self.mienne { c.texte } else { c.secondaire })
             .taille(jetons::TEXTE_PASTILLE)
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
-            .when(self.mienne, |t| t.shadow(filet_interieur(c.accent, px(1.5))))
+            .when(self.mienne, |t| t.shadow(filet_interieur(c.accent.opacity(0.65), px(1.))))
             .focus_visible(|s| s.shadow(halo))
             .map(|t| {
                 if self.symbole.is_ascii() {
@@ -309,7 +310,7 @@ impl RenderOnce for BarreAppel {
                     if raccroche {
                         b.bg(c.danger).hover(|s| s.opacity(0.92))
                     } else if actif {
-                        b.bg(c.accent)
+                        b.bg(c.blanc.opacity(0.14))
                     } else if quoi == ActionAppel::Camera && s.camera_demandee {
                         b.bg(c.accent.opacity(0.4))
                     } else {
@@ -353,7 +354,7 @@ impl RenderOnce for BarreAppel {
             .rounded(jetons::RAYON_IMAGE)
             .bg(c.bulle)
             .shadow(vec![ombre])
-            .child(cerne(jetons::RAYON_IMAGE, px(0.), px(2.5), c.blanc))
+            .child(cerne(jetons::RAYON_MODALE, px(0.), px(1.), c.blanc.opacity(0.15)))
             .child(avec_menu(
                 false,
                 bouton(

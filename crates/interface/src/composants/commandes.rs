@@ -6,7 +6,7 @@ use super::Changement;
 use crate::composants::mouvement;
 
 use gpui_kit::{
-    AnyElement, App, Axis, ElementId, Entity, FontWeight, SharedString, Window,
+    AnyElement, App, Axis, Div, ElementId, Entity, FontWeight, SharedString, Window,
     base::{
         Checkbox, Radio, RadioGroup, Slider, SliderIndicator, SliderThumb, SliderTrack, Switch,
         slider::SliderState,
@@ -16,10 +16,10 @@ use gpui_kit::{
     px, relative,
 };
 
-use super::icone;
+use super::{Typo, icone};
 use crate::{
     jetons::{self, e},
-    theme::{contour, couleurs, filet_interieur},
+    theme::{Couleurs, contour, couleurs, filet_interieur},
 };
 
 #[derive(IntoElement)]
@@ -68,7 +68,7 @@ impl RenderOnce for Interrupteur {
             .child(mouvement::ressort(
                 "fond",
                 self.actif,
-                div().absolute().inset_0().rounded(e(3.)).bg(c.succes),
+                div().absolute().inset_0().rounded(e(3.)).bg(c.accent),
                 |d, v| d.opacity(v.clamp(0., 1.)),
             ))
             .child(mouvement::ressort(
@@ -146,12 +146,29 @@ impl RenderOnce for Case {
     }
 }
 
+/// Compte en attente : pastille d'accent.
+pub(crate) fn pastille(nombre: impl ToString, c: Couleurs) -> Div {
+    div()
+        .flex_none()
+        .min_w(e(5.))
+        .px(e(1.5))
+        .rounded(e(2.5))
+        .text_center()
+        .bg(c.accent)
+        .text_color(c.sur_accent)
+        .taille((px(12.), e(5.)))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(nombre.to_string())
+}
+
 /// Sélecteur segmenté. Les flèches changent le choix.
 #[derive(IntoElement)]
 pub struct Segmente {
     id: SharedString,
     choix: Vec<SharedString>,
     choisi: usize,
+    onglets: bool,
+    pastille: Option<(usize, usize)>,
     changement: Option<Changement<usize>>,
 }
 
@@ -165,8 +182,22 @@ impl Segmente {
             id: id.into(),
             choix: choix.into_iter().map(Into::into).collect(),
             choisi,
+            onglets: false,
+            pastille: None,
             changement: None,
         }
+    }
+
+    /// Sans fond commun, chaque choix à sa largeur : les onglets d'un en-tête.
+    pub fn onglets(mut self) -> Self {
+        self.onglets = true;
+        self
+    }
+
+    /// Nombre à traiter, à côté du choix `rang`. Rien pour zéro.
+    pub fn pastille(mut self, rang: usize, nombre: usize) -> Self {
+        self.pastille = (nombre > 0).then_some((rang, nombre));
+        self
     }
 
     pub fn on_change(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
@@ -183,30 +214,37 @@ impl RenderOnce for Segmente {
         RadioGroup::new(id.clone())
             .axis(Axis::Horizontal)
             .flex()
-            .p(e(0.75))
-            .rounded(jetons::RAYON_SEGMENT)
-            .bg(c.b0)
+            .map(|g| match self.onglets {
+                true => g.gap(e(1.)),
+                false => g
+                    .p(e(0.75))
+                    .rounded(jetons::RAYON_SEGMENT)
+                    .bg(c.b0)
+                    .shadow(filet_interieur(c.filet, px(1.))),
+            })
             .children(self.choix.into_iter().enumerate().map(|(i, texte)| {
                 let choisi = i == self.choisi;
                 let halo = c.halo(c.b0, c.accent);
                 let f = self.changement.clone();
+                let nombre = self.pastille.filter(|(rang, _)| *rang == i).map(|(_, n)| n);
                 Radio::new((ElementId::from(id.clone()), i.to_string()))
                     .checked(choisi)
                     .accessibility_label(texte.clone())
                     .set_position(i + 1, total)
                     .flex()
-                    .flex_1()
                     .items_center()
                     .justify_center()
-                    .h(e(8.))
-                    .px(e(3.5))
-                    .rounded(jetons::RAYON_PETIT)
+                    .gap(e(2.))
+                    .map(|r| match self.onglets {
+                        true => r.h(e(8.5)).px(e(3.)).rounded(jetons::RAYON_LIGNE),
+                        false => r.flex_1().h(e(7.5)).px(e(3.5)).rounded(jetons::RAYON_PETIT),
+                    })
                     .whitespace_nowrap()
                     .cursor_pointer()
                     .map(|r| {
                         if choisi {
-                            r.bg(c.accent)
-                                .text_color(c.sur_accent)
+                            r.bg(if c.clair { c.blanc } else { c.b4 })
+                                .text_color(c.texte)
                                 .font_weight(FontWeight::SEMIBOLD)
                         } else {
                             r.text_color(c.secondaire).font_weight(FontWeight::MEDIUM)
@@ -214,6 +252,7 @@ impl RenderOnce for Segmente {
                     })
                     .focus_visible(|s| s.shadow(halo))
                     .child(texte)
+                    .children(nombre.map(|n| pastille(n, c)))
                     .when_some(f, |r, f| r.on_change(move |_, _, w, cx| f(i, w, cx)))
             }))
     }
@@ -265,7 +304,7 @@ impl RenderOnce for Curseur {
                                 .top(-e(1.75))
                                 .left(relative(part))
                                 .ml(-e(2.25))
-                                .size(e(4.5))
+                                .size(e(4.))
                                 .rounded_full()
                                 .bg(c.blanc)
                                 .shadow(if visible {

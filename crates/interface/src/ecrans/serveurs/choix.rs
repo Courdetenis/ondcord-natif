@@ -175,8 +175,9 @@ pub(super) fn images<V: 'static>(
     )
 }
 
-const AMBIANCES: [(Ambiance, &str); 4] = [
+const AMBIANCES: [(Ambiance, &str); 5] = [
     (Ambiance::Caramel, "Caramel"),
+    (Ambiance::Reglisse, "Réglisse"),
     (Ambiance::Cassis, "Cassis"),
     (Ambiance::BleuNuit, "Bleu nuit"),
     (Ambiance::LaitFraise, "Lait fraise"),

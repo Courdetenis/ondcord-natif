@@ -9,7 +9,7 @@ use gpui_kit::{
     img, prelude::*, px,
 };
 
-use super::{Avatar, Typo, anneau, bouton::Action, icone, icone_pleine, infobulle};
+use super::{Avatar, Typo, anneau, bouton::Action, icone, icone_pleine, infobulle, pastille};
 use crate::{
     jetons::{self, e},
     theme::{contour, couleurs},
@@ -184,7 +184,7 @@ impl RenderOnce for PastilleServeur {
             .child(mouvement::ressort(
                 (id, "repere"),
                 self.selectionnee,
-                div().absolute().left_0().w(px(5.)).rounded_r(e(1.)).bg(c.accent),
+                div().absolute().left_0().w(px(4.)).rounded_r(e(1.)).bg(c.accent),
                 |d, v| d.top(e(6.) - e(3.5) * v).h(e(7.) * v.max(0.)),
             ))
             .when(self.non_lus > 0, |b| {
@@ -219,6 +219,7 @@ pub struct LigneSalon {
     vive: bool,
     muette: bool,
     non_lus: u32,
+    detail: Option<String>,
     action: Option<Action>,
     clic_droit: Option<ClicDroit>,
 }
@@ -238,6 +239,7 @@ impl LigneSalon {
             vive: false,
             muette: false,
             non_lus: 0,
+            detail: None,
             action: None,
             clic_droit: None,
         }
@@ -270,6 +272,12 @@ impl LigneSalon {
         f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.clic_droit = Some(Rc::new(f));
+        self
+    }
+
+    /// Texte discret à droite : les places d'un salon vocal occupé.
+    pub fn detail(mut self, detail: Option<String>) -> Self {
+        self.detail = detail;
         self
     }
 
@@ -308,9 +316,7 @@ impl RenderOnce for LigneSalon {
                 icone_pleine(self.icone, if c.clair { c.accent_fort() } else { c.accent })
                     .into_any_element()
             }
-            None => {
-                icone(self.icone, if marquee { c.texte } else { c.secondaire }).into_any_element()
-            }
+            None => icone(self.icone, if marquee { c.texte } else { c.discret }).into_any_element(),
         };
         let id = self.id.clone();
         let nom_lu: SharedString = match self.muette {
@@ -334,7 +340,7 @@ impl RenderOnce for LigneSalon {
             .text_color(if marquee { c.texte } else { c.secondaire })
             .map(|b| {
                 if self.selectionnee {
-                    b.bg(fond_choisi).font_weight(FontWeight::MEDIUM)
+                    b.bg(fond_choisi).font_weight(FontWeight::SEMIBOLD)
                 } else {
                     mouvement::survol(b, id, jetons::RAYON_LIGNE, c.b3, window, cx)
                 }
@@ -343,18 +349,17 @@ impl RenderOnce for LigneSalon {
             .focus_visible(|s| s.shadow(halo))
             .child(dessin)
             .child(div().flex_1().min_w_0().truncate().child(self.nom))
-            .when(self.non_lus > 0, |b| {
+            .when_some(self.detail, |b, detail| {
                 b.child(
                     div()
-                        .px(e(1.75))
-                        .rounded(e(2.25))
-                        .bg(c.accent)
-                        .text_color(c.sur_accent)
-                        .taille((jetons::TEXTE_SECONDAIRE.0, e(4.5)))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.non_lus.to_string()),
+                        .flex_none()
+                        .taille(jetons::TEXTE_SECONDAIRE)
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(if self.selectionnee { c.secondaire } else { c.discret })
+                        .child(detail),
                 )
             })
+            .when(self.non_lus > 0, |b| b.child(pastille(self.non_lus, c)))
             .when_some(self.action, |b, f| b.on_click(move |ev, w, cx| f(ev, w, cx)))
             .when_some(self.clic_droit, |b, f| {
                 b.on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {

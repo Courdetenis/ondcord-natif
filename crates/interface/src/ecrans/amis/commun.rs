@@ -142,8 +142,8 @@ pub(super) fn appeler(etat: &Entity<Etat>, qui: IdUtilisateur, cx: &mut App) {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Ton {
     Neutre,
-    /// Le bouton jaune du profil.
-    Voix,
+    /// L'action principale du profil.
+    Accent,
 }
 
 /// Bouton aux tailles que [`Bouton`] ne propose pas : 44 px du champ, couleurs du profil.
@@ -155,8 +155,8 @@ pub(super) fn bouton(
     c: Couleurs,
 ) -> Button {
     let (fond, texte, filet): (Hsla, Hsla, Vec<BoxShadow>) = match ton {
-        Ton::Neutre => (c.b4, c.texte, filet_interieur(c.filet, px(1.))),
-        Ton::Voix => (c.voix, c.sur_accent, filet_interieur(c.blanc.opacity(0.5), px(1.5))),
+        Ton::Neutre => (c.b3, c.texte, filet_interieur(c.filet, px(1.))),
+        Ton::Accent => (c.accent, c.sur_accent, Vec::new()),
     };
     let halo = c.focus();
     Button::new(id)

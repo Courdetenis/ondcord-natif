@@ -19,7 +19,7 @@ use crate::{
     ecrans::{Scene, bienvenue::etapes},
     etat::{Ecran, Etape, Etat},
     jetons::{self, e},
-    theme::{couleurs, filet_interieur},
+    theme::couleurs,
 };
 
 /// Largeur sur hauteur du grand aperçu.
@@ -78,7 +78,7 @@ impl Createur {
                         .text_color(c.sur_bulle)
                         .font_weight(FontWeight::SEMIBOLD)
                         .relative()
-                        .child(cerne(jetons::RAYON_CONTROLE, px(0.), px(2.5), c.blanc))
+                        .child(cerne(jetons::RAYON_CONTROLE, px(0.), px(1.), c.blanc.opacity(0.15)))
                         .cursor_pointer()
                         .hover(|s| s.opacity(0.92))
                         .focus_visible(|s| s.shadow(halo))
@@ -139,7 +139,6 @@ impl Createur {
                     .bg(c.accent)
                     .text_color(c.sur_accent)
                     .taille(jetons::TITRE_16)
-                    .shadow(filet_interieur(c.blanc.opacity(0.5), px(1.5)))
                     .child("Continuer")
                     .on_click(aller(apres)),
             )
