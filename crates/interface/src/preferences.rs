@@ -14,13 +14,18 @@ use media_api::{OuvertureMicro, ProfilEcoute, ReductionBruit, ReglagesAudio};
 use protocole::{Ambiance, Gif};
 use serde::{Deserialize, Serialize};
 
-use crate::theme::{self, Mode};
+use crate::{
+    ecrans::InscriptionEnCours,
+    theme::{self, Mode},
+};
 
 /// Un champ ajouté plus tard prend sa valeur par défaut dans un ancien fichier.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Preferences {
     pub adresse: String,
+    /// Tant que le parcours d'arrivée n'est pas fini.
+    pub inscription: Option<InscriptionEnCours>,
     pub ambiance: Ambiance,
     pub mode: Mode,
     /// Identifiant du périphérique ; absent : celui du système.
@@ -72,6 +77,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             adresse: String::new(),
+            inscription: None,
             ambiance: Ambiance::default(),
             mode: Mode::default(),
             micro: None,

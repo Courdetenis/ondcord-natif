@@ -311,9 +311,13 @@ impl Etat {
             self.serveur = self.serveurs.first().map_or(IdServeur(0), |s| s.id);
         }
         let arrivee = match self.ecran {
-            Ecran::Connexion | Ecran::Ouverture => Some(self.accueil()),
+            Ecran::Connexion | Ecran::Ouverture => {
+                Some(crate::ecrans::suite_inscription(cx).unwrap_or(self.accueil()))
+            }
             // Le compte vient d'être créé : place au bonhomme.
-            Ecran::Bienvenue(Etape::Compte) => Some(Ecran::Bienvenue(Etape::Couleur)),
+            Ecran::Bienvenue(Etape::Compte | Etape::Courriel) => {
+                Some(Ecran::Bienvenue(Etape::Couleur))
+            }
             _ => None,
         };
         if let Some(ecran) = arrivee {

@@ -249,7 +249,7 @@ impl Render for Connexion {
             .child(lien(
                 "invitation",
                 "Pas encore de compte ?",
-                "J'ai une invitation",
+                "Créer un compte",
                 move |_, window, cx| {
                     window.blur(cx);
                     etat.update(cx, |etat, cx| etat.aller(Ecran::Bienvenue(Etape::Compte), cx));

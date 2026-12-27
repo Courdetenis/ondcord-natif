@@ -16,6 +16,7 @@ use protocole::{
     ModificationProfil, Presence, ReglageNotification, Relation, Role, Salon, Serveur, Son,
     Utilisateur,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
     appel::{Ligne, Phase},
@@ -48,10 +49,14 @@ pub enum Ecran {
     ReglagesServeur(IdServeur),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Dans l'ordre du parcours. Gardée dans les préférences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Etape {
     #[default]
     Compte,
+    /// Le code reçu par courriel, si le serveur en envoie.
+    Courriel,
     Couleur,
     Visage,
     Accessoires,

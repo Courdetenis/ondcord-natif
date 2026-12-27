@@ -20,8 +20,10 @@ mod appareils;
 mod commun;
 mod compte;
 mod connexion;
+mod courriel;
 mod exemple;
 mod pret;
+mod reprise;
 
 use gpui_kit::{
     App, Context, Entity, FocusHandle, Global, KeyDownEvent, Window, div, prelude::*, px,
@@ -29,6 +31,10 @@ use gpui_kit::{
 
 pub use connexion::Connexion;
 use exemple::Situation;
+pub(crate) use reprise::{
+    InscriptionEnCours, brancher as brancher_inscription, ranger_dans as ranger_inscription,
+    suite as suite_inscription,
+};
 
 use crate::{
     composants::Etapes,
@@ -74,7 +80,7 @@ pub(super) fn etapes(courante: usize) -> Etapes {
 fn precedente(etape: Etape) -> Option<Etape> {
     match etape {
         Etape::Compte => None,
-        Etape::Couleur => Some(Etape::Compte),
+        Etape::Courriel | Etape::Couleur => Some(Etape::Compte),
         Etape::Visage => Some(Etape::Couleur),
         Etape::Accessoires => Some(Etape::Visage),
         Etape::Micro => Some(Etape::Accessoires),
@@ -89,6 +95,7 @@ pub struct Bienvenue {
     reel: bool,
     focus: FocusHandle,
     compte: compte::Compte,
+    courriel: courriel::Courriel,
     appareils: appareils::Appareils,
 }
 
@@ -96,6 +103,7 @@ impl Bienvenue {
     pub fn new(etat: Entity<Etat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         let compte = compte::Compte::new(&etat, window, cx);
+        let courriel = courriel::Courriel::new(&etat, window, cx);
         let appareils = appareils::Appareils::new(&etat, window, cx);
         // Rien n'est sélectionné après un changement d'étape : reprendre le clavier.
         cx.observe_in(&etat, window, |vue, _, window, cx| {
@@ -104,7 +112,15 @@ impl Bienvenue {
             }
         })
         .detach();
-        let mut vue = Self { reel: etat.read(cx).client.is_some(), etat, focus, compte, appareils };
+        let reel = etat.read(cx).client.is_some();
+        let mut vue = Self { reel, etat, focus, compte, courriel, appareils };
+        if reel {
+            match vue.etat.read(cx).ecran {
+                Ecran::Bienvenue(Etape::Compte) => vue.chercher_serveur(cx),
+                Ecran::Bienvenue(Etape::Courriel) => vue.reprendre_courriel(window, cx),
+                _ => {}
+            }
+        }
         // L'écran précédent tient peut-être encore le clavier : le prendre dans tous les cas.
         vue.prendre_focus(window, cx);
         vue
@@ -113,6 +129,7 @@ impl Bienvenue {
     fn prendre_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.etat.read(cx).ecran {
             Ecran::Bienvenue(Etape::Compte) => self.compte.prendre_focus(window, cx),
+            Ecran::Bienvenue(Etape::Courriel) => self.courriel.prendre_focus(window, cx),
             _ => window.focus(&self.focus, cx),
         }
     }
@@ -137,6 +154,7 @@ impl Render for Bienvenue {
             return div().into_any_element();
         };
         let contenu = match etape {
+            Etape::Courriel => self.courriel(window, cx).into_any_element(),
             Etape::Micro => self.micro(window, cx).into_any_element(),
             Etape::Webcam => self.webcam(window, cx).into_any_element(),
             Etape::Pret => self.pret(window, cx).into_any_element(),
@@ -174,6 +192,7 @@ macro_rules! scene {
 
 pub fn scenes() -> Vec<Scene> {
     const COMPTE: Ecran = Ecran::Bienvenue(Etape::Compte);
+    const COURRIEL: Ecran = Ecran::Bienvenue(Etape::Courriel);
     const MICRO: Ecran = Ecran::Bienvenue(Etape::Micro);
     const WEBCAM: Ecran = Ecran::Bienvenue(Etape::Webcam);
     const PRET: Ecran = Ecran::Bienvenue(Etape::Pret);
@@ -185,6 +204,9 @@ pub fn scenes() -> Vec<Scene> {
         scene!("11-bienvenue-pris", false, COMPTE, PseudoPris, &[]),
         scene!("11-bienvenue-expiree", false, COMPTE, InvitationExpiree, &[]),
         scene!("11-bienvenue-envoi", false, COMPTE, Envoi, &[]),
+        scene!("inscription-sans-code", false, COMPTE, SansInvitation, &[]),
+        scene!("inscription-courriel", false, COURRIEL, Normale, &[]),
+        scene!("inscription-courriel-clair", true, COURRIEL, Refuse, &[]),
         scene!("15-micro", false, MICRO, Normale, &[]),
         scene!("15-micro-clair", true, MICRO, Normale, &[]),
         scene!("15-micro-liste", false, MICRO, Normale, &[(1345., 473.)]),
@@ -243,6 +265,147 @@ mod tests {
         cx.run_until_parked();
         cx.simulate_keystrokes("escape");
         assert_eq!(ecran(cx), Ecran::Bienvenue(Etape::Micro));
+    }
+
+    #[gpui_kit::test]
+    fn l_inscription_reprend_apres_une_fermeture(cx: &mut gpui_kit::TestAppContext) {
+        use std::sync::Arc;
+
+        use gpui_kit::{AppContext as _, base::Root};
+        use protocole::{
+            CodeErreur, ConfirmationAttendue, DisponibilitePseudo, IdUtilisateur,
+            OptionsInscription, ReponseInscription, Secret, Session,
+        };
+
+        use crate::{
+            faux_serveur::{EnMemoire, FauxServeur, attendre, personne, refuser, repondre},
+            preferences::{modifier, preferences},
+        };
+
+        const JETON: &str = "jeton-d-attente";
+        let moi = personne(1);
+        let session = Session { jeton: Secret("session".into()), utilisateur: moi.clone() };
+        let faux = FauxServeur::connecte(moi, move |demande, corps| {
+            let corps = String::from_utf8_lossy(corps);
+            match demande {
+                "GET /inscription/options" => repondre(&OptionsInscription { courriel: true }),
+                d if d.starts_with("GET /pseudos/") => {
+                    repondre(&DisponibilitePseudo { libre: true })
+                }
+                "POST /inscription" if corps.contains("a@b.fr") => {
+                    let jeton = Secret(JETON.into());
+                    let expire_le = crate::dates::maintenant() + 3_600_000;
+                    let attendue = ConfirmationAttendue { jeton, expire_le };
+                    repondre(&ReponseInscription::Confirmation(attendue))
+                }
+                "POST /inscription/confirmation"
+                    if corps.contains(JETON) && corps.contains("123456") =>
+                {
+                    repondre(&session)
+                }
+                "POST /inscription/confirmation" => {
+                    refuser(CodeErreur::ConfirmationRefusee, "Code faux.")
+                }
+                _ => refuser(CodeErreur::Introuvable, "Rien ici."),
+            }
+        });
+        let adresse = faux.adresse.clone();
+        let coffre = Arc::new(EnMemoire::default());
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            crate::initialiser(cx).unwrap();
+            reprise::ranger_dans(coffre.clone(), cx);
+            modifier(cx, |p| {
+                p.adresse = adresse;
+                p.inscription = Some(InscriptionEnCours::default());
+            });
+        });
+        // Une ouverture de l'application, sans session.
+        let ouvrir = |cx: &mut gpui_kit::TestAppContext| {
+            let client = faux.client.clone();
+            let (etat, vue) = cx.update(|cx| {
+                let etat = cx.new(|_| Etat {
+                    client: Some(client),
+                    ecran: Ecran::Connexion,
+                    ..Etat::new(IdUtilisateur(0), protocole::IdServeur(0))
+                });
+                brancher_inscription(&etat, cx);
+                (etat.clone(), etat)
+            });
+            let mut bienvenue = None;
+            let (_, cx) = cx.add_window_view(|window, cx| {
+                let vue = cx.new(|cx| Bienvenue::new(vue, window, cx));
+                bienvenue = Some(vue.clone());
+                Root::new(vue, window, cx)
+            });
+            (etat, bienvenue.unwrap(), cx.clone())
+        };
+        let ecran = |etat: &Entity<Etat>, cx: &mut gpui_kit::VisualTestContext| {
+            etat.read_with(cx, |e, _| e.ecran)
+        };
+
+        // Les champs sont gardés pendant la frappe, sauf le mot de passe.
+        let (etat, vue, mut fenetre) = ouvrir(cx);
+        assert_eq!(ecran(&etat, &mut fenetre), Ecran::Bienvenue(Etape::Compte));
+        vue.update_in(&mut fenetre, |v, window, cx| {
+            v.compte.remplir("Alexis", "a@b.fr", "mot-de-passe-long", window, cx);
+        });
+        fenetre.run_until_parked();
+        let garde = fenetre.update(|_, cx| serde_json::to_string(&preferences(cx)).unwrap());
+        assert!(garde.contains("a@b.fr") && !garde.contains("mot-de-passe-long"));
+
+        vue.update_in(&mut fenetre, |v, window, cx| v.creer(window, cx));
+        attendre("le code demandé", &mut fenetre, |cx| {
+            ecran(&etat, cx) == Ecran::Bienvenue(Etape::Courriel)
+        });
+        attendre("le jeton rangé", &mut fenetre, |_| {
+            coffre.0.lock().unwrap().get("inscription").is_some_and(|j| j == JETON)
+        });
+        let garde = fenetre.update(|_, cx| serde_json::to_string(&preferences(cx)).unwrap());
+        assert!(!garde.contains(JETON), "le jeton ne va pas dans les préférences");
+
+        // Rouverte, elle attend toujours le code. Un faux code se dit, le bon ouvre la session.
+        let (etat, vue, mut fenetre) = ouvrir(cx);
+        assert_eq!(ecran(&etat, &mut fenetre), Ecran::Bienvenue(Etape::Courriel));
+        attendre("le jeton relu", &mut fenetre, |cx| vue.read_with(cx, |v, _| v.courriel.prete()));
+        vue.update_in(&mut fenetre, |v, window, cx| v.courriel.taper("111 111", window, cx));
+        attendre("le refus", &mut fenetre, |cx| {
+            vue.read_with(cx, |v, _| v.courriel.refus() == Some("Code faux.".into()))
+        });
+        vue.update_in(&mut fenetre, |v, window, cx| v.courriel.taper("123 456", window, cx));
+        attendre("la session", &mut fenetre, |_| faux.jeton_garde("session"));
+        assert_eq!(
+            fenetre.update(|_, cx| suite_inscription(cx)),
+            Some(Ecran::Bienvenue(Etape::Couleur)),
+            "fermée à cet instant, elle rouvrirait sur le bonhomme"
+        );
+        etat.update(&mut fenetre, |e, cx| e.aller(Ecran::Bienvenue(Etape::Visage), cx));
+        fenetre.run_until_parked();
+        attendre("le jeton effacé", &mut fenetre, |_| coffre.0.lock().unwrap().is_empty());
+        assert_eq!(
+            fenetre.update(|_, cx| suite_inscription(cx)),
+            Some(Ecran::Bienvenue(Etape::Visage))
+        );
+        etat.update(&mut fenetre, |e, cx| e.aller(Ecran::Accueil, cx));
+        fenetre.run_until_parked();
+        assert!(fenetre.update(|_, cx| preferences(cx).inscription.is_none()));
+
+        // Sans jeton dans le trousseau, elle revient au compte et garde les champs.
+        fenetre.update(|_, cx| {
+            modifier(cx, |p| {
+                p.inscription = Some(InscriptionEnCours {
+                    etape: Etape::Courriel,
+                    pseudo: "Alexis".into(),
+                    ..Default::default()
+                });
+            });
+        });
+        let (etat, _, mut fenetre) = ouvrir(cx);
+        attendre("le retour au compte", &mut fenetre, |cx| {
+            ecran(&etat, cx) == Ecran::Bienvenue(Etape::Compte)
+        });
+        let gardee = fenetre.update(|_, cx| preferences(cx).inscription);
+        assert_eq!(gardee.unwrap().pseudo, "Alexis");
     }
 
     #[test]

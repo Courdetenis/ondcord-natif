@@ -43,6 +43,8 @@ pub(super) enum Situation {
     Vide,
     PseudoPris,
     InvitationExpiree,
+    /// Le serveur envoie du courriel : adresse demandée, code facultatif.
+    SansInvitation,
     Injoignable,
     /// Accès au micro ou à la caméra refusé, ou mot de passe faux.
     Refuse,

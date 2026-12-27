@@ -1,5 +1,7 @@
 //! La fenêtre : barre de titre, rail, colonne des salons, écran courant et fenêtre superposée.
 
+use std::sync::Arc;
+
 use crate::composants::mouvement;
 use gpui_kit::{
     AnyView, App, Context, Div, Entity, KeystrokeEvent, QuitMode, SharedString, TitlebarOptions,
@@ -42,6 +44,7 @@ pub fn lancer() {
         }
         let (config, cache) = branchement::dossiers();
         preferences::charger(config.join("reglages.json"), cx);
+        ecrans::ranger_inscription(Arc::new(client_reseau::TrousseauSysteme), cx);
         let (client, nouvelles) = match Client::demarrer(cache) {
             Ok(pret) => pret,
             Err(erreur) => {
@@ -97,6 +100,7 @@ impl Application {
             etat.fenetre_visible = window.is_visible();
         });
         crate::sons::brancher(etat.downgrade(), cx);
+        ecrans::brancher_inscription(&etat, cx);
         let suivi = etat.clone();
         cx.spawn(async move |_, cx| {
             while let Some(nouvelle) = nouvelles.next().await {
