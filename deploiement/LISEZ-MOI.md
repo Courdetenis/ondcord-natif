@@ -318,7 +318,7 @@ Les mises à jour gardent la clé. Pour la retirer ou en changer : dans `/opt/on
 - 32 sons par serveur, de 10 secondes au plus.
 - 25 Mo par fichier et 2 Go par personne. Supprimer un message libère ses fichiers, un jour après l'envoi au plus tôt.
 - Sous 5 Go libres sur le disque, le serveur refuse les nouveaux fichiers. Les messages passent toujours.
-- Exclure quelqu'un d'un serveur ferme tous les codes d'invitation de ce serveur : crées-en de nouveaux ensuite.
+- Exclure ou bannir quelqu'un d'un serveur ferme tous les codes d'invitation de ce serveur : crées-en de nouveaux ensuite.
 
 ## Divers
 

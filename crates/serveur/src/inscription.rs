@@ -188,7 +188,8 @@ pub async fn confirmer(
     let jeton = empreinte(&demande.jeton.0);
     let code: String = demande.code.chars().filter(|c| !c.is_whitespace()).take(7).collect();
     let mut a = etat.base.ecrire().await?;
-    let attente: Option<(Vec<u8>, String, String, String, Option<String>)> = sqlx::query_as(
+    type Attente = (Vec<u8>, String, String, String, Option<String>);
+    let attente: Option<Attente> = sqlx::query_as(
         "UPDATE inscriptions SET essais = essais + 1
          WHERE jeton = ? AND expire_le > ? AND essais < ?
          RETURNING code, pseudo, mot_de_passe, email, invitation",

@@ -35,7 +35,9 @@ const CALCUL_MAX: Duration = Duration::from_secs(20);
 const TRAME: usize = 960;
 /// La plus longue trame permise par Opus : 120 ms.
 const TRAME_MAX: usize = 5760;
-const DEBIT: i32 = 96_000;
+/// Bruits, claquements et cymbales demandent bien plus que la voix : à 96 kb/s, ils s'abîment.
+const DEBIT_MONO: i32 = 192_000;
+const DEBIT_STEREO: i32 = 320_000;
 /// Il faut 400 ms pour mesurer un volume : un son plus court est mesuré en boucle.
 const MESURE_MIN: usize = 19_200;
 
@@ -45,13 +47,22 @@ const MEMOIRE_MAX: u64 = 512 * 1024 * 1024;
 pub const COMMANDE: &str = "convertir-son";
 const DUREE: &str = "duree_ms=";
 
+/// Un ou deux canaux, entrelacés.
+struct Pcm {
+    son: Vec<f32>,
+    canaux: usize,
+}
+
+/// Le passage à garder, et son volume choisi : 1 pour le volume commun.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Decoupe {
+    pub debut_ms: u32,
+    pub fin_ms: u32,
+    pub volume: f32,
+}
+
 /// Convertit `entree` dans `sortie` et rend la durée, sans risque pour le serveur.
-pub fn convertir_a_part(
-    entree: &Path,
-    sortie: &Path,
-    debut_ms: u32,
-    fin_ms: u32,
-) -> anyhow::Result<u32> {
+pub fn convertir_a_part(entree: &Path, sortie: &Path, decoupe: Decoupe) -> anyhow::Result<u32> {
     let mut commande = Command::new(env::current_exe()?);
     #[cfg(not(test))]
     commande.arg(COMMANDE);
@@ -61,8 +72,9 @@ pub fn convertir_a_part(
         .env_clear()
         .env("ENTREE", entree)
         .env("SORTIE", sortie)
-        .env("DEBUT_MS", debut_ms.to_string())
-        .env("FIN_MS", fin_ms.to_string())
+        .env("DEBUT_MS", decoupe.debut_ms.to_string())
+        .env("FIN_MS", decoupe.fin_ms.to_string())
+        .env("VOLUME", decoupe.volume.to_string())
         .output()?;
     if !fini.status.success() {
         let erreurs = String::from_utf8_lossy(&fini.stderr);
@@ -86,35 +98,43 @@ pub fn enfant() -> anyhow::Result<()> {
             setrlimit(ressource, Rlimit { current: Some(max), maximum: Some(max) })?;
         }
     }
-    let nombre = |nom| anyhow::Ok(env::var(nom)?.parse::<u32>()?);
+    let decoupe = Decoupe {
+        debut_ms: env::var("DEBUT_MS")?.parse()?,
+        fin_ms: env::var("FIN_MS")?.parse()?,
+        volume: env::var("VOLUME")?.parse()?,
+    };
     let entree = File::open(env::var_os("ENTREE").context("ENTREE absente")?)?;
-    let (opus, duree) = convertir(entree, nombre("DEBUT_MS")?, nombre("FIN_MS")?)?;
+    let (opus, duree) = convertir(entree, decoupe)?;
     std::fs::write(env::var_os("SORTIE").context("SORTIE absente")?, opus)?;
     println!("\n{DUREE}{duree}");
     Ok(())
 }
 
-/// Le son découpé en Ogg Opus 48 kHz mono, et sa durée.
+/// Le son découpé en Ogg Opus 48 kHz, et sa durée. Un seul gain pour tout le passage : la dynamique
+/// d'origine reste.
 fn convertir(
     source: impl MediaSource + 'static,
-    debut_ms: u32,
-    fin_ms: u32,
+    decoupe: Decoupe,
 ) -> anyhow::Result<(Vec<u8>, u32)> {
-    let (mono, taux) = lire(source, debut_ms, fin_ms)?;
-    let mono = reechantillonner(&mono, taux);
-    let (volume, crete) = mesurer(&mono)?;
+    let (source, taux) = lire(source, decoupe.debut_ms, decoupe.fin_ms)?;
+    let source = reechantillonner(source, taux);
+    let (volume, crete) = mesurer(&source)?;
     ensure!(volume.is_finite(), "son silencieux");
-    let mut gain = (f64::from(SON_VOLUME_LUFS) - volume).min(f64::from(SON_PLAFOND_DBTP) - crete);
+    let marge = f64::from(SON_PLAFOND_DBTP) - crete;
+    let commun = (f64::from(SON_VOLUME_LUFS) - volume).min(marge);
+    let mut gain = (commun + 20.0 * f64::from(decoupe.volume).log10()).min(marge);
     for _ in 0..5 {
         let facteur = 10_f64.powf(gain / 20.0) as f32;
-        let son: Vec<f32> = mono.iter().map(|e| e * facteur).collect();
+        let son: Vec<f32> = source.son.iter().map(|e| e * facteur).collect();
+        let son = Pcm { son, canaux: source.canaux };
         let sortie = encoder(&son)?;
         // La compression déplace les crêtes : le plafond se juge sur ce qui sera entendu.
         let (relu, _) = lire(Cursor::new(sortie.clone()), 0, FIN_MAX_MS)?;
-        ensure!(relu.len() == son.len(), "{} échantillons relus sur {}", relu.len(), son.len());
+        let (lus, voulus) = (relu.son.len(), son.son.len());
+        ensure!(lus == voulus, "{lus} échantillons relus sur {voulus}");
         let exces = mesurer(&relu)?.1 - f64::from(SON_PLAFOND_DBTP);
         if exces <= 0.0 {
-            return Ok((sortie, u32::try_from(son.len() * 1000 / TAUX as usize)?));
+            return Ok((sortie, u32::try_from(voulus / son.canaux * 1000 / TAUX as usize)?));
         }
         gain -= exces + 0.05;
     }
@@ -126,12 +146,12 @@ enum Decodeur {
     Autre(Box<dyn AudioDecoder>),
 }
 
-/// La partie demandée, en mono, avec son taux d'origine.
+/// La partie demandée, avec son taux d'origine. Au-delà de deux canaux : en mono.
 fn lire(
     source: impl MediaSource + 'static,
     debut_ms: u32,
     fin_ms: u32,
-) -> anyhow::Result<(Vec<f32>, u32)> {
+) -> anyhow::Result<(Pcm, u32)> {
     let fin_calcul = Instant::now() + CALCUL_MAX;
     let source = MediaSourceStream::new(Box::new(source), Default::default());
     let mut fichier = symphonia::default::get_probe().probe(
@@ -146,8 +166,13 @@ fn lire(
     let id = piste.id;
     // Symphonia ne retire pas lui-même le silence de démarrage d'Opus.
     let mut a_passer = usize::try_from(piste.delay.unwrap_or(0))?;
+    let mut canaux = None;
     let mut decodeur = if parametres.codec == CODEC_ID_OPUS {
-        Decodeur::Opus(opus::Decoder::new(TAUX, Channels::Mono)?)
+        // Le nombre de canaux suit la version, dans l'en-tête « OpusHead ».
+        let stereo = parametres.extra_data.as_ref().is_some_and(|e| e.get(9) == Some(&2));
+        canaux = Some(if stereo { 2 } else { 1 });
+        let choix = if stereo { Channels::Stereo } else { Channels::Mono };
+        Decodeur::Opus(opus::Decoder::new(TAUX, choix)?)
     } else {
         let decodeurs = symphonia::default::get_codecs();
         Decodeur::Autre(decodeurs.make_audio_decoder(parametres, &Default::default())?)
@@ -164,14 +189,15 @@ fn lire(
         morceau.clear();
         let taux_ici = match &mut decodeur {
             Decodeur::Opus(decodeur) => {
-                brut.resize(TRAME_MAX, 0.0);
+                let canaux = canaux.unwrap_or(1);
+                brut.resize(TRAME_MAX * canaux, 0.0);
                 let Ok(lus) = decodeur.decode_float(&paquet.data, &mut brut, false) else {
                     continue;
                 };
                 let debut = a_passer.min(lus);
                 a_passer -= debut;
                 let fin = lus.saturating_sub(usize::try_from(paquet.trim_end.get())?).max(debut);
-                morceau.extend_from_slice(&brut[debut..fin]);
+                morceau.extend_from_slice(&brut[debut * canaux..fin * canaux]);
                 TAUX
             }
             Decodeur::Autre(decodeur) => {
@@ -180,10 +206,17 @@ fn lire(
                     Err(Error::DecodeError(_)) => continue,
                     Err(erreur) => return Err(erreur.into()),
                 };
-                let canaux = decode.spec().channels().count();
-                ensure!(canaux > 0, "aucun canal");
+                let recus = decode.spec().channels().count();
+                ensure!(recus > 0, "aucun canal");
                 decode.copy_to_vec_interleaved::<f32>(&mut brut);
-                morceau.extend(brut.chunks(canaux).map(|c| c.iter().sum::<f32>() / canaux as f32));
+                let ici = if recus == 2 { 2 } else { 1 };
+                ensure!(*canaux.get_or_insert(ici) == ici, "canaux changeants");
+                if ici == 2 {
+                    morceau.extend_from_slice(&brut);
+                } else {
+                    morceau
+                        .extend(brut.chunks(recus).map(|c| c.iter().sum::<f32>() / recus as f32));
+                }
                 decode.spec().rate()
             }
         };
@@ -191,9 +224,9 @@ fn lire(
         ensure!(TAUX_ACCEPTES.contains(&taux_ici), "taux de {taux_ici} Hz");
         let instant = |ms: u32| u64::from(ms) * u64::from(taux_ici) / 1000;
         let fin = instant(fin_ms);
-        for echantillon in &morceau {
+        for trame in morceau.chunks(canaux.unwrap_or(1)) {
             if (instant(debut_ms)..fin).contains(&position) {
-                son.push(if echantillon.is_finite() { *echantillon } else { 0.0 });
+                son.extend(trame.iter().map(|e| if e.is_finite() { *e } else { 0.0 }));
             }
             position += 1;
         }
@@ -202,57 +235,75 @@ fn lire(
         }
     }
     ensure!(!son.is_empty(), "rien à garder");
-    Ok((son, taux.context("aucun son")?))
+    Ok((Pcm { son, canaux: canaux.unwrap_or(1) }, taux.context("aucun son")?))
 }
 
 /// Interpolation par sinus cardinal fenêtré : sans repli quand le taux baisse.
-fn reechantillonner(son: &[f32], taux: u32) -> Vec<f32> {
+fn reechantillonner(source: Pcm, taux: u32) -> Pcm {
     const LOBES: f64 = 24.0;
     if taux == TAUX {
-        return son.to_vec();
+        return source;
     }
+    let Pcm { son, canaux } = source;
+    let trames = son.len() / canaux;
     let pas = f64::from(taux) / f64::from(TAUX);
     let coupure = (1.0 / pas).min(1.0) * 0.97;
     let portee = LOBES / coupure;
-    let sortie = (son.len() as f64 / pas).round().max(1.0) as usize;
-    (0..sortie)
-        .map(|i| {
+    let sortie = (trames as f64 / pas).round().max(1.0) as usize;
+    let son = (0..sortie * canaux)
+        .map(|rang| {
+            let (i, canal) = (rang / canaux, rang % canaux);
             let centre = i as f64 * pas;
             let debut = (centre - portee).ceil().max(0.0) as usize;
-            let fin = ((centre + portee) as usize + 1).min(son.len());
+            let fin = ((centre + portee) as usize + 1).min(trames);
             let somme: f64 = (debut..fin)
                 .map(|k| {
                     let ecart = centre - k as f64;
                     let x = PI * ecart * coupure;
                     let sinc = if x.abs() < 1e-9 { 1.0 } else { x.sin() / x };
                     let fenetre = 0.5 + 0.5 * (PI * ecart / portee).cos();
-                    f64::from(son[k]) * coupure * sinc * fenetre
+                    f64::from(son[k * canaux + canal]) * coupure * sinc * fenetre
                 })
                 .sum();
             somme as f32
         })
-        .collect()
+        .collect();
+    Pcm { son, canaux }
 }
 
-/// Volume intégré en LUFS et crête réelle en dBTP.
-fn mesurer(son: &[f32]) -> anyhow::Result<(f64, f64)> {
-    let mut crete = EbuR128::new(1, TAUX, Mode::TRUE_PEAK)?;
+/// Volume intégré en LUFS et crête réelle en dBTP. Le volume est la moyenne des canaux : un même son
+/// en mono ou en stéréo donne le même.
+fn mesurer(Pcm { son, canaux }: &Pcm) -> anyhow::Result<(f64, f64)> {
+    let canaux = *canaux;
+    let mut crete = EbuR128::new(canaux as u32, TAUX, Mode::TRUE_PEAK)?;
     crete.add_frames_f32(son)?;
     // Vide le filtre de mesure.
-    crete.add_frames_f32(&[0.0; 64])?;
-    let boucle: Vec<f32> = son.iter().copied().cycle().take(son.len().max(MESURE_MIN)).collect();
-    let mut volume = EbuR128::new(1, TAUX, Mode::I)?;
+    crete.add_frames_f32(&vec![0.0; 64 * canaux])?;
+    let boucle: Vec<f32> =
+        son.iter().copied().cycle().take(son.len().max(MESURE_MIN * canaux)).collect();
+    let mut volume = EbuR128::new(canaux as u32, TAUX, Mode::I)?;
     volume.add_frames_f32(&boucle)?;
-    Ok((volume.loudness_global()?, 20.0 * crete.true_peak(0)?.log10()))
+    let mut plus_haute = 0.0_f64;
+    for canal in 0..canaux {
+        plus_haute = plus_haute.max(crete.true_peak(canal as u32)?);
+    }
+    let volume = volume.loudness_global()? - 10.0 * (canaux as f64).log10();
+    Ok((volume, 20.0 * plus_haute.log10()))
 }
 
-fn encoder(son: &[f32]) -> anyhow::Result<Vec<u8>> {
-    let mut encodeur = opus::Encoder::new(TAUX, Channels::Mono, Application::Audio)?;
-    encodeur.set_bitrate(Bitrate::Bits(DEBIT))?;
+fn encoder(Pcm { son, canaux }: &Pcm) -> anyhow::Result<Vec<u8>> {
+    let canaux = *canaux;
+    let (choix, debit) = match canaux {
+        2 => (Channels::Stereo, DEBIT_STEREO),
+        _ => (Channels::Mono, DEBIT_MONO),
+    };
+    let mut encodeur = opus::Encoder::new(TAUX, choix, Application::Audio)?;
+    encodeur.set_bitrate(Bitrate::Bits(debit))?;
     let avance = usize::try_from(encodeur.get_lookahead()?)?;
-    let total = avance + son.len();
+    let total = avance + son.len() / canaux;
 
-    let mut entete = b"OpusHead\x01\x01".to_vec();
+    let mut entete = b"OpusHead\x01".to_vec();
+    entete.push(u8::try_from(canaux)?);
     entete.extend(u16::try_from(avance)?.to_le_bytes());
     entete.extend(TAUX.to_le_bytes());
     entete.extend([0; 3]);
@@ -264,8 +315,9 @@ fn encoder(son: &[f32]) -> anyhow::Result<Vec<u8>> {
     sortie.write_packet(etiquettes, 1, PacketWriteEndInfo::EndPage, 0)?;
     let trames = total.div_ceil(TRAME);
     for i in 0..trames {
-        let mut trame: Vec<f32> = son.iter().skip(i * TRAME).take(TRAME).copied().collect();
-        trame.resize(TRAME, 0.0);
+        let longueur = TRAME * canaux;
+        let mut trame: Vec<f32> = son.iter().skip(i * longueur).take(longueur).copied().collect();
+        trame.resize(longueur, 0.0);
         let paquet = encodeur.encode_vec_float(&trame, 4000)?;
         let suite = if i + 1 == trames {
             PacketWriteEndInfo::EndStream
@@ -286,6 +338,14 @@ mod tests {
     const FLAC: &[u8] = include_bytes!("../essais/son.flac");
     const VORBIS: &[u8] = include_bytes!("../essais/son.ogg");
     const OPUS: &[u8] = include_bytes!("../essais/son-opus.ogg");
+
+    fn extrait(debut_ms: u32, fin_ms: u32) -> Decoupe {
+        Decoupe { debut_ms, fin_ms, volume: 1.0 }
+    }
+
+    fn mono(son: Vec<f32>) -> Pcm {
+        Pcm { son, canaux: 1 }
+    }
 
     fn wav(taux: u32, canaux: u16, son: &[f32]) -> Vec<u8> {
         let octets = son.len() as u32 * 2 * u32::from(canaux);
@@ -314,7 +374,7 @@ mod tests {
             .collect()
     }
 
-    fn relire(opus: Vec<u8>) -> (Vec<f32>, f64, f64) {
+    fn relire(opus: Vec<u8>) -> (Pcm, f64, f64) {
         let (son, taux) = lire(Cursor::new(opus), 0, FIN_MAX_MS).unwrap();
         assert_eq!(taux, TAUX);
         let (volume, crete) = mesurer(&son).unwrap();
@@ -327,17 +387,50 @@ mod tests {
         for (nom, source) in
             [("wav", &wav[..]), ("mp3", MP3), ("flac", FLAC), ("vorbis", VORBIS), ("opus", OPUS)]
         {
-            let (opus, duree) = convertir(Cursor::new(source.to_vec()), 200, 700).unwrap();
+            let (opus, duree) = convertir(Cursor::new(source.to_vec()), extrait(200, 700)).unwrap();
             assert_eq!(&opus[..4], b"OggS", "{nom}");
             assert_eq!(duree, 500, "{nom}");
             let (son, volume, crete) = relire(opus);
-            assert_eq!(son.len(), 24_000, "{nom}");
+            assert_eq!(son.son.len(), 24_000 * son.canaux, "{nom}");
             assert!((volume - f64::from(SON_VOLUME_LUFS)).abs() < 0.3, "{nom} : {volume} LUFS");
             assert!(crete <= f64::from(SON_PLAFOND_DBTP), "{nom} : {crete} dBTP");
             // Toujours la même note : ni ralentie, ni accélérée.
-            let passages = son.windows(2).filter(|p| (p[0] < 0.0) != (p[1] < 0.0)).count();
+            let passages =
+                premier(&son).windows(2).filter(|p| (p[0] < 0.0) != (p[1] < 0.0)).count();
             assert!((980..=1020).contains(&passages), "{nom} : {passages}");
         }
+    }
+
+    fn premier(son: &Pcm) -> Vec<f32> {
+        son.son.iter().step_by(son.canaux).copied().collect()
+    }
+
+    /// À gauche une note, à droite une autre, en 44,1 kHz : chacune reste de son côté.
+    #[test]
+    fn stereo_et_volume_choisi() {
+        let (gauche, droite) = (sinus(44_100, 500.0, 0.1, 1000), sinus(44_100, 2000.0, 0.05, 1000));
+        let mut octets = wav(44_100, 2, &gauche);
+        let debut = octets.len() - gauche.len() * 4;
+        for (trame, e) in octets[debut..].chunks_mut(4).zip(&droite) {
+            trame[2..].copy_from_slice(&((e * 32767.0) as i16).to_le_bytes());
+        }
+        let avec = |volume| {
+            let decoupe = Decoupe { volume, ..extrait(0, 1000) };
+            relire(convertir(Cursor::new(octets.clone()), decoupe).unwrap().0)
+        };
+        let (son, commun, _) = avec(1.0);
+        assert_eq!((son.canaux, son.son.len()), (2, 96_000));
+        for (cote, note) in [(0, 500), (1, 2000)] {
+            let canal: Vec<f32> = son.son.iter().skip(cote).step_by(2).copied().collect();
+            let passages = canal.windows(2).filter(|p| (p[0] < 0.0) != (p[1] < 0.0)).count();
+            assert!(passages.abs_diff(2 * note) <= 40, "{note} Hz : {passages}");
+        }
+        assert!((commun - f64::from(SON_VOLUME_LUFS)).abs() < 0.3, "{commun}");
+        assert!((avec(0.5).1 - commun + 6.02).abs() < 0.3);
+        let (_, fort, crete) = avec(1.5);
+        assert!((fort - commun - 3.52).abs() < 0.3, "{fort}");
+        assert!(crete <= f64::from(SON_PLAFOND_DBTP));
+        assert!(avec(0.0).2 < -200.0);
     }
 
     #[test]
@@ -347,13 +440,14 @@ mod tests {
         for i in (0..96_000).step_by(12_000) {
             claquements[i..i + 20].fill(0.9);
         }
-        let (opus, _) = convertir(Cursor::new(wav(48_000, 1, &claquements)), 0, 2000).unwrap();
+        let (opus, _) =
+            convertir(Cursor::new(wav(48_000, 1, &claquements)), extrait(0, 2000)).unwrap();
         let (_, volume, crete) = relire(opus);
         assert!(crete <= f64::from(SON_PLAFOND_DBTP) && crete > -3.0, "{crete} dBTP");
         assert!(volume < f64::from(SON_VOLUME_LUFS), "{volume} LUFS");
         // Trop court pour une mesure normale.
         let court = wav(8_000, 1, &sinus(8_000, 500.0, 0.5, 60));
-        let (opus, duree) = convertir(Cursor::new(court.clone()), 0, 10_000).unwrap();
+        let (opus, duree) = convertir(Cursor::new(court.clone()), extrait(0, 10_000)).unwrap();
         assert_eq!(duree, 60);
         assert!((relire(opus).1 - f64::from(SON_VOLUME_LUFS)).abs() < 1.0);
         for (source, debut, fin) in [
@@ -363,20 +457,22 @@ mod tests {
             (wav(48_000, 1, &[]), 0, 1000),
             (b"RIFF....WAVE".to_vec(), 0, 1000),
         ] {
-            assert!(convertir(Cursor::new(source), debut, fin).is_err());
+            assert!(convertir(Cursor::new(source), extrait(debut, fin)).is_err());
         }
     }
 
     #[test]
     fn changement_de_taux_sans_repli() {
-        let amplitude =
-            |son: &[f32]| son[2000..son.len() - 2000].iter().fold(0.0, |m, e| e.abs().max(m));
+        let amplitude = |son: &Pcm| {
+            let son = &son.son;
+            son[2000..son.len() - 2000].iter().fold(0.0, |m, e| e.abs().max(m))
+        };
         for taux in [22_050, 44_100, 96_000, 192_000] {
-            let son = reechantillonner(&sinus(taux, 5000.0, 0.5, 200), taux);
-            assert_eq!(son.len(), 9600, "{taux}");
+            let son = reechantillonner(mono(sinus(taux, 5000.0, 0.5, 200)), taux);
+            assert_eq!(son.son.len(), 9600, "{taux}");
             assert!((amplitude(&son) - 0.5).abs() < 0.01, "{taux} : {}", amplitude(&son));
         }
-        let ultrason = reechantillonner(&sinus(96_000, 30_000.0, 0.5, 200), 96_000);
+        let ultrason = reechantillonner(mono(sinus(96_000, 30_000.0, 0.5, 200)), 96_000);
         assert!(amplitude(&ultrason) < 0.001);
     }
 
@@ -437,12 +533,12 @@ mod tests {
         std::fs::create_dir_all(&dossier).unwrap();
         let (entree, sortie) = (dossier.join("entree"), dossier.join("sortie"));
         std::fs::write(&entree, VORBIS).unwrap();
-        assert_eq!(convertir_a_part(&entree, &sortie, 200, 700).unwrap(), 500);
+        assert_eq!(convertir_a_part(&entree, &sortie, extrait(200, 700)).unwrap(), 500);
         assert!(std::fs::read(&sortie).unwrap().starts_with(b"OggS"));
         let bombe = bombe();
         assert!(bombe.len() < 20_000, "{}", bombe.len());
         std::fs::write(&entree, bombe).unwrap();
-        let erreur = convertir_a_part(&entree, &sortie, 200, 700).unwrap_err().to_string();
+        let erreur = convertir_a_part(&entree, &sortie, extrait(200, 700)).unwrap_err().to_string();
         std::fs::remove_dir_all(&dossier).unwrap();
         assert!(erreur.contains("memory allocation"), "{erreur}");
     }
@@ -466,7 +562,7 @@ mod tests {
                 }
                 abime.truncate(abime.len() - tirer(abime.len() / 2));
                 let debut = Instant::now();
-                let _ = convertir(Cursor::new(abime), 0, 1000);
+                let _ = convertir(Cursor::new(abime), extrait(0, 1000));
                 assert!(debut.elapsed() < CALCUL_MAX);
             }
         }

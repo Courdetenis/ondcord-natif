@@ -1513,6 +1513,12 @@ async fn soundboard() {
         let reponse = e.ajouter_son(&bob, serveur, infos, SON.into()).await;
         refuse(reponse, CodeErreur::Invalide);
     }
+    for volume in [-0.1, 1.6] {
+        let mut infos = infos_son();
+        infos["volume"] = json!(volume);
+        let reponse = e.ajouter_son(&bob, serveur, infos, SON.into()).await;
+        refuse(reponse, CodeErreur::Invalide);
+    }
     let loin = json!({"nom": "x", "icone": "x", "couleur": "ciel", "debut_ms": 700_000, "fin_ms": 700_100});
     refuse(e.ajouter_son(&bob, serveur, loin, SON.into()).await, CodeErreur::Invalide);
     for faux in [&b"du texte"[..], b"\x89PNG\r\n\x1a\n", b"ID3", &[0xFF, 0xFB, 0, 0]] {

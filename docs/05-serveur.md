@@ -39,14 +39,27 @@ LiveKit envoie une copie par spectateur.
 ## API
 
 - Comptes, sessions, invitations, profils, bonshommes
-- Serveurs, salons, rôles, messages, réactions, lecture
+- Serveurs, catégories, salons, rôles, bannis, messages, réactions, lecture
+- Recherche par auteur, personne appelée, contenu, dates, salon et messages épinglés
+- Réglages de notification, statut, présence à durée, notes privées
 - Amis, messages privés, blocages, présence
-- Soundboard : envoi, contrôle, conversion en Opus, volume normalisé côté serveur
+- Appels entre deux amis, ou deux personnes d'un même serveur, dans leur conversation privée
+- Soundboard : envoi, contrôle, conversion en Opus (192 kb/s en mono, 320 kb/s en stéréo), volume normalisé côté serveur
 - Jetons LiveKit limités à un salon, valables 10 minutes pour la connexion
 - Webhooks LiveKit avec signature vérifiée
 - `GET /sante` pour Docker
 
 Base SQLite en mode WAL, migrations versionnées, un seul écrivain. Fichiers sur disque, nommés par leur empreinte.
+
+### Salon privé
+
+Un salon peut être réservé à des membres choisis (`reserve_a`). Le propriétaire et les administrateurs voient toujours tous les salons. Pour les autres, un salon privé n'existe pas : ni son nom, ni ses messages, ni qui y parle, et toute demande répond « introuvable ». Le nom des catégories, lui, est visible de tout le serveur.
+
+Une seule règle décide partout : la vue `acces` de `crates/serveur/src/vues.sql`. Un événement qui porte un salon est vérifié au moment de l'envoi, pas au moment de l'écriture. Chaque serveur garde au moins un salon de discussion ouvert à tous.
+
+### Bannis
+
+Bannir quelqu'un l'exclut, ferme tous les codes d'invitation du serveur, et refuse les suivants à ce compte.
 
 ## Administration
 
