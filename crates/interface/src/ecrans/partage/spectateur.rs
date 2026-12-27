@@ -17,6 +17,7 @@ use super::{
 };
 use crate::{
     composants::*,
+    ecrans::discussion::{actions, annonce},
     etat::{Ecran, Etat, Superposition},
     images::{VueVideo, regarder},
     jetons::{self, e},
@@ -148,19 +149,6 @@ impl Spectateur {
         let nom = self.etat.read(cx).nom(self.qui);
         let cadre =
             div().id("video").group("video").relative().flex_1().min_h_0().overflow_hidden();
-        let message = |dessin, titre: String, detail: &'static str| {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(e(4.))
-                .bg(c.b2)
-                .child(icone(dessin, c.discret).size(e(16.)))
-                .child(div().titre(jetons::TITRE_20).child(titre))
-                .child(div().text_color(c.secondaire).child(detail))
-        };
         // Toujours atteignable au clavier, visible au survol seulement : la maquette ne l'a pas.
         let retour = Button::new("retour-salon")
             .accessibility_label("Retour au salon")
@@ -191,19 +179,28 @@ impl Spectateur {
         };
         match flux {
             Flux::Termine => cadre.child(
-                message("screencast", format!("{nom} a arrêté de partager"), "Le vocal continue.")
-                    .child(
-                        Bouton::new("retour-fin", "Retour au salon")
-                            .principal()
-                            .on_click(cx.listener(|vue, _, window, cx| vue.retour(window, cx))),
-                    ),
+                annonce(
+                    "screencast",
+                    format!("{nom} a arrêté de partager"),
+                    "Le vocal continue.",
+                    cx,
+                )
+                .bg(c.b2)
+                .child(actions([Bouton::new("retour-fin", "Retour au salon")
+                    .grand()
+                    .principal()
+                    .on_click(cx.listener(|vue, _, window, cx| vue.retour(window, cx)))])),
             ),
             Flux::Demarre => cadre
-                .child(message(
-                    "spinner",
-                    format!("Le partage de {nom} démarre"),
-                    "L'image arrive dans un instant.",
-                ))
+                .child(
+                    annonce(
+                        "spinner",
+                        format!("Le partage de {nom} démarre"),
+                        "L'image arrive dans un instant.",
+                        cx,
+                    )
+                    .bg(c.b2),
+                )
                 .child(
                     haut_centre().child(retour.opacity(0.).group_hover("video", |s| s.opacity(1.))),
                 ),

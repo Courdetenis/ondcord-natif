@@ -34,7 +34,7 @@ use self::{
 };
 pub(crate) use self::{
     fil::{Depot, cle, extrait},
-    panneaux::annonce,
+    panneaux::{actions, annonce},
 };
 use crate::{
     branchement::{attendre, marquer_lu},
@@ -692,11 +692,10 @@ impl Discussion {
                     "Vérifie ta connexion, puis réessaie.",
                     cx,
                 )
-                .child(
-                    Bouton::new("relire", "Réessayer")
-                        .principal()
-                        .on_click(move |_, _, cx| vue.update(cx, Self::lire)),
-                )
+                .child(panneaux::actions([Bouton::new("relire", "Réessayer")
+                    .grand()
+                    .principal()
+                    .on_click(move |_, _, cx| vue.update(cx, Self::lire))]))
                 .into_any_element()
             }
             Charge::Pret if self.ids.is_empty() => panneaux::annonce(

@@ -77,6 +77,11 @@ pub fn annonce(
         .child(div().text_color(c.secondaire).child(detail.into()))
 }
 
+/// Les boutons d'une [`annonce`], toujours à la même distance de sa phrase.
+pub fn actions(boutons: impl IntoIterator<Item = Bouton>) -> Div {
+    div().flex().gap(e(3.)).mt(e(4.)).children(boutons)
+}
+
 /// Silhouettes immobiles : rien ne se redessine en attendant.
 pub fn chargement(cx: &App) -> AnyElement {
     let c = couleurs(cx);

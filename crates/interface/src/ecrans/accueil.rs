@@ -4,12 +4,14 @@ use client_reseau::Liaison;
 use gpui_kit::{Context, Entity, FocusHandle, Window, div, prelude::*};
 use protocole::Role;
 
-use super::{Scene, discussion::annonce};
+use super::{
+    Scene,
+    discussion::{actions, annonce},
+};
 use crate::{
     composants::Bouton,
     etat::{Ecran, Etat, Superposition},
     exemple,
-    jetons::e,
     theme::couleurs,
 };
 
@@ -87,17 +89,10 @@ impl Render for Accueil {
             ],
             Some(_) => Vec::new(),
         };
-        div()
-            .size_full()
-            .track_focus(&self.focus)
-            .bg(couleurs(cx).b2)
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(e(6.))
-            .child(annonce(dessin, titre, detail, cx).h_auto())
-            .child(div().flex().gap(e(3.)).children(boutons))
+        div().size_full().track_focus(&self.focus).bg(couleurs(cx).b2).child(
+            annonce(dessin, titre, detail, cx)
+                .when(!boutons.is_empty(), |d| d.child(actions(boutons))),
+        )
     }
 }
 
