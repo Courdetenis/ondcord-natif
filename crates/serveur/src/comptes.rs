@@ -19,8 +19,8 @@ use protocole::{
     ChangementMotDePasse, CodeErreur, Connexion, EtatComplet, IdUtilisateur, ModificationProfil,
     Presence, Secret, Session, Utilisateur,
     limites::{
-        DESCRIPTION_MAX, MOT_DE_PASSE_MAX, MOT_DE_PASSE_MIN, PSEUDO_MAX, PSEUDO_MIN, cle_pseudo,
-        mot_de_passe_valide, pseudo_valide,
+        DESCRIPTION_MAX, MOT_DE_PASSE_MAX, MOT_DE_PASSE_MIN, PSEUDO_MAX, PSEUDO_MIN, STATUT_MAX,
+        cle_pseudo, mot_de_passe_valide, pseudo_valide,
     },
 };
 use sha2::{Digest, Sha256};
@@ -309,6 +309,16 @@ pub async fn modifier_profil(
             format!("La description a {DESCRIPTION_MAX} caractères au plus."),
         );
     }
+    if demande
+        .statut
+        .as_ref()
+        .is_some_and(|s| s.trim().chars().count() > STATUT_MAX || s.contains(char::is_control))
+    {
+        return refus(
+            CodeErreur::Invalide,
+            format!("Un statut a {STATUT_MAX} caractères au plus."),
+        );
+    }
     if demande.presence == Some(Presence::HorsLigne) {
         return refus(CodeErreur::Invalide, "Choisis « Invisible » pour paraître hors ligne.");
     }
@@ -320,7 +330,9 @@ pub async fn modifier_profil(
         "UPDATE utilisateurs SET pseudo = coalesce(?1, pseudo), cle = coalesce(?2, cle),
          description = coalesce(?3, description), bonhomme = coalesce(?4, bonhomme),
          vu_le = CASE WHEN ?5 = 'invisible' AND presence <> ?5 THEN ?6 ELSE vu_le END,
-         presence = coalesce(?5, presence) WHERE id = ?7",
+         presence = coalesce(?5, presence),
+         presence_jusqu_a = iif(?5 IS NULL, presence_jusqu_a, ?8),
+         statut = iif(?9 IS NULL, statut, nullif(?9, '')) WHERE id = ?7",
     )
     .bind(&demande.pseudo)
     .bind(demande.pseudo.as_deref().map(cle_pseudo))
@@ -329,6 +341,8 @@ pub async fn modifier_profil(
     .bind(presence)
     .bind(maintenant())
     .bind(moi.id)
+    .bind(demande.presence_jusqu_a)
+    .bind(demande.statut.as_deref().map(str::trim))
     .execute(&mut *a)
     .await;
     if let Err(sqlx::Error::Database(e)) = &resultat
@@ -386,8 +400,12 @@ pub async fn etat_complet(State(etat): App, moi: Moi) -> Resultat<Json<EtatCompl
     }
     Ok(Json(EtatComplet {
         moi: IdUtilisateur(moi),
-        categories: Vec::new(),
-        reglages: Vec::new(),
+        categories: lire!(
+            "SELECT json FROM categories_json
+             WHERE serveur IN (SELECT serveur FROM membres WHERE utilisateur = ?)
+             ORDER BY serveur, position, id"
+        ),
+        reglages: lire!("SELECT json FROM reglages_json WHERE utilisateur = ?"),
         utilisateurs: lire!("SELECT json FROM vus WHERE moi = ?"),
         relations: lire!("SELECT json FROM relations_json WHERE utilisateur = ?"),
         serveurs: lire!(
@@ -400,7 +418,7 @@ pub async fn etat_complet(State(etat): App, moi: Moi) -> Resultat<Json<EtatCompl
         ),
         salons: lire!(
             "SELECT json FROM salons_json
-             WHERE serveur IN (SELECT serveur FROM membres WHERE utilisateur = ?)
+             WHERE id IN (SELECT salon FROM acces WHERE utilisateur = ?)
              ORDER BY serveur, position, id"
         ),
         conversations: lire!("SELECT json FROM conversations_json WHERE moi = ?"),
@@ -417,7 +435,7 @@ pub async fn etat_complet(State(etat): App, moi: Moi) -> Resultat<Json<EtatCompl
         ),
         vocaux: lire!(
             "SELECT json FROM vocaux_json
-             WHERE serveur IN (SELECT serveur FROM membres WHERE utilisateur = ?)"
+             WHERE salon IN (SELECT salon FROM acces WHERE utilisateur = ?)"
         ),
         dernier_evenement: base::dernier_numero(&mut cx).await?.try_into()?,
     }))
@@ -436,6 +454,25 @@ pub async fn annoncer_connexion(etat: &Etat, id: i64, connecte: bool) -> Resulta
     .bind(connecte)
     .bind(maintenant())
     .bind(id)
+    .execute(&mut *a)
+    .await?;
+    a.publier_vues(&avant).await?;
+    Ok(a.valider().await?)
+}
+
+/// Rend « en ligne » ceux dont la présence choisie est arrivée à son heure.
+pub async fn terminer_presences(etat: &Etat) -> Resultat<()> {
+    let echues = "SELECT 1 FROM utilisateurs WHERE presence_jusqu_a <= ?";
+    if !existe(&mut *etat.base.lire().await?, echues, &[maintenant()]).await? {
+        return Ok(());
+    }
+    let mut a = etat.base.ecrire().await?;
+    let avant = a.vues().await?;
+    sqlx::query(
+        "UPDATE utilisateurs SET presence = 'en_ligne', presence_jusqu_a = NULL
+         WHERE presence_jusqu_a <= ?",
+    )
+    .bind(maintenant())
     .execute(&mut *a)
     .await?;
     a.publier_vues(&avant).await?;

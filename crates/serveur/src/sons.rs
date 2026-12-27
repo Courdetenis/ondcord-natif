@@ -5,6 +5,7 @@ use crate::{
     base::{Cible, existe, texte, un},
     comptes::Moi,
     conversion::FIN_MAX_MS,
+    direct::diffuser,
     echec::{Echec, Resultat, echec, introuvable, refus},
     fichiers::{self, Usage},
     serveurs::{exiger, nom_valide},
@@ -19,7 +20,7 @@ use protocole::{
     *,
 };
 use sqlx::SqliteConnection;
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 use tokio::time::timeout;
 
 const INFOS_DELAI: Duration = Duration::from_secs(5);
@@ -177,9 +178,5 @@ pub async fn jouer(etat: &Etat, moi: Moi, son: IdSon) -> Resultat<()> {
         return refus(CodeErreur::TropRapide, "Un son par seconde au plus.");
     }
     let par = IdUtilisateur(moi.id);
-    let contenu = Ephemere::SonJoue { salon: IdSalon(salon), son, par };
-    let message = serde_json::to_string(&MessageServeur::Ephemere { contenu })?;
-    // Personne à l'écoute : rien à faire.
-    let _ = etat.ephemeres.send(Arc::new((presents, message)));
-    Ok(())
+    diffuser(etat, presents, Ephemere::SonJoue { salon: IdSalon(salon), son, par })
 }

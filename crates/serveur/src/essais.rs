@@ -34,6 +34,7 @@ use tower::ServiceExt;
 
 mod inscription;
 mod migration;
+mod salons;
 
 const CODE: &str = "code-de-test-0123456789";
 const SECRET: &str = "secret-de-test-0123456789-0123456789";
@@ -961,7 +962,6 @@ async fn salons_et_messages() {
     {
         refuse(e.ecrire(&bob, texte, "x", &texte_).await, code);
     }
-    refuse(e.ecrire(&bob, vocal, "x", "x").await, CodeErreur::Introuvable);
     for i in 0..5 {
         reussi(e.ecrire(&bob, texte, &format!("b{i}"), &format!("n° {i}")).await);
     }
@@ -1109,9 +1109,7 @@ async fn amis_blocages_et_prives() {
     assert_eq!(e.etat_de(&alice).await.lectures[0].non_lus, 1);
     let profil: Profil = e.lire(&alice, &format!("/utilisateurs/{}", bob.id)).await;
     assert!(profil.amis_depuis.is_some());
-    // Une conversation n'a pas de vocal, ni de réglages de serveur.
-    let vocal = format!("/salons/{salon}/vocal");
-    refuse(e.faire(&alice, "POST", &vocal, Value::Null).await, CodeErreur::Invalide);
+    // Une conversation n'a pas de réglages de serveur.
     let chemin = format!("/salons/{salon}");
     refuse(e.faire(&alice, "DELETE", &chemin, Value::Null).await, CodeErreur::Introuvable);
     let chemin = format!("/messages/{}", message.id.0);

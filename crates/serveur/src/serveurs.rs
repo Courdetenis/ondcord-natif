@@ -1,11 +1,12 @@
-//! Serveurs, membres, rôles, invitations et salons.
+//! Serveurs, membres, rôles et invitations.
 
 use crate::{
     App, Etat,
     base::{Action, Cible, dernier_numero, existe, liste, maintenant, texte, un},
-    comptes::Moi,
+    comptes::{Moi, vu_par},
     echec::{Resultat, introuvable, refus},
     limites::{Ip, Limites, alea},
+    salons::{inserer_salon, lire_salon, publier_salon},
     vocal,
 };
 use axum::{
@@ -20,7 +21,6 @@ use std::{collections::BTreeSet, time::Duration};
 /// Aussi la limite des champs de l'application.
 const NOM_MAX: usize = 40;
 const SERVEURS_MAX: i64 = 50;
-const SALONS_MAX: i64 = 100;
 const INVITATIONS_MAX: i64 = 50;
 const VIDE: StatusCode = StatusCode::NO_CONTENT;
 
@@ -82,6 +82,72 @@ async fn lire_serveur(cx: &mut SqliteConnection, id: i64) -> Resultat<Serveur> {
     }
 }
 
+/// Qui voit quel salon de ce serveur : (personne, salon).
+type Acces = BTreeSet<(i64, i64)>;
+
+pub async fn acces(cx: &mut SqliteConnection, serveur: i64) -> sqlx::Result<Acces> {
+    let paires: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT utilisateur, salon FROM acces WHERE serveur = ?")
+            .bind(serveur)
+            .fetch_all(cx)
+            .await?;
+    Ok(paires.into_iter().collect())
+}
+
+/// Après un changement de rôle ou d'invités : chacun reçoit les salons qu'il gagne et perd ceux
+/// qu'il ne voit plus.
+pub async fn publier_acces(a: &mut Action, serveur: i64, avant: &Acces) -> Resultat<()> {
+    let apres = acces(a, serveur).await?;
+    for (id, salon) in avant.difference(&apres) {
+        sqlx::query("DELETE FROM reglages WHERE utilisateur = ? AND salon = ?")
+            .bind(id)
+            .bind(salon)
+            .execute(&mut **a)
+            .await?;
+        let contenu =
+            ContenuEvenement::SalonSupprime { serveur: IdServeur(serveur), salon: IdSalon(*salon) };
+        a.publier(Cible::Membre(serveur, *id), &contenu).await?;
+    }
+    for (id, salon) in apres.difference(avant) {
+        tout_lire(a, *id, &[*salon]).await?;
+        montrer_salons(a, serveur, *id, &[*salon]).await?;
+    }
+    Ok(())
+}
+
+/// Ce qui a été dit avant son arrivée n'est pas « non lu ».
+async fn tout_lire(a: &mut Action, id: i64, salons: &[i64]) -> Resultat<()> {
+    for salon in salons {
+        sqlx::query(
+            "INSERT OR REPLACE INTO lectures (utilisateur, salon, dernier_lu)
+             VALUES (?1, ?2, coalesce((SELECT max(id) FROM messages WHERE salon = ?2), 0))",
+        )
+        .bind(id)
+        .bind(salon)
+        .execute(&mut **a)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Envoie à cette personne ces salons, leur lecture et qui y parle.
+async fn montrer_salons(a: &mut Action, serveur: i64, id: i64, salons: &[i64]) -> Resultat<()> {
+    use ContenuEvenement as C;
+    let mut contenus = Vec::new();
+    for salon in salons {
+        contenus.push(C::SalonChange { salon: lire_salon(a, *salon).await? });
+        let lecture = "SELECT json FROM lectures_json WHERE utilisateur = ? AND salon = ?";
+        let lecture = un(a, lecture, &[id, *salon]).await?;
+        contenus.extend(lecture.map(|lecture| C::LectureChangee { lecture }));
+        let vocaux = liste(a, "SELECT json FROM vocaux_json WHERE salon = ?", &[*salon]).await?;
+        contenus.extend(vocaux.into_iter().map(|presence| C::VocalRejoint { presence }));
+    }
+    for contenu in &contenus {
+        a.publier(Cible::Membre(serveur, id), contenu).await?;
+    }
+    Ok(())
+}
+
 /// Ajoute la personne et lui envoie tout ce qu'il faut pour afficher le serveur.
 async fn ajouter_membre(a: &mut Action, serveur: i64, id: i64, role: Role) -> Resultat<()> {
     use ContenuEvenement as C;
@@ -97,16 +163,15 @@ async fn ajouter_membre(a: &mut Action, serveur: i64, id: i64, role: Role) -> Re
     .bind(maintenant())
     .execute(&mut **a)
     .await?;
-    // Ce qui a été dit avant son arrivée n'est pas « non lu ».
-    sqlx::query(
-        "INSERT OR REPLACE INTO lectures (utilisateur, salon, dernier_lu)
-         SELECT ?1, s.id, coalesce((SELECT max(id) FROM messages WHERE salon = s.id), 0)
-         FROM salons s WHERE s.serveur = ?2",
+    let salons: Vec<i64> = sqlx::query_scalar(
+        "SELECT salon FROM acces JOIN salons ON id = salon
+         WHERE utilisateur = ? AND acces.serveur = ? ORDER BY position, id",
     )
     .bind(id)
     .bind(serveur)
-    .execute(&mut **a)
+    .fetch_all(&mut **a)
     .await?;
+    tout_lire(a, id, &salons).await?;
     a.publier_vues(&avant).await?;
 
     let mut contenus = vec![C::ServeurChange { serveur: lire_serveur(a, serveur).await? }];
@@ -114,16 +179,12 @@ async fn ajouter_membre(a: &mut Action, serveur: i64, id: i64, role: Role) -> Re
     contenus.extend(
         liste(a, membres, &[serveur]).await?.into_iter().map(|membre| C::MembreChange { membre }),
     );
-    let salons = "SELECT json FROM salons_json WHERE serveur = ? ORDER BY position, id";
+    let categories = "SELECT json FROM categories_json WHERE serveur = ? ORDER BY position, id";
     contenus.extend(
-        liste(a, salons, &[serveur]).await?.into_iter().map(|salon| C::SalonChange { salon }),
-    );
-    let lectures = "SELECT json FROM lectures_json WHERE utilisateur = ? AND serveur = ?";
-    contenus.extend(
-        liste(a, lectures, &[id, serveur])
+        liste(a, categories, &[serveur])
             .await?
             .into_iter()
-            .map(|lecture| C::LectureChangee { lecture }),
+            .map(|categorie| C::CategorieChange { categorie }),
     );
     let sons = "SELECT json FROM sons_json WHERE serveur = ? ORDER BY position, id";
     contenus.extend(liste(a, sons, &[serveur]).await?.into_iter().map(|son| C::SonChange { son }));
@@ -134,16 +195,10 @@ async fn ajouter_membre(a: &mut Action, serveur: i64, id: i64, role: Role) -> Re
             .into_iter()
             .map(|autocollant| C::AutocollantChange { autocollant }),
     );
-    let vocaux = "SELECT json FROM vocaux_json WHERE serveur = ?";
-    contenus.extend(
-        liste(a, vocaux, &[serveur])
-            .await?
-            .into_iter()
-            .map(|presence| C::VocalRejoint { presence }),
-    );
     for contenu in &contenus {
         a.publier(Cible::Membre(serveur, id), contenu).await?;
     }
+    montrer_salons(a, serveur, id, &salons).await?;
     publier_membre(a, serveur, id).await
 }
 
@@ -179,8 +234,18 @@ pub async fn creer_serveur(
     .bind(texte(&demande.ambiance)?)
     .fetch_one(&mut *a)
     .await?;
-    inserer_salon(&mut a, id, "général", GenreSalon::Texte).await?;
-    inserer_salon(&mut a, id, "Le salon", GenreSalon::Vocal { decor: Decor::Salon }).await?;
+    for (nom, genre) in
+        [("général", GenreSalon::Texte), ("Le salon", GenreSalon::Vocal { decor: Decor::Salon })]
+    {
+        let demande = CreationSalon {
+            nom: nom.into(),
+            genre,
+            categorie: None,
+            reserve_a: None,
+            places: None,
+        };
+        inserer_salon(&mut a, id, &demande).await?;
+    }
     ajouter_membre(&mut a, id, moi.id, Role::Proprietaire).await?;
     let invites: BTreeSet<i64> = demande.inviter.iter().map(|i| i.0).collect();
     for ami in invites {
@@ -253,6 +318,25 @@ pub async fn changer_role(
     Path((serveur, id)): Path<(i64, i64)>,
     Json(demande): Json<ChangementRole>,
 ) -> Resultat<StatusCode> {
+    nommer(&etat, moi, serveur, id, demande.role).await
+}
+
+pub async fn donner_propriete(
+    State(etat): App,
+    moi: Moi,
+    Path(serveur): Path<i64>,
+    Json(demande): Json<NouveauProprietaire>,
+) -> Resultat<StatusCode> {
+    nommer(&etat, moi, serveur, demande.utilisateur.0, Role::Proprietaire).await
+}
+
+async fn nommer(
+    etat: &Etat,
+    moi: Moi,
+    serveur: i64,
+    id: i64,
+    nouveau: Role,
+) -> Resultat<StatusCode> {
     let mut a = etat.base.ecrire().await?;
     exiger(&mut a, serveur, moi, Role::Proprietaire).await?;
     if id == moi.id {
@@ -261,9 +345,10 @@ pub async fn changer_role(
     if role(&mut a, serveur, id).await?.is_none() {
         return introuvable();
     }
-    let mut changements = vec![(id, demande.role)];
+    let (vues, avant) = (a.vues().await?, acces(&mut a, serveur).await?);
+    let mut changements = vec![(id, nouveau)];
     // Un seul propriétaire à la fois : le nommer, c'est lui laisser la place.
-    if demande.role == Role::Proprietaire {
+    if nouveau == Role::Proprietaire {
         changements.insert(0, (moi.id, Role::Administrateur));
     }
     for (utilisateur, role) in changements {
@@ -275,7 +360,11 @@ pub async fn changer_role(
             .await?;
         publier_membre(&mut a, serveur, utilisateur).await?;
     }
+    a.publier_vues(&vues).await?;
+    publier_acces(&mut a, serveur, &avant).await?;
     a.valider().await?;
+    // Un administrateur redevenu membre peut être en vocal dans un salon privé.
+    vocal::reconcilier(etat).await;
     Ok(VIDE)
 }
 
@@ -303,17 +392,109 @@ pub async fn retirer_membre(
             }
             Some(_) => {}
         }
-        // N'importe quel code qu'il connaît le ferait revenir aussitôt.
-        sqlx::query("DELETE FROM invitations WHERE serveur = ?")
-            .bind(serveur)
-            .execute(&mut *a)
-            .await?;
+        fermer_invitations(&mut a, serveur).await?;
     }
     let avant = a.vues().await?;
-    sqlx::query("DELETE FROM membres WHERE serveur = ? AND utilisateur = ?")
+    oter_membre(&mut a, serveur, id).await?;
+    a.publier_vues(&avant).await?;
+    a.valider().await?;
+    vocal::reconcilier(&etat).await;
+    Ok(VIDE)
+}
+
+/// N'importe quel code que l'exclu connaît le ferait revenir aussitôt, au besoin avec un compte neuf.
+async fn fermer_invitations(a: &mut Action, serveur: i64) -> Resultat<()> {
+    sqlx::query("DELETE FROM invitations WHERE serveur = ?")
+        .bind(serveur)
+        .execute(&mut **a)
+        .await?;
+    Ok(())
+}
+
+/// Exclut aussi, si la personne est encore là.
+pub async fn bannir(
+    State(etat): App,
+    moi: Moi,
+    Path((serveur, id)): Path<(i64, i64)>,
+) -> Resultat<StatusCode> {
+    let mut a = etat.base.ecrire().await?;
+    let mon_role = exiger(&mut a, serveur, moi, Role::Administrateur).await?;
+    let son_role = role(&mut a, serveur, id).await?;
+    if son_role.is_some_and(|r| r >= mon_role) {
+        return refus(CodeErreur::Interdit, "Son rôle est égal ou supérieur au tien.");
+    }
+    if vu_par(&mut a, moi.id, id).await?.is_none() {
+        return introuvable();
+    }
+    let avant = a.vues().await?;
+    sqlx::query("INSERT OR IGNORE INTO bannis (serveur, utilisateur) VALUES (?, ?)")
         .bind(serveur)
         .bind(id)
         .execute(&mut *a)
+        .await?;
+    fermer_invitations(&mut a, serveur).await?;
+    if son_role.is_some() {
+        oter_membre(&mut a, serveur, id).await?;
+    }
+    a.publier_vues(&avant).await?;
+    a.valider().await?;
+    vocal::reconcilier(&etat).await;
+    Ok(VIDE)
+}
+
+/// Ne la fait pas revenir : il lui faudra une invitation.
+pub async fn debannir(
+    State(etat): App,
+    moi: Moi,
+    Path((serveur, id)): Path<(i64, i64)>,
+) -> Resultat<StatusCode> {
+    let mut a = etat.base.ecrire().await?;
+    exiger(&mut a, serveur, moi, Role::Administrateur).await?;
+    let avant = a.vues().await?;
+    sqlx::query("DELETE FROM bannis WHERE serveur = ? AND utilisateur = ?")
+        .bind(serveur)
+        .bind(id)
+        .execute(&mut *a)
+        .await?;
+    a.publier_vues(&avant).await?;
+    a.valider().await?;
+    Ok(VIDE)
+}
+
+pub async fn bannis(
+    State(etat): App,
+    moi: Moi,
+    Path(serveur): Path<i64>,
+) -> Resultat<Json<Vec<Utilisateur>>> {
+    let mut cx = etat.base.lire().await?;
+    exiger(&mut cx, serveur, moi, Role::Administrateur).await?;
+    let sql = "SELECT json FROM vus JOIN bannis b ON b.utilisateur = vus.id
+         WHERE b.serveur = ? AND vus.moi = ? ORDER BY vus.id";
+    Ok(Json(liste(&mut cx, sql, &[serveur, moi.id]).await?))
+}
+
+/// Rien ne reste de son passage : un retour ne lui rend ni ses salons privés, ni ses réglages.
+async fn oter_membre(a: &mut Action, serveur: i64, id: i64) -> Resultat<()> {
+    let reserves: Vec<i64> = sqlx::query_scalar(
+        "DELETE FROM salons_reserves WHERE utilisateur = ?
+         AND salon IN (SELECT id FROM salons WHERE serveur = ?) RETURNING salon",
+    )
+    .bind(id)
+    .bind(serveur)
+    .fetch_all(&mut **a)
+    .await?;
+    sqlx::query(
+        "DELETE FROM reglages WHERE utilisateur = ?1
+         AND (serveur = ?2 OR salon IN (SELECT id FROM salons WHERE serveur = ?2))",
+    )
+    .bind(id)
+    .bind(serveur)
+    .execute(&mut **a)
+    .await?;
+    sqlx::query("DELETE FROM membres WHERE serveur = ? AND utilisateur = ?")
+        .bind(serveur)
+        .bind(id)
+        .execute(&mut **a)
         .await?;
     let (serveur_, utilisateur) = (IdServeur(serveur), IdUtilisateur(id));
     a.publier(Cible::Personne(id), &ContenuEvenement::ServeurRetire { serveur: serveur_ }).await?;
@@ -322,10 +503,10 @@ pub async fn retirer_membre(
         &ContenuEvenement::MembreRetire { serveur: serveur_, utilisateur },
     )
     .await?;
-    a.publier_vues(&avant).await?;
-    a.valider().await?;
-    vocal::reconcilier(&etat).await;
-    Ok(VIDE)
+    for salon in reserves {
+        publier_salon(a, salon).await?;
+    }
+    Ok(())
 }
 
 // Invitations
@@ -444,6 +625,11 @@ pub async fn code_valide(
 pub async fn utiliser_code(a: &mut Action, code: &str, id: i64) -> Resultat<Serveur> {
     let Some(invitation) = lire_invitation(a, code).await? else { return invitation_refusee() };
     let serveur = invitation.serveur.0;
+    if existe(a, "SELECT 1 FROM bannis WHERE serveur = ? AND utilisateur = ?", &[serveur, id])
+        .await?
+    {
+        return refus(CodeErreur::Interdit, "Tu as été banni de ce serveur.");
+    }
     if role(a, serveur, id).await?.is_none() {
         sqlx::query("UPDATE invitations SET restantes = restantes - 1 WHERE code = ?")
             .bind(code)
@@ -476,7 +662,8 @@ pub async fn apercu(
         "SELECT json_object('par', u.pseudo, 'bonhomme', json(u.bonhomme), 'serveur', s.nom,
             'image', json(s.image),
             'membres', (SELECT count(*) FROM membres WHERE serveur = s.id),
-            'en_vocal', (SELECT count(*) FROM vocaux_json WHERE serveur = s.id))
+            'en_vocal', (SELECT count(*) FROM vocaux v JOIN salons x ON x.id = v.salon
+                WHERE x.serveur = s.id AND NOT x.prive))
          FROM invitations i JOIN serveurs s ON s.id = i.serveur JOIN utilisateurs u ON u.id = i.par
          WHERE i.code = ?",
     )
@@ -500,152 +687,6 @@ pub async fn supprimer_invitation(
     let minimum = if invitation.par.0 == moi.id { Role::Membre } else { Role::Administrateur };
     exiger(&mut a, invitation.serveur.0, moi, minimum).await?;
     sqlx::query("DELETE FROM invitations WHERE code = ?").bind(code).execute(&mut *a).await?;
-    a.valider().await?;
-    Ok(VIDE)
-}
-
-// Salons
-
-/// À la fin du serveur.
-async fn inserer_salon(
-    a: &mut Action,
-    serveur: i64,
-    nom: &str,
-    genre: GenreSalon,
-) -> Resultat<Salon> {
-    let id: i64 = sqlx::query_scalar(
-        "INSERT INTO salons (serveur, nom, genre, position)
-         SELECT ?1, ?2, ?3, coalesce(max(position) + 1, 0) FROM salons WHERE serveur = ?1
-         RETURNING id",
-    )
-    .bind(serveur)
-    .bind(nom)
-    .bind(serde_json::to_string(&genre)?)
-    .fetch_one(&mut **a)
-    .await?;
-    lire_salon(a, id).await
-}
-
-async fn lire_salon(cx: &mut SqliteConnection, id: i64) -> Resultat<Salon> {
-    match un(cx, "SELECT json FROM salons_json WHERE id = ?", &[id]).await? {
-        Some(salon) => Ok(salon),
-        None => introuvable(),
-    }
-}
-
-/// Le salon d'un serveur dont la personne est administratrice.
-async fn exiger_salon(cx: &mut SqliteConnection, id: i64, moi: Moi) -> Resultat<Salon> {
-    let salon = lire_salon(cx, id).await?;
-    exiger(cx, salon.serveur.0, moi, Role::Administrateur).await?;
-    Ok(salon)
-}
-
-async fn publier_salon(a: &mut Action, salon: Salon) -> Resultat<()> {
-    a.publier(Cible::Serveur(salon.serveur.0), &ContenuEvenement::SalonChange { salon }).await
-}
-
-pub async fn creer_salon(
-    State(etat): App,
-    moi: Moi,
-    Path(serveur): Path<i64>,
-    Json(demande): Json<CreationSalon>,
-) -> Resultat<Json<Salon>> {
-    let nom = nom_valide(&demande.nom)?;
-    let mut a = etat.base.ecrire().await?;
-    exiger(&mut a, serveur, moi, Role::Administrateur).await?;
-    let combien: i64 = sqlx::query_scalar("SELECT count(*) FROM salons WHERE serveur = ?")
-        .bind(serveur)
-        .fetch_one(&mut *a)
-        .await?;
-    if combien >= SALONS_MAX {
-        return refus(CodeErreur::Invalide, format!("{SALONS_MAX} salons au plus par serveur."));
-    }
-    let salon = inserer_salon(&mut a, serveur, &nom, demande.genre).await?;
-    publier_salon(&mut a, salon.clone()).await?;
-    a.valider().await?;
-    Ok(Json(salon))
-}
-
-pub async fn modifier_salon(
-    State(etat): App,
-    moi: Moi,
-    Path(id): Path<i64>,
-    Json(demande): Json<ModificationSalon>,
-) -> Resultat<StatusCode> {
-    let mut a = etat.base.ecrire().await?;
-    let mut salon = exiger_salon(&mut a, id, moi).await?;
-    if let Some(nom) = &demande.nom {
-        salon.nom = nom_valide(nom)?;
-    }
-    match (&mut salon.genre, demande.decor) {
-        (GenreSalon::Vocal { decor }, Some(nouveau)) => *decor = nouveau,
-        (GenreSalon::Texte, Some(_)) => {
-            return refus(CodeErreur::Invalide, "Un salon texte n'a pas de décor.");
-        }
-        (_, None) => {}
-    }
-    sqlx::query("UPDATE salons SET nom = ?, genre = ? WHERE id = ?")
-        .bind(&salon.nom)
-        .bind(serde_json::to_string(&salon.genre)?)
-        .bind(id)
-        .execute(&mut *a)
-        .await?;
-    publier_salon(&mut a, salon).await?;
-    a.valider().await?;
-    Ok(VIDE)
-}
-
-pub async fn supprimer_salon(
-    State(etat): App,
-    moi: Moi,
-    Path(id): Path<i64>,
-) -> Resultat<StatusCode> {
-    let mut a = etat.base.ecrire().await?;
-    let salon = exiger_salon(&mut a, id, moi).await?;
-    if salon.genre == GenreSalon::Texte {
-        // L'application s'ouvre sur un salon de discussion.
-        let autre = "SELECT 1 FROM salons_json WHERE serveur = ? AND id <> ?
-             AND json_extract(json, '$.genre.type') = 'texte'";
-        if !existe(&mut a, autre, &[salon.serveur.0, id]).await? {
-            return refus(CodeErreur::Interdit, "Garde au moins un salon de discussion.");
-        }
-    }
-    sqlx::query("DELETE FROM salons WHERE id = ?").bind(id).execute(&mut *a).await?;
-    let contenu = ContenuEvenement::SalonSupprime { serveur: salon.serveur, salon: salon.id };
-    a.publier(Cible::Serveur(salon.serveur.0), &contenu).await?;
-    a.valider().await?;
-    vocal::reconcilier(&etat).await;
-    Ok(VIDE)
-}
-
-pub async fn ordonner_salons(
-    State(etat): App,
-    moi: Moi,
-    Path(serveur): Path<i64>,
-    Json(demande): Json<OrdreSalons>,
-) -> Resultat<StatusCode> {
-    let mut a = etat.base.ecrire().await?;
-    exiger(&mut a, serveur, moi, Role::Administrateur).await?;
-    let sql = "SELECT json FROM salons_json WHERE serveur = ?";
-    let salons: Vec<Salon> = liste(&mut a, sql, &[serveur]).await?;
-    let ordre: Vec<_> = demande.groupes.into_iter().flat_map(|g| g.salons).collect();
-    let recus: BTreeSet<_> = ordre.iter().copied().collect();
-    if ordre.len() != salons.len() || !salons.iter().all(|s| recus.contains(&s.id)) {
-        return refus(CodeErreur::Invalide, "La liste des salons a changé. Réessaie.");
-    }
-    for mut salon in salons {
-        let place = ordre.iter().position(|s| *s == salon.id).unwrap_or_default();
-        let place = u32::try_from(place)?;
-        if salon.position != place {
-            sqlx::query("UPDATE salons SET position = ? WHERE id = ?")
-                .bind(place)
-                .bind(salon.id.0)
-                .execute(&mut *a)
-                .await?;
-            salon.position = place;
-            publier_salon(&mut a, salon).await?;
-        }
-    }
     a.valider().await?;
     Ok(VIDE)
 }
