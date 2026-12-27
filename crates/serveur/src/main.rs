@@ -4,6 +4,7 @@
 mod admin;
 mod base;
 mod comptes;
+mod conversion;
 mod direct;
 mod echec;
 #[cfg(test)]
@@ -14,12 +15,12 @@ mod messages;
 mod reglages;
 mod relations;
 mod serveurs;
+mod sons;
 mod vocal;
 
 use crate::{
     base::{Base, maintenant},
-    comptes::Moi,
-    echec::{Echec, Resultat, echec},
+    echec::Resultat,
     limites::{Hacheur, Limites},
     reglages::Reglages,
 };
@@ -36,7 +37,7 @@ use axum::{
 use livekit_api::{
     access_token::TokenVerifier, services::room::RoomClient, webhooks::WebhookReceiver,
 };
-use protocole::{CodeErreur, routes::PREFIXE};
+use protocole::{limites::PIECE_JOINTE_MAX_OCTETS, routes::PREFIXE};
 use std::{
     collections::{HashMap, HashSet},
     env, fs,
@@ -51,6 +52,8 @@ use tokio::{
 };
 
 const CORPS_MAX: usize = 64 * 1024;
+/// Un fichier trop gros est refusé par son contenu, avec un message clair, avant cette limite.
+const SON_CORPS_MAX: usize = PIECE_JOINTE_MAX_OCTETS as usize + 1024 * 1024;
 const SEMAINE_MS: i64 = 7 * 24 * 3600 * 1000;
 
 pub type App = State<Arc<Etat>>;
@@ -75,18 +78,6 @@ pub struct Etat {
     webhooks: WebhookReceiver,
     reconciliation: tokio::sync::Mutex<()>,
     identite_essai: AtomicI64,
-}
-
-pub fn pas_encore(quoi: &str) -> Echec {
-    echec(CodeErreur::Interdit, format!("{quoi} n'est pas encore disponible sur ce serveur."))
-}
-
-async fn photo_absente(_: Moi) -> Resultat<()> {
-    Err(pas_encore("La photo de profil"))
-}
-
-async fn sons_absents(_: Moi) -> Resultat<()> {
-    Err(pas_encore("La soundboard"))
 }
 
 impl Etat {
@@ -163,7 +154,7 @@ fn application(etat: Arc<Etat>) -> anyhow::Result<Router> {
         .route("/etat", get(comptes::etat_complet))
         .route("/moi", patch(comptes::modifier_profil))
         .route("/moi/mot-de-passe", put(comptes::changer_mot_de_passe))
-        .route("/moi/photo", put(photo_absente).delete(photo_absente))
+        .route("/moi/photo", put(comptes::changer_photo).delete(comptes::retirer_photo))
         .route("/utilisateurs/{id}", get(relations::profil))
         .route("/amis", post(relations::demander))
         .route("/amis/{id}", put(relations::accepter).delete(relations::retirer))
@@ -184,8 +175,11 @@ fn application(etat: Arc<Etat>) -> anyhow::Result<Router> {
         )
         .route("/serveurs/{id}/salons", post(serveurs::creer_salon))
         .route("/serveurs/{id}/salons/ordre", put(serveurs::ordonner_salons))
-        .route("/serveurs/{id}/sons", post(sons_absents))
-        .route("/sons/{id}", delete(sons_absents))
+        .route(
+            "/serveurs/{id}/sons",
+            post(sons::ajouter).layer(DefaultBodyLimit::max(SON_CORPS_MAX)),
+        )
+        .route("/sons/{id}", delete(sons::supprimer))
         .route("/salons/{id}", patch(serveurs::modifier_salon).delete(serveurs::supprimer_salon))
         .route("/salons/{id}/messages", get(messages::messages).post(messages::envoyer))
         .route("/salons/{id}/lecture/{message}", put(messages::lire))
@@ -197,7 +191,8 @@ fn application(etat: Arc<Etat>) -> anyhow::Result<Router> {
         )
         .route("/recherche", get(messages::rechercher))
         .route("/fichiers", post(fichiers::envoyer))
-        .route("/fichiers/{empreinte}", get(fichiers::lire));
+        .route("/fichiers/{empreinte}", get(fichiers::lire))
+        .route("/gifs/cle", get(messages::cle_gifs));
     let mut routes = Router::new()
         .nest(PREFIXE, api)
         .route("/sante", get(async || "ok"))
@@ -284,11 +279,17 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| "127.0.0.1:8080".into())
         .parse()
         .context("ONDCORD_ECOUTE est invalide")?;
-    tracing_subscriber::fmt().with_ansi(false).with_writer(std::io::stderr).init();
+    tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(std::io::stderr)
+        // Symphonia commente chaque fichier qu'il lit.
+        .with_env_filter("info,symphonia=off")
+        .init();
     let arguments: Vec<String> = env::args().skip(1).collect();
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => servir(adresse).await,
         ["sante"] => sante(adresse),
+        [conversion::COMMANDE] => conversion::enfant(),
         ref commande => admin::lancer(commande, &reglages::donnees(|n| env::var(n).ok())).await,
     }
 }

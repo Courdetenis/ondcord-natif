@@ -8,6 +8,7 @@
 mod cache;
 #[cfg(test)]
 mod essais;
+mod gifs;
 mod http;
 mod session;
 mod trousseau;
@@ -18,6 +19,7 @@ use futures::{
     channel::mpsc::{UnboundedReceiver, unbounded},
     future::{BoxFuture, ready},
 };
+use gifs::Klipy;
 use http::{Appel, refus};
 use protocole::{limites::PIECE_JOINTE_MAX_OCTETS, *};
 use reqwest::Method;
@@ -33,6 +35,7 @@ use tokio::{
 pub type Reponse<T> = BoxFuture<'static, Result<T, Echec>>;
 
 #[derive(Debug, Clone)]
+#[expect(clippy::large_enum_variant, reason = "un à la fois, jamais gardé en nombre")]
 pub enum Nouvelle {
     /// Au démarrage, à la connexion et après une resynchronisation : remplace tout, y compris les
     /// messages déjà chargés, à redemander avec `messages`.
@@ -92,13 +95,14 @@ impl Client {
         dossier: PathBuf,
         trousseau: Arc<dyn Trousseau>,
     ) -> Result<(Self, UnboundedReceiver<Nouvelle>), Echec> {
-        Self::demarrer_regle(dossier, trousseau, Delais::default())
+        Self::demarrer_regle(dossier, trousseau, Delais::default(), Klipy::default())
     }
 
     fn demarrer_regle(
         dossier: PathBuf,
         trousseau: Arc<dyn Trousseau>,
         delais: Delais,
+        klipy: Klipy,
     ) -> Result<(Self, UnboundedReceiver<Nouvelle>), Echec> {
         let panne = |e: std::io::Error| Echec {
             code: None,
@@ -107,7 +111,7 @@ impl Client {
         let executeur = Builder::new_current_thread().enable_all().build().map_err(panne)?;
         let tokio = executeur.handle().clone();
         let (nouvelles, reception) = unbounded();
-        let interieur = Arc::new(Interieur::new(dossier, trousseau, delais, nouvelles));
+        let interieur = Arc::new(Interieur::new(dossier, trousseau, delais, klipy, nouvelles));
         let gardee = interieur.reprendre();
         let (_arret, arret) = oneshot::channel::<()>();
         std::thread::Builder::new()
@@ -367,22 +371,15 @@ impl Client {
         self.appeler(Appel::new(Method::GET, &[&"utilisateurs", &id.0]))
     }
 
-    /// Sans texte : les tendances. `page` commence à 1.
+    /// Sans texte : les tendances. `page` commence à 1. KLIPY répond directement à l'application ;
+    /// une recherche déjà faite pendant la session ne lui est pas redemandée.
     pub fn gifs(&self, texte: &str, page: u32) -> Reponse<PageGifs> {
-        self.appeler(
-            Appel::new(Method::GET, &[&"gifs"])
-                .parametre("texte", Some(texte))
-                .parametre("page", Some(page)),
-        )
+        self.lancer(self.interieur.clone().gifs(texte.to_owned(), page))
     }
 
-    pub fn apercu_gif(&self, id: &str) -> Reponse<Arc<[u8]>> {
-        self.lancer(self.interieur.clone().apercu_gif(id.to_owned()))
-    }
-
-    /// Le copie sur le serveur, prêt à joindre à un message.
-    pub fn choisir_gif(&self, id: &str) -> Reponse<PieceJointe> {
-        self.appeler(Appel::new(Method::POST, &[&"gifs", &id]))
+    /// `Gif::adresse` ou `Gif::apercu`, chargé depuis KLIPY. Rien n'est gardé, ni ici ni sur le disque.
+    pub fn image_gif(&self, adresse: &str) -> Reponse<Arc<[u8]>> {
+        self.lancer(self.interieur.clone().image_gif(adresse.to_owned()))
     }
 
     /// `None` : revient au bonhomme.

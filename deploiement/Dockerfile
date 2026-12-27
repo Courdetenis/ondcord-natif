@@ -7,6 +7,8 @@ ENV RUSTUP_TOOLCHAIN=1.100.0
 ENV RUSTFLAGS="-C target-cpu=x86-64-v2"
 ARG CARGO_BUILD_JOBS=5
 ENV CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS
+# libopus, pour la soundboard, se compile avec cmake.
+RUN apk add --no-cache cmake make
 WORKDIR /depot
 COPY . .
 RUN --mount=type=cache,id=ondcord-serveur-cargo,target=/usr/local/cargo/registry \

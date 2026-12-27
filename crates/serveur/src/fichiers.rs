@@ -2,21 +2,24 @@
 
 use crate::{
     App, Etat,
-    base::maintenant,
+    base::{Action, maintenant},
     comptes::Moi,
+    conversion::convertir_a_part,
     echec::{Resultat, introuvable, refus},
     limites::{alea, hexa},
 };
 use anyhow::Context;
 use axum::{
     Json,
-    body::Body,
+    body::{Body, Bytes},
     extract::{Path, Query, State},
-    http::header,
+    http::{HeaderName, header},
     response::{IntoResponse, Response},
 };
-use futures_util::StreamExt;
-use image::{ImageDecoder, ImageFormat, ImageReader, codecs::webp::WebPDecoder};
+use futures_util::{Stream, StreamExt};
+use image::{
+    ImageDecoder, ImageFormat, ImageReader, codecs::webp::WebPDecoder, imageops::FilterType,
+};
 use protocole::{CodeErreur, IdFichier, PieceJointe, limites::PIECE_JOINTE_MAX_OCTETS};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -36,10 +39,12 @@ const MEMOIRE_MAX: u64 = 300 * 1024 * 1024;
 /// Toutes les images d'un GIF ensemble.
 const PIXELS_GIF_MAX: u64 = 600_000_000;
 const QUOTA: i64 = 2 << 30;
+/// Un avatar ne s'affiche jamais plus grand.
+const COTE_PHOTO: u32 = 512;
 const JOUR: Duration = Duration::from_secs(24 * 3600);
 
 /// Fichier de travail, effacé s'il n'est pas rangé.
-struct Temporaire(PathBuf);
+pub struct Temporaire(pub PathBuf);
 
 impl Drop for Temporaire {
     fn drop(&mut self) {
@@ -76,24 +81,61 @@ fn type_reel(debut: &[u8]) -> &'static str {
     }
 }
 
-struct Controle {
+/// Ce que devient un fichier reçu.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Usage {
+    PieceJointe,
+    /// Une image fixe, recoupée en carré.
+    Photo,
+    /// Un son découpé, ramené au volume commun et réécrit en Opus.
+    Son {
+        debut_ms: u32,
+        fin_ms: u32,
+    },
+}
+
+pub struct Controle {
     empreinte: String,
     type_mime: &'static str,
     octets: u64,
     taille: Option<(u32, u32)>,
+    duree_ms: Option<u32>,
 }
 
 /// Une image est décodée puis réécrite : ni position GPS, ni charge cachée, ni fichier piégé.
-fn controler(chemin: &Chemin) -> anyhow::Result<Result<Controle, &'static str>> {
+fn controler(chemin: &Chemin, usage: Usage) -> anyhow::Result<Result<Controle, &'static str>> {
     let mut debut = Vec::new();
     File::open(chemin)?.take(64).read_to_end(&mut debut)?;
     let mut type_mime = type_reel(&debut);
-    let mut taille = None;
-    if type_mime.starts_with("image/") {
+    let (mut taille, mut duree_ms) = (None, None);
+    if usage == Usage::Photo && !matches!(type_mime, "image/png" | "image/jpeg" | "image/webp") {
+        return Ok(Err("Choisis une image fixe : JPEG, PNG ou WebP."));
+    }
+    if let Usage::Son { debut_ms, fin_ms } = usage {
+        let connu = ["audio/mpeg", "audio/wav", "audio/ogg", "audio/flac"].contains(&type_mime);
+        let sortie = Temporaire(chemin.with_extension("son"));
+        let resultat = if connu {
+            convertir_a_part(chemin, &sortie.0, debut_ms, fin_ms)
+        } else {
+            Err(anyhow::anyhow!("type {type_mime}"))
+        };
+        match resultat {
+            Ok(duree) => {
+                std::fs::rename(&sortie.0, chemin)?;
+                (type_mime, duree_ms) = ("audio/ogg", Some(duree));
+            }
+            Err(erreur) => {
+                tracing::info!("son refusé : {erreur:#}");
+                return Ok(Err(
+                    "Ce son est abîmé, silencieux, ou n'est pas un MP3, WAV, OGG ou FLAC.",
+                ));
+            }
+        }
+    } else if type_mime.starts_with("image/") {
         let sortie = Temporaire(chemin.with_extension("image"));
         let resultat = match type_mime {
             "image/gif" => reecrire_gif(chemin, &sortie.0).map(|t| ("image/gif", t)),
-            _ => reecrire_image(chemin, &sortie.0, type_mime),
+            _ => reecrire_image(chemin, &sortie.0, type_mime, usage),
         };
         match resultat {
             Ok((nouveau, dimensions)) => (type_mime, taille) = (nouveau, Some(dimensions)),
@@ -115,13 +157,14 @@ fn controler(chemin: &Chemin) -> anyhow::Result<Result<Controle, &'static str>> 
         empreinte.update(&tampon[..lus]);
         octets += lus as u64;
     }
-    Ok(Ok(Controle { empreinte: hexa(&empreinte.finalize()), type_mime, octets, taille }))
+    Ok(Ok(Controle { empreinte: hexa(&empreinte.finalize()), type_mime, octets, taille, duree_ms }))
 }
 
 fn reecrire_image(
     entree: &Chemin,
     sortie: &Chemin,
     type_mime: &str,
+    usage: Usage,
 ) -> anyhow::Result<(&'static str, (u32, u32))> {
     let format = ImageFormat::from_mime_type(type_mime).context("format inconnu")?;
     if format == ImageFormat::WebP {
@@ -141,6 +184,14 @@ fn reecrire_image(
     let orientation = decodeur.orientation()?;
     let mut image = image::DynamicImage::from_decoder(decodeur)?;
     image.apply_orientation(orientation);
+    if usage == Usage::Photo {
+        let cote = image.width().min(image.height());
+        let (x, y) = ((image.width() - cote) / 2, (image.height() - cote) / 2);
+        image = image.crop_imm(x, y, cote, cote);
+        if cote > COTE_PHOTO {
+            image = image.resize_exact(COTE_PHOTO, COTE_PHOTO, FilterType::CatmullRom);
+        }
+    }
     let taille = (image.width(), image.height());
     let mut ecrit = BufWriter::new(File::create(sortie)?);
     // Le serveur ne sait pas écrire de WebP avec perte : une photo y grossirait dix fois.
@@ -203,6 +254,21 @@ pub async fn envoyer(
     Query(q): Query<DemandeEnvoi>,
     corps: Body,
 ) -> Resultat<Json<PieceJointe>> {
+    let (recu, controle) =
+        recevoir(&etat, moi, corps.into_data_stream(), Usage::PieceJointe).await?;
+    let mut a = etat.base.ecrire().await?;
+    let piece = ranger(&etat, &mut a, moi, recu, controle, nom_affiche(&q.nom)).await?;
+    a.valider().await?;
+    Ok(Json(piece))
+}
+
+/// Reçoit sur disque, puis contrôle. Rien n'est encore dans la base.
+pub async fn recevoir<E>(
+    etat: &Etat,
+    moi: Moi,
+    mut flux: impl Stream<Item = Result<Bytes, E>> + Unpin,
+    usage: Usage,
+) -> Resultat<(Temporaire, Controle)> {
     etat.limites_membres.compter(format!("fichier {}", moi.id), 30, Duration::from_secs(60))?;
     let dossier = etat.reglages.donnees.join(DOSSIER);
     if fs2::available_space(&dossier)? < etat.reglages.libre_min {
@@ -213,7 +279,7 @@ pub async fn envoyer(
     }
     let recu = Temporaire(dossier.join(format!("envoi-{}.tmp", hexa(&alea::<16>()?))));
     let mut fichier = tokio::fs::File::create_new(&recu.0).await?;
-    let (mut flux, mut octets) = (corps.into_data_stream(), 0);
+    let mut octets = 0;
     while let Some(morceau) = flux.next().await {
         let Ok(morceau) = morceau else {
             return refus(CodeErreur::Invalide, "L'envoi a été coupé. Réessaie.");
@@ -235,23 +301,36 @@ pub async fn envoyer(
     let controle = tokio::task::spawn_blocking(move || {
         // Rendue à la fin du calcul, même si la requête est abandonnée avant.
         let _place = place;
-        controler(&chemin)
+        controler(&chemin, usage)
     });
-    let controle = controle.await??;
-    let Controle { empreinte, type_mime, octets, taille } = match controle {
-        Ok(controle) => controle,
-        Err(raison) => return refus(CodeErreur::FormatRefuse, raison),
+    let Ok(controle) = controle.await else {
+        return refus(CodeErreur::FormatRefuse, "Ce fichier est illisible.");
     };
-    let nom = nom_affiche(&q.nom);
+    match controle? {
+        Ok(controle) => Ok((recu, controle)),
+        Err(raison) => refus(CodeErreur::FormatRefuse, raison),
+    }
+}
+
+/// Range un fichier contrôlé au nom de cette personne, dans une écriture que l'appelant valide.
+pub async fn ranger(
+    etat: &Etat,
+    a: &mut Action,
+    moi: Moi,
+    recu: Temporaire,
+    controle: Controle,
+    nom: String,
+) -> Resultat<PieceJointe> {
+    let Controle { empreinte, type_mime, octets, taille, duree_ms } = controle;
     let (largeur, hauteur) = taille.unzip();
-    let mut a = etat.base.ecrire().await?;
+    let dossier = etat.reglages.donnees.join(DOSSIER);
     let deja: i64 = sqlx::query_scalar(
         "SELECT coalesce(sum(octets), 0) FROM envois JOIN fichiers ON empreinte = fichier
          WHERE utilisateur = ? AND fichier <> ?",
     )
     .bind(moi.id)
     .bind(&empreinte)
-    .fetch_one(&mut *a)
+    .fetch_one(&mut **a)
     .await?;
     if deja + i64::try_from(octets)? > QUOTA {
         return refus(
@@ -268,7 +347,7 @@ pub async fn envoyer(
     .bind(i64::try_from(octets)?)
     .bind(largeur)
     .bind(hauteur)
-    .execute(&mut *a)
+    .execute(&mut **a)
     .await?;
     sqlx::query(
         "INSERT INTO envois (fichier, utilisateur, nom, envoye_le) VALUES (?, ?, ?, ?)
@@ -278,32 +357,35 @@ pub async fn envoyer(
     .bind(moi.id)
     .bind(&nom)
     .bind(maintenant())
-    .execute(&mut *a)
+    .execute(&mut **a)
     .await?;
     std::fs::rename(&recu.0, dossier.join(&empreinte))?;
     File::open(&dossier)?.sync_all()?;
-    a.valider().await?;
-    Ok(Json(PieceJointe {
+    Ok(PieceJointe {
         fichier: IdFichier(empreinte),
         nom,
         type_mime: type_mime.into(),
         octets,
         largeur,
         hauteur,
-        duree_ms: None,
-    }))
+        duree_ms,
+    })
 }
 
 pub async fn lire(State(etat): App, moi: Moi, Path(empreinte): Path<String>) -> Resultat<Response> {
-    // Ce que la personne a envoyé, ce qui est joint dans un salon qu'elle lit, l'image d'un de ses
-    // serveurs. L'empreinte vient de la base : jamais un chemin choisi par le client.
+    // Ce que la personne a envoyé, ce qui est joint dans un salon qu'elle lit, l'image ou un son
+    // d'un de ses serveurs, la photo d'une personne dont elle voit le profil. L'empreinte vient de la base : jamais un chemin choisi par le client.
     let fichier: Option<(String, String, i64)> = sqlx::query_as(
         "SELECT empreinte, type_mime, octets FROM fichiers WHERE empreinte = ?1 AND (
             EXISTS (SELECT 1 FROM envois WHERE fichier = ?1 AND utilisateur = ?2)
             OR EXISTS (SELECT 1 FROM pieces_jointes p JOIN messages m ON m.id = p.message
                 JOIN acces a ON a.salon = m.salon WHERE p.fichier = ?1 AND a.utilisateur = ?2)
             OR EXISTS (SELECT 1 FROM serveurs s JOIN membres m ON m.serveur = s.id
-                WHERE s.fichier = ?1 AND m.utilisateur = ?2))",
+                WHERE s.fichier = ?1 AND m.utilisateur = ?2)
+            OR EXISTS (SELECT 1 FROM sons s JOIN membres m ON m.serveur = s.serveur
+                WHERE s.fichier = ?1 AND m.utilisateur = ?2)
+            OR EXISTS (SELECT 1 FROM utilisateurs u JOIN connus c ON c.autre = u.id
+                WHERE u.photo = ?1 AND c.moi = ?2))",
     )
     .bind(empreinte)
     .bind(moi.id)
@@ -312,8 +394,13 @@ pub async fn lire(State(etat): App, moi: Moi, Path(empreinte): Path<String>) -> 
     let Some((empreinte, type_mime, octets)) = fichier else { return introuvable() };
     let fichier =
         tokio::fs::File::open(etat.reglages.donnees.join(DOSSIER).join(&empreinte)).await?;
-    let entetes = [
-        (header::CONTENT_TYPE, type_mime),
+    let entetes = entetes(&type_mime, octets);
+    Ok((entetes, Body::from_stream(ReaderStream::new(fichier))).into_response())
+}
+
+fn entetes(type_mime: &str, octets: impl ToString) -> [(HeaderName, String); 6] {
+    [
+        (header::CONTENT_TYPE, type_mime.into()),
         (header::CONTENT_LENGTH, octets.to_string()),
         // Ouvert dans un navigateur, un fichier piégé se télécharge au lieu de s'exécuter.
         (header::CONTENT_DISPOSITION, "attachment".into()),
@@ -321,8 +408,7 @@ pub async fn lire(State(etat): App, moi: Moi, Path(empreinte): Path<String>) -> 
         (header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'".into()),
         // Le droit de lire peut se perdre : seul le cache de l'application le garde.
         (header::CACHE_CONTROL, "private, no-store".into()),
-    ];
-    Ok((entetes, Body::from_stream(ReaderStream::new(fichier))).into_response())
+    ]
 }
 
 /// Efface les fichiers que plus rien n'utilise. D'abord le disque, puis la base : un fichier reste
@@ -344,6 +430,8 @@ pub async fn nettoyer(etat: &Etat) -> Resultat<()> {
     sqlx::query(
         "DELETE FROM fichiers WHERE empreinte NOT IN (SELECT fichier FROM pieces_jointes)
          AND empreinte NOT IN (SELECT fichier FROM serveurs WHERE fichier IS NOT NULL)
+         AND empreinte NOT IN (SELECT fichier FROM sons)
+         AND empreinte NOT IN (SELECT photo FROM utilisateurs WHERE photo IS NOT NULL)
          AND empreinte NOT IN (SELECT fichier FROM envois WHERE envoye_le > ?)",
     )
     .bind(maintenant() - i64::try_from(JOUR.as_millis())?)
@@ -376,7 +464,8 @@ mod tests {
         let entree = Temporaire(std::env::temp_dir().join(nom));
         let sortie = Temporaire(entree.0.with_extension("sortie"));
         std::fs::write(&entree.0, png).unwrap();
-        let refus = reecrire_image(&entree.0, &sortie.0, "image/png").unwrap_err();
+        let refus =
+            reecrire_image(&entree.0, &sortie.0, "image/png", Usage::PieceJointe).unwrap_err();
         assert!(matches!(refus.downcast_ref(), Some(image::ImageError::Limits(_))), "{refus:#}");
     }
 }
