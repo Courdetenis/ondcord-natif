@@ -19,6 +19,25 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
+  dependances:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Installer les outils de contrôle
+        env:
+          RUSTC_WRAPPER: /usr/bin/env
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/audit/construction
+        run: |
+          ./outils/compiler.sh install --locked --root target/outils cargo-audit@0.23.0 cargo-deny@0.22.3
+      - name: Avis RustSec et licences
+        run: ./outils/auditer.sh
+      - name: Compatibilité D-Bus en mémoire
+        run: ./outils/compiler.sh test --locked --manifest-path correctifs/zbus/Cargo.toml --lib extension_compatible_entre_deux_champs_connus
+
   verifier:
     strategy:
       fail-fast: false
@@ -31,6 +50,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Bibliothèques système
         if: runner.os == 'Linux'
@@ -89,6 +110,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Rust
         run: rustup toolchain install
@@ -152,6 +175,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Rust
         run: rustup toolchain install
@@ -270,6 +295,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Bibliothèques système
         run: |
