@@ -17,6 +17,7 @@ use std::{
     convert::Infallible,
     fs,
     hash::{BuildHasher, Hasher, RandomState},
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
@@ -72,6 +73,7 @@ pub struct Session {
     dossier: PathBuf,
     jeton: OnceCell<Secret>,
     cache: Cache,
+    volume_fichiers: Mutex<Option<u64>>,
     signaux: UnboundedSender<MessageClient>,
     suivi: OnceLock<AbortHandle>,
     /// Nombre d'états reçus du serveur.
@@ -88,6 +90,7 @@ impl Session {
         let session = Self {
             base,
             cache: Cache::new(&dossier),
+            volume_fichiers: Mutex::default(),
             dossier,
             nom,
             jeton: OnceCell::new(),
@@ -103,6 +106,59 @@ impl Session {
     fn fichier(&self, id: &IdFichier) -> PathBuf {
         self.dossier.join("fichiers").join(&id.0)
     }
+
+    /// Hors du fil réseau. Un seul calcul initial, écritures sérialisées par compte.
+    /// Une fois le budget atteint, continuer à servir les téléchargements sans les conserver.
+    fn garder_copie(&self, chemin: &Path, octets: &[u8]) -> std::io::Result<()> {
+        const BUDGET: u64 = 1024 * 1024 * 1024;
+        let mut volume = self.volume_fichiers.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut utilise = match *volume {
+            Some(n) => n,
+            None => {
+                let mut n = 0u64;
+                for entree in fs::read_dir(self.dossier.join("fichiers"))? {
+                    n = n.saturating_add(entree?.metadata()?.len());
+                }
+                *volume = Some(n);
+                n
+            }
+        };
+        if let Ok(meta) = chemin.symlink_metadata() {
+            if !meta.is_file() {
+                return Ok(());
+            }
+            utilise = utilise.saturating_sub(meta.len());
+        }
+        let total = utilise.saturating_add(octets.len() as u64);
+        if total > BUDGET {
+            return Ok(());
+        }
+        let provisoire = chemin.with_extension(format!("{:016x}", hasard()));
+        let mut fichier = fs::File::create_new(&provisoire)?;
+        let resultat = fichier.write_all(octets);
+        drop(fichier);
+        if let Err(e) = resultat.and_then(|()| fs::rename(&provisoire, chemin)) {
+            let _ = fs::remove_file(provisoire);
+            return Err(e);
+        }
+        *volume = Some(total);
+        Ok(())
+    }
+}
+
+fn conforme(octets: &[u8], id: &IdFichier) -> bool {
+    Sha256::digest(octets).iter().map(|o| format!("{o:02x}")).collect::<String>() == id.0
+}
+
+fn lire_copie(chemin: &Path, id: &IdFichier) -> Option<Vec<u8>> {
+    let max = limites::PIECE_JOINTE_MAX_OCTETS;
+    let meta = chemin.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > max {
+        return None;
+    }
+    let mut octets = Vec::with_capacity(meta.len() as usize);
+    fs::File::open(chemin).ok()?.take(max + 1).read_to_end(&mut octets).ok()?;
+    (octets.len() as u64 <= max && conforme(&octets, id)).then_some(octets)
 }
 
 pub struct Interieur {
@@ -472,7 +528,6 @@ impl Interieur {
         self.klipy.image(&adresse).await
     }
 
-    // shortcut: rien ne limite la taille des fichiers gardés, à borner si un cache dépasse 1 Go.
     pub async fn fichier(self: Arc<Self>, id: IdFichier) -> Result<Arc<[u8]>, Echec> {
         // Devient un nom de fichier local.
         if id.0.len() != 64 || !id.0.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
@@ -482,9 +537,10 @@ impl Interieur {
         let chemin = session.fichier(&id);
         let lu = spawn_blocking({
             let chemin = chemin.clone();
-            move || fs::read(chemin)
+            let id = id.clone();
+            move || lire_copie(&chemin, &id)
         });
-        if let Ok(Ok(octets)) = lu.await {
+        if let Ok(Some(octets)) = lu.await {
             return Ok(octets.into());
         }
         let appel = Appel::new(Method::GET, &[&"fichiers", &id.0]).telecharge();
@@ -494,18 +550,11 @@ impl Interieur {
             })
             .await?;
         let verifie = spawn_blocking(move || {
-            let empreinte: String =
-                Sha256::digest(&octets).iter().map(|octet| format!("{octet:02x}")).collect();
-            if empreinte != id.0 {
+            if !conforme(&octets, &id) {
                 return None;
             }
-            // Le renommage évite de garder un fichier à moitié écrit.
-            let provisoire = chemin.with_extension(format!("{:016x}", hasard()));
-            if let Err(e) =
-                fs::write(&provisoire, &octets).and_then(|()| fs::rename(&provisoire, &chemin))
-            {
+            if let Err(e) = session.garder_copie(&chemin, &octets) {
                 tracing::warn!("fichier non gardé : {e}");
-                let _ = fs::remove_file(provisoire);
             }
             Some(octets.into())
         });

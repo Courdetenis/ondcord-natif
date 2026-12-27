@@ -900,6 +900,10 @@ async fn fichiers() {
         Sha256::digest(&banc.faux.fichier).iter().map(|o| format!("{o:02x}")).collect();
     let id = IdFichier(empreinte);
     assert_eq!(&*client.fichier(&id).await.unwrap(), &banc.faux.fichier[..]);
+    let compte = std::fs::read_dir(&banc.dossier).unwrap().next().unwrap().unwrap().path();
+    let copie = compte.join("fichiers").join(&id.0);
+    std::fs::write(&copie, b"copie incomplete").unwrap();
+    assert_eq!(&*client.fichier(&id).await.unwrap(), &banc.faux.fichier[..]);
     assert!(client.fichier(&IdFichier("0".repeat(64))).await.is_err(), "contenu abîmé accepté");
     for mauvais in ["", "../../../etc/passwd", &format!("../{}", "a".repeat(61))] {
         let refus = client.fichier(&IdFichier(mauvais.into())).await.unwrap_err();
