@@ -40,6 +40,13 @@ pub(crate) fn entree<T: Styled + IntoElement + 'static>(
     glisser(element, id, OUVERTURE, 8.)
 }
 
+/// La liste s’efface vers son point d’ouverture.
+pub(crate) fn fermeture_menu<T: Styled + IntoElement + 'static>(element: T) -> impl IntoElement {
+    element.with_animation("fermeture-menu", Animation::new(FERMETURE), |d, t| {
+        d.opacity(1. - t).top(px(-4. * t))
+    })
+}
+
 /// Un menu qui s'ouvre vers le bas.
 pub(crate) fn menu<T: Styled + IntoElement + 'static>(element: T) -> impl IntoElement {
     glisser(element, "ouverture-menu", MENU, -6.)

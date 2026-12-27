@@ -8,7 +8,7 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Global, KeyDownEvent,
     MouseButton, MouseDownEvent, Pixels, Point, Render, Role, SharedString, Task, Window, WindowId,
-    anchored, deferred, div, prelude::*, px,
+    anchored, base::slider::SliderState, deferred, div, prelude::*, px,
 };
 
 use super::{Typo as _, icone, infobulle, mouvement, racine};
@@ -31,6 +31,7 @@ enum Contenu {
     Titre,
     Filet,
     Libre(Dessiner),
+    Curseur(Entity<SliderState>, Dessiner),
 }
 
 /// Ce qui montre qu'une ligne est choisie.
@@ -102,6 +103,14 @@ impl Entree {
         Self::nouvelle("", Contenu::Libre(Rc::new(dessiner)))
     }
 
+    /// Haut et bas pour atteindre le réglage, gauche et droite pour le modifier.
+    pub fn curseur(
+        etat: Entity<SliderState>,
+        dessiner: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        Self::nouvelle("", Contenu::Curseur(etat, Rc::new(dessiner)))
+    }
+
     pub fn icone(mut self, nom: &'static str) -> Self {
         self.icone = Some(nom);
         self
@@ -158,7 +167,11 @@ impl Entree {
     }
 
     fn choisissable(&self) -> bool {
-        self.raison.is_none() && matches!(self.contenu, Contenu::Agir(_) | Contenu::SousMenu(_))
+        self.raison.is_none()
+            && matches!(
+                self.contenu,
+                Contenu::Agir(_) | Contenu::SousMenu(_) | Contenu::Curseur(..)
+            )
     }
 }
 
@@ -181,11 +194,17 @@ struct Ouvert {
 pub struct Menu {
     focus: FocusHandle,
     ouvert: Option<Ouvert>,
+    sortie: Option<(Ouvert, Task<()>)>,
 }
 
 #[derive(Default)]
 struct Menus(HashMap<WindowId, Entity<Menu>>);
 impl Global for Menus {}
+
+/// Rend immédiatement le focus à la vue qui avait ouvert le menu.
+pub fn fermer(window: &mut Window, cx: &mut App) {
+    Menu::de(window, cx).update(cx, |menu, cx| menu.fermer(window, cx));
+}
 
 /// Ouvre le menu à `position`, en général celle du clic. Remplace celui qui était ouvert.
 pub fn ouvrir(position: Point<Pixels>, entrees: Vec<Entree>, window: &mut Window, cx: &mut App) {
@@ -204,6 +223,7 @@ pub fn ouvrir_large(
         return;
     }
     Menu::de(window, cx).update(cx, |menu, cx| {
+        menu.sortie = None;
         let retour = match menu.ouvert.take() {
             Some(avant) => avant.retour,
             None => window.focused(cx),
@@ -281,7 +301,7 @@ impl Menu {
         if let Some(menu) = cx.default_global::<Menus>().0.get(&fenetre) {
             return menu.clone();
         }
-        let menu = cx.new(|cx| Menu { focus: cx.focus_handle(), ouvert: None });
+        let menu = cx.new(|cx| Menu { focus: cx.focus_handle(), ouvert: None, sortie: None });
         cx.default_global::<Menus>().0.insert(fenetre, menu.clone());
         menu
     }
@@ -291,9 +311,29 @@ impl Menu {
     }
 
     fn fermer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(ouvert) = self.ouvert.take() {
-            if let Some(retour) = ouvert.retour {
+        if let Some(mut ouvert) = self.ouvert.take() {
+            if let Some(retour) = ouvert.retour.take() {
                 window.focus(&retour, cx);
+            }
+            // Les contrôles libres possèdent leurs propres gestionnaires de clic.
+            // Seules les listes dont on peut rendre une copie inerte restent visibles.
+            if !cx.reduce_motion()
+                && window.is_visible()
+                && !ouvert
+                    .entrees
+                    .iter()
+                    .any(|e| matches!(e.contenu, Contenu::Libre(_) | Contenu::Curseur(..)))
+            {
+                ouvert.attente = None;
+                ouvert.sous_ouvert = false;
+                let fin = cx.spawn(async move |menu, cx| {
+                    cx.background_executor().timer(mouvement::FERMETURE).await;
+                    _ = menu.update(cx, |menu, cx| {
+                        menu.sortie = None;
+                        cx.notify();
+                    });
+                });
+                self.sortie = Some((ouvert, fin));
             }
             cx.notify();
         }
@@ -384,6 +424,19 @@ impl Menu {
         let Some(entrees) = self.entrees(sous) else { return };
         let Some(ouvert) = &mut self.ouvert else { return };
         let ligne = if sous { ouvert.sous_ligne } else { ouvert.ligne };
+        if matches!(ev.keystroke.key.as_str(), "left" | "right")
+            && let Some(i) = ligne
+            && let Contenu::Curseur(etat, _) = &entrees[i].contenu
+        {
+            let droite = ev.keystroke.key == "right";
+            etat.update(cx, |etat, cx| {
+                let pas = etat.step_value();
+                let valeur = etat.value().end() + if droite { pas } else { -pas };
+                etat.set_value(valeur.clamp(etat.min_value(), etat.max_value()), window, cx);
+            });
+            cx.notify();
+            return cx.stop_propagation();
+        }
         let a_un_sous_menu =
             !sous && ligne.is_some_and(|i| matches!(entrees[i].contenu, Contenu::SousMenu(_)));
         let cible = match ev.keystroke.key.as_str() {
@@ -437,7 +490,10 @@ impl Menu {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = couleurs(cx);
-        let Some(ouvert) = &self.ouvert else { return div().into_any_element() };
+        let Some(ouvert) = self.ouvert.as_ref().or_else(|| self.sortie.as_ref().map(|s| &s.0))
+        else {
+            return div().into_any_element();
+        };
         let ligne = if sous { ouvert.sous_ligne } else { ouvert.ligne };
         // À droite s'il y a la place, sinon à gauche du menu.
         let largeur_fenetre = window.viewport_size().width;
@@ -461,6 +517,11 @@ impl Menu {
                     .text_color(c.discret)
                     .child(entree.texte.clone())
                     .into_any(),
+                Contenu::Curseur(_, dessiner) => div()
+                    .rounded(jetons::RAYON_PETIT)
+                    .when(ligne == Some(i), |d| d.shadow(c.focus()))
+                    .child(dessiner(window, cx))
+                    .into_any_element(),
                 Contenu::Libre(dessiner) => dessiner(window, cx),
                 Contenu::Agir(_) | Contenu::SousMenu(_) => {
                     let choisie = ligne == Some(i) && entree.choisissable();
@@ -499,9 +560,11 @@ impl Menu {
                     });
                     div()
                         .id(("entree", i))
-                        .role(Role::MenuItem)
-                        .aria_label(entree.texte.clone())
-                        .when(choisie, |d| d.aria_active_descendant())
+                        .when(self.ouvert.is_some(), |d| {
+                            d.role(Role::MenuItem)
+                                .aria_label(entree.texte.clone())
+                                .when(choisie, |d| d.aria_active_descendant())
+                        })
                         .relative()
                         .flex()
                         .flex_none()
@@ -517,15 +580,21 @@ impl Menu {
                         .when_some(fond, |d, fond| d.bg(fond))
                         .text_color(texte)
                         .when(entree.raison.is_some(), |d| d.opacity(0.45))
-                        .when_some(entree.raison.clone(), |d, raison| d.tooltip(infobulle(raison)))
-                        .on_mouse_move(cx.listener(move |m, _, _, cx| {
-                            cx.stop_propagation();
-                            m.survoler(sous, i, cx);
-                        }))
-                        .on_click(cx.listener(move |m, _, window, cx| {
-                            cx.stop_propagation();
-                            m.valider(sous, i, window, cx);
-                        }))
+                        .when(self.ouvert.is_some(), |d| {
+                            d.when_some(entree.raison.clone(), |d, raison| {
+                                d.tooltip(infobulle(raison))
+                            })
+                            .on_mouse_move(cx.listener(move |m, _, _, cx| {
+                                cx.stop_propagation();
+                                m.survoler(sous, i, cx);
+                            }))
+                            .on_click(cx.listener(
+                                move |m, _, window, cx| {
+                                    cx.stop_propagation();
+                                    m.valider(sous, i, window, cx);
+                                },
+                            ))
+                        })
                         .when_some(entree.icone, |d, nom| d.child(icone(nom, dessin)))
                         .when_some(rond(entree.marque, choisie, c), |d, rond| d.child(rond))
                         .child(
@@ -583,8 +652,7 @@ impl Menu {
         };
         let panneau = div()
             .id(if sous { "sous-menu" } else { "menu" })
-            .role(Role::Menu)
-            .occlude()
+            .when(self.ouvert.is_some(), |d| d.role(Role::Menu).occlude())
             .when(sous, |d| {
                 d.on_hover(cx.listener(|m, dessus: &bool, _, _| {
                     if let Some(ouvert) = &mut m.ouvert {
@@ -600,12 +668,30 @@ impl Menu {
             .bg(c.fond_menu())
             .shadow(vec![ombre, contour(c.filet, px(1.))])
             .children(lignes);
-        mouvement::menu(panneau).into_any_element()
+        if self.ouvert.is_none() {
+            mouvement::fermeture_menu(panneau).into_any_element()
+        } else {
+            mouvement::menu(panneau).into_any_element()
+        }
     }
 }
 
 impl Render for Menu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some((sortie, _)) = &self.sortie {
+            if cx.reduce_motion() || !window.is_visible() {
+                return div().into_any_element();
+            }
+            let panneau = self.panneau(false, &sortie.entrees, window, cx);
+            return deferred(
+                anchored()
+                    .position(sortie.position)
+                    .snap_to_window_with_margin(MARGE)
+                    .child(racine(cx).child(panneau)),
+            )
+            .with_priority(usize::MAX / 2)
+            .into_any_element();
+        }
         let Some(ouvert) = &self.ouvert else { return div().into_any_element() };
         let (position, entrees) = (ouvert.position, ouvert.entrees.clone());
         let panneau = self.panneau(false, &entrees, window, cx);
@@ -660,6 +746,67 @@ mod tests {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             div().size_full().child(Menu::de(window, cx))
         }
+    }
+
+    #[gpui_kit::test]
+    fn fermeture_interruptible_et_reduite(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::initialiser(cx).unwrap();
+            crate::preferences::reduire_animations(false, cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Page);
+        let ouvrir_ici = |window: &mut Window, cx: &mut App| {
+            ouvrir(
+                gpui_kit::point(px(20.), px(20.)),
+                vec![Entree::action("Test", |_, _| {})],
+                window,
+                cx,
+            );
+        };
+        cx.update(ouvrir_ici);
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| {
+            let menu = Menu::de(window, cx);
+            assert!(!menu.read(cx).est_ouvert());
+            assert!(menu.read(cx).sortie.is_some());
+            ouvrir_ici(window, cx);
+            assert!(menu.read(cx).sortie.is_none());
+        });
+        cx.executor().advance_clock(mouvement::FERMETURE);
+        cx.update(|window, cx| {
+            let menu = Menu::de(window, cx);
+            assert!(menu.read(cx).est_ouvert());
+            crate::preferences::reduire_animations(true, cx);
+            fermer(window, cx);
+            assert!(menu.read(cx).sortie.is_none());
+            assert!(!menu.read(cx).est_ouvert());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn curseur_au_clavier(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).unwrap());
+        let (_, cx) = cx.add_window_view(|_, _| Page);
+        let curseur = cx.update(|window, cx| {
+            let etat = cx.new(|_| SliderState::new().min(0.).max(10.).step(5.).default_value(5.));
+            ouvrir(
+                gpui_kit::point(px(20.), px(20.)),
+                vec![
+                    Entree::titre("Son"),
+                    Entree::curseur(etat.clone(), |_, _| div().into_any_element()),
+                ],
+                window,
+                cx,
+            );
+            etat
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down right right");
+        assert_eq!(curseur.read_with(cx, |c, _| c.value().end()), 10.);
+        cx.simulate_keystrokes("left left left");
+        assert_eq!(curseur.read_with(cx, |c, _| c.value().end()), 0.);
+        cx.simulate_keystrokes("escape");
     }
 
     #[gpui_kit::test]

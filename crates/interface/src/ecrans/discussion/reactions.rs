@@ -382,10 +382,7 @@ fn rangee_rapide(vue: &gpui_kit::Entity<Discussion>, id: i64, cx: &mut App) -> A
             let vue = vue.clone();
             bouton_emoji(("menu-rapide", i), emoji, e(9.), cx).bg(c.b3).on_click(
                 move |_, window, cx| {
-                    // shortcut: `menu` n'a pas de fermeture publique ; Échap la fait.
-                    if let Ok(echap) = Keystroke::parse("escape") {
-                        window.dispatch_keystroke(echap, cx);
-                    }
+                    menu::fermer(window, cx);
                     vue.update(cx, |vue, cx| vue.reagir_a(id, emoji.car, cx));
                 },
             )

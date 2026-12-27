@@ -120,6 +120,7 @@ pub fn scenes() -> Vec<Scene> {
         scene("36-menu-salon-clair", true, general, &[(-214., 176.), (300., 236.)]),
         scene("36-categories", false, categories, &[]),
         scene("36-menu-categorie", false, categories, &[(-100., 470.)]),
+        scene("36-fermeture", false, categories, &[(-100., 470.), (700., 500.)]),
         scene("37-infobulle-serveur", false, general, &[(36., -193.)]),
         scene("37-infobulle-serveur-clair", true, general, &[(36., -193.)]),
         scene("40-creer-un-salon", false, salon_vocal, &[]),

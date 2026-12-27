@@ -65,7 +65,7 @@ fn entrees_personne(etat: &Entity<Etat>, id: IdUtilisateur, cx: &mut App) -> Vec
         curseur(volume, VOLUME_MAX, cx, move |v, p| _ = p.personnes.insert(id.0, v), etat);
     let tete = {
         let (etat, nom) = (etat.clone(), nom.clone());
-        Entree::libre(move |window, cx| {
+        Entree::curseur(curseur.clone(), move |window, cx| {
             tete(&etat, id, &nom, enceintes, &curseur, window, cx).into_any_element()
         })
     };
@@ -380,7 +380,7 @@ fn entrees_son(
     if sortie {
         let depart = preferences(cx).volumes[0];
         let curseur = curseur(depart, 200., cx, |v, p| p.volumes[0] = v, etat);
-        entrees.push(Entree::libre(move |_, cx| {
+        entrees.push(Entree::curseur(curseur.clone(), move |_, cx| {
             volume("Volume des voix", &curseur, 200., "Volume des voix".into(), cx)
                 .into_any_element()
         }));
