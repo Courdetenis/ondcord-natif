@@ -16,5 +16,8 @@ media-api.workspace = true
 rtrb = "0.3.6"
 tokio = { workspace = true, features = ["rt", "macros", "sync", "time"] }
 
+[target.'cfg(windows)'.dependencies]
+capture-windows.workspace = true
+
 [dev-dependencies]
 livekit-token = "0.6.3"

@@ -8,6 +8,7 @@ mod boite;
 mod calcul;
 #[cfg(test)]
 mod essais;
+#[cfg(test)]
 mod factices;
 mod images;
 mod partage;

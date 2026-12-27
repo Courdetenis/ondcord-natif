@@ -1,6 +1,6 @@
 //! De vrais salons LiveKit, à lancer par `essai-video.sh`. La capture est une mire.
 
-use crate::factices::{IMMOBILE, LARGEUR, OUVERTES};
+use crate::factices::{IMMOBILE, LARGEUR, OUVERTES, PANNE, Panne};
 use crate::*;
 use livekit_token::{AccessToken, VideoGrants};
 use std::sync::atomic::Ordering::Relaxed;
@@ -266,6 +266,31 @@ fn reconnexion_complete() {
     drop(a.videos.take());
     a.attendre(|s| *s == SignalVideo::PartageArrete(None));
     b.attendre(retiree(1, GenreVideo::Partage));
+    a.sortir();
+    b.sortir();
+}
+
+#[test]
+#[ignore = "demande essai-video.sh"]
+fn encodeur_en_panne() {
+    let (mut a, b) = (Personne::entrer(1), Personne::entrer(2));
+    b.videos().regarder(1, GenreVideo::Partage, true);
+    for panne in [Panne::AuReglage, Panne::ApresImages(0), Panne::ApresImages(60), Panne::Muet] {
+        println!("{panne:?}");
+        *verrou(&PANNE) = Some(panne);
+        a.videos().partager(demande(30));
+        a.attendre(|s| match s {
+            SignalVideo::PartageDemarre { encodeur, .. } => !encodeur.materiel,
+            SignalVideo::PartageArrete(fin) => panic!("partage coupé : {fin:?}"),
+            _ => false,
+        });
+        let depart = Instant::now();
+        while b.lire(1, GenreVideo::Partage, 1) < 25.0 {
+            assert!(depart.elapsed().as_secs() < 5, "le logiciel ne prend pas la suite");
+        }
+        a.videos().arreter_partage();
+        a.attendre(|s| *s == SignalVideo::PartageArrete(None));
+    }
     a.sortir();
     b.sortir();
 }

@@ -39,6 +39,9 @@ const APERCU: Duration = Duration::from_millis(500);
 /// quand la suivante commence. Les autres décodeurs les ignorent.
 const FIN_IMAGE: [u8; 12] = [0, 0, 0, 1, 0x09, 0xF0, 0, 0, 0, 1, 0x09, 0xF0];
 
+/// Au-delà, l'encodeur matériel est déclaré en panne.
+const MUETTES_MAX: u32 = 30;
+
 const SOURCE_FINIE: &str = "La fenêtre ou l'écran partagé a disparu, ou le système a arrêté le \
                             partage.";
 
@@ -111,7 +114,11 @@ fn tenir(
         };
         let choisie = match capture.demarrer(reglages, recepteur) {
             Ok(choisie) => choisie,
-            Err(ErreurMedia::NonPrisEnCharge(_)) if materiel => {
+            Err(
+                erreur @ (ErreurMedia::Annule | ErreurMedia::Refuse | ErreurMedia::Introuvable),
+            ) => return expliquer(erreur),
+            // La capture sans carte graphique marche peut-être.
+            Err(_) if materiel => {
                 encodeur = None;
                 continue;
             }
@@ -136,6 +143,7 @@ fn tenir(
             cle: false,
             derniere_cle: None,
             apercu: Some(Instant::now()),
+            muettes: 0,
             dernier_us: 0,
             son: None,
         };
@@ -181,6 +189,8 @@ struct Envoi<'a> {
     derniere_cle: Option<Instant>,
     /// Prochain aperçu, `None` si la capture ne sait pas en donner.
     apercu: Option<Instant>,
+    /// Images de suite sans rien en sortie de l'encodeur.
+    muettes: u32,
     dernier_us: i64,
     son: Option<Son>,
 }
@@ -301,6 +311,11 @@ impl Envoi<'_> {
         let Some(encodeur) = &mut self.encodeur else { return Err(Arret::Panne) };
         let debut = Instant::now();
         let encodee = encodeur.encoder(image).map_err(|_| Arret::Panne)?;
+        self.muettes = if encodee.is_some() { 0 } else { self.muettes + 1 };
+        // Un pilote peut accepter les images sans jamais rien rendre.
+        if self.muettes > MUETTES_MAX {
+            return Err(Arret::Panne);
+        }
         self.compteurs.encodage_us.fetch_add(debut.elapsed().as_micros() as u64, Relaxed);
         self.compteurs.encodees.fetch_add(1, Relaxed);
         Ok(encodee)

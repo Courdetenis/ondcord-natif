@@ -37,8 +37,6 @@ fn convertir(y: &[u8], uv: &[u8], [bleu, vert, rouge]: &mut [Vec<i16>; 3], pixel
         *vert = [-produit(cb, 1747) - produit(cr, 4366); 2];
         *rouge = [produit(cr, 14686); 2];
     }
-    // Longueurs connues et lecture seule : sans cela, la boucle reste scalaire.
-    let (bleu, vert, rouge) = (&bleu[..y.len()], &vert[..y.len()], &rouge[..y.len()]);
     let pixels = pixels.as_chunks_mut::<4>().0.iter_mut().zip(y);
     for ((((pixel, y), bleu), vert), rouge) in pixels.zip(bleu).zip(vert).zip(rouge) {
         let luma = produit((i16::from(*y).max(16) - 16) << 7, 19077) + 16;
