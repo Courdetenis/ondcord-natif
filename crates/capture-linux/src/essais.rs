@@ -1063,3 +1063,38 @@ fn notifications_remplacees_par_cle() {
         assert!(std::path::Path::new(&format!("{bac}/donnees/{fichier}")).exists(), "{fichier}");
     }
 }
+
+/// Un vrai compositeur : ses formats, ses tampons, son rythme. Le contenu n'est pas vérifié : ce KWin
+/// sans écran livre des images noires, même en mémoire centrale et avec le rendu logiciel de Mesa.
+#[test]
+#[ignore = "à lancer avec essai.sh"]
+fn ecran_de_kwin() {
+    verifier_bac();
+    let bac = std::env::var("XDG_RUNTIME_DIR").unwrap();
+    let _ = std::fs::remove_file(format!("{bac}/bureau"));
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/essai-kwin.sh");
+    let _kwin = Joueur(std::process::Command::new(script).spawn().unwrap());
+    let fin = Instant::now() + Duration::from_secs(20);
+    while !std::path::Path::new(&format!("{bac}/bureau")).exists() {
+        assert!(Instant::now() < fin, "KWin n'a rien partagé : voir kwin.log et qml.log");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    let mut ecran = Ecran::default();
+    for en_memoire in [false, true] {
+        let (_, recu) = demarrer(&mut ecran, reglages(en_memoire));
+        let (depart, charge, mut images) = (Instant::now(), cpu("ondcord-ecran"), 0);
+        while depart.elapsed() < Duration::from_secs(3) {
+            let image = image(&recu);
+            assert_eq!((image.largeur, image.hauteur), (1920, 1080));
+            assert_eq!(matches!(image.contenu, ContenuImage::Nv12(_)), en_memoire);
+            images += 1;
+        }
+        let duree = depart.elapsed().as_secs_f64();
+        let (cadence, charge) =
+            (f64::from(images) / duree, (cpu("ondcord-ecran") - charge) / duree * 100.0);
+        eprintln!("KWin, en mémoire {en_memoire} : {cadence:.1} i/s, {charge:.1} % d'un cœur");
+        assert!(cadence > 55.0);
+        ecran.arreter();
+    }
+}
