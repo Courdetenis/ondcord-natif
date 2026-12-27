@@ -45,7 +45,10 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicI64},
     time::Duration,
 };
-use tokio::sync::{Semaphore, broadcast};
+use tokio::{
+    net::TcpListener,
+    sync::{Semaphore, broadcast},
+};
 
 const CORPS_MAX: usize = 64 * 1024;
 const CONNEXIONS_EN_ATTENTE: usize = 200;
@@ -232,16 +235,19 @@ async fn servir(adresse: SocketAddr) -> anyhow::Result<()> {
             }
         }
     });
-    let ecoute = tokio::net::TcpListener::bind(adresse).await?;
+    let ecoute = TcpListener::bind(adresse).await?;
     tracing::info!(%adresse, protocole = protocole::VERSION, "serveur prêt");
+    Ok(ecouter(ecoute, application(etat)?).await?)
+}
+
+async fn ecouter(ecoute: TcpListener, routes: Router) -> std::io::Result<()> {
     // Sans cela, un petit message attend parfois 40 ms le suivant.
     let ecoute = ecoute.tap_io(|prise| {
         if let Err(erreur) = prise.set_nodelay(true) {
             tracing::warn!(%erreur, "TCP_NODELAY refusé");
         }
     });
-    axum::serve(ecoute, application(etat)?).await?;
-    Ok(())
+    axum::serve(ecoute, routes).await
 }
 
 /// L'image finale n'a ni shell ni curl : le binaire interroge lui-même le serveur.

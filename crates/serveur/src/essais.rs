@@ -22,11 +22,11 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
- collections::HashMap,
- fs,
- path::PathBuf,
- sync::{Arc, Mutex},
- time::Duration,
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::Message as Trame;
@@ -197,7 +197,7 @@ impl Essai {
         let ecoute = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let adresse = ecoute.local_addr().unwrap();
         let routes = self.routes.clone();
-        tokio::spawn(async move { axum::serve(ecoute, routes).await });
+        tokio::spawn(crate::ecouter(ecoute, routes));
         format!("ws://{adresse}/api/v1/ws")
     }
 }
@@ -1502,6 +1502,7 @@ async fn de_bout_en_bout_avec_le_vrai_client() {
     let debut = std::time::Instant::now();
     let message = alice.client.envoyer_message(texte, envoi("1", "coucou")).await.unwrap();
     assert_eq!(bob.message().await, "coucou");
+    // Sans TCP_NODELAY, un message en attendrait 40.
     println!("message reçu {:?} après l'envoi", debut.elapsed());
     bob.client.reagir(message.id, "🧀", true).await.unwrap();
     bob.client.lire(texte, message.id).await.unwrap();
@@ -1526,7 +1527,10 @@ async fn de_bout_en_bout_avec_le_vrai_client() {
     alice.client.envoyer_message(texte, avec).await.unwrap();
     assert_eq!(bob.message().await, "");
     assert_eq!(bob.client.fichier(&piece.fichier).await.unwrap().len() as u64, piece.octets);
-    assert_eq!(bob.client.modifier_profil(ModificationProfil::default()).await.unwrap().pseudo, "bob");
+    assert_eq!(
+        bob.client.modifier_profil(ModificationProfil::default()).await.unwrap().pseudo,
+        "bob"
+    );
 
     // Coupure des deux côtés : chacun reprend là où il en était, sans perte ni doublon.
     relais.passe.send_replace(false);
