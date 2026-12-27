@@ -1,8 +1,38 @@
-# Prototype serveur : installation sur le NAS
-
-But : savoir si la voix passe, de l'extérieur et de la maison. Durée : le temps de régler la box et le nom de domaine.
+# Serveur OndCord : installation sur le NAS
 
 Les commandes notées **PC** se lancent à la racine du dépôt, sur ton ordinateur. Celles notées **NAS** se lancent sur le NAS Debian 13. Remplace `utilisateur@nas` par ton accès SSH.
+
+## Tu as déjà le prototype : la mise à jour
+
+L'adresse, le certificat, les réglages de la box et les secrets restent. Rien à refaire sur la box.
+
+**PC** :
+
+```bash
+./outils/paquet-nas.sh
+```
+
+```bash
+scp essais/ondcord-nas.tar.gz utilisateur@nas:
+```
+
+**NAS** :
+
+```bash
+tar xzf ondcord-nas.tar.gz
+```
+
+```bash
+sudo bash ondcord-nas/installer.sh
+```
+
+Le script te demande ton pseudo et ton mot de passe, puis affiche ce qu'il faut taper dans OndCord.
+
+**Vérification :** `https://TON-ADRESSE/sante` affiche `ok`, puis passe à « Première connexion ».
+
+Les prochaines mises à jour se font avec les mêmes commandes. Le script sauvegarde la base avant de changer quoi que ce soit.
+
+# Première installation
 
 ## 0. Avant tout : l'adresse de la box
 
@@ -51,9 +81,9 @@ tar xzf ondcord-nas.tar.gz
 sudo bash ondcord-nas/installer.sh
 ```
 
-Le script installe Docker s'il manque, pose deux ou trois questions, vérifie que les ports sont libres, crée les secrets, démarre tout, puis affiche **l'adresse et le code d'accès** à taper dans le logiciel. Le relancer ne perd rien : il garde les réponses et les secrets.
+Le script installe Docker s'il manque, pose deux ou trois questions, vérifie que les ports sont libres, crée les secrets, démarre tout, puis te demande un pseudo et un mot de passe.
 
-Pour changer d'adresse : supprimer `/opt/ondcord/.env`, puis relancer. Le code d'accès change aussi.
+**Vérification :** il finit par « Installé », avec l'adresse et le pseudo à taper dans OndCord. S'il écrit « ARRÊT », corrige ce qu'il dit et relance-le : il garde tout ce qui est déjà fait.
 
 ## 4. Régler la box
 
@@ -86,21 +116,23 @@ En cas d'échec : `sudo docker compose logs --tail 50`.
 - `could not resolve external IP` : le NAS n'a pas Internet. LiveKit réessaie seul.
 - Caddy ne reçoit pas de certificat : 80 et 443 ne sont pas redirigés, ou le nom ne pointe pas vers la box.
 
-## 6. Tester la voix
+## 6. Première connexion
 
-Ouvre `https://ADRESSE/`, tape le code et lance le test. Fais-le dans cet ordre :
+Dans OndCord, sur ton PC :
 
-1. **En 4G/5G, Wi-Fi coupé.** Attendu : `UDP : passe`, vers l'adresse publique, et `TCP de secours : passe`.
-2. **À la maison, sur le PC.** Attendu : `UDP : passe`, vers l'adresse **locale** du NAS.
-3. **Chez un ami**, si possible sous Windows.
+1. Tape l'adresse, ton pseudo et ton mot de passe.
+2. Crée ton serveur. Il contient déjà un salon écrit et un salon vocal.
+3. Entre dans le salon vocal.
+4. Dans « Inviter », copie le code et envoie-le à un ami avec l'adresse. Il s'en sert pour créer son compte.
+
+**Vérification :** ton ami apparaît dans la liste, vous voyez vos messages et vous vous entendez, lui depuis chez lui.
 
 | Résultat | Sens |
 |---|---|
-| UDP passe | Tout va bien. |
-| UDP bloqué, TCP passe, en 4G | Redirection 7882/udp absente, ou en TCP par erreur. |
-| UDP passe, TCP ne passe pas | Redirection 7881/tcp absente. |
-| Rien ne passe en 4G, tout passe à la maison | Redirections absentes, ou CGNAT. |
-| Rien ne passe à la maison | Voir l'étape 7. |
+| Ça marche en 4G et à la maison | Tout va bien. |
+| Messages oui, voix non, en 4G | Redirections 7881/tcp ou 7882/udp absentes. |
+| Messages oui, voix non, à la maison | Voir l'étape 7. |
+| Rien ne répond | Refais l'étape 5. |
 
 `sudo ./diagnostic.sh IPV4_DE_LA_BOX` montre aussi les dernières connexions vues par LiveKit, avec `udp` ou `tcp`.
 
@@ -117,27 +149,108 @@ Après chaque changement : `sudo docker compose restart livekit`.
 
 TURN ne sert à rien ici : il passerait par la même adresse publique. Il n'aiderait qu'un ami dont le réseau ne laisse sortir que le port 443.
 
-**Profil `caddy` seulement :** la page elle-même passe par l'adresse publique. Si elle ne s'ouvre pas à la maison, ajoute cette ligne sur le PC, dans `/etc/hosts` (Linux) ou `C:\Windows\System32\drivers\etc\hosts` (Windows, éditeur lancé en administrateur). Le certificat reste valable. Retire-la sur un portable qui sort de la maison.
+**Profil `caddy` seulement :** l'application passe par l'adresse publique. Si elle ne se connecte pas à la maison, ajoute cette ligne sur le PC, dans `/etc/hosts` (Linux) ou `C:\Windows\System32\drivers\etc\hosts` (Windows, éditeur lancé en administrateur). Le certificat reste valable. Retire-la sur un portable qui sort de la maison.
 
 ```text
 192.168.1.10 nom.duckdns.org voix.nom.duckdns.org
 ```
 
-## 8. Après le test
+# Au quotidien
 
-- L'adresse de la box a changé : `sudo docker compose restart livekit`. LiveKit ne la lit qu'au démarrage.
-- Redémarre le NAS une fois : `sudo docker compose ps` doit tout montrer `Up` sans rien faire.
-- Arrêter : `sudo docker compose down`. Tout effacer : ajoute `--volumes`, puis supprime `/opt/ondcord` et les redirections de la box.
-
-## Pour les développeurs
+Toutes ces commandes se lancent sur le **NAS**, dans `/opt/ondcord` :
 
 ```bash
-./outils/compiler.sh test -p proto-serveur
+cd /opt/ondcord
+```
+
+## Quelqu'un a oublié son mot de passe
+
+Remplace `pseudo`, tape le nouveau mot de passe, puis Entrée. Il s'affiche à l'écran.
+
+```bash
+sudo docker compose exec -T ondcord /ondcord-serveur motdepasse reinitialiser pseudo
+```
+
+**Vérification :** « Mot de passe changé ». La personne est déconnectée partout.
+
+## Créer une invitation sans l'application
+
+```bash
+sudo docker compose exec ondcord /ondcord-serveur invitation creer --utilisations 1 --jours 7
+```
+
+**Vérification :** la commande affiche un code comme `ABCD-EFGH-JKLM`.
+
+## Sauvegardes
+
+Chaque nuit à 4 h 15, le NAS range une sauvegarde dans `/opt/ondcord/donnees/sauvegardes`. Il garde 14 jours. Pour en faire une tout de suite :
+
+```bash
+sudo docker compose exec ondcord /ondcord-serveur sauvegarder
+```
+
+**Vérification :** « Sauvegarde 2026-12-27-041500 prête. » L'heure est en UTC.
+
+Ces sauvegardes sont sur le même disque que les données : une panne du disque emporte les deux. De temps en temps, copie-les ailleurs. **PC** :
+
+```bash
+ssh -t utilisateur@nas 'sudo tar czf ondcord-sauvegarde.tar.gz -C /opt/ondcord .env -C donnees sauvegardes && sudo chown $USER ondcord-sauvegarde.tar.gz'
+```
+
+```bash
+scp utilisateur@nas:ondcord-sauvegarde.tar.gz .
+```
+
+Ce fichier contient les messages et les secrets : garde-le pour toi.
+
+## Revenir à une sauvegarde
+
+Tout ce qui a été écrit après la sauvegarde disparaît de l'application, et chacun doit se reconnecter.
+
+```bash
+sudo ls donnees/sauvegardes
+```
+
+```bash
+sudo docker compose stop ondcord
+```
+
+Avec le nom choisi dans la liste :
+
+```bash
+sudo docker compose run --rm ondcord restaurer 2026-12-27-041500
+```
+
+```bash
+sudo docker compose start ondcord
+```
+
+**Vérification :** `sudo ./diagnostic.sh IPV4_DE_LA_BOX` ne montre aucun `[PROBLEME]`, et tu retrouves tes messages dans OndCord. L'ancienne base reste dans `donnees/avant-restauration-…` : supprime ce dossier quand tout va bien.
+
+Sur un NAS neuf : installe d'abord, puis remets les sauvegardes copiées avant de suivre les étapes ci-dessus.
+
+```bash
+sudo tar xzf ~/ondcord-sauvegarde.tar.gz -C donnees sauvegardes && sudo chown -R 10001:10001 donnees/sauvegardes
+```
+
+## Divers
+
+- L'adresse de la box a changé : `sudo docker compose restart livekit`. LiveKit ne la lit qu'au démarrage.
+- Un problème : `sudo docker compose logs --tail 50`. Les journaux ne contiennent ni messages ni mots de passe.
+- Changer d'adresse : dans `/opt/ondcord/.env`, efface les lignes `COMPOSE_PROFILES`, `DOMAINE_API` et `DOMAINE_VOIX`, puis relance `installer.sh`. Les comptes restent.
+- Retirer le code du logiciel d'essais : efface la ligne `ONDCORD_CODE_ACCES` du même fichier, puis `sudo docker compose up -d`.
+- Redémarre le NAS une fois : `sudo docker compose ps` doit tout montrer `Up` sans rien faire.
+- Arrêter : `sudo docker compose down`. Les données restent dans `/opt/ondcord/donnees`.
+
+# Pour les développeurs
+
+```bash
+./outils/compiler.sh test -p ondcord-serveur
 ```
 
 L'essai de la box rejoue, dans un conteneur sans réseau, une box avec et sans boucle NAT, un ami dehors, un PC à la maison, un UDP bloqué et des ports fermés :
 
 ```bash
-docker build -f prototypes/serveur/essai-box/Dockerfile -t ondcord-essai-box .
+docker build -f deploiement/essai-box/Dockerfile -t ondcord-essai-box .
 docker run --rm --network none --privileged ondcord-essai-box
 ```
