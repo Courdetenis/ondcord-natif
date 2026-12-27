@@ -25,7 +25,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::copy_bidirectional,
@@ -36,6 +36,7 @@ use tokio::{
 use tokio_rustls::rustls;
 
 const SALON: IdSalon = IdSalon(7);
+const LIMITE: Duration = Duration::from_secs(60);
 
 // ---------- Faux serveur ----------
 
@@ -520,7 +521,9 @@ async fn coupures_aleatoires_sans_perte_ni_doublon() {
     });
     let mut recus = Vec::new();
     let mut coupures = 0;
+    let debut = Instant::now();
     while recus.len() < NOMBRE {
+        assert!(debut.elapsed() < LIMITE, "{} reçus", recus.len());
         match suivante(&mut nouvelles).await {
             Nouvelle::Evenement(ContenuEvenement::MessageCree { message }) => {
                 recus.push(message.texte);
@@ -561,7 +564,9 @@ async fn resynchronisation_sans_perte_ni_doublon() {
     });
     let mut affiches = BTreeMap::new();
     let mut etats = 0;
+    let debut = Instant::now();
     while affiches.len() < NOMBRE {
+        assert!(debut.elapsed() < LIMITE, "{} affichés", affiches.len());
         match suivante(&mut nouvelles).await {
             Nouvelle::Etat(_) => {
                 etats += 1;
@@ -626,6 +631,7 @@ async fn jeton_revoque() {
     banc.faux.donnees.lock().unwrap().jetons.clear();
     let refus = client.messages(SALON, None, 50).await.unwrap_err();
     assert_eq!(refus.code, Some(CodeErreur::NonConnecte));
+    assert!(!client.session_gardee());
     jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::SessionPerdue)).await;
     sleep(Duration::from_millis(100)).await;
     assert!(nouvelles.try_recv().is_err());
@@ -658,7 +664,7 @@ async fn ouverture_hors_ligne_puis_deconnexion() {
     while nouvelles.next().await.is_some() {}
 
     banc.mode.send_replace(Mode::Eteint);
-    let debut = std::time::Instant::now();
+    let debut = Instant::now();
     let (client, mut nouvelles) = banc.client();
     assert!(client.session_gardee());
     let Nouvelle::Etat(etat) = suivante(&mut nouvelles).await else { panic!("état attendu") };
