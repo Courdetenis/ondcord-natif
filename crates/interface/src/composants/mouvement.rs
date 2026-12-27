@@ -4,12 +4,15 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, Pixels, SpringAnimation,
-    SpringConfig, Styled, div, ease_out_quint, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, Hsla, ParentElement, Pixels,
+    SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled, Window, div, ease_out_quint,
+    prelude::*, px,
 };
 
 /// Ouverture d'une fenêtre ou d'un panneau (`docs/02-design.md`).
 pub(crate) const OUVERTURE: Duration = Duration::from_millis(200);
+/// Une fenêtre qui part, plus vite qu'elle n'est venue.
+pub(crate) const FERMETURE: Duration = Duration::from_millis(120);
 /// Menus et petites bulles.
 const MENU: Duration = Duration::from_millis(150);
 
@@ -63,20 +66,52 @@ pub(crate) fn ressort(
     element.with_spring(id, SpringAnimation::new(VIF).to(cible), poser)
 }
 
-/// Avancée de 0 à 1 d'une ouverture commencée à `debut`, pour ce qui ne s'enveloppe pas.
-pub(crate) fn avancee(debut: Instant, cx: &App) -> f32 {
+/// Fond de survol qui monte et descend en douceur. À poser avant les enfants : il reste dessous.
+pub(crate) fn survol<B>(
+    element: B,
+    id: ElementId,
+    rayon: Pixels,
+    fond: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) -> B
+where
+    B: Styled + ParentElement + StatefulInteractiveElement,
+{
+    let survole = window.use_keyed_state((id, "survol"), cx, |_, _| false);
+    let dessus = *survole.read(cx);
+    element
+        .relative()
+        .on_hover(move |dessus, _, cx| {
+            survole.update(cx, |avant, cx| {
+                if *avant != *dessus {
+                    *avant = *dessus;
+                    cx.notify();
+                }
+            });
+        })
+        .child(ressort(
+            "survol",
+            dessus,
+            div().absolute().inset_0().rounded(rayon).bg(fond),
+            |d, v| d.opacity(v.clamp(0., 1.)),
+        ))
+}
+
+/// Avancée de 0 à 1 d'un mouvement commencé à `debut`, pour ce qui ne s'enveloppe pas.
+pub(crate) fn avancee(debut: Instant, duree: Duration, cx: &App) -> f32 {
     if cx.reduce_motion() {
         return 1.;
     }
     let passe = cx.background_executor().now().saturating_duration_since(debut);
-    ease_out_quint()((passe.as_secs_f32() / OUVERTURE.as_secs_f32()).min(1.))
+    ease_out_quint()((passe.as_secs_f32() / duree.as_secs_f32()).min(1.))
 }
 
 /// Rien de visible : redessine la vue le temps de l'[`avancee`], puis se tait.
-pub(crate) fn battement() -> impl IntoElement {
+pub(crate) fn battement(fermeture: bool) -> impl IntoElement {
     div().absolute().size(Pixels::ZERO).with_animation(
-        "ouverture",
-        Animation::new(OUVERTURE),
+        ("battement", usize::from(fermeture)),
+        Animation::new(if fermeture { FERMETURE } else { OUVERTURE }),
         |d, _| d,
     )
 }

@@ -568,7 +568,16 @@ impl Render for Vocal {
         // Le passage clair ou sombre ne change pas l'état : sans effet si le décor est le même.
         let nuit = !c.clair;
         let decor = decor(self.etat.read(cx), self.salon);
-        self.vue.update(cx, |vue, cx| vue.set_decor(decor, nuit, cx));
+        let anime = {
+            let (etat, choix) = (self.etat.read(cx), preferences(cx));
+            choix.decors_animes
+                && etat.fenetre_visible
+                && (etat.fenetre_active || !choix.decors_en_pause)
+        };
+        self.vue.update(cx, |vue, cx| {
+            vue.set_decor(decor, nuit, cx);
+            vue.animer(anime, cx);
+        });
         let etat = self.etat.read(cx);
         let camera = etat.presents_dans(self.salon).any(|p| p.camera);
         let soundboard = etat.appel.soundboard && etat.vocal == Some(self.salon);

@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! salon [--decor salon|campement] [--nuit] [--personnes 0..10] [--parle 0,2]
-//!       [--capture dossier] [--mesure secondes] [--taille LxH]
+//!       [--anime] [--capture dossier] [--mesure secondes] [--taille LxH]
 //! ```
 //!
 //! Dans la fenêtre : D change de décor, N jour ou nuit, + et - le nombre de
@@ -48,6 +48,7 @@ fn personnes(n: usize) -> Vec<Personne> {
 struct Options {
     decor: Decor,
     nuit: bool,
+    anime: bool,
     n: usize,
     parle: BTreeSet<usize>,
     capture: Option<String>,
@@ -59,6 +60,7 @@ fn options() -> Result<Options, Box<dyn Error>> {
     let mut o = Options {
         decor: Decor::Salon,
         nuit: false,
+        anime: false,
         n: 5,
         parle: BTreeSet::new(),
         capture: None,
@@ -70,6 +72,7 @@ fn options() -> Result<Options, Box<dyn Error>> {
         let mut valeur = || args.next().ok_or(format!("{a} attend une valeur"));
         match a.as_str() {
             "--nuit" => o.nuit = true,
+            "--anime" => o.anime = true,
             "--decor" => {
                 o.decor = match valeur()?.as_str() {
                     "campement" => Decor::Campement,
@@ -140,10 +143,29 @@ fn capturer(o: &Options, dossier: &str) -> Result<(), Box<dyn Error>> {
                     vue.set_personnes(Vec::new(), cx);
                     vue.set_personnes(personnes(n), cx);
                     faire_parler(vue, &parle.into(), cx);
+                    vue.animer(o.anime, cx);
                 })?;
-                cx.run_until_parked();
+                // Tout le monde finit de s'asseoir.
+                let avancer = |cx: &mut HeadlessAppContext| {
+                    cx.run_until_parked();
+                    cx.advance_clock(Duration::from_millis(100));
+                    cx.update_window(fenetre.into(), |_, window, cx| {
+                        window.refresh();
+                        window.draw(cx).clear(cx);
+                    })
+                };
+                for _ in 0..12 {
+                    avancer(&mut cx)?;
+                }
                 let image = cx.capture_screenshot(fenetre.into())?;
                 image.save(format!("{dossier}/{nom}-{moment}-{n}.png"))?;
+                if o.anime && n == 5 {
+                    for i in 0..4 {
+                        avancer(&mut cx)?;
+                        let image = cx.capture_screenshot(fenetre.into())?;
+                        image.save(format!("{dossier}/{nom}-{moment}-anime-{i}.png"))?;
+                    }
+                }
             }
         }
     }
@@ -216,6 +238,7 @@ impl Exemple {
         let o = self.o.clone();
         self.vue.update(cx, |vue, cx| {
             vue.set_decor(o.decor, o.nuit, cx);
+            vue.animer(o.anime, cx);
             vue.set_personnes(personnes(o.n), cx);
             for i in 0..o.n {
                 let niveau = if o.parle.contains(&i) { 0.5 } else { 0. };

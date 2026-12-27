@@ -123,6 +123,8 @@ impl Application {
                 etat.fenetre_visible = visible;
                 etat.accorder_lecture(cx);
                 etat.accorder_videos();
+                // Le décor du salon suit la fenêtre.
+                cx.notify();
             });
             branchement::marquer_lu(&vue.etat, cx);
         };

@@ -91,6 +91,8 @@ mod tests {
         let etat = cx.read(|cx| vue.expect("application").read(cx).etat.clone());
         let lire = |cx: &mut gpui_kit::VisualTestContext| {
             cx.run_until_parked();
+            cx.executor().advance_clock(crate::composants::mouvement::FERMETURE);
+            cx.run_until_parked();
             cx.read(|cx| {
                 let e = etat.read(cx);
                 (

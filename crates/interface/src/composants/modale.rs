@@ -32,11 +32,13 @@ pub struct EtatModale {
     ouverte: bool,
     /// Début de l'ouverture, pour son mouvement.
     debut: Option<Instant>,
+    /// Début de la fermeture : la fenêtre s'efface, puis `ouverte` tombe.
+    fin: Option<Instant>,
 }
 
 impl EtatModale {
     pub fn new(cx: &mut App) -> Self {
-        Self { focus: cx.focus_handle(), retour: None, ouverte: false, debut: None }
+        Self { focus: cx.focus_handle(), retour: None, ouverte: false, debut: None, fin: None }
     }
 
     pub fn est_ouverte(&self) -> bool {
@@ -44,7 +46,7 @@ impl EtatModale {
     }
 
     pub fn ouvrir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ouverte {
+        if !self.ouverte || self.fin.take().is_some() {
             self.ouverte = true;
             self.debut = Some(cx.background_executor().now());
             self.retour = window.focused(cx);
@@ -55,8 +57,24 @@ impl EtatModale {
 
     /// Rend le focus à l'élément d'où la fenêtre a été ouverte.
     pub fn fermer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ouverte {
-            self.ouverte = false;
+        if self.ouverte && self.fin.is_none() {
+            if cx.reduce_motion() {
+                self.ouverte = false;
+            } else {
+                let fin = cx.background_executor().now();
+                self.fin = Some(fin);
+                cx.spawn(async move |etat, cx| {
+                    cx.background_executor().timer(mouvement::FERMETURE).await;
+                    // La vue a pu partir, ou la fenêtre se rouvrir entre-temps.
+                    _ = etat.update(cx, |etat, cx| {
+                        if etat.fin == Some(fin) {
+                            (etat.ouverte, etat.fin) = (false, None);
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
             if let Some(retour) = self.retour.take() {
                 window.focus(&retour, cx);
             }
@@ -74,14 +92,18 @@ pub fn modale(
     cx: &mut App,
 ) -> impl IntoElement {
     let c = couleurs(cx);
-    let (ouverte, focus, debut) = {
+    let (ouverte, focus, debut, fin) = {
         let etat = etat.read(cx);
-        (etat.ouverte, etat.focus.clone(), etat.debut)
+        (etat.ouverte, etat.focus.clone(), etat.debut, etat.fin)
     };
     if !ouverte {
         return div().into_any_element();
     }
-    let t = debut.map_or(1., |debut| mouvement::avancee(debut, cx));
+    let t = match (fin, debut) {
+        (Some(fin), _) => 1. - mouvement::avancee(fin, mouvement::FERMETURE, cx),
+        (None, Some(debut)) => mouvement::avancee(debut, mouvement::OUVERTURE, cx),
+        (None, None) => 1.,
+    };
     let mut ombre: BoxShadow = contour(c.ombre.opacity(0.5), px(0.));
     ombre.offset.y = e(6.);
     ombre.blur_radius = e(12.);
@@ -102,8 +124,10 @@ pub fn modale(
                 .rounded(jetons::RAYON_MODALE)
                 .bg(c.b2)
                 .shadow(vec![ombre, contour(c.filet, px(1.))])
-                .child(mouvement::battement())
-                .child(super::racine(cx).key_context(CONTEXTE).child(contenu)),
+                .child(mouvement::battement(fin.is_some()))
+                .child(super::racine(cx).key_context(CONTEXTE).child(contenu))
+                // Un second clic pendant la fermeture ne valide rien.
+                .when(fin.is_some(), |p| p.child(div().absolute().inset_0().occlude())),
         )
         .into_any_element()
 }

@@ -1,5 +1,6 @@
 //! Colonne de gauche : recherche, amis, conversations privées, pied commun.
 
+use crate::composants::mouvement;
 use gpui_kit::{
     App, Context, Entity, FontWeight, Window,
     base::{
@@ -96,7 +97,13 @@ impl Render for Colonne {
                     .rounded(jetons::RAYON_LIGNE)
                     .cursor_pointer()
                     .taille(jetons::TEXTE)
-                    .map(|b| if ouverte { b.bg(choisi) } else { b.hover(|s| s.bg(c.b3)) })
+                    .map(|b| {
+                        if ouverte {
+                            return b.bg(choisi);
+                        }
+                        let id = ("conversation", avec.0 as usize).into();
+                        mouvement::survol(b, id, jetons::RAYON_LIGNE, c.b3, window, cx)
+                    })
                     .focus_visible(|s| s.shadow(halo))
                     .child(avatar)
                     .child(

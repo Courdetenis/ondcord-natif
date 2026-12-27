@@ -172,8 +172,12 @@ fn selecteur_et_curseur_au_clavier(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn la_modale_retient_le_focus_et_le_rend(cx: &mut TestAppContext) {
     let (vue, cx) = banc(cx);
-    let ouverte =
-        |cx: &mut VisualTestContext| vue.read_with(cx, |b, cx| b.modale.read(cx).est_ouverte());
+    let ouverte = |cx: &mut VisualTestContext| {
+        // Le temps que la fenêtre s'efface.
+        cx.executor().advance_clock(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+        vue.read_with(cx, |b, cx| b.modale.read(cx).est_ouverte())
+    };
     cliquer(cx, "ouvrir");
     assert!(ouverte(cx));
     // Tabuler plusieurs fois ne sort pas : Entrée tombe toujours sur « Annuler ».

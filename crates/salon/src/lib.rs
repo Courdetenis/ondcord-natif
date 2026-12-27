@@ -11,6 +11,7 @@ mod bouche;
 mod cache;
 mod debout;
 mod images;
+mod lueurs;
 mod places;
 mod vue;
 

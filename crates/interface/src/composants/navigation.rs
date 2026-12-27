@@ -203,7 +203,7 @@ impl LigneSalon {
 }
 
 impl RenderOnce for LigneSalon {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
         let halo = c.halo(c.b1, c.accent);
         let vive = self.vive || self.non_lus > 0;
@@ -229,6 +229,7 @@ impl RenderOnce for LigneSalon {
                 icone(self.icone, if marquee { c.texte } else { c.secondaire }).into_any_element()
             }
         };
+        let id = self.id.clone();
         Button::new(self.id)
             .accessibility_label(self.nom.clone())
             .selected(self.selectionnee)
@@ -247,7 +248,7 @@ impl RenderOnce for LigneSalon {
                 if self.selectionnee {
                     b.bg(fond_choisi).font_weight(FontWeight::MEDIUM)
                 } else {
-                    b.hover(|s| s.bg(c.b3))
+                    mouvement::survol(b, id, jetons::RAYON_LIGNE, c.b3, window, cx)
                 }
             })
             .when(!self.selectionnee && vive, |b| b.font_weight(FontWeight::SEMIBOLD))
@@ -309,12 +310,13 @@ impl LigneMembreVocal {
 }
 
 impl RenderOnce for LigneMembreVocal {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
         let halo = c.halo(c.b1, c.accent);
         let parle = self.niveau > 0.;
         let avatar = Avatar::new(e(6.), self.image)
             .when(parle, |a| a.anneau(anneau(e(6.), self.niveau * 7., c.anneau)));
+        let id = self.id.clone();
         Button::new(self.id)
             .accessibility_label(self.nom.clone())
             .flex_none()
@@ -328,7 +330,7 @@ impl RenderOnce for LigneMembreVocal {
             .rounded(jetons::RAYON_LIGNE)
             .cursor_pointer()
             .text_color(if parle { c.texte } else { c.secondaire })
-            .hover(|s| s.bg(c.b3))
+            .map(|b| mouvement::survol(b, id, jetons::RAYON_LIGNE, c.b3, window, cx))
             .focus_visible(|s| s.shadow(halo))
             .child(avatar)
             .child(div().flex_1().min_w_0().truncate().child(self.nom))

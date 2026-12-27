@@ -102,7 +102,7 @@ La couleur d'un accessoire (image 14) n'est pas rendue à part : `crates/salon` 
 | Bouche | 60 ms | deux états, avec hystérésis pour éviter le clignotement |
 | Feu, guirlande, étoiles | boucle lente | en dernier, figée fenêtre réduite ou cachée |
 
-« Réduire les animations » garde l'onde de la voix et coupe le reste. Pas de flou d'arrière-plan.
+« Réduire les animations » garde l'onde de la voix et coupe le reste. « Pause en jeu » ne fige que le décor, quand une autre fenêtre est devant ; éteint au départ. Pas de flou d'arrière-plan.
 
 ## Écrans
 

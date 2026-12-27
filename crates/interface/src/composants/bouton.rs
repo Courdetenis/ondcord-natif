@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use crate::composants::mouvement;
 use gpui_kit::{
     AnyView, App, ClickEvent, ElementId, FontWeight, Pixels, Render, SharedString, Window,
     base::Button, div, prelude::*, px,
@@ -191,13 +192,14 @@ impl BoutonIcone {
 }
 
 impl RenderOnce for BoutonIcone {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
         let halo = c.focus();
         let repos = if self.champ.is_some() { c.discret } else { c.secondaire };
         let dessin =
             if self.actif { icone_pleine(self.icone, c.texte) } else { icone(self.icone, repos) };
         let (largeur, taille) = self.champ.unwrap_or((jetons::CONTROLE, jetons::ICONE));
+        let id = self.id.clone();
         Button::new(self.id)
             .accessibility_label(self.nom.clone())
             .flex()
@@ -211,7 +213,7 @@ impl RenderOnce for BoutonIcone {
             .when(self.indisponible, |b| b.opacity(0.45))
             .when(!self.indisponible, |b| b.cursor_pointer())
             .when(self.actif, |b| b.bg(c.b3))
-            .hover(|s| s.bg(c.b3))
+            .map(|b| mouvement::survol(b, id, jetons::RAYON_LIGNE, c.b3, window, cx))
             .focus_visible(|s| s.shadow(halo))
             .tooltip(infobulle(if self.indisponible { INDISPONIBLE.into() } else { self.nom }))
             .child(dessin.size(taille))

@@ -1,5 +1,5 @@
 //! La vue Salon. Elle ne se redessine que sur un changement : une arrivée, une voix. Au repos, rien
-//! ne bouge.
+//! ne bouge, sauf le décor quand [`VueSalon::animer`] le demande.
 
 use std::{f32::consts::TAU, sync::Arc, time::Duration};
 
@@ -10,6 +10,7 @@ use crate::{
     bouche::Voix,
     cache::Cache,
     images::{self, Cle, Fond, OMBRE, Sprite},
+    lueurs::{self, poser},
     places::{self, PLACES, Place, Rect},
 };
 
@@ -43,6 +44,7 @@ type Charge = ((Decor, bool), Option<Arc<Fond>>);
 pub struct VueSalon {
     decor: Decor,
     nuit: bool,
+    anime: bool,
     presents: Vec<Present>,
     /// Un seul décor en mémoire.
     fond: Option<Charge>,
@@ -82,6 +84,7 @@ impl VueSalon {
         let mut vue = Self {
             decor,
             nuit,
+            anime: false,
             presents: Vec::new(),
             fond: None,
             // Dix personnes au plus, plus quelques départs récents.
@@ -112,6 +115,14 @@ impl VueSalon {
         self.fond = None;
         self.charger(cx);
         cx.notify();
+    }
+
+    /// Le feu, la guirlande et les étoiles bougent. À couper quand la fenêtre ne se voit pas.
+    pub fn animer(&mut self, anime: bool, cx: &mut Context<Self>) {
+        if self.anime != anime {
+            self.anime = anime;
+            cx.notify();
+        }
     }
 
     /// La liste complète des présents. Au-delà de dix, les derniers ne sont pas assis.
@@ -211,17 +222,6 @@ impl VueSalon {
             });
         }));
     }
-}
-
-/// Une image prête, posée dans la vue.
-fn poser(image: &Arc<RenderImage>, r: Rect) -> impl IntoElement {
-    img(image.clone())
-        .absolute()
-        .left(px(r.x))
-        .top(px(r.y))
-        .w(px(r.l))
-        .h(px(r.h))
-        .object_fit(ObjectFit::Fill)
 }
 
 /// Le bonhomme : tombe sur sa place en arrivant, s'étire quand il parle. Ses pieds ne bougent pas.
@@ -350,6 +350,7 @@ impl Render for VueSalon {
         let decor = self.decor;
         let fond = self.fond.as_ref().and_then(|(_, image)| image.clone());
         let ombre = self.ombre.clone();
+        let anime = self.anime;
         // Du fond vers l'avant.
         let mut assis: Vec<_> = self
             .presents
@@ -383,7 +384,9 @@ impl Render for VueSalon {
                         .child(poser(h, Rect { y: 0., h: d.y + 1., ..d }))
                         .child(poser(b, Rect { y: bas - 1., h: hauteur - bas + 1., ..d }));
                 }
-                scene = scene.child(poser(&fond.image, d));
+                scene = scene
+                    .child(poser(&fond.image, d))
+                    .children(fond.lueurs.clone().map(|l| lueurs::dessiner(l, cadre, anime)));
             }
             let mut etiquettes = Vec::with_capacity(assis.len());
             for (place, sprite, personne, voix) in &assis {

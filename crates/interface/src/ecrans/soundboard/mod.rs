@@ -281,6 +281,8 @@ mod tests {
         let presser = |cx: &mut gpui_kit::VisualTestContext, touche: &str| {
             cx.update(|window, cx| window.press(touche, cx));
             cx.run_until_parked();
+            cx.executor().advance_clock(crate::composants::mouvement::FERMETURE);
+            cx.run_until_parked();
         };
         let etat_actuel = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|_, cx| {

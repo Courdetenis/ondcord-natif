@@ -107,7 +107,7 @@ impl Reglages {
             .flex_1()
             .min_w(e(90.))
             .child(titre_section("Décors"))
-            .when(self.reel, |d| d.child(explication(INDISPONIBLE, cx)))
+            // Le salon suit toujours le mode : rien à choisir pour l'instant.
             .when(!self.reel, |d| {
                 d.child(self.bascule(
                     "Assortir les décors au mode",
@@ -116,21 +116,21 @@ impl Reglages {
                     self.decors_assortis,
                     cx,
                 ))
-                .child(self.bascule(
-                    "Animer les décors",
-                    "Le feu, la guirlande et les étoiles bougent",
-                    |v| &mut v.decors_animes,
-                    self.decors_animes,
-                    cx,
-                ))
-                .child(self.bascule(
-                    "Pause en jeu",
-                    "Tout se fige quand OndCord passe derrière",
-                    |v| &mut v.pause_en_jeu,
-                    self.pause_en_jeu,
-                    cx,
-                ))
-            });
+            })
+            .child(self.bascule(
+                "Animer les décors",
+                "Le feu, la guirlande et les étoiles bougent",
+                |v| &mut v.decors_animes,
+                self.decors_animes,
+                cx,
+            ))
+            .child(self.bascule(
+                "Pause en jeu",
+                "Le décor se fige quand une autre fenêtre est devant",
+                |v| &mut v.pause_en_jeu,
+                self.pause_en_jeu,
+                cx,
+            ));
         let lecture = div()
             .flex_1()
             .min_w(e(90.))

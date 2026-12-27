@@ -8,6 +8,7 @@ use protocole::{Accessoire, Bonhomme, CouleurAccessoire, CouleurCorps, Decor};
 
 use crate::{
     cache::Cache,
+    lueurs::Lueurs,
     places::{Angle, Teinte},
 };
 
@@ -140,6 +141,7 @@ pub(crate) fn texture(mut image: RgbaImage) -> Arc<RenderImage> {
 pub(crate) struct Fond {
     pub image: Arc<RenderImage>,
     pub bords: [Arc<RenderImage>; 4],
+    pub lueurs: Option<Arc<Lueurs>>,
 }
 
 pub(crate) fn decor(decor: Decor, nuit: bool) -> Option<Fond> {
@@ -152,7 +154,8 @@ pub(crate) fn decor(decor: Decor, nuit: bool) -> Option<Fond> {
     let (l, h) = image.dimensions();
     let bords = [(0, 0, 1, h), (l - 1, 0, 1, h), (0, 0, l, 1), (0, h - 1, l, 1)]
         .map(|(x, y, l, h)| texture(imageops::crop_imm(&image, x, y, l, h).to_image()));
-    Some(Fond { image: texture(image), bords })
+    let lueurs = Lueurs::new(decor, nuit, &image).map(Arc::new);
+    Some(Fond { image: texture(image), bords, lueurs })
 }
 
 /// Un bonhomme prêt à poser, rogné à ce qui se voit.

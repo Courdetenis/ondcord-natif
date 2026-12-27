@@ -246,8 +246,8 @@ impl Reglages {
             refus_essai: None,
             lecture,
             decors_assortis: true,
-            decors_animes: true,
-            pause_en_jeu: true,
+            decors_animes: !reel || gardees.decors_animes,
+            pause_en_jeu: !reel || gardees.decors_en_pause,
             pseudo,
             description,
             mots_de_passe,
@@ -429,6 +429,7 @@ impl Reglages {
         let (touche, raccourcis) = (self.ouverture == 1, self.raccourcis.clone());
         let notifier = (self.notifier_messages, self.notifier_mentions, self.notifier_arrivees);
         let camera_coupee = self.camera_coupee;
+        let decors = (self.decors_animes, self.pause_en_jeu);
         let partage = (self.definition == 1, self.cadence == 1);
         let (son, son_du_pc) = (self.son_du_partage, self.son_du_pc);
         modifier(cx, |p| {
@@ -437,6 +438,7 @@ impl Reglages {
             (p.touche_parler, p.raccourcis) = (touche, raccourcis);
             (p.notifier_messages, p.notifier_mentions, p.notifier_arrivees) = notifier;
             p.camera_coupee = camera_coupee;
+            (p.decors_animes, p.decors_en_pause) = decors;
             (p.partage_haut, p.partage_fluide) = partage;
             *(if son_du_pc { &mut p.partage_son_pc } else { &mut p.partage_son }) = son;
         });
@@ -687,6 +689,8 @@ mod tests {
         vue.update_in(cx, |v, window, cx| v.recadrer_photo(image(), window, cx));
         cx.run_until_parked();
         cx.simulate_keystrokes("escape");
+        cx.executor().advance_clock(crate::composants::mouvement::FERMETURE);
+        cx.run_until_parked();
         assert!(vue.read_with(cx, |v, cx| v.recadrage.is_none() && mienne(v, cx).is_none()));
 
         // Les flèches placent la photo, Tab mène à « Utiliser ».
@@ -702,6 +706,8 @@ mod tests {
             cx.update(|window, cx| window.press(touche, cx));
             cx.run_until_parked();
         }
+        cx.executor().advance_clock(crate::composants::mouvement::FERMETURE);
+        cx.run_until_parked();
         let posee = vue.read_with(cx, mienne).expect("photo");
         vue.read_with(cx, |v, cx| {
             assert!(v.recadrage.is_none(), "la fenêtre se ferme");

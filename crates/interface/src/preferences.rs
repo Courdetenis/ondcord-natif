@@ -38,6 +38,10 @@ pub(crate) struct Preferences {
     pub personnes: BTreeMap<i64, f32>,
     /// Absent : le choix du système.
     pub animations_reduites: Option<bool>,
+    /// Le feu, la guirlande et les étoiles bougent.
+    pub decors_animes: bool,
+    /// Ils se figent quand une autre fenêtre est devant.
+    pub decors_en_pause: bool,
     /// Personnes coupées pour moi seul.
     pub muets: BTreeSet<i64>,
     /// Identifiant de la caméra ; absent : la première.
@@ -74,6 +78,9 @@ impl Default for Preferences {
             volumes: [100.; 3],
             personnes: BTreeMap::new(),
             animations_reduites: None,
+            decors_animes: true,
+            // Sur un second écran, tout continue (décision d'Alexis).
+            decors_en_pause: false,
             muets: BTreeSet::new(),
             camera: None,
             camera_coupee: true,
