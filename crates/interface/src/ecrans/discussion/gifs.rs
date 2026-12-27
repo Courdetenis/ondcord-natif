@@ -182,13 +182,16 @@ mod tests {
     use super::*;
     use crate::{
         ecrans::discussion::{GENERAL, Panneau},
-        faux_serveur::{FauxServeur, attendre, personne},
+        etat::Ecran,
+        faux_serveur::{FauxServeur, attendre, personne, photographier},
     };
 
     fn ouvrir<'a>(
         faux: &FauxServeur,
         cx: &'a mut TestAppContext,
     ) -> (Entity<Discussion>, &'a mut VisualTestContext) {
+        // Les réponses arrivent d'un autre fil.
+        cx.executor().allow_parking();
         cx.update(|cx| crate::initialiser(cx).unwrap());
         let client = faux.client.clone();
         let mut vue = None;
@@ -249,7 +252,7 @@ mod tests {
             }
             _ => erreur(CodeErreur::Introuvable, "Rien ici."),
         };
-        let faux = FauxServeur::connecte(personne(1), reponses, cx);
+        let faux = FauxServeur::connecte(personne(1), reponses);
         let (vue, cx) = ouvrir(&faux, cx);
         let trouves = |cx: &mut VisualTestContext| {
             vue.read_with(cx, |v, _| -> Vec<String> {
@@ -284,10 +287,48 @@ mod tests {
     #[gpui_kit::test]
     fn sans_cle_on_le_dit(cx: &mut TestAppContext) {
         let reponses = |_: &str, _: &[u8]| erreur(CodeErreur::PasDisponible, "Pas de clé.");
-        let faux = FauxServeur::connecte(personne(1), reponses, cx);
+        let faux = FauxServeur::connecte(personne(1), reponses);
         let (vue, cx) = ouvrir(&faux, cx);
         attendre("explication", cx, |cx| {
             vue.read_with(cx, |v, _| matches!(v.gifs.refus, Some(Refus::SansCle)))
         });
+    }
+
+    #[test]
+    #[ignore = "photographie le panneau, à regarder"]
+    fn photo_gifs() {
+        let gifs: [&[u8]; 4] = [
+            include_bytes!("../../../../../assets/discussion/gif-danse.gif"),
+            include_bytes!("../../../../../assets/discussion/gif-bravo.gif"),
+            include_bytes!("../../../../../assets/discussion/gif-course.gif"),
+            include_bytes!("../../../../../assets/discussion/gif-parle.gif"),
+        ];
+        let reponses = move |demande: &str, _: &[u8]| match demande {
+            "GET /gifs?texte=&page=1" => {
+                let gif = |id: usize| Gif {
+                    id: id.to_string(),
+                    description: "Un GIF".into(),
+                    largeur: 220,
+                    hauteur: 160,
+                };
+                let page = PageGifs { gifs: (0..12).map(gif).collect(), reste_apres: true };
+                (200, serde_json::to_vec(&page).unwrap())
+            }
+            d if d.ends_with("/apercu") => {
+                let id: usize = d.trim_matches(|c: char| !c.is_ascii_digit()).parse().unwrap();
+                (200, gifs[id % 4].to_vec())
+            }
+            _ => erreur(CodeErreur::Introuvable, "Rien ici."),
+        };
+        let sans_cle = |_: &str, _: &[u8]| erreur(CodeErreur::PasDisponible, "Pas de clé.");
+        let bouton = [(1061., 852.)];
+        let salon = |etat: &mut crate::etat::Etat, cx: &mut Context<_>| {
+            etat.aller(Ecran::Texte(GENERAL), cx)
+        };
+        let faux = FauxServeur::connecte(personne(1), reponses);
+        photographier(&faux, "gifs", false, salon, &bouton);
+        photographier(&faux, "gifs-clair", true, salon, &bouton);
+        let faux = FauxServeur::connecte(personne(1), sans_cle);
+        photographier(&faux, "gifs-sans-cle", false, salon, &bouton);
     }
 }

@@ -15,8 +15,13 @@ use std::{
 };
 
 use client_reseau::{Client, Trousseau};
-use gpui_kit::{TestAppContext, VisualTestContext};
-use protocole::{Connexion, IdUtilisateur, Secret, Session, Utilisateur};
+use gpui_kit::{
+    AppContext as _, Context, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent,
+    MouseUpEvent, PlatformInput, VisualTestContext, base::Root, point, px, size,
+};
+use protocole::{Ambiance, Connexion, IdUtilisateur, Secret, Session, Utilisateur};
+
+use crate::{application::Application, etat::Etat, theme};
 
 #[derive(Default)]
 pub(crate) struct EnMemoire(pub Mutex<HashMap<String, String>>);
@@ -50,11 +55,8 @@ impl FauxServeur {
     pub fn connecte(
         moi: Utilisateur,
         reponses: impl Fn(&str, &[u8]) -> (u16, Vec<u8>) + Send + Sync + 'static,
-        cx: &mut TestAppContext,
     ) -> Self {
         static NUMERO: AtomicUsize = AtomicUsize::new(0);
-        // Les réponses arrivent d'un autre fil.
-        cx.executor().allow_parking();
         let ecoute = TcpListener::bind("127.0.0.1:0").unwrap();
         let adresse = ecoute.local_addr().unwrap().to_string();
         let demandes = Arc::<Mutex<Vec<String>>>::default();
@@ -113,7 +115,7 @@ impl FauxServeur {
         // Rien n'écoute les nouvelles : l'état d'exemple reste en place.
         let (client, _) = Client::demarrer_avec(dossier.clone(), trousseau).unwrap();
         let demande = Connexion { pseudo: "essai".into(), mot_de_passe: Secret("essai".into()) };
-        cx.foreground_executor().block_test(client.connexion(&adresse, demande)).unwrap();
+        futures::executor::block_on(client.connexion(&adresse, demande)).unwrap();
         Self { client, demandes, dossier }
     }
 
@@ -126,6 +128,64 @@ impl Drop for FauxServeur {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dossier);
     }
+}
+
+/// Photographie l'application branchée sur ce serveur, avec les personnes d'exemple, dans
+/// `target/photos-reelles`. Pour les essais ignorés : `test -p interface photo_ -- --ignored`.
+pub(crate) fn photographier(
+    faux: &FauxServeur,
+    nom: &str,
+    clair: bool,
+    preparer: impl FnOnce(&mut Etat, &mut Context<Etat>),
+    clics: &[(f32, f32)],
+) {
+    let texte = gpui_kit::platform::current_platform(true).text_system();
+    let rendu = gpui_kit::platform::current_headless_renderer;
+    let mut cx = HeadlessAppContext::with_platform(texte, Arc::new(crate::Ressources), rendu);
+    cx.allow_parking();
+    let mode = if clair { theme::Mode::Clair } else { theme::Mode::Sombre };
+    cx.update(|cx| {
+        crate::initialiser(cx).unwrap();
+        theme::choisir(Ambiance::Cassis, mode, cx);
+    });
+    let fenetre = cx.open_window(size(px(1440.), px(900.)), |window, cx| {
+        let vue = cx.new(Application::exemple);
+        vue.read(cx).etat.clone().update(cx, |etat, cx| {
+            etat.client = Some(faux.client.clone());
+            preparer(etat, cx);
+        });
+        cx.new(|cx| Root::new(vue, window, cx))
+    });
+    let fenetre = fenetre.unwrap().into();
+    let dessiner = |cx: &mut HeadlessAppContext| {
+        for _ in 0..15 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(20));
+            cx.advance_clock(Duration::from_millis(100));
+            cx.update_window(fenetre, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        }
+    };
+    dessiner(&mut cx);
+    for (x, y) in clics {
+        let position = point(px(*x), px(*y));
+        let (button, modifiers, click_count) = (MouseButton::Left, Modifiers::default(), 1);
+        cx.update_window(fenetre, |_, window, cx| {
+            let appui =
+                MouseDownEvent { position, button, modifiers, click_count, first_mouse: false };
+            window.dispatch_event(PlatformInput::MouseDown(appui), cx);
+            let relache = MouseUpEvent { position, button, modifiers, click_count };
+            window.dispatch_event(PlatformInput::MouseUp(relache), cx);
+        })
+        .unwrap();
+        dessiner(&mut cx);
+    }
+    let dossier = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/photos-reelles");
+    fs::create_dir_all(&dossier).unwrap();
+    cx.capture_screenshot(fenetre).unwrap().save(dossier.join(format!("{nom}.png"))).unwrap();
 }
 
 /// Fait tourner l'application jusqu'à ce que `vrai` le soit, dix secondes au plus.
