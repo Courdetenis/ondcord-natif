@@ -1,6 +1,8 @@
 //! La fenêtre « Ajouter un son » (maquette 03).
 
 use std::{
+    fs::File,
+    io::Read as _,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -81,7 +83,7 @@ fn refus(fichier: &str, poids: u64) -> Option<&'static str> {
     if !matches!(extension.as_deref(), Some("mp3" | "wav" | "ogg" | "flac")) {
         Some(FORMATS)
     } else if poids > POIDS_MAX {
-        Some("Ce fichier est trop long : 25 Mo au plus. Raccourcis-le, puis réessaie.")
+        Some(TROP_LOURD)
     } else {
         None
     }
@@ -153,6 +155,7 @@ const BARRES_VOLUME: usize = 55;
 /// Une poignée qui bouge ne relance la mesure qu'une fois arrêtée.
 const REPOS: Duration = Duration::from_millis(150);
 const FORMATS: &str = "Ce format n'est pas accepté. Choisis un fichier MP3, WAV, OGG ou FLAC.";
+const TROP_LOURD: &str = "Ce fichier est trop long : 25 Mo au plus. Raccourcis-le, puis réessaie.";
 const ILLISIBLE: &str = "Ce fichier est illisible. Choisis-en un autre.";
 
 /// Le fichier lu, avec un serveur.
@@ -175,7 +178,12 @@ struct Fichier {
 }
 
 fn lire(chemin: &Path) -> Result<(Lu, Vec<f32>), SharedString> {
-    let octets = std::fs::read(chemin).map_err(|_| ILLISIBLE)?;
+    // Un tube ou un fichier qui grossit annonce moins que ce qu'il donne.
+    let mut octets = Vec::new();
+    let lecture = File::open(chemin).and_then(|f| f.take(POIDS_MAX + 1).read_to_end(&mut octets));
+    if lecture.map_err(|_| ILLISIBLE)? as u64 > POIDS_MAX {
+        return Err(TROP_LOURD.into());
+    }
     let echantillons = audio::lire_fichier(&octets).map_err(|e| e.to_string())?;
     if (echantillons.len() as f32) < DUREE_MIN * mesure::FREQUENCE {
         return Err("Ce son est trop court. Choisis-en un autre.".into());
@@ -876,6 +884,13 @@ impl Render for AjoutSon {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+
+    /// `/dev/zero` annonce zéro octet et n'en finit pas.
+    #[cfg(unix)]
+    #[test]
+    fn la_lecture_s_arrete_a_vingt_cinq_megaoctets() {
+        assert_eq!(lire(Path::new("/dev/zero")).err().unwrap().as_ref(), TROP_LOURD);
+    }
 
     use gpui_kit::{TestAppContext, base::Root, test::TestWindowExt as _};
     use protocole::{CodeErreur, IdFichier, IdServeur, IdSon, IdUtilisateur};
