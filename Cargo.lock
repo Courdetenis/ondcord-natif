@@ -1174,6 +1174,7 @@ dependencies = [
  "media-api",
  "pipewire",
  "tracing",
+ "xkbcommon 0.9.0",
  "zune-jpeg",
 ]
 

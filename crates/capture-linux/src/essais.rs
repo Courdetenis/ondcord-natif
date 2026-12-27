@@ -754,6 +754,27 @@ fn raccourcis_par_le_portail() {
 
     // Une liste vide retire tout, sans rien demander au bureau.
     raccourcis.enregistrer(vec![], Box::new(|_, _| {})).unwrap();
+
+    // Le portail plante touche enfoncée : personne n'enverra le relâchement.
+    let (_, recu) = enregistrer(&mut raccourcis, vec![raccourci("parler", "f13")]);
+    jouer("Activated parler");
+    assert_eq!(suivant(&recu), ("parler".into(), Appuyee));
+    let portail: i32 = std::env::var("ONDCORD_PORTAIL").unwrap().parse().unwrap();
+    let depart = Instant::now();
+    // SAFETY: le portail du bac, lancé par essai.sh.
+    assert_eq!(unsafe { libc::kill(portail, libc::SIGKILL) }, 0);
+    assert_eq!(suivant(&recu), ("parler".into(), Relachee));
+    eprintln!("touche relâchée {:.1?} après la mort du portail", depart.elapsed());
+
+    // Revenu, il accepte de nouveau des raccourcis. Il s'arrêtera avec le bus.
+    let relance = std::process::Command::new("bash")
+        .args(["-c", "\"$PORTAIL_ESSAI\" 2>/dev/null &"])
+        .status();
+    assert!(relance.unwrap().success());
+    std::thread::sleep(Duration::from_secs(1));
+    let (_, recu) = enregistrer(&mut raccourcis, vec![raccourci("parler", "f13")]);
+    jouer("Activated parler");
+    assert_eq!(suivant(&recu), ("parler".into(), Appuyee));
 }
 
 /// Ce qu'une fausse webcam propose : JPEG ou nom de format de ffmpeg, taille, cadence.
