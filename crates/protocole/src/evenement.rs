@@ -29,6 +29,7 @@ pub enum MessageClient {
 /// Ce que le serveur envoie par le WebSocket.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[expect(clippy::large_enum_variant, reason = "un à la fois, jamais gardé en nombre")]
 pub enum MessageServeur {
     /// La suite des événements arrive juste après.
     Bienvenue,

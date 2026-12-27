@@ -10,7 +10,6 @@ mod echec;
 #[cfg(test)]
 mod essais;
 mod fichiers;
-mod gifs;
 mod limites;
 mod messages;
 mod reglages;
@@ -76,8 +75,6 @@ pub struct Etat {
     connectes: Mutex<HashMap<i64, u32>>,
     ephemeres: broadcast::Sender<direct::Diffusion>,
     livekit: RoomClient,
-    /// Absent sans clé : les routes répondent « pas disponible ».
-    gifs: Option<gifs::Gifs>,
     webhooks: WebhookReceiver,
     reconciliation: tokio::sync::Mutex<()>,
     identite_essai: AtomicI64,
@@ -104,7 +101,6 @@ impl Etat {
             )
             .with_failover(false)
             .with_request_timeout(Duration::from_secs(3)),
-            gifs: reglages.klipy.as_ref().map(gifs::Gifs::new).transpose()?,
             webhooks: WebhookReceiver::new(TokenVerifier::with_api_key(
                 &reglages.cle,
                 &reglages.secret,
@@ -196,9 +192,7 @@ fn application(etat: Arc<Etat>) -> anyhow::Result<Router> {
         .route("/recherche", get(messages::rechercher))
         .route("/fichiers", post(fichiers::envoyer))
         .route("/fichiers/{empreinte}", get(fichiers::lire))
-        .route("/gifs", get(gifs::chercher))
-        .route("/gifs/{id}", post(gifs::copier))
-        .route("/gifs/{id}/apercu", get(gifs::apercu));
+        .route("/gifs/cle", get(messages::cle_gifs));
     let mut routes = Router::new()
         .nest(PREFIXE, api)
         .route("/sante", get(async || "ok"))

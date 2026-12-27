@@ -407,9 +407,7 @@ async fn droits_de_chaque_route() {
         ("POST", format!("/invitations/{}", invitation.code), Value::Null),
         ("GET", "/recherche?texte=secret".into(), Value::Null),
         ("POST", "/fichiers?nom=x".into(), Value::Null),
-        ("GET", "/gifs?texte=x".into(), Value::Null),
-        ("GET", "/gifs/x/apercu".into(), Value::Null),
-        ("POST", "/gifs/x".into(), Value::Null),
+        ("GET", "/gifs/cle".into(), Value::Null),
     ];
     for (methode, chemin, corps) in interdites.iter().chain(&sans_objet) {
         for jeton in ["", "faux", &"0".repeat(64)] {
@@ -1528,218 +1526,71 @@ async fn soundboard() {
     assert_eq!(suite(chez_bob).await, [joue]);
 }
 
-/// Un faux KLIPY, au format de sa documentation. Il retient les demandes reçues.
-type Recues = Arc<Mutex<Vec<(String, String)>>>;
-const CLE_KLIPY: &str = "cle-secrete-de-klipy";
-
-async fn faux_klipy(vrai_gif: Vec<u8>) -> (String, Recues) {
-    let ecoute = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let adresse = format!("http://{}", ecoute.local_addr().unwrap());
-    let recues = Recues::default();
-    let (base, note) = (adresse.clone(), recues.clone());
-    let repondre = async move |requete: axum::extract::Request| {
-        use axum::response::IntoResponse;
-        note.lock()
-            .unwrap()
-            .push((requete.uri().to_string(), format!("{:?}", requete.headers()).to_lowercase()));
-        let requete_ = requete.uri().query().unwrap_or_default().to_owned();
-        let fichier = |nom: &str| {
-            let media = json!({"gif": {"url": format!("{base}/media/{nom}"), "width": 220, "height": 120, "size": 1}});
-            json!({"sm": media, "md": media, "hd": media, "xs": media})
-        };
-        let gif = |titre: &str, file: Value| json!({"id": 1, "slug": "x", "title": titre, "type": "gif", "file": file, "tags": [], "blur_preview": "data:"});
-        match requete.uri().path().rsplit('/').next().unwrap() {
-            "search" if requete_.contains("q=panne") => StatusCode::BAD_GATEWAY.into_response(),
-            "search" if requete_.contains("q=cle") => StatusCode::UNAUTHORIZED.into_response(),
-            "search" if requete_.contains("q=vite") => {
-                StatusCode::TOO_MANY_REQUESTS.into_response()
-            }
-            "search" if requete_.contains("q=html") => "<html>".into_response(),
-            "search" | "trending" => {
-                let ailleurs = json!({"md": {"gif": {"url": "https://exemple.fr/a.gif", "width": 1, "height": 1}}});
-                let resultats = json!([
-                    gif("Chat ../\u{7}qui danse", fichier("bon.gif")),
-                    {"type": "ad", "content": "<script>", "width": 1, "height": 1},
-                    gif("Ailleurs", ailleurs),
-                    gif("Faux", fichier("faux.gif")),
-                    gif("Détour", fichier("detour.gif")),
-                    gif("Énorme", fichier("enorme.gif")),
-                ]);
-                axum::Json(json!({"result": true, "data": {"data": resultats, "current_page": 1, "per_page": 24, "has_next": true}})).into_response()
-            }
-            "bon.gif" => vrai_gif.clone().into_response(),
-            "faux.gif" => "<script>alert(1)</script>".into_response(),
-            "detour.gif" => axum::response::Redirect::temporary("/media/bon.gif").into_response(),
-            "enorme.gif" => {
-                let mut octets = b"GIF89a".to_vec();
-                octets.resize(21 * 1024 * 1024, 0);
-                octets.into_response()
-            }
-            autre => panic!("{autre}"),
-        }
-    };
-    let routes = Router::new().fallback(repondre);
-    tokio::spawn(async move { axum::serve(ecoute, routes).await.unwrap() });
-    (adresse, recues)
-}
-
-/// Garde tout ce que le serveur écrit dans son journal.
-#[derive(Clone, Default)]
-struct Journal(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Journal {
-    fn write(&mut self, octets: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(octets);
-        Ok(octets.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 #[tokio::test]
-async fn gifs_par_klipy() {
-    let sans = Essai::nouveau().await;
-    let zoe = sans.personne("zoe").await;
-    for (methode, chemin) in [("GET", "/gifs"), ("GET", "/gifs/x/apercu"), ("POST", "/gifs/x")] {
-        refuse(sans.faire(&zoe, methode, chemin, Value::Null).await, CodeErreur::PasDisponible);
-    }
-
-    let journal = Journal::default();
-    let ecrit = journal.clone();
-    let abonne = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::DEBUG)
-        .with_writer(move || ecrit.clone())
-        .finish();
-    let _journal = tracing::subscriber::set_default(abonne);
-
-    let mut gif = Vec::new();
-    let mut encodeur = gif::Encoder::new(&mut gif, 4, 4, &[255, 0, 0, 0, 0, 255]).unwrap();
-    for i in 0..2_u8 {
-        let image = gif::Frame::from_indexed_pixels(4, 4, vec![i; 16], None);
-        encodeur.write_frame(&image).unwrap();
-    }
-    drop(encodeur);
-    let (adresse, recues) = faux_klipy(gif.clone()).await;
+async fn gifs_de_klipy() {
     let mut e = Essai::nouveau().await;
+    let (alice, bob, zoe) =
+        (e.personne("alice").await, e.personne("bob").await, e.personne("zoe").await);
+    refuse(e.faire(&alice, "GET", "/gifs/cle", Value::Null).await, CodeErreur::PasDisponible);
     let mut reglages = Reglages::lire(variable).unwrap();
     reglages.donnees = e.donnees.clone();
-    reglages.libre_min = 0;
-    reglages.klipy = Some(crate::gifs::Source {
-        api: adresse,
-        cle: CLE_KLIPY.into(),
-        media: |url| url.host_str() == Some("127.0.0.1"),
-    });
+    reglages.klipy = Some("cle-d-essai".into());
     e.etat = Etat::ouvrir(reglages).await.unwrap();
     e.routes = application(e.etat.clone()).unwrap();
-    let (alice, bob) = (e.personne("alice").await, e.personne("bob").await);
+    for i in 0..31 {
+        let reponse = e.faire(&alice, "GET", "/gifs/cle", Value::Null).await;
+        if i == 30 {
+            refuse(reponse, CodeErreur::TropRapide);
+        } else {
+            assert_eq!(lu::<CleGifs>(reponse).cle.0, "cle-d-essai");
+        }
+    }
+
     let (serveur, texte, _) = e.serveur(&alice).await;
     e.inviter(&alice, serveur, &bob).await;
-
-    // La publicité et l'adresse étrangère disparaissent, l'ordre reste.
-    let page: PageGifs = e.lire(&alice, "/gifs?texte=%20Chat%20%20DANSE").await;
-    let titres: Vec<_> = page.gifs.iter().map(|g| g.description.as_str()).collect();
-    assert_eq!(titres, ["Chat ../qui danse", "Faux", "Détour", "Énorme"]);
-    assert_eq!((page.gifs[0].largeur, page.gifs[0].hauteur, page.reste_apres), (220, 120, true));
-    let _: PageGifs = e.lire(&alice, "/gifs").await;
-    {
-        let recues = recues.lock().unwrap();
-        assert_eq!(recues.len(), 2);
-        let (adresse, entetes) = &recues[0];
-        assert!(adresse.starts_with(&format!("/api/v1/{CLE_KLIPY}/gifs/search?")), "{adresse}");
-        for attendu in ["q=chat+danse", "locale=fr_FR", "content_filter=medium", "page=1"] {
-            assert!(adresse.contains(attendu), "{adresse}");
-        }
-        assert!(recues[1].0.contains("/gifs/trending?") && !recues[1].0.contains("q="));
-        // Rien d'une personne.
-        for (adresse, entetes) in recues.iter().map(|(a, e)| (a, e)).chain([(adresse, entetes)]) {
-            for interdit in ["customer", "alice", "forwarded", "authorization", "cookie", "referer"]
-            {
-                assert!(!adresse.contains(interdit) && !entetes.contains(interdit), "{interdit}");
-            }
-        }
-    }
-    // La même recherche, par une autre personne : déjà connue.
-    let encore: PageGifs = e.lire(&bob, "/gifs?texte=chat%20danse").await;
-    assert_eq!((encore, recues.lock().unwrap().len()), (page.clone(), 2));
-
-    let [bon, faux, detour, enorme] = &page.gifs[..] else { panic!() };
-    let apercu = |g: &Gif| format!("/gifs/{}/apercu", g.id);
-    let (statut, octets) = e.brut(Method::GET, &apercu(bon), &bob.jeton, vec![]).await;
-    assert_eq!((statut, octets), (StatusCode::OK, gif));
-    for mauvais in [faux, detour, enorme] {
-        refuse(e.faire(&bob, "GET", &apercu(mauvais), Value::Null).await, CodeErreur::Interne);
-        let copie = format!("/gifs/{}", mauvais.id);
-        refuse(e.faire(&bob, "POST", &copie, Value::Null).await, CodeErreur::Interne);
-    }
-    for inconnu in ["x", "http:%2F%2F127.0.0.1%2Fmedia%2Fbon.gif"] {
-        let chemin = format!("/gifs/{inconnu}/apercu");
-        refuse(e.faire(&bob, "GET", &chemin, Value::Null).await, CodeErreur::Introuvable);
-    }
-
-    // La copie est à qui la demande, jusqu'à ce qu'il la joigne.
-    let copie = format!("/gifs/{}", bon.id);
-    let piece: PieceJointe = lu(e.faire(&alice, "POST", &copie, Value::Null).await);
-    assert_eq!((piece.type_mime.as_str(), piece.nom.as_str()), ("image/gif", "qui danse.gif"));
-    let relire = format!("/fichiers/{}", piece.fichier.0);
-    refuse(e.faire(&bob, "GET", &relire, Value::Null).await, CodeErreur::Introuvable);
-    let message =
-        json!({"cle": "1", "texte": "", "reponse_a": null, "pieces_jointes": [piece.fichier]});
-    reussi(e.faire(&alice, "POST", &format!("/salons/{texte}/messages"), message).await);
-    assert_eq!(e.brut(Method::GET, &relire, &bob.jeton, vec![]).await.0, StatusCode::OK);
-
-    for (texte, code) in [
-        ("panne", CodeErreur::Interne),
-        ("html", CodeErreur::Interne),
-        ("cle", CodeErreur::PasDisponible),
-        ("vite", CodeErreur::TropRapide),
+    let salon = format!("/salons/{texte}/messages");
+    let gif = json!({"adresse": "https://static.klipy.com/ii/a.gif", "apercu": "https://static2.klipy.com/b.gif",
+        "description": "Chat", "largeur": 498, "hauteur": 280});
+    let envoi = |cle: &str, texte: &str, gif: &Value| json!({"cle": cle, "texte": texte, "reponse_a": null, "pieces_jointes": [], "gif": gif});
+    // Le serveur contrôle chaque champ : les autres chargeraient l'adresse telle quelle.
+    for (champ, valeur) in [
+        ("adresse", json!("https://exemple.fr/pisteur.gif")),
+        ("apercu", json!("http://static.klipy.com/a.gif")),
+        ("adresse", json!("https://static.klipy.com@127.0.0.1/a.gif")),
+        ("description", json!("x".repeat(101))),
+        ("largeur", json!(0)),
+        ("hauteur", json!(5000)),
     ] {
-        let chemin = format!("/gifs?texte={texte}");
-        refuse(e.faire(&bob, "GET", &chemin, Value::Null).await, code);
+        let mut mauvais = gif.clone();
+        mauvais[champ] = valeur;
+        refuse(
+            e.faire(&alice, "POST", &salon, envoi("x", "", &mauvais)).await,
+            CodeErreur::Invalide,
+        );
     }
-    let long = format!("/gifs?texte={}", "x".repeat(101));
-    refuse(e.faire(&bob, "GET", &long, Value::Null).await, CodeErreur::Invalide);
+    refuse(
+        e.faire(&alice, "POST", &salon, envoi("x", "", &Value::Null)).await,
+        CodeErreur::Invalide,
+    );
+    refuse(e.faire(&zoe, "POST", &salon, envoi("x", "", &gif)).await, CodeErreur::Introuvable);
 
-    // Une heure plus tard, tout est oublié : l'identifiant ne sert plus.
-    let gifs = e.etat.gifs.as_ref().unwrap();
-    gifs.vieillir(Duration::from_secs(3601));
-    refuse(e.faire(&bob, "GET", &apercu(bon), Value::Null).await, CodeErreur::Introuvable);
+    let envoye: Message = lu(e.faire(&alice, "POST", &salon, envoi("1", "", &gif)).await);
+    assert_eq!(serde_json::to_value(&envoye.gif).unwrap(), gif);
+    let sans: Message = lu(e.faire(&alice, "POST", &salon, envoi("2", "a", &Value::Null)).await);
+    assert_eq!(sans.gif, None);
+    let page: PageMessages = e.lire(&bob, &salon).await;
+    assert_eq!(page.messages, [envoye.clone(), sans.clone()]);
+    refuse(e.faire(&zoe, "GET", &salon, Value::Null).await, CodeErreur::Introuvable);
 
-    // Quarante recherches neuves par personne, 95 pour tout le monde.
-    recues.lock().unwrap().clear();
-    for qui in ["a1", "a2", "a3"] {
-        let qui = e.personne(qui).await;
-        for i in 0..41 {
-            let chemin = format!("/gifs?texte={}-{i}", qui.id);
-            let reponse = e.faire(&qui, "GET", &chemin, Value::Null);
-            if i == 40 {
-                refuse(reponse.await, CodeErreur::TropRapide);
-            } else if recues.lock().unwrap().len() < 95 {
-                reussi(reponse.await);
-            } else {
-                refuse(reponse.await, CodeErreur::TropRapide);
-            }
-        }
-    }
-    assert_eq!(recues.lock().unwrap().len(), 95);
-
-    // KLIPY injoignable : ni la clé ni la recherche ne vont dans le journal.
-    let mut reglages = Reglages::lire(variable).unwrap();
-    reglages.donnees = e.donnees.clone();
-    reglages.klipy = Some(crate::gifs::Source {
-        api: "http://127.0.0.1:9".into(),
-        cle: CLE_KLIPY.into(),
-        media: |_| true,
-    });
-    let etat = Etat::ouvrir(reglages).await.unwrap();
-    let coupe =
-        Essai { routes: application(etat.clone()).unwrap(), etat, donnees: e.donnees.join("x") };
-    let reponse = coupe.faire(&bob, "GET", "/gifs?texte=confidentiel", Value::Null).await;
-    assert!(!reponse.1.to_string().contains(CLE_KLIPY));
-    refuse(reponse, CodeErreur::Interne);
-    let journal = String::from_utf8(journal.0.lock().unwrap().clone()).unwrap();
-    assert!(journal.contains("KLIPY : error sending request"), "{journal}");
-    assert!(!journal.contains(CLE_KLIPY) && !journal.contains("confidentiel"), "{journal}");
+    // Le GIF survit à une modification, et permet encore un texte vide.
+    let modifier = async |id: IdMessage, texte: &str| {
+        e.faire(&alice, "PATCH", &format!("/messages/{}", id.0), json!({"texte": texte})).await
+    };
+    reussi(modifier(envoye.id, "regarde").await);
+    reussi(modifier(envoye.id, "").await);
+    refuse(modifier(sans.id, "").await, CodeErreur::Invalide);
+    let page: PageMessages = e.lire(&bob, &salon).await;
+    assert_eq!(page.messages[0].gif, envoye.gif);
 }
 
 #[tokio::test]
@@ -2104,6 +1955,7 @@ async fn de_bout_en_bout_avec_le_vrai_client() {
         texte: texte.into(),
         reponse_a: None,
         pieces_jointes: vec![],
+        gif: None,
     };
     let debut = std::time::Instant::now();
     let message = alice.client.envoyer_message(texte, envoi("1", "coucou")).await.unwrap();

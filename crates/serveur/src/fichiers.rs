@@ -55,7 +55,7 @@ impl Drop for Temporaire {
 const INCONNU: &str = "application/octet-stream";
 
 /// Type constaté dans les octets. Tout ce qui n'est pas reconnu se télécharge sans s'afficher.
-pub fn type_reel(debut: &[u8]) -> &'static str {
+fn type_reel(debut: &[u8]) -> &'static str {
     match debut {
         [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => "image/png",
         [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
@@ -235,7 +235,7 @@ fn reecrire_gif(entree: &Chemin, sortie: &Chemin) -> anyhow::Result<(u32, u32)> 
 }
 
 /// Pour l'affichage seulement : jamais un chemin.
-pub fn nom_affiche(nom: &str) -> String {
+fn nom_affiche(nom: &str) -> String {
     let nom = nom.rsplit(['/', '\\']).next().unwrap_or_default();
     let nom: String = nom.chars().filter(|c| !c.is_control()).take(200).collect();
     let nom = nom.trim();
@@ -397,7 +397,7 @@ pub async fn lire(State(etat): App, moi: Moi, Path(empreinte): Path<String>) -> 
     Ok((entetes, Body::from_stream(ReaderStream::new(fichier))).into_response())
 }
 
-pub fn entetes(type_mime: &str, octets: impl ToString) -> [(HeaderName, String); 6] {
+fn entetes(type_mime: &str, octets: impl ToString) -> [(HeaderName, String); 6] {
     [
         (header::CONTENT_TYPE, type_mime.into()),
         (header::CONTENT_LENGTH, octets.to_string()),

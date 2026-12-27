@@ -196,6 +196,7 @@ async fn envoyer_code(
         texte: format!("Rejoins {nom} avec ce code : {}", invitation.code),
         reponse_a: None,
         pieces_jointes: Vec::new(),
+        gif: None,
     };
     client.envoyer_message(conversation.salon, message).await?;
     Ok(())

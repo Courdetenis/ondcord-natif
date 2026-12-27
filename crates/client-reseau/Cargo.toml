@@ -34,3 +34,4 @@ rand = "0.10.5"
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "ring"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
 tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread"] }
+tracing-subscriber.workspace = true

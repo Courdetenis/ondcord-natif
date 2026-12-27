@@ -87,6 +87,7 @@ SELECT m.id, m.salon, json_object(
         ) ORDER BY p.rang)
         FROM pieces_jointes p JOIN fichiers f ON f.empreinte = p.fichier WHERE p.message = m.id
     )),
+    'gif', json(m.gif),
     'reactions', json((
         SELECT json_group_array(json_object('symbole', symbole, 'par', json(par)) ORDER BY rang)
         FROM (

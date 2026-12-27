@@ -1409,6 +1409,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "tracing",
+ "tracing-subscriber",
  "windows-native-keyring-store",
 ]
 
@@ -6259,7 +6260,6 @@ dependencies = [
  "ogg",
  "opus",
  "protocole",
- "reqwest 0.12.28",
  "serde",
  "serde_json",
  "sha2 0.11.3",
