@@ -368,11 +368,21 @@ impl Vocal {
         };
         let seul = present && nombre == 1;
         let inviter = seul.then(|| {
-            Bouton::new("inviter-seul", "Tu es seul ici. Inviter un ami").on_click(cx.listener(
-                |v, _, _, cx| {
+            // Le texte d'un côté, ce qui se clique de l'autre.
+            let bouton = Bouton::new("inviter-seul", "Inviter un ami").icone("user-plus");
+            div()
+                .flex()
+                .items_center()
+                .gap(e(4.))
+                .pl(e(4.))
+                .pr(e(2.))
+                .py(e(2.))
+                .rounded(jetons::RAYON_MODALE)
+                .bg(c.b1)
+                .child("Tu es seul ici")
+                .child(bouton.principal().on_click(cx.listener(|v, _, _, cx| {
                     v.etat.update(cx, |e, cx| e.ouvrir(Superposition::Inviter, cx));
-                },
-            ))
+                })))
         });
         let vue = cx.entity();
         let barre = (present || phase.is_some()).then(|| {
