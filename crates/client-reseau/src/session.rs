@@ -18,7 +18,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -71,6 +71,8 @@ pub struct Session {
     cache: Cache,
     signaux: UnboundedSender<MessageClient>,
     suivi: OnceLock<AbortHandle>,
+    /// Nombre d'états reçus du serveur.
+    etats: AtomicU64,
 }
 
 impl Session {
@@ -85,6 +87,7 @@ impl Session {
             jeton: OnceCell::new(),
             signaux,
             suivi: OnceLock::new(),
+            etats: AtomicU64::new(0),
         };
         (Arc::new(session), reception)
     }
@@ -357,15 +360,21 @@ impl Interieur {
         let appel = Appel::new(Method::GET, &[&"salons", &salon.0, &"messages"])
             .parametre("avant", avant.map(|m| m.0))
             .parametre("limite", Some(limite));
-        let echec = match self.demander(&session, appel).await {
-            Ok(page) => {
-                if avant.is_none() {
-                    noter(session.cache.page_recente(salon, &page).await);
+        let echec = loop {
+            let etats = session.etats.load(Ordering::Relaxed);
+            match self.demander(&session, appel.clone()).await {
+                // Une page plus vieille que le dernier état peut manquer de messages que personne
+                // ne renverra : à redemander.
+                Ok(_) if etats != session.etats.load(Ordering::Relaxed) => {}
+                Ok(page) => {
+                    if avant.is_none() {
+                        noter(session.cache.page_recente(salon, &page).await);
+                    }
+                    return Ok(page);
                 }
-                return Ok(page);
+                Err(echec) if echec.code.is_none() => break echec,
+                Err(echec) => return Err(echec),
             }
-            Err(echec) if echec.code.is_none() => echec,
-            Err(echec) => return Err(echec),
         };
         match session.cache.page(salon, avant, limite).await {
             Ok(page) if !page.messages.is_empty() => Ok(page),
@@ -500,6 +509,7 @@ impl Interieur {
                 let appel = Appel::new(Method::GET, &[&"etat"]);
                 let etat: EtatComplet =
                     self.http.appeler(&session.base, Some(jeton), appel).await?;
+                session.etats.fetch_add(1, Ordering::Relaxed);
                 noter(session.cache.nouvel_etat(&etat).await);
                 self.annoncer(Nouvelle::Etat(Box::new(etat.clone())));
                 vide.insert(etat)

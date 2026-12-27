@@ -4,7 +4,7 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqliteSynchronous},
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, hash_map::Entry},
     path::{Path, PathBuf},
 };
 use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard};
@@ -29,7 +29,8 @@ struct Ouverte {
     /// Le serveur a donné un état depuis l'ouverture.
     etat_recu: bool,
     /// Salons dont les messages gardés se suivent sans trou jusqu'au dernier reçu.
-    a_jour: HashSet<IdSalon>,
+    /// Vrai si la page la plus récente en fait partie.
+    a_jour: HashMap<IdSalon, bool>,
 }
 
 impl Cache {
@@ -54,7 +55,7 @@ impl Cache {
                 }
             };
             *base =
-                Base::Ouverte(Box::new(Ouverte { sql, etat_recu: false, a_jour: HashSet::new() }));
+                Base::Ouverte(Box::new(Ouverte { sql, etat_recu: false, a_jour: HashMap::new() }));
         }
         MutexGuard::try_map(base, |base| match base {
             Base::Ouverte(ouverte) => Some(&mut **ouverte),
@@ -118,7 +119,8 @@ impl Cache {
     pub async fn message_cree(&self, message: &Message) -> Resultat<()> {
         let mut base = self.ouverte().await?;
         // Mieux vaut moins d'anciens messages qu'un trou invisible au milieu.
-        if base.a_jour.insert(message.salon) {
+        if let Entry::Vacant(place) = base.a_jour.entry(message.salon) {
+            place.insert(false);
             sqlx::query("DELETE FROM messages WHERE salon = ?")
                 .bind(message.salon.0)
                 .execute(&mut base.sql)
@@ -149,7 +151,7 @@ impl Cache {
     pub async fn page_recente(&self, salon: IdSalon, page: &PageMessages) -> Resultat<()> {
         let mut base = self.ouverte().await?;
         let ids = || page.messages.iter().map(|m| m.id.0);
-        let (premier, dernier) = if base.a_jour.insert(salon) {
+        let (premier, dernier) = if base.a_jour.insert(salon, true).is_none() {
             (i64::MIN, i64::MAX)
         } else {
             (ids().min().unwrap_or(0), ids().max().unwrap_or(0))
@@ -175,7 +177,7 @@ impl Cache {
         limite: u32,
     ) -> Resultat<PageMessages> {
         let mut base = self.ouverte().await?;
-        if base.etat_recu && !base.a_jour.contains(&salon) {
+        if base.etat_recu && base.a_jour.get(&salon) != Some(&true) {
             return Ok(PageMessages { messages: vec![], reste_avant: true });
         }
         let lignes: Vec<String> = sqlx::query_scalar(
