@@ -289,6 +289,7 @@ async fn main() -> anyhow::Result<()> {
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => servir(adresse).await,
         ["sante"] => sante(adresse),
+        [conversion::COMMANDE] => conversion::enfant(),
         ref commande => admin::lancer(commande, &reglages::donnees(|n| env::var(n).ok())).await,
     }
 }
