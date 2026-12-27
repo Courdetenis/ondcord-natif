@@ -4,12 +4,29 @@
 //! `ondcord-partage` capture et encode, `ondcord-webcam` ouvre la caméra. Le salon LiveKit
 //! appartient à la crate `audio` : cette crate y publie et s'y abonne, sans jamais le fermer.
 
+mod boite;
+mod calcul;
+#[cfg(test)]
+mod essais;
+mod factices;
+mod images;
+mod partage;
+mod reception;
+mod salon;
+mod son;
 mod systeme;
+mod webcam;
 
-use futures_channel::mpsc::{UnboundedReceiver, unbounded};
-use livekit::Room;
+use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use images::Images;
+use livekit::options::TrackPublishOptions;
+use livekit::prelude::*;
 use media_api::*;
-use std::sync::Arc;
+use salon::Ordre;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+use tokio::runtime::Handle;
+use tokio::sync::mpsc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GenreVideo {
@@ -103,40 +120,125 @@ pub struct MesuresReception {
 }
 
 /// La vidéo d'un appel. La lâcher arrête tout, éteint la caméra et retire les pistes.
-pub struct Videos {}
+pub struct Videos {
+    commun: Arc<Commun>,
+    /// La lâcher termine le fil.
+    ordres: mpsc::UnboundedSender<Ordre>,
+}
 
 impl Videos {
     /// Le canal se ferme quand tout est arrêté.
-    pub fn new(_salon: Arc<Room>) -> (Videos, UnboundedReceiver<SignalVideo>) {
-        let (_signaux, recus) = unbounded();
-        (Videos {}, recus)
+    pub fn new(salon: Arc<Room>) -> (Videos, UnboundedReceiver<SignalVideo>) {
+        let (signaux, recus) = unbounded();
+        let (ordres, suite) = mpsc::unbounded_channel();
+        // Avant de lire l'état du salon : rien ne se perd entre les deux.
+        let evenements = salon.subscribe();
+        let commun = Arc::new(Commun {
+            moi: salon.local_participant().identity().as_str().parse().ok(),
+            salon,
+            images: Images::default(),
+            mesures: Mutex::default(),
+            signaux,
+        });
+        let depart = commun.clone();
+        // Fil ou exécuteur impossible à créer : le canal se ferme aussitôt.
+        let _ = std::thread::Builder::new().name("ondcord-video".into()).spawn(move || {
+            if let Ok(moteur) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                moteur.block_on(salon::tenir(depart, suite, evenements));
+            }
+        });
+        (Videos { commun, ordres }, recus)
+    }
+
+    fn ordonner(&self, ordre: Ordre) {
+        // Salon perdu : l'interface l'a appris par les signaux.
+        let _ = self.ordres.send(ordre);
     }
 
     /// Remplace le partage en cours. La suite arrive par les signaux.
-    pub fn partager(&self, _demande: DemandePartage) {}
+    pub fn partager(&self, demande: DemandePartage) {
+        self.ordonner(Ordre::Partager(demande));
+    }
 
-    pub fn arreter_partage(&self) {}
+    pub fn arreter_partage(&self) {
+        self.ordonner(Ordre::ArreterPartage);
+    }
 
     /// `Some(None)` : la première caméra. `None` : l'éteint.
-    pub fn webcam(&self, _camera: Option<Option<String>>) {}
+    pub fn webcam(&self, camera: Option<Option<String>>) {
+        self.ordonner(Ordre::Webcam(camera));
+    }
 
     /// Abonnement et décodage seulement tant que c'est vrai. À appeler aussi quand la fenêtre est
     /// masquée ou revient.
-    pub fn regarder(&self, _utilisateur: i64, _genre: GenreVideo, _visible: bool) {}
+    pub fn regarder(&self, utilisateur: i64, genre: GenreVideo, visible: bool) {
+        self.commun.images.regarder((utilisateur, genre), visible);
+        self.ordonner(Ordre::Regarder);
+    }
 
     /// `reveil` est appelé, depuis n'importe quel fil, quand une image neuve attend. Une seule fois
     /// jusqu'à la lecture suivante.
-    pub fn sur_image(&self, _reveil: Box<dyn Fn() + Send + Sync>) {}
+    pub fn sur_image(&self, reveil: Box<dyn Fn() + Send + Sync>) {
+        self.commun.images.sur_image(reveil.into());
+    }
 
     /// Dernière image non lue, toujours en mémoire centrale. Son propre utilisateur rend l'aperçu
     /// local, à demander aussi avec [`Videos::regarder`].
-    pub fn image(&self, _utilisateur: i64, _genre: GenreVideo) -> Option<ImageVideo> {
-        None
+    pub fn image(&self, utilisateur: i64, genre: GenreVideo) -> Option<ImageVideo> {
+        self.commun.images.prendre((utilisateur, genre))
     }
 
+    /// Relevées une fois par seconde tant qu'une vidéo est envoyée ou regardée.
     pub fn mesures(&self) -> MesuresVideo {
-        MesuresVideo::default()
+        verrou(&self.commun.mesures).clone()
     }
+}
+
+/// Ce que partagent les fils d'un appel.
+struct Commun {
+    salon: Arc<Room>,
+    /// Absent si le salon n'a pas été ouvert avec un jeton d'OndCord.
+    moi: Option<i64>,
+    images: Images,
+    mesures: Mutex<MesuresVideo>,
+    signaux: UnboundedSender<SignalVideo>,
+}
+
+impl Commun {
+    fn signaler(&self, signal: SignalVideo) {
+        let _ = self.signaux.unbounded_send(signal);
+    }
+
+    /// Depuis un fil ordinaire. L'erreur du SDK peut citer l'adresse : elle ne sort pas d'ici.
+    fn publier(
+        &self,
+        runtime: &Handle,
+        piste: LocalTrack,
+        options: TrackPublishOptions,
+    ) -> Result<(), ()> {
+        let participant = self.salon.local_participant();
+        runtime.block_on(participant.publish_track(piste, options)).map(drop).map_err(drop)
+    }
+
+    /// Cherche les pistes par leur source : une reconnexion change leurs identifiants.
+    fn retirer(&self, runtime: &Handle, sources: &[TrackSource]) {
+        let participant = self.salon.local_participant();
+        for (sid, publication) in participant.track_publications() {
+            if sources.contains(&publication.source()) {
+                let _ = runtime.block_on(participant.unpublish_track(&sid));
+            }
+        }
+    }
+}
+
+fn verrou<T>(verrou: &Mutex<T>) -> MutexGuard<'_, T> {
+    verrou.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Horloge monotone de cette crate, en microsecondes, jamais nulle.
+fn maintenant_us() -> i64 {
+    static DEPART: LazyLock<Instant> = LazyLock::new(Instant::now);
+    DEPART.elapsed().as_micros() as i64 + 1
 }
 
 pub fn choix_source() -> ChoixSource {
@@ -159,22 +261,28 @@ pub fn webcams() -> Resultat<Vec<Webcam>> {
 }
 
 /// Aperçu de la caméra hors appel. Le lâcher l'éteint.
-pub struct EssaiWebcam {}
+pub struct EssaiWebcam(Arc<webcam::Essai>);
 
 impl EssaiWebcam {
     /// Rend la main tout de suite. `None` : la première caméra. `reveil` est appelé, depuis
     /// n'importe quel fil, quand une image neuve ou une erreur attend.
-    pub fn demarrer(_camera: Option<String>, _reveil: Box<dyn Fn() + Send + Sync>) -> Self {
-        Self {}
+    pub fn demarrer(camera: Option<String>, reveil: Box<dyn Fn() + Send + Sync>) -> Self {
+        Self(webcam::Essai::lancer(camera, reveil.into()))
     }
 
     /// Dernière image non lue.
     pub fn image(&self) -> Option<ImageVideo> {
-        None
+        self.0.images.prendre(webcam::ESSAI)
     }
 
     /// Raison en français : caméra absente, refusée ou débranchée. Rien ne suit.
     pub fn erreur(&self) -> Option<String> {
-        None
+        verrou(&self.0.erreur).clone()
+    }
+}
+
+impl Drop for EssaiWebcam {
+    fn drop(&mut self) {
+        self.0.boite.finir(None);
     }
 }
