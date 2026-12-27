@@ -4,6 +4,11 @@
 //! Une image neuve ne redessine que la vue qui la montre. Fenêtre derrière : plus d'abonnement ni de
 //! décodage, le son des partages continue.
 
+use std::{
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    time::Duration,
+};
+
 use futures::{
     StreamExt as _,
     channel::mpsc::{UnboundedReceiver, unbounded},
@@ -88,6 +93,18 @@ pub(crate) mod systeme {
         pub fn erreur(&self) -> Option<String> {
             self.1.clone()
         }
+    }
+}
+
+/// Vrai dès qu'une vidéo a été montrée, pour [`laisser_finir`].
+static MONTREE: AtomicBool = AtomicBool::new(false);
+
+/// À attendre entre la dernière image et la fin du programme : un fil de GPUI garde encore la carte
+/// graphique, et le pilote NVIDIA plante une fois sur cinq si le programme finit avant lui.
+pub(crate) fn laisser_finir(cx: &App) -> Task<()> {
+    match MONTREE.load(Relaxed) {
+        true => cx.background_executor().timer(Duration::from_millis(500)),
+        false => Task::ready(()),
     }
 }
 
@@ -371,6 +388,7 @@ pub(crate) fn regarder(
             let (qui, genre) = vue.cle;
             if let Some(image) = etat.read(cx).flux().and_then(|f| f.image(qui.0, genre)) {
                 vue.ecran.presenter(image, window, cx);
+                MONTREE.store(true, Relaxed);
                 vue.recue = true;
                 cx.notify();
             }
@@ -470,6 +488,7 @@ impl ApercuWebcam {
                         return vue.eteindre(window, cx);
                     }
                     vue.ecran.presenter(image, window, cx);
+                    MONTREE.store(true, Relaxed);
                     vue.recue = true;
                     cx.notify();
                 });

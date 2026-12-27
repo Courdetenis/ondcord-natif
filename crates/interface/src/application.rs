@@ -17,7 +17,7 @@ use crate::{
     composants::*,
     ecrans::{self, partage::PetitLecteur},
     etat::{Ecran, Etat, PageReglages, Superposition, icone_salon, image_serveur, statut},
-    exemple,
+    exemple, images,
     jetons::{self, e},
     preferences,
     theme::{self, couleurs},
@@ -97,9 +97,12 @@ impl Application {
         .detach();
         let suivi = etat.clone();
         cx.on_window_closed(move |cx, _| {
+            // Plus rien ne se dessine ; le micro, la caméra et le partage s'arrêtent tout de suite.
             let fin = appel::raccrocher_et_attendre(&suivi, cx);
+            let affichage = images::laisser_finir(cx);
             cx.spawn(async move |cx| {
                 fin.await;
+                affichage.await;
                 cx.update(|cx| cx.quit());
             })
             .detach();
