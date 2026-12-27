@@ -133,15 +133,19 @@ pub fn scenes() -> Vec<Scene> {
         scene("08-creation-salon-clair", true, salon, &[]),
         scene("08-inviter", false, inviter, &[]),
         scene("08-inviter-clair", true, inviter, &[]),
+        scene("38-inviter-expire", false, inviter, &[(590., 653.)]),
         scene("08-serveur-ensemble", false, reglages, &[]),
         scene("08-serveur-ensemble-clair", true, reglages, &[]),
         scene("08-serveur-salons", false, reglages, &[(124., 147.)]),
         scene("08-serveur-membres", false, reglages, &[(124., 187.)]),
-        scene("08-serveur-exclure", false, reglages, &[(124., 187.), (961., 266.)]),
+        scene("39-membres", false, reglages, &[(124., 187.)]),
+        scene("39-membres-role", false, reglages, &[(124., 187.), (1200., 331.)]),
+        scene("39-membres-clair", true, reglages, &[(124., 187.)]),
+        scene("39-bannis", false, reglages, &[(124., 347.)]),
         scene("08-serveur-invitations", false, reglages, &[(124., 227.)]),
         scene("08-serveur-soundboard", false, reglages, &[(124., 267.)]),
         scene("08-serveur-autocollants", false, reglages, &[(124., 307.)]),
-        scene("08-serveur-supprimer", false, reglages, &[(124., 363.)]),
+        scene("08-serveur-supprimer", false, reglages, &[(124., 403.)]),
     ]
 }
 
@@ -149,11 +153,14 @@ pub fn scenes() -> Vec<Scene> {
 mod tests {
     #![allow(clippy::expect_used)]
 
-    use gpui_kit::{AppContext as _, TestAppContext, base::Root};
+    use gpui_kit::{AppContext as _, Modifiers, TestAppContext, base::Root, point, px};
     use protocole::IdUtilisateur;
 
     use super::*;
-    use crate::application::Application;
+    use crate::{
+        application::Application,
+        composants::menu::{self, Entree, Menu},
+    };
 
     #[gpui_kit::test]
     fn au_clavier(cx: &mut TestAppContext) {
@@ -219,22 +226,26 @@ mod tests {
         // Menu ouvert par-dessus la fenêtre : la fenêtre doit rester, le choix s'enregistrer.
         let ouvert = |cx: &mut gpui_kit::VisualTestContext| {
             cx.run_until_parked();
-            cx.update(|window, cx| {
-                crate::composants::menu::Menu::de(window, cx).read(cx).est_ouvert()
-            })
+            cx.update(|window, cx| Menu::de(window, cx).read(cx).est_ouvert())
         };
         cx.update(|window, cx| {
-            let entrees = vec![crate::composants::menu::Entree::action("Zélie", |_, _| {})];
-            crate::composants::menu::ouvrir(
-                gpui_kit::point(gpui_kit::px(20.), gpui_kit::px(20.)),
-                entrees,
-                window,
-                cx,
-            );
+            let entrees = vec![Entree::action("Zélie", |_, _| {})];
+            menu::ouvrir(point(px(20.), px(20.)), entrees, window, cx);
         });
         assert!(ouvert(cx));
         cx.simulate_keystrokes("down enter");
         assert!(!ouvert(cx));
+        assert_eq!(cx.read(|cx| etat.read(cx).superposition), Some(Superposition::CreerSalon));
+        // À la souris aussi : le clic reste au menu, la fenêtre ne se ferme pas.
+        let choisi = std::rc::Rc::new(std::cell::Cell::new(false));
+        let suivi = choisi.clone();
+        cx.update(|window, cx| {
+            let entrees = vec![Entree::action("Nono", move |_, _| suivi.set(true))];
+            menu::ouvrir(point(px(20.), px(20.)), entrees, window, cx);
+        });
+        assert!(ouvert(cx));
+        cx.simulate_click(point(px(60.), px(44.)), Modifiers::default());
+        assert!(!ouvert(cx) && choisi.get());
         assert_eq!(cx.read(|cx| etat.read(cx).superposition), Some(Superposition::CreerSalon));
         cx.simulate_keystrokes("escape");
         cx.executor().advance_clock(crate::composants::mouvement::FERMETURE);

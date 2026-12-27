@@ -54,6 +54,16 @@ fn jour_vu_de(d: &ZonedDateTime, ici: &ZonedDateTime) -> String {
     }
 }
 
+/// « 3 décembre », avec l'année si ce n'est pas celle-ci.
+pub(crate) fn date(quand: Horodatage) -> String {
+    let d = locale(quand);
+    let mois = MOIS[d.month() as usize - 1];
+    match d.year() == ZonedDateTime::now().year() {
+        true => format!("{} {mois}", d.day()),
+        false => format!("{} {mois} {}", d.day(), d.year()),
+    }
+}
+
 /// « mars 2021 ».
 pub(crate) fn mois(quand: Horodatage) -> String {
     let d = locale(quand);

@@ -4,14 +4,17 @@ use client_reseau::{Client, Reponse};
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, SharedString,
     Subscription, Window,
-    base::input::{InputEvent, InputState},
+    base::{
+        Button,
+        input::{InputEvent, InputState},
+    },
     div, img,
     prelude::*,
     px,
 };
 use protocole::{
     Ambiance, CreationSalon, GenreSalon, IdAutocollant, IdSalon, IdServeur, IdSon, IdUtilisateur,
-    ModificationSalon, ModificationServeur, Role,
+    ModificationSalon, ModificationServeur, Presence, Role, Utilisateur,
     limites::{AUTOCOLLANTS_PAR_SERVEUR, SONS_PAR_SERVEUR},
 };
 
@@ -25,9 +28,13 @@ use super::{
 };
 use crate::{
     branchement::{attendre, attendre_dans},
-    composants::*,
+    composants::{
+        menu::{self, Entree},
+        *,
+    },
+    dates,
     ecrans::discussion::{Depot, Piece},
-    etat::{Ecran, Etat, Superposition, icone_salon},
+    etat::{Confirmer, Ecran, Etat, Superposition, icone_salon},
     jetons::{self, e},
     theme::{CouleurPad, contour, couleurs},
 };
@@ -37,6 +44,7 @@ enum Page {
     Ensemble,
     Salons,
     Membres,
+    Bannis,
     Invitations,
     Soundboard,
     Autocollants,
@@ -47,7 +55,7 @@ enum Page {
 const PAGES: [(Page, &str, &str, CouleurPad); 6] = [
     (Page::Ensemble, "Vue d'ensemble", "sliders-horizontal", CouleurPad::Ciel),
     (Page::Salons, "Salons", "hash", CouleurPad::Soleil),
-    (Page::Membres, "Membres et rôles", "users", CouleurPad::Menthe),
+    (Page::Membres, "Membres", "users", CouleurPad::Menthe),
     (Page::Invitations, "Invitations", "link", CouleurPad::Lavande),
     (Page::Soundboard, "Soundboard", "music-notes", CouleurPad::Rose),
     (Page::Autocollants, "Autocollants", "sticker", CouleurPad::Saumon),
@@ -59,7 +67,6 @@ enum AConfirmer {
     Salon(IdSalon),
     Son(IdSon),
     Autocollant(IdAutocollant),
-    Membre(IdUtilisateur),
 }
 
 /// Le salon qu'on fait glisser.
@@ -100,7 +107,10 @@ pub struct ReglagesServeur {
     info: Option<SharedString>,
     /// Lues sur le serveur en ouvrant la page.
     invitations: Option<Vec<Invitation>>,
-    _abonnements: [Subscription; 6],
+    /// Lus de même ; `None` : pas encore reçus.
+    bannis: Option<Vec<Utilisateur>>,
+    recherche: Entity<InputState>,
+    _abonnements: [Subscription; 7],
 }
 
 impl ReglagesServeur {
@@ -114,6 +124,7 @@ impl ReglagesServeur {
         let nouveau_salon = champ_texte("Nom du salon", window, cx);
         let renommage = champ_texte("Nom du salon", window, cx);
         let confirmation = champ_texte("Nom du serveur", window, cx);
+        let recherche = champ_texte("Chercher", window, cx);
         let (actuel, image) = etat.read(cx).serveur(serveur).map_or_else(
             || (String::new(), protocole::ImageServeur::Canape),
             |s| (s.nom.clone(), s.image.clone()),
@@ -128,13 +139,19 @@ impl ReglagesServeur {
             cx.observe(&depot, |_, _, cx| cx.notify()),
             cx.observe(&etat, |vue: &mut Self, etat, cx| {
                 // Un code a pu être créé dans la fenêtre d'invitation.
-                if etat.read(cx).superposition == Some(Superposition::Inviter) {
-                    vue.invitations = None;
+                if matches!(
+                    etat.read(cx).superposition,
+                    Some(Superposition::Inviter | Superposition::Confirmer(_))
+                ) {
+                    (vue.invitations, vue.bannis) = (None, None);
                 } else if vue.page == Page::Invitations && vue.invitations.is_none() {
                     vue.lire_invitations(cx);
+                } else if vue.page == Page::Bannis && vue.bannis.is_none() && vue.erreur.is_none() {
+                    vue.lire_bannis(cx);
                 }
                 cx.notify();
             }),
+            cx.observe(&recherche, |_, _, cx| cx.notify()),
             cx.subscribe(&nom, move |vue, _, e, cx| {
                 if entree(e) {
                     vue.enregistrer_nom(cx);
@@ -177,6 +194,8 @@ impl ReglagesServeur {
             erreur: None,
             info: None,
             invitations: None,
+            bannis: None,
+            recherche,
             _abonnements,
         }
     }
@@ -184,8 +203,10 @@ impl ReglagesServeur {
     fn aller_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
         (self.erreur, self.info, self.a_confirmer, self.renomme) = (None, None, None, None);
-        if page == Page::Invitations {
-            self.lire_invitations(cx);
+        match page {
+            Page::Invitations => self.lire_invitations(cx),
+            Page::Bannis => self.lire_bannis(cx),
+            _ => {}
         }
         cx.notify();
     }
@@ -216,6 +237,23 @@ impl ReglagesServeur {
         self.demander(client.invitations(self.serveur), cx, |vue, liste, _| {
             vue.invitations = Some(liste.into_iter().map(Into::into).collect());
         });
+    }
+
+    fn lire_bannis(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.client(cx) else { return };
+        self.bannis = None;
+        self.demander(client.bannis(self.serveur), cx, |vue, liste, _| vue.bannis = Some(liste));
+    }
+
+    fn readmettre(&mut self, id: IdUtilisateur, cx: &mut Context<Self>) {
+        let serveur = self.serveur;
+        if let Some(client) = self.client(cx) {
+            return self.demander(client.bannir(serveur, id, false), cx, |vue, (), cx| {
+                vue.lire_bannis(cx);
+            });
+        }
+        donnees(serveur, cx).bannis.retain(|b| *b != id);
+        cx.notify();
     }
 
     /// Mon rôle ici : décide de ce qui est proposé. Le serveur vérifiera de son côté.
@@ -358,29 +396,6 @@ impl ReglagesServeur {
         }
     }
 
-    fn exclure(&mut self, id: IdUtilisateur, cx: &mut Context<Self>) {
-        self.a_confirmer = None;
-        let serveur = self.serveur;
-        if let Some(client) = self.client(cx) {
-            return self.demander(client.retirer_membre(serveur, id), cx, |vue, (), cx| {
-                // Le serveur supprime alors tous ses codes d'invitation.
-                vue.invitations = None;
-                if vue.page == Page::Invitations {
-                    vue.lire_invitations(cx);
-                }
-            });
-        }
-        donnees(serveur, cx).invitations.clear();
-        self.etat.update(cx, |etat, cx| {
-            etat.membres.retain(|m| m.serveur != serveur || m.utilisateur != id);
-            let ici: Vec<_> =
-                etat.salons.iter().filter(|s| s.serveur == serveur).map(|s| s.id).collect();
-            etat.presents.retain(|p| p.id != id || !ici.contains(&p.salon));
-            cx.notify();
-        });
-        cx.notify();
-    }
-
     fn changer_role(&mut self, id: IdUtilisateur, role: Role, cx: &mut Context<Self>) {
         let serveur = self.serveur;
         if let Some(client) = self.client(cx) {
@@ -444,6 +459,10 @@ impl ReglagesServeur {
             .into_iter()
             .map(|(page, nom, dessin, couleur)| ligne(page, nom, dessin, couleur.couleur(), cx))
             .collect();
+        if self.mon_role(cx) >= Role::Administrateur {
+            let couleur = CouleurPad::Saumon.couleur();
+            lignes.push(ligne(Page::Bannis, "Bannis", "prohibit", couleur, cx));
+        }
         if self.mon_role(cx) == Role::Proprietaire {
             lignes.push(div().h(e(4.)).flex_none().into_any_element());
             lignes.push(ligne(Page::Supprimer, "Supprimer le serveur", "trash", c.danger, cx));
@@ -663,84 +682,230 @@ impl ReglagesServeur {
             .children(self.erreur.clone().map(|e| erreur(e, cx)))
     }
 
+    /// Ce que mon rôle permet de faire à cette personne (maquette 39).
+    fn menu_membre(&self, id: IdUtilisateur, window: &mut Window, cx: &mut Context<Self>) {
+        let serveur = self.serveur;
+        let mon_role = self.mon_role(cx);
+        let etat = self.etat.read(cx);
+        let Some(son_role) = etat.role(serveur, id) else { return };
+        if id == etat.moi || mon_role <= son_role || mon_role < Role::Administrateur {
+            return;
+        }
+        let nom = etat.nom(id);
+        let vue = cx.entity();
+        let proprietaire = mon_role == Role::Proprietaire;
+        let confirmer = |quoi: Confirmer| {
+            let etat = self.etat.clone();
+            move |_: &mut Window, cx: &mut App| {
+                etat.update(cx, |e, cx| e.ouvrir(Superposition::Confirmer(quoi), cx));
+            }
+        };
+        let mut lignes = Vec::new();
+        if proprietaire {
+            for (role, texte, detail) in [
+                (Role::Administrateur, "Admin", "Gère salons, sons et membres"),
+                (Role::Membre, "Membre", "Parle, écrit, ajoute des sons"),
+            ] {
+                let vue = vue.clone();
+                let entree = Entree::action(texte, move |_, cx| {
+                    vue.update(cx, |v, cx| v.changer_role(id, role, cx));
+                });
+                lignes.push(entree.radio(son_role == role).detail(detail));
+            }
+            lignes.push(Entree::filet());
+            let donner = confirmer(Confirmer::Proprietaire(serveur, id));
+            lignes.push(Entree::action("Donner la propriété", donner).icone("crown"));
+        }
+        let exclure = confirmer(Confirmer::Exclure(serveur, id));
+        lignes.push(Entree::action(format!("Exclure {nom}"), exclure).icone("user-minus").danger());
+        let bannir = confirmer(Confirmer::Bannir(serveur, id));
+        lignes.push(Entree::action(format!("Bannir {nom}"), bannir).icone("prohibit").danger());
+        menu::ouvrir_large(window.mouse_position(), px(300.), lignes, window, cx);
+    }
+
     fn membres(&self, role: Role, window: &Window, cx: &mut Context<Self>) -> Div {
         let c = couleurs(cx);
-        let (moi, membres) = {
+        let cherche = self.recherche.read(cx).value().to_lowercase();
+        let (moi, total, membres) = {
             let etat = self.etat.read(cx);
             let ici = etat.membres.iter().filter(|m| m.serveur == self.serveur);
-            let mut membres: Vec<_> = ici.map(|m| (m.utilisateur, m.role)).collect();
-            membres.sort_by_key(|(_, role)| std::cmp::Reverse(*role));
-            (etat.moi, membres)
+            let total = ici.clone().count();
+            let mut membres: Vec<_> = ici
+                .filter(|m| etat.nom(m.utilisateur).to_lowercase().contains(&cherche))
+                .map(|m| (m.utilisateur, m.role, m.arrive_le))
+                .collect();
+            membres.sort_by_key(|(_, role, arrive)| (std::cmp::Reverse(*role), *arrive));
+            (etat.moi, total, membres)
         };
-        let mut page = div().flex().flex_col();
-        for (id, son_role) in membres {
+        let colonnes =
+            |arrivee: AnyElement, vu: AnyElement, son_role: AnyElement, fin: AnyElement| {
+                [
+                    div().w(e(45.)).flex_none().child(arrivee),
+                    div().w(e(45.)).flex_none().child(vu),
+                    div().w(e(38.)).flex_none().child(son_role),
+                    div().w(e(9.)).flex_none().flex().justify_end().child(fin),
+                ]
+            };
+        let mot = |texte: &'static str| texte.into_any_element();
+        let entete = div()
+            .flex()
+            .items_center()
+            .h(e(10.))
+            .border_b_1()
+            .border_color(c.filet)
+            .taille(jetons::TEXTE_SECONDAIRE)
+            .text_color(c.discret)
+            .child(
+                div().flex_1().child(format!("{total} membre{}", if total > 1 { "s" } else { "" })),
+            )
+            .children(colonnes(mot("Arrivée"), mot("Vu"), mot("Rôle"), mot("")));
+        let mut page = div().flex().flex_col().child(entete);
+        if membres.is_empty() {
+            page = page.child(vide("Personne à ce nom.", cx));
+        }
+        for (id, son_role, arrive) in membres {
+            let (nom, avatar) = self
+                .etat
+                .update(cx, |etat, _| (etat.nom(id), etat.avatar(id, e(10.), false, window)));
+            let cle = id.0 as usize;
+            let utilisateur = self.etat.read(cx).utilisateur(id);
+            let vu = match utilisateur.map(|u| (u.presence, u.vu_le)) {
+                Some((Presence::EnLigne | Presence::Absent | Presence::NePasDeranger, _)) => {
+                    "Maintenant".to_string()
+                }
+                Some((_, Some(quand))) => dates::jour(quand),
+                _ => "Hors ligne".to_string(),
+            };
+            let arrivee = if arrive > 0 { dates::date(arrive) } else { "Inconnue".into() };
+            let pastille = match son_role {
+                Role::Proprietaire => c.voix,
+                Role::Administrateur => c.accent,
+                Role::Membre => CouleurPad::Ciel.couleur(),
+            };
+            let nom_role = match son_role {
+                Role::Proprietaire => "Propriétaire",
+                Role::Administrateur => "Admin",
+                Role::Membre => "Membre",
+            };
+            let gerable = id != moi && role > son_role && role >= Role::Administrateur;
+            let halo = c.halo(c.b2, c.accent);
+            let bouton_role = Button::new(("role", cle))
+                .accessibility_label(format!("Rôle de {nom} : {nom_role}"))
+                .disabled(!gerable)
+                .flex()
+                .justify_start()
+                .gap(e(2.))
+                .w(e(37.))
+                .h(jetons::CONTROLE)
+                .px(e(2.5))
+                .rounded(jetons::RAYON_SEGMENT)
+                .bg(c.b3)
+                .focus_visible(|s| s.shadow(halo))
+                .child(div().size(e(2.5)).rounded_full().bg(pastille))
+                .child(div().flex_1().child(nom_role))
+                .when(son_role == Role::Proprietaire, |b| {
+                    b.child(icone_pleine("crown", c.voix).size(e(4.)))
+                })
+                .when(gerable, |b| {
+                    b.cursor_pointer().child(icone("caret-down", c.texte).size(e(4.)))
+                })
+                .on_click(cx.listener(move |v, _, window, cx| v.menu_membre(id, window, cx)));
+            let points = if gerable {
+                BoutonIcone::new(("plus", cle), "dots-three-vertical", "Actions")
+                    .on_click({
+                        let vue = cx.entity();
+                        move |_, window, cx| {
+                            vue.update(cx, |v, cx| v.menu_membre(id, window, cx));
+                        }
+                    })
+                    .into_any_element()
+            } else {
+                div().into_any_element()
+            };
+            let pseudo = format!("@{}", nom.to_lowercase());
+            page = page.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(e(16.))
+                    .border_b_1()
+                    .border_color(c.filet)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap(e(3.5))
+                            .child(Avatar::new(e(10.), avatar))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .truncate()
+                                            .child(nom),
+                                    )
+                                    .child(
+                                        div()
+                                            .taille(jetons::TEXTE_SECONDAIRE)
+                                            .text_color(c.secondaire)
+                                            .truncate()
+                                            .child(pseudo),
+                                    ),
+                            ),
+                    )
+                    .children(colonnes(
+                        arrivee.into_any_element(),
+                        vu.into_any_element(),
+                        bouton_role.into_any_element(),
+                        points,
+                    )),
+            );
+        }
+        page
+    }
+
+    fn page_bannis(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let c = couleurs(cx);
+        let bannis: Option<Vec<IdUtilisateur>> = match self.client(cx) {
+            Some(_) => self.bannis.as_ref().map(|b| b.iter().map(|u| u.id).collect()),
+            None => Some(donnees(self.serveur, cx).bannis.clone()),
+        };
+        let page = div().flex().flex_col();
+        let Some(bannis) = bannis else {
+            if self.erreur.is_some() {
+                return page.child(
+                    div().flex().child(
+                        Bouton::new("relire-bannis", "Réessayer")
+                            .on_click(cx.listener(|v, _, _, cx| v.lire_bannis(cx))),
+                    ),
+                );
+            }
+            return page.child(vide("Chargement…", cx));
+        };
+        if bannis.is_empty() {
+            return page.child(vide("Personne n'est banni.", cx));
+        }
+        let mut page = page;
+        for id in bannis {
+            // Un banni n'est plus forcément connu : la réponse du serveur porte son pseudo.
+            let recu = self.bannis.iter().flatten().find(|u| u.id == id).map(|u| u.pseudo.clone());
             let (nom, avatar) = self
                 .etat
                 .update(cx, |etat, _| (etat.nom(id), etat.avatar(id, e(8.), false, window)));
-            let cle = id.0 as usize;
-            // Le propriétaire gère les rôles ; on n'exclut que moins puissant que soi.
-            let gerable = id != moi && role > son_role && role >= Role::Administrateur;
-            let a_confirmer = gerable && self.a_confirmer == Some(AConfirmer::Membre(id));
-            let mut ligne = rangee(cx).child(Avatar::new(e(8.), avatar)).child(
-                div().flex_1().min_w_0().child(div().truncate().child(nom)).when(
-                    a_confirmer,
-                    |d| {
-                        d.child(
-                            div()
-                                .taille(jetons::TEXTE_SECONDAIRE)
-                                .text_color(c.secondaire)
-                                .child("Tous les codes d'invitation du serveur seront supprimés."),
-                        )
-                    },
-                ),
+            let nom = recu.map_or(nom, SharedString::from);
+            page = page.child(
+                rangee(cx)
+                    .child(Avatar::new(e(8.), avatar))
+                    .child(div().flex_1().min_w_0().truncate().text_color(c.texte).child(nom))
+                    .child(
+                        Bouton::new(("readmettre", id.0 as usize), "Réadmettre")
+                            .on_click(cx.listener(move |v, _, _, cx| v.readmettre(id, cx))),
+                    ),
             );
-            if a_confirmer {
-                ligne = ligne
-                    .child(Bouton::new(("garder", cle), "Garder").on_click(cx.listener(
-                        |v, _, _, cx| {
-                            v.a_confirmer = None;
-                            cx.notify();
-                        },
-                    )))
-                    .child(Bouton::new(("confirmer", cle), "Exclure").danger().on_click(
-                        cx.listener(move |v, _, _, cx| {
-                            v.exclure(id, cx);
-                        }),
-                    ));
-            } else if gerable {
-                if role == Role::Proprietaire {
-                    let vue = cx.entity();
-                    ligne = ligne.child(
-                        div().w(px(260.)).child(
-                            Segmente::new(
-                                SharedString::from(format!("role-{cle}")),
-                                ["Membre", "Administrateur"],
-                                usize::from(son_role == Role::Administrateur),
-                            )
-                            .on_change(move |i, _, cx| {
-                                vue.update(cx, |v, cx| {
-                                    let nouveau =
-                                        if i == 1 { Role::Administrateur } else { Role::Membre };
-                                    v.changer_role(id, nouveau, cx);
-                                });
-                            }),
-                        ),
-                    );
-                }
-                ligne = ligne.child(Bouton::new(("exclure", cle), "Exclure").on_click(
-                    cx.listener(move |v, _, _, cx| {
-                        v.a_confirmer = Some(AConfirmer::Membre(id));
-                        cx.notify();
-                    }),
-                ));
-            } else {
-                ligne = ligne.child(div().text_color(c.secondaire).child(match son_role {
-                    Role::Proprietaire => "Propriétaire",
-                    Role::Administrateur => "Administrateur",
-                    Role::Membre => "Membre",
-                }));
-            }
-            page = page.child(ligne);
         }
         page
     }
@@ -1178,6 +1343,27 @@ fn tuile(cx: &App) -> Div {
         .bg(couleurs(cx).b3)
 }
 
+impl ReglagesServeur {
+    /// Chercher et inviter, à côté du titre.
+    fn outils_membres(&self) -> Div {
+        let etat = self.etat.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(e(2.))
+            .child(div().w(e(65.)).child(Champ::new(&self.recherche).icone("magnifying-glass")))
+            .child(
+                Bouton::new("inviter-ici", "Inviter")
+                    .principal()
+                    .grand()
+                    .icone("user-plus")
+                    .on_click(move |_, _, cx| {
+                        etat.update(cx, |e, cx| e.ouvrir(Superposition::Inviter, cx));
+                    }),
+            )
+    }
+}
+
 impl Render for ReglagesServeur {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = couleurs(cx);
@@ -1191,7 +1377,12 @@ impl Render for ReglagesServeur {
         // Les autres pages placent leur erreur près du champ.
         let echec = matches!(
             self.page,
-            Page::Membres | Page::Invitations | Page::Soundboard | Page::Supprimer | Page::Quitter
+            Page::Membres
+                | Page::Bannis
+                | Page::Invitations
+                | Page::Soundboard
+                | Page::Supprimer
+                | Page::Quitter
         ) || reel && self.page == Page::Autocollants;
         let echec = self.erreur.clone().filter(|_| echec).map(|texte| erreur(texte, cx));
         let (titre, corps) = match self.page {
@@ -1199,7 +1390,8 @@ impl Render for ReglagesServeur {
             Page::Autocollants if reel => ("Autocollants", self.autocollants_recus(window, cx)),
             Page::Ensemble => ("Vue d'ensemble", self.ensemble(admin, cx)),
             Page::Salons => ("Salons", self.salons(admin, cx)),
-            Page::Membres => ("Membres et rôles", self.membres(role, window, cx)),
+            Page::Membres => ("Membres", self.membres(role, window, cx)),
+            Page::Bannis => ("Bannis", self.page_bannis(window, cx)),
             Page::Invitations => ("Invitations", self.invitations(admin, cx)),
             Page::Soundboard => ("Soundboard", self.soundboard(admin, cx)),
             Page::Autocollants => ("Autocollants", self.autocollants(admin, cx)),
@@ -1240,12 +1432,23 @@ impl Render for ReglagesServeur {
                                     .flex()
                                     .flex_col()
                                     .flex_none()
-                                    .max_w(px(720.))
+                                    .max_w(px(if self.page == Page::Membres {
+                                        1040.
+                                    } else {
+                                        720.
+                                    }))
                                     .child(
                                         div()
-                                            .titre(jetons::TITRE_28)
+                                            .flex()
+                                            .items_center()
+                                            .gap(e(2.))
                                             .mb(e(sous_titre))
-                                            .child(titre),
+                                            .child(
+                                                div().titre(jetons::TITRE_28).flex_1().child(titre),
+                                            )
+                                            .when(self.page == Page::Membres, |d| {
+                                                d.child(self.outils_membres())
+                                            }),
                                     )
                                     .child(corps)
                                     .children(echec)

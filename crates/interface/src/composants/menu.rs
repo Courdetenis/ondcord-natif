@@ -620,7 +620,8 @@ impl Render for Menu {
                     .child(panneau),
             ),
         )
-        .with_priority(2)
+        // Au-dessus des fenêtres modales, qui ont leurs propres listes.
+        .with_priority(usize::MAX / 2)
         .into_any_element()
     }
 }
