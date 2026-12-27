@@ -36,7 +36,8 @@ pub const DOSSIER: &str = "fichiers";
 /// 100 mégapixels : au-delà, une petite image pourrait remplir la mémoire du NAS.
 const COTE_MAX: u32 = 12_000;
 const MEMOIRE_MAX: u64 = 300 * 1024 * 1024;
-/// Toutes les images d'un GIF ensemble.
+const COTE_GIF_MAX: u16 = 4096;
+/// Toutes les images d'un GIF ensemble, comme elles s'affichent : chacune remplit le cadre entier.
 const PIXELS_GIF_MAX: u64 = 600_000_000;
 const QUOTA: i64 = 2 << 30;
 /// Un avatar ne s'affiche jamais plus grand.
@@ -219,14 +220,14 @@ fn reecrire_gif(entree: &Chemin, sortie: &Chemin) -> anyhow::Result<(u32, u32)> 
     options.check_frame_consistency(true);
     let mut lecteur = options.read_info(BufReader::new(File::open(entree)?))?;
     let (largeur, hauteur) = (lecteur.width(), lecteur.height());
-    anyhow::ensure!(u32::from(largeur.max(hauteur)) <= COTE_MAX, "GIF trop grand");
+    anyhow::ensure!(largeur.max(hauteur) <= COTE_GIF_MAX, "GIF trop grand");
     let palette = lecteur.global_palette().unwrap_or_default().to_vec();
     let mut ecrit =
         gif::Encoder::new(BufWriter::new(File::create(sortie)?), largeur, hauteur, &palette)?;
     ecrit.set_repeat(lecteur.repeat())?;
     let mut pixels = 0;
     while let Some(image) = lecteur.read_next_frame()? {
-        pixels += u64::from(image.width) * u64::from(image.height);
+        pixels += u64::from(largeur) * u64::from(hauteur);
         anyhow::ensure!(pixels <= PIXELS_GIF_MAX, "GIF trop long");
         ecrit.write_frame(image)?;
     }
@@ -467,5 +468,25 @@ mod tests {
         let refus =
             reecrire_image(&entree.0, &sortie.0, "image/png", Usage::PieceJointe).unwrap_err();
         assert!(matches!(refus.downcast_ref(), Some(image::ImageError::Limits(_))), "{refus:#}");
+    }
+
+    /// Des images d'un pixel dans un grand cadre : l'application garde chaque cadre en entier.
+    #[test]
+    fn cadre_d_un_gif_compte_en_entier() {
+        let nom = format!("ondcord-essai-{}.gif", hexa(&alea::<8>().unwrap()));
+        let entree = Temporaire(std::env::temp_dir().join(nom));
+        let sortie = Temporaire(entree.0.with_extension("sortie"));
+        let refus = |cote: u16, images: usize| {
+            let fichier = File::create(&entree.0).unwrap();
+            let mut gif = gif::Encoder::new(fichier, cote, cote, &[0; 6]).unwrap();
+            for _ in 0..images {
+                gif.write_frame(&gif::Frame::from_indexed_pixels(1, 1, [0], None)).unwrap();
+            }
+            drop(gif);
+            reecrire_gif(&entree.0, &sortie.0).err().map(|e| e.to_string())
+        };
+        assert_eq!(refus(4096, 35), None);
+        assert_eq!(refus(4096, 36).as_deref(), Some("GIF trop long"));
+        assert_eq!(refus(4097, 1).as_deref(), Some("GIF trop grand"));
     }
 }
