@@ -570,3 +570,23 @@ fn mesurer() {
     autre.kill().unwrap();
     autre.wait().unwrap();
 }
+
+/// Sans carte AMD ou Intel, VAAPI se retire proprement.
+#[test]
+#[ignore = "à lancer avec essai.sh"]
+fn vaapi_se_retire_ou_se_configure() {
+    verifier_bac();
+    match crate::vaapi::Vaapi::nouveau() {
+        Err(e) => eprintln!("VAAPI : {e:#}"),
+        Ok(mut e) => eprintln!("VAAPI : {:?}", {
+            use media_api::Encodeur;
+            let r = ReglagesEncodage {
+                largeur: 1920,
+                hauteur: 1080,
+                images_par_seconde: 60,
+                debit_bits_s: 8_000_000,
+            };
+            (e.infos(), e.configurer(r))
+        }),
+    }
+}

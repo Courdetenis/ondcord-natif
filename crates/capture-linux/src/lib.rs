@@ -9,11 +9,14 @@ mod ecran;
 #[cfg(test)]
 mod essais;
 mod gpu;
+mod h264;
 mod identite;
 mod nvenc;
 mod nvenc_sys;
 mod portail;
 mod pw;
+mod va_sys;
+mod vaapi;
 
 use media_api::{CaptureEcran, Encodeur, ErreurMedia, Resultat};
 
@@ -23,9 +26,13 @@ pub fn capture_ecran() -> Box<dyn CaptureEcran> {
 
 /// Matériel seulement. À créer et à utiliser sur un seul fil.
 pub fn encodeur() -> Resultat<Box<dyn Encodeur>> {
-    match nvenc::Nvenc::nouveau() {
+    let nvidia = match nvenc::Nvenc::nouveau() {
+        Ok(e) => return Ok(Box::new(e)),
+        Err(e) => e,
+    };
+    match vaapi::Vaapi::nouveau() {
         Ok(e) => Ok(Box::new(e)),
-        Err(e) => Err(ErreurMedia::NonPrisEnCharge(format!("NVENC : {e:#}"))),
+        Err(e) => Err(ErreurMedia::NonPrisEnCharge(format!("NVENC : {nvidia:#} ; VAAPI : {e:#}"))),
     }
 }
 
