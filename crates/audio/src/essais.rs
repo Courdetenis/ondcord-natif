@@ -15,12 +15,17 @@ use std::sync::atomic::Ordering::Relaxed;
 /// Compte ce que chaque fil alloue et libère.
 struct Compteur;
 
-thread_local!(static MEMOIRE: Cell<usize> = const { Cell::new(0) });
+thread_local! {
+    static MEMOIRE: Cell<usize> = const { Cell::new(0) };
+    /// Le plus gros morceau demandé d'un coup, en octets.
+    pub static PLUS_GROS: Cell<usize> = const { Cell::new(0) };
+}
 
 // SAFETY: tout est confié à l'allocateur du système.
 unsafe impl GlobalAlloc for Compteur {
     unsafe fn alloc(&self, forme: Layout) -> *mut u8 {
         MEMOIRE.set(MEMOIRE.get() + 1);
+        PLUS_GROS.set(PLUS_GROS.get().max(forme.size()));
         // SAFETY: mêmes arguments.
         unsafe { System.alloc(forme) }
     }
@@ -34,13 +39,13 @@ unsafe impl GlobalAlloc for Compteur {
 #[global_allocator]
 static COMPTEUR: Compteur = Compteur;
 
-struct Alea(u64);
+pub struct Alea(u64);
 
 impl Alea {
-    fn new(graine: u64) -> Self {
+    pub fn new(graine: u64) -> Self {
         Self(graine.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
     }
-    fn entre(&mut self, bas: f32, haut: f32) -> f32 {
+    pub fn entre(&mut self, bas: f32, haut: f32) -> f32 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
