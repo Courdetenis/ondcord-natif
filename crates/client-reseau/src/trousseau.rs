@@ -81,3 +81,25 @@ mod systeme {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "écrit dans le trousseau du système : à lancer sur un bus D-Bus ou un Wine à part"]
+    fn aller_retour() {
+        let (a, b) = ("compte-essai-a", "compte-essai-b");
+        let trousseau = TrousseauSysteme;
+        assert_eq!(trousseau.lire(a), Ok(None));
+        trousseau.ecrire(a, "premier").unwrap();
+        trousseau.ecrire(a, "jeton é").unwrap();
+        trousseau.ecrire(b, "autre").unwrap();
+        assert_eq!(trousseau.lire(a).unwrap().as_deref(), Some("jeton é"));
+        trousseau.effacer(a).unwrap();
+        trousseau.effacer(a).unwrap();
+        assert_eq!(trousseau.lire(a), Ok(None));
+        assert_eq!(trousseau.lire(b).unwrap().as_deref(), Some("autre"));
+        trousseau.effacer(b).unwrap();
+    }
+}
