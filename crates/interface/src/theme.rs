@@ -166,7 +166,7 @@ impl Couleurs {
         vec![contour(couleur, px(4.)), contour(fond, px(2.))]
     }
 
-    /// Fond des menus (`maquettes/html/style2.css`).
+    /// Fond des menus (`maquettes/html/style.css`).
     pub fn fond_menu(&self) -> Hsla {
         if self.clair { self.blanc } else { rgb(0x1A0A17).into() }
     }

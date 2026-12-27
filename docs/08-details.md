@@ -1,13 +1,13 @@
 # Petits détails : menus, états, raccourcis
 
-Complète `01-produit.md` et `02-design.md`. Les numéros renvoient aux images de `maquettes/`. Styles exacts : `maquettes/html/style2.css`.
+Complète `01-produit.md` et `02-design.md`. Les numéros renvoient aux images de `maquettes/`. Styles exacts : `maquettes/html/style.css`.
 
 Priorités : **P1** avec la première version utilisable (porte 2), **P2** en phase 3, **P3** si le temps le permet.
 
 ## Règles communes des menus
 
-- Fond `#1A0A17` en sombre, blanc en clair. Rayon 14 px, marge intérieure 6 px, lignes de 36 px, rayon de ligne 9 px.
-- Ligne survolée ou sélectionnée au clavier : couleur d'accent, texte `#2B1025`. C'est le même état visuel.
+- Fond `pop`, plus clair que le contenu en sombre. Rayon 12 px, marge intérieure 6 px, lignes de 34 px, rayon de ligne 7 px.
+- Ligne survolée ou sélectionnée au clavier : couleur d'accent, texte `#2B1025`. Une ligne dont le sous-menu est ouvert passe en `b4` : une seule ligne en accent à l'écran.
 - Icône à gauche, raccourci ou case à droite, chevron pour un sous-menu. Action destructrice en rouge, toujours en dernier, après un filet.
 - Un menu s'ouvre à la position du curseur. S'il dépasse de la fenêtre, il se retourne, il ne se coupe pas.
 - Un seul menu ouvert à la fois. Sous-menu ouvert après 120 ms de survol, avec un triangle de tolérance pour y aller en diagonale.

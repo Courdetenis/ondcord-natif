@@ -14,31 +14,37 @@ La disposition est celle de Discord, pour que personne ne soit perdu. L'identit�
 
 Jetons par ambiance. `b0` est le fond de fenêtre, `b1` les panneaux latéraux, `b2` le contenu, `b3` les contrôles, `b4` l'état actif.
 
-| Jeton | Cassis (sombre, défaut) | Lait fraise (clair) | Caramel (sombre) | Bleu nuit (sombre) |
-|---|---|---|---|---|
-| b0 | `#210F1E` | `#FFCFE1` | `#23140B` | `#0C1628` |
-| b1 | `#2B1427` | `#FFE6EF` | `#2E1B10` | `#111E36` |
-| b2 | `#371B33` | `#FFFAFC` | `#3D2516` | `#172744` |
-| b3 | `#4F2A49` | `#FFE1EB` | `#573722` | `#22375C` |
-| b4 | `#6C3D64` | `#F4BCD1` | `#765035` | `#314B78` |
-| accent | `#FF9CC9` | `#FF7FB2` | `#FFC861` | `#79C6FF` |
-| texte | `#FDF4F9` | `#3B1530` | `#FDF6EE` | `#F1F5FB` |
-| texte secondaire | `#E6CBDC` | `#6B3E5C` | `#E6D2BE` | `#BBC9DF` |
-| texte discret | `#C3A0B7` | `#82556F` | `#C2A78E` | `#93A6C4` |
-| filet | `#FFDCF0` à 12 % | `#5A123A` à 12 % | `#FFECD0` à 12 % | `#D8E8FF` à 11 % |
+| Jeton | Réglisse (sombre, **défaut**) | Lait fraise (clair, défaut) | Cassis (sombre) | Caramel (sombre) | Bleu nuit (sombre) |
+|---|---|---|---|---|---|
+| b0 | `#0C090E` | `#FFDCE8` | `#210F1E` | `#1C1009` | `#0C1628` |
+| b1 | `#120E15` | `#FFEEF4` | `#2B1427` | `#26160C` | `#111E36` |
+| b2 | `#18141C` | `#FFFFFF` | `#371B33` | `#321E11` | `#172744` |
+| b3 | `#25202A` | `#FFE6EE` | `#4F2A49` | `#4A2F1D` | `#22375C` |
+| b4 | `#352E3B` | `#FBD0DF` | `#6C3D64` | `#66452D` | `#314B78` |
+| pop, menus | `#211B26` | `#FFFFFF` | `#431F3D` | `#3D2516` | `#1E3154` |
+| accent | `#FF9CC9` | `#FF7FB2` | `#FF9CC9` | `#FFC861` | `#79C6FF` |
+| texte | `#F6F2F7` | `#331329` | `#FDF4F9` | `#FDF6EE` | `#F1F5FB` |
+| texte secondaire | `#C3BAC7` | `#643B56` | `#E6CBDC` | `#E6D2BE` | `#BBC9DF` |
+| texte discret | `#978D9C` | `#7D5169` | `#C3A0B7` | `#C2A78E` | `#93A6C4` |
+| filet, avec alpha | `#ffffff14` | `#5a123a1f` | `#ffdcf01f` | `#ffecd01f` | `#d8e8ff1c` |
 
 Couleurs communes :
 
-- **Voix :** `#FFE066`, réservé à la voix et à la mention de soi
-- **Succès :** `#7BE3B4` en sombre, `#1B7F58` en clair
-- **Raccrocher, supprimer :** `#E5484D`
+- **Voix :** `#FFE066`, réservé à la voix et à la mention de soi. En clair, `#E3A500` pour l'anneau et les filets
+- **Présence et succès :** `#6FDDB0` en sombre, `#1F8F67` en clair. Jamais sur un contrôle
+- **Raccrocher, supprimer :** `#D93A41` avec texte blanc. Texte d'erreur : `#FF8F95` en sombre, `#B4232E` en clair
+- **Absence, avertissement :** `#FFC861`
 - **Texte posé sur l'accent :** `#2B1025`
 
-Le mode clair d'une ambiance sombre utilise Lait fraise tant que les autres ambiances n'ont pas leur version claire. Pas de vert pour l'interface.
+Contrastes mesurés : textes à 4,5 au moins sur b0, b1, b2, b3 et les menus. Le texte discret ne se pose jamais sur b4.
+
+**Où va l'accent.** Bouton principal, interrupteur allumé, curseur, champ actif, ligne de menu survolée, pastille de non-lus, icône du salon actif. Nulle part ailleurs. Un sélecteur segmenté, un onglet, une ligne active ou un sous-menu ouvert utilisent `b4`, pas l'accent. Un seul bouton en accent par zone.
+
+Le mode clair utilise Lait fraise pour toutes les ambiances tant qu'elles n'ont pas leur version claire. Pas de vert pour l'interface.
 
 **Pseudos :** Corail `#FFA19C`, Ciel `#8FD3FF`, Soleil `#FFDD7E`, Menthe `#A5EBCB`, Bonbon `#FFB6D6`, Crème `#FFF0D6`, Pomme `#CDEB9B`, Lavande `#C9B0FF`. La couleur du pseudo suit celle du bonhomme. En mode clair, mélanger 42 % de la couleur avec le texte.
 
-**Pads :** `#8FD3FF`, `#FFDD7E`, `#FFA3CF`, `#8FE8C2`, `#FFA08F`, `#C9B0FF`. En sombre, le fond du pad est un mélange de 40 % de la couleur et 60 % de `#12151B`, avec l'icône en couleur pleine. Le pad qui joue passe en couleur pleine avec un anneau.
+**Pads :** `#8FD3FF`, `#FFDD7E`, `#FFA3CF`, `#8FE8C2`, `#FFA08F`, `#C9B0FF`. En sombre, 20 % de la couleur sur `b2`, filet à 16 %, icône en couleur pleine. En clair, 55 % sur blanc. Le pad qui joue passe en couleur pleine avec un anneau.
 
 ## Typographie
 
@@ -49,7 +55,7 @@ Corps 15 px sur 22 px. Texte secondaire 13 px sur 18 px. Titres 16, 18, 20, 28 e
 
 ## Espaces et formes
 
-Grille de 4 px. Rayons : 8 px pour les lignes, 12 px pour les boutons, champs et images, 16 px pour les fenêtres modales. Barre de titre de 36 px, rail des serveurs de 72 px, colonne des salons de 248 px, panneau de droite de 272 px (352 px pour un profil), en-tête de 52 px.
+Grille de 4 px. Rayons : 8 px pour les lignes, 10 px pour les boutons, champs et pads, 12 px pour les images, cartes et menus, 16 px pour les fenêtres modales. Barre de titre de 36 px, rail des serveurs de 72 px, colonne des salons de 248 px, panneau de droite de 272 px (352 px pour un profil), en-tête de 52 px.
 
 Un contrôle fait au moins 32 px de haut. Une seule action principale par zone, en couleur d'accent.
 

@@ -36,3 +36,5 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 | 27/12/2026 | Inscription par pseudo, mot de passe et e-mail confirmé, sans code de serveur ; le code sert à rejoindre un serveur | demande d'Alexis. Sans service de courriel réglé sur le NAS, le code reste obligatoire : c'est alors la seule barrière |
 | 27/12/2026 | GIF : KLIPY reste, malgré le « pas de service externe » de `08-details.md` | choix d'Alexis du même jour, plus précis |
 | 27/12/2026 | `02-design.md` reçoit les ajouts des images 21 à 48, pas les quatre passages plus anciens de l'archive | nos textes sur la nuit, les accessoires et la fenêtre visible sont plus récents |
+| 27/12/2026 | Maquettes V6 : mode sombre « Réglisse » par défaut, Cassis au choix, cinq ambiances ; elles remplacent toutes les précédentes | demande d'Alexis |
+| 27/12/2026 | Quatre passages des textes V6 restent les nôtres : teinte de nuit, couleur des accessoires, envois de fichiers et GIF, animations qui continuent sur un second écran (« Pause en jeu » éteint au départ) | décisions d'Alexis plus récentes que ces textes |
