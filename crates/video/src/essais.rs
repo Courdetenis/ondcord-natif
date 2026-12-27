@@ -10,15 +10,15 @@ use tokio::runtime::Runtime;
 const URL: &str = "ws://127.0.0.1:27880";
 
 /// Un salon ouvert comme le fait la crate `audio`, avec un micro muet publié.
-struct Personne {
-    moteur: Runtime,
-    salon: Arc<Room>,
+pub struct Personne {
+    pub moteur: Runtime,
+    pub salon: Arc<Room>,
     videos: Option<Videos>,
     signaux: UnboundedReceiver<SignalVideo>,
 }
 
 impl Personne {
-    fn entrer(identite: i64) -> Self {
+    pub fn entrer(identite: i64) -> Self {
         let droits = VideoGrants { room_join: true, room: "essai".into(), ..Default::default() };
         let jeton = AccessToken::with_api_key("essai", "secret-d-essai-sans-valeur-0123456789")
             .with_identity(&identite.to_string())
@@ -48,11 +48,11 @@ impl Personne {
         Self { moteur, salon, videos: Some(videos), signaux }
     }
 
-    fn videos(&self) -> &Videos {
+    pub fn videos(&self) -> &Videos {
         self.videos.as_ref().unwrap()
     }
 
-    fn attendre(&mut self, voulu: impl Fn(&SignalVideo) -> bool) -> Duration {
+    pub fn attendre(&mut self, voulu: impl Fn(&SignalVideo) -> bool) -> Duration {
         let depart = Instant::now();
         loop {
             match self.signaux.try_recv() {
@@ -109,12 +109,12 @@ impl Personne {
         self.moteur.block_on(self.salon.simulate_scenario(scenario)).unwrap();
     }
 
-    fn sortir(self) {
+    pub fn sortir(self) {
         let _ = self.moteur.block_on(self.salon.close());
     }
 }
 
-fn demande(images_par_seconde: u32) -> DemandePartage {
+pub fn demande(images_par_seconde: u32) -> DemandePartage {
     DemandePartage {
         source: Some("mire".into()),
         hauteur: 1080,

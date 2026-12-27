@@ -18,6 +18,12 @@ impl From<&ReglagesAudio> for ReglagesApm {
 }
 
 impl ReglagesApm {
+    /// Au casque, l'anti-écho n'écoute que ce qu'OndCord joue. Avec tout le son du système, AEC3
+    /// suppose un écho pendant chaque musique ou jeu et hache la voix, même sans aucun écho.
+    pub fn systeme_entier(&self) -> bool {
+        self.profil == ProfilEcoute::Enceintes
+    }
+
     /// « Douce » est le niveau des mesures de la phase 1.
     fn niveau_bruit(&self) -> i32 {
         match self.bruit {
@@ -65,6 +71,10 @@ impl Apm {
         // SAFETY: arguments simples ; rend un objet à nous, ou nul.
         let brut = unsafe { ondcord_apm_creer(enceintes, reglages.niveau_bruit(), reglages.gain) };
         Some(Self { brut: NonNull::new(brut)?, reglages, tampon: vec![0; 2 * BLOC] })
+    }
+
+    pub fn reglages(&self) -> &ReglagesApm {
+        &self.reglages
     }
 
     /// Changer de profil repart d'un anti-écho neuf ; le reste se règle sans rien oublier.

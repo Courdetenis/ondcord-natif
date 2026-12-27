@@ -105,6 +105,32 @@ pub fn voix(graine: u64, hauteur: f32, secondes: f32, crete: f32) -> Vec<f32> {
     sortie
 }
 
+/// Ce que joue le système pendant un partage : accords tenus, basse et percussions, sans pause.
+/// Crête à `crete` dBFS.
+pub fn musique(graine: u64, secondes: f32, crete: f32) -> Vec<f32> {
+    let total = (secondes * CADENCE as f32) as usize;
+    let mut alea = Alea::new(graine);
+    let mut sortie = Vec::with_capacity(total + CADENCE);
+    while sortie.len() < total {
+        let base = 110.0 * 2f32.powf((alea.entre(0.0, 12.0) as u32) as f32 / 12.0);
+        let notes = [0.5, 1.0, 1.26, 1.5, 2.0, 3.0, 4.0, 6.0].map(|n| n * base);
+        for i in 0..CADENCE / 4 {
+            let t = i as f32 / CADENCE as f32;
+            let accord: f32 = notes
+                .iter()
+                .flat_map(|f| (1..=5).map(move |h| (f * h as f32, 1.0 / h as f32)))
+                .map(|(f, force)| force * (TAU * f * t).sin())
+                .sum();
+            let attaque = (-t * 40.0).exp() * alea.entre(-1.0, 1.0);
+            sortie.push(0.1 * accord * (1.0 - 1.5 * t) + 0.8 * attaque);
+        }
+    }
+    sortie.truncate(total);
+    let maximum = sortie.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    sortie.iter_mut().for_each(|x| *x *= gain(crete) / maximum);
+    sortie
+}
+
 /// Dans le dossier `ONDCORD_WAV`, s'il est donné.
 pub fn ecrire_wav(nom: &str, signal: &[f32]) {
     let Ok(dossier) = std::env::var("ONDCORD_WAV") else { return };
@@ -120,9 +146,18 @@ pub fn ecrire_wav(nom: &str, signal: &[f32]) {
     std::fs::write(format!("{dossier}/{nom}.wav"), octets).unwrap();
 }
 
+/// Ce qui sort des enceintes ou du casque.
+#[derive(Clone, Copy, PartialEq)]
+enum Distante {
+    Rien,
+    Voix,
+    /// Le son d'un jeu ou d'une musique, pas celui d'OndCord.
+    Systeme,
+}
+
 struct Scene {
     profil: ProfilEcoute,
-    distante: bool,
+    distante: Distante,
     /// Niveau de l'écho par rapport à ce qui est joué. `None` : casque parfait.
     couplage: Option<f32>,
     /// Horloge du micro par rapport à celle de la sortie, en millionièmes.
@@ -141,10 +176,11 @@ struct Bilan {
 /// Une voix distante sort des enceintes, revient 50 ms plus tard avec une pièce de 200 ms, et se
 /// mêle à la voix locale. Chaque appareil livre à son horloge, par la vraie [`Chaine`].
 fn jouer(scene: &Scene) -> Bilan {
-    let mut distante = voix(11, 110.0, scene.duree, -8.0);
-    if !scene.distante {
-        distante.fill(0.0);
-    }
+    let distante = match scene.distante {
+        Distante::Rien => vec![0.0; (scene.duree * CADENCE as f32) as usize],
+        Distante::Voix => voix(11, 110.0, scene.duree, -8.0),
+        Distante::Systeme => musique(12, scene.duree, -3.0),
+    };
     let n = distante.len();
     let mut echo = vec![0.0; n];
     if let Some(couplage) = scene.couplage {
@@ -172,10 +208,11 @@ fn jouer(scene: &Scene) -> Bilan {
         .collect();
 
     let (mut entree_micro, sortie_micro) = file(1, CADENCE);
-    let (mut entree_reference, sortie_reference) = file(2, CADENCE);
+    let (mut entree_systeme, systeme) = file(2, CADENCE);
+    let (mut entree_ondcord, ondcord) = file(2, CADENCE);
     let reglages = ReglagesAudio { profil: scene.profil, ..Default::default() };
     let apm = Apm::new(ReglagesApm::from(&reglages)).expect("réglages acceptés par WebRTC");
-    let mut chaine = Chaine::new(apm, sortie_micro, sortie_reference);
+    let mut chaine = Chaine::new(apm, sortie_micro, References { systeme, ondcord });
     let mut traite = Vec::with_capacity(n);
     let mut livrees = 0;
     for (k, bloc) in micro.as_chunks::<BLOC>().0.iter().enumerate() {
@@ -184,7 +221,11 @@ fn jouer(scene: &Scene) -> Bilan {
             let trames: Vec<f32> =
                 distante[livrees * BLOC..][..BLOC].iter().flat_map(|x| [*x, *x]).collect();
             livrees += 1;
-            entree_reference.deposer(&trames, (livrees as f64 * 1e7) as i64);
+            let ns = (livrees as f64 * 1e7) as i64;
+            entree_systeme.deposer(&trames, ns);
+            // Le jeu et la musique ne passent pas par OndCord.
+            let nous = if scene.distante == Distante::Voix { trames } else { vec![0.0; 2 * BLOC] };
+            entree_ondcord.deposer(&nous, ns);
         }
         entree_micro.deposer(bloc, (fin * 1e9) as i64);
         let mut forcer = false;
@@ -229,7 +270,7 @@ impl Bilan {
 
 const PIECE: Scene = Scene {
     profil: ProfilEcoute::Enceintes,
-    distante: true,
+    distante: Distante::Voix,
     couplage: Some(-16.0),
     derive: 0.0,
     locale: 12.0,
@@ -262,12 +303,26 @@ fn deux_horloges_qui_derivent_ne_rendent_pas_l_echo() {
 #[test]
 fn au_casque_la_voix_passe() {
     let casque = Scene { profil: ProfilEcoute::Casque, couplage: None, locale: 0.0, ..PIECE };
-    let seule = jouer(&Scene { distante: false, ..casque }).hachee(0.5);
+    let seule = jouer(&Scene { distante: Distante::Rien, ..casque }).hachee(0.5);
     // AEC3 suppose un écho dès que l'autre parle, même quand il n'y en a pas.
     let a_deux = jouer(&casque).hachee(0.5);
     println!("Casque : voix hachée {seule:.0} % seule, {a_deux:.0} % en même temps que l'autre");
     assert!(seule < 3.0, "{seule} %");
     assert!(a_deux < 40.0, "{a_deux} %");
+}
+
+#[test]
+fn au_casque_le_son_du_systeme_n_abime_pas_la_voix() {
+    let casque = Scene { profil: ProfilEcoute::Casque, couplage: None, locale: 0.0, ..PIECE };
+    for (nom, distante) in [("sans", Distante::Rien), ("avec", Distante::Systeme)] {
+        for (oreille, couplage) in [("fermé", None), ("qui fuit", Some(-45.0))] {
+            let bilan = jouer(&Scene { distante, couplage, ..casque });
+            let hachee = bilan.hachee(0.5);
+            println!("casque {oreille}, {nom} son du système : voix hachée {hachee:.0} %");
+            assert!(hachee < 3.0, "{hachee} %");
+            ecrire_wav(&format!("casque-{oreille}-{nom}-son"), &bilan.traite);
+        }
+    }
 }
 
 fn passer_porte(porte: &mut Porte, commun: &Commun, signal: &[f32]) -> (Vec<f32>, usize) {

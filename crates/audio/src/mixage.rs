@@ -2,7 +2,7 @@
 //! connaît donc les voix comme la soundboard.
 
 use crate::Commun;
-use crate::chaine::{BLOC, CADENCE, LecteurVoix, Sortie};
+use crate::chaine::{BLOC, CADENCE, Entree, LecteurVoix, Sortie};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -118,6 +118,8 @@ pub struct Mixage {
     gain_sons: f32,
     gain_partages: f32,
     limiteur: Limiteur,
+    /// Reçoit une copie de tout ce qui sort d'ici, pour l'anti-écho.
+    pub copie: Option<Entree>,
     tampon: Vec<f32>,
     melange: Vec<f32>,
 }
@@ -142,6 +144,7 @@ impl Mixage {
             gain_sons: 0.0,
             gain_partages: 0.0,
             limiteur: Limiteur::default(),
+            copie: None,
             tampon: vec![0.0; 2 * BLOC],
             melange: vec![0.0; BLOC],
         }
@@ -184,6 +187,9 @@ impl Mixage {
             for trame in morceau.as_chunks_mut::<2>().0 {
                 self.limiteur.passer(trame);
             }
+        }
+        if let Some(copie) = &mut self.copie {
+            copie.deposer(sortie, ns);
         }
     }
 }

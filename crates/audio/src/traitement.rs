@@ -178,19 +178,21 @@ impl Commandes {
 /// vrai. `envoyer` reçoit la voix nettoyée ; `absence`, la raison quand le micro manque.
 pub fn lancer(
     ordres: Ordres,
-    mixage: Mixage,
+    mut mixage: Mixage,
     commun: &Arc<Commun>,
     absence: UnboundedSender<Option<String>>,
     envoyer: impl FnMut(&[i16; BLOC]) + Send + 'static,
 ) -> Result<[JoinHandle<()>; 2], String> {
     let panne = |_: std::io::Error| "Le vocal ne démarre pas.".to_owned();
     let (entree_micro, micro) = file(1, CADENCE);
-    let (entree_reference, reference) = file(2, CADENCE);
+    let (entree_reference, systeme) = file(2, CADENCE);
+    let (copie, ondcord) = file(2, CADENCE);
+    mixage.copie = Some(copie);
     let (apm, cibles) = ordres.depart;
     let (Some(apm), Some(porte)) = (Apm::new(apm), Porte::new()) else {
         return Err("Le traitement de la voix ne démarre pas.".into());
     };
-    let chaine = Chaine::new(apm, micro, reference);
+    let chaine = Chaine::new(apm, micro, References { systeme, ondcord });
     let nommer = |nom: &str| std::thread::Builder::new().name(nom.into());
     let traitement = nommer("ondcord-traitement")
         .spawn({

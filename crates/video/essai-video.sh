@@ -14,6 +14,9 @@ else
   ./outils/compiler.sh test --release -p video --no-run
 fi
 nom=ondcord-test-video
+# Le goulot de `voix_pendant_un_partage` prend le port annoncé, et LiveKit celui d'à côté.
+udp=27882
+[[ "${1:-}" == voix_pendant* ]] && udp=27892
 bac=$(mktemp -d)
 nettoyer() {
   docker rm --force "$nom" >/dev/null 2>&1 || true
@@ -28,7 +31,7 @@ logging: { level: warn }
 YAML
 docker run --detach --name "$nom" --volume "$bac/livekit.yaml:/livekit.yaml:ro" \
   --publish 127.0.0.1:27880:27880 --publish 127.0.0.1:27881:27881 \
-  --publish 127.0.0.1:27882:27882/udp livekit/livekit-server:v1.14.1 --config /livekit.yaml >/dev/null
+  --publish "127.0.0.1:$udp:27882/udp" livekit/livekit-server:v1.14.1 --config /livekit.yaml >/dev/null
 until curl --silent --fail --max-time 1 http://127.0.0.1:27880 >/dev/null; do sleep 0.2; done
 if [[ "${1:-}" == mesurer ]]; then
   # Cargo passe le programme d'essai de `capture-linux` à ce lanceur, au lieu de l'exécuter.
@@ -36,6 +39,6 @@ if [[ "${1:-}" == mesurer ]]; then
   export EXEMPLES="${CARGO_TARGET_DIR:-$PWD/target}/release/examples" DUREE="${2:-50}" GENRE="${3:-partage}"
   ./crates/capture-linux/essai.sh bureau_a_part
 else
-  ./outils/compiler.sh test --release -p video "essais::${1:-}" -- \
+  ./outils/compiler.sh test --release -p video "${1:-essais::}" -- \
     --ignored --nocapture --test-threads 1
 fi

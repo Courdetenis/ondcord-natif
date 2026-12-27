@@ -3,7 +3,7 @@
 #![cfg(target_os = "linux")]
 
 use crate::chaine::{CADENCE, LecteurVoix, file, maintenant};
-use crate::essais::{dbfs, ecrire_wav, voix};
+use crate::essais::{dbfs, ecrire_wav, musique, voix};
 use crate::natif::{self, Flux, Role};
 use crate::*;
 use livekit::options::{AudioEncoding, TrackPublishOptions};
@@ -512,6 +512,58 @@ fn son_d_un_partage() {
         assert!(vus.iter().any(|v| v == attendu), "{attendu} manque");
     }
     drop((partage, a));
+}
+
+/// A porte un casque, parle, et partage la musique qu'il écoute. B doit entendre sa voix entière.
+#[test]
+#[ignore = "demande essai-appel.sh"]
+fn voix_pendant_un_partage_avec_son() {
+    verifier_isolement();
+    for nom in ["a", "b"] {
+        sortie_fictive(&format!("{nom}-sortie"), 1000);
+    }
+    let _micros = (micro_fictif("a", 1000), micro_fictif("b", 1000));
+    let (a, mut signaux_a) = Appel::rejoindre(jeton("1", "voix"), reglages("a"));
+    let (_b, mut signaux_b) = Appel::rejoindre(jeton("2", "voix"), reglages("b"));
+    attendre(&mut signaux_a, 10, |s| *s == Signal::Connecte);
+    attendre(&mut signaux_b, 10, |s| *s == Signal::Connecte);
+    let (dit, entendu) = (Oreille::new("a-bouche"), Oreille::new("b-sortie"));
+    dormir(1.0);
+    let mut mesurer = |nom: &str| {
+        let depuis = maintenant();
+        let parole = parler("a-bouche", voix(5, 130.0, 20.0, -12.0));
+        dormir(20.0);
+        drop(parole);
+        dormir(0.5);
+        // Les deux enregistrements depuis le même instant, 20 secondes plus tôt.
+        let extrait = |o: &Oreille| {
+            let recu = o.recu.lock().unwrap();
+            let fin = recu.1.len() - ((recu.0 - depuis) as f64 * CADENCE as f64 / 1e9) as usize;
+            recu.1[fin..][..20 * CADENCE].to_vec()
+        };
+        let (dit, entendu) = (extrait(&dit), extrait(&entendu));
+        // Blocs de 20 ms où la voix perd plus de 10 dB, au retard qui en perd le moins.
+        let perdus = |retard: usize| {
+            let parles = dit.chunks(960).take(18 * 50).enumerate().filter(|(_, b)| dbfs(b) > -40.0);
+            let bilan = parles.map(|(n, bloc)| {
+                dbfs(&entendu[n * 960 + retard * 240..][..960]) < dbfs(bloc) - 10.0
+            });
+            let bilan: Vec<bool> = bilan.collect();
+            100.0 * bilan.iter().filter(|p| **p).count() as f32 / bilan.len() as f32
+        };
+        let hachee = (0..100).map(perdus).fold(100.0, f32::min);
+        println!("{nom:<36} voix hachée {hachee:.0} % chez B");
+        ecrire_wav(&format!("chez-b-{nom}"), &entendu);
+        hachee
+    };
+    let seule = mesurer("voix seule");
+    let son = || musique(12, 60.0, -3.0);
+    let ecoute = parler("a-sortie", son());
+    let avec_musique = mesurer("musique dans le casque");
+    let _partage = Partage::new(&a, son(), son());
+    let partagee = mesurer("musique dans le casque et partagée");
+    drop(ecoute);
+    assert!(seule < 5.0 && avec_musique < 5.0 && partagee < 5.0);
 }
 
 /// Le micro et la sortie sans appel, puis un son seul.

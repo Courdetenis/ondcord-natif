@@ -290,11 +290,21 @@ pub enum Etat {
 /// Avance laissée à la référence pour absorber la gigue, en trames.
 const MARGE: f64 = 0.005 * CADENCE as f64;
 
+/// Ce que l'anti-écho peut écouter, en stéréo.
+pub struct References {
+    /// Tout ce que joue la sortie, jeu et musique compris.
+    pub systeme: Sortie,
+    /// Seulement ce qu'OndCord y met.
+    pub ondcord: Sortie,
+}
+
 /// Micro et référence, chacun sur son horloge, vers une voix nettoyée.
 pub struct Chaine {
     apm: Apm,
     micro: Sortie,
-    reference: Sortie,
+    references: References,
+    /// Quelle référence sert, d'après le profil.
+    systeme_entier: bool,
     compensateur: Compensateur,
     calee: bool,
     pub bloc_micro: Vec<f32>,
@@ -303,12 +313,13 @@ pub struct Chaine {
 }
 
 impl Chaine {
-    pub fn new(apm: Apm, micro: Sortie, reference: Sortie) -> Self {
-        let canaux = reference.canaux;
+    pub fn new(apm: Apm, micro: Sortie, references: References) -> Self {
+        let canaux = references.systeme.canaux;
         Self {
+            systeme_entier: apm.reglages().systeme_entier(),
             apm,
             micro,
-            reference,
+            references,
             compensateur: Compensateur::new(canaux),
             calee: false,
             bloc_micro: vec![0.0; BLOC],
@@ -319,6 +330,10 @@ impl Chaine {
 
     pub fn regler(&mut self, reglages: ReglagesApm) {
         self.apm.regler(reglages);
+        if self.systeme_entier != reglages.systeme_entier() {
+            self.systeme_entier = !self.systeme_entier;
+            self.calee = false;
+        }
     }
 
     /// Faux quand le dernier bloc a dû se passer de référence.
@@ -331,12 +346,18 @@ impl Chaine {
         if self.micro.disponibles() < BLOC {
             return Etat::PasDeMicro;
         }
+        let References { systeme, ondcord } = &mut self.references;
+        let (reference, autre) =
+            if self.systeme_entier { (systeme, ondcord) } else { (ondcord, systeme) };
+        // Vidée au fur et à mesure, prête pour un changement de profil.
+        autre.stock(ns);
+        autre.jeter(usize::MAX);
         let besoin = self.compensateur.besoin(BLOC);
-        let ecart = match (self.reference.stock(ns), self.micro.stock(ns)) {
+        let ecart = match (reference.stock(ns), self.micro.stock(ns)) {
             (Some(reference), Some(micro)) => reference - micro - MARGE,
             _ => 0.0,
         };
-        let manque = self.reference.disponibles() + self.compensateur.silence < besoin;
+        let manque = reference.disponibles() + self.compensateur.silence < besoin;
         if manque && !forcer {
             return Etat::AttendReference;
         }
@@ -353,8 +374,8 @@ impl Chaine {
                 self.compensateur.silence = (-ecart).max(0.0) as usize;
                 ecart.max(0.0) as usize
             };
-            self.reference.jeter(trop);
-            if !self.compensateur.rendre(&mut self.reference, &mut self.bloc_reference) {
+            reference.jeter(trop);
+            if !self.compensateur.rendre(reference, &mut self.bloc_reference) {
                 self.calee = false;
                 self.bloc_reference.fill(0.0);
             }
