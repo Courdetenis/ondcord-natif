@@ -851,6 +851,14 @@ mod tests {
         };
         active(true, cx);
         recu(1, GENERAL, "coucou <@1>", &[MOI], cx);
+        let serveur = etat.read_with(cx, |e, _| e.salon(CLIPS).unwrap().serveur);
+        let mentions = ReglageNotification {
+            cible: Cible::Serveur(serveur),
+            niveau: Some(NiveauNotification::Mentions),
+            silence_jusqu_a: None,
+            ignorer_tous: false,
+        };
+        etat.update(cx, |e, _| e.reglages.push(mentions));
         recu(2, CLIPS, "sans mention", &[], cx);
         assert!(bulles().is_empty(), "sous les yeux, ou sans mention");
         recu(3, CLIPS, "viens **vite** <@1>", &[MOI], cx);
@@ -902,6 +910,67 @@ mod tests {
         assert_eq!(bulles().len(), 1, "suivies, elles disparaissent");
         etat.update(cx, |e, cx| e.oublier(None, cx));
         assert!(bulles().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn les_reglages_du_salon_passent_avant_ceux_du_serveur(cx: &mut TestAppContext) {
+        use crate::{bureau::essais::BUREAU, sons::essais::joues};
+        use NiveauNotification::{Mentions, Rien, Tout};
+        use audio::SonApplication::{Mention, Message as Simple};
+        let etat = rempli(complet(), cx);
+        let faux = crate::faux_serveur::FauxServeur::connecte(personne(MOI, "Moi"), |_, _| {
+            crate::faux_serveur::refuser(protocole::CodeErreur::Introuvable, "Rien ici.")
+        });
+        cx.executor().allow_parking();
+        etat.update(cx, |e, _| e.client = Some(faux.client.clone()));
+        let serveur = etat.read_with(cx, |e, _| e.salon(CLIPS).unwrap().serveur);
+        let regle = |cible, niveau, silence_jusqu_a, ignorer_tous| ReglageNotification {
+            cible,
+            niveau,
+            silence_jusqu_a,
+            ignorer_tous,
+        };
+        let (ici, salon) = (Cible::Serveur(serveur), Cible::Salon(CLIPS));
+        let mut id = 0;
+        // Pour chaque jeu de réglages : un message simple, un qui m'appelle, un « tous ».
+        for (reglages, attendus) in [
+            (vec![], [Some(Simple), Some(Mention), Some(Mention)]),
+            (vec![regle(ici, Some(Mentions), None, false)], [None, Some(Mention), Some(Mention)]),
+            (vec![regle(ici, Some(Mentions), None, true)], [None, Some(Mention), None]),
+            (vec![regle(ici, None, None, true)], [Some(Simple), Some(Mention), Some(Simple)]),
+            (vec![regle(ici, Some(Rien), None, false)], [None; 3]),
+            (
+                vec![regle(ici, Some(Rien), None, false), regle(salon, Some(Tout), None, false)],
+                [Some(Simple), Some(Mention), Some(Mention)],
+            ),
+            // Sans avis propre, le salon suit son serveur.
+            (
+                vec![regle(ici, Some(Mentions), None, false), regle(salon, None, None, false)],
+                [None, Some(Mention), Some(Mention)],
+            ),
+            (vec![regle(ici, None, Some(i64::MAX), false)], [None; 3]),
+            (vec![regle(salon, Some(Tout), Some(i64::MAX), false)], [None; 3]),
+            // Un silence passé ne compte plus.
+            (
+                vec![regle(salon, None, Some(1), false)],
+                [Some(Simple), Some(Mention), Some(Mention)],
+            ),
+        ] {
+            etat.update(cx, |e, _| e.reglages = reglages.clone());
+            for (texte, vise, attendu) in [
+                ("salut", false, attendus[0]),
+                ("salut <@1>", true, attendus[1]),
+                ("salut <@tous>", true, attendus[2]),
+            ] {
+                id += 1;
+                joues();
+                BUREAU.with_borrow_mut(|b| b.bulles.clear());
+                let mentions = if vise { vec![MOI] } else { vec![] };
+                let message = Message { mentions, ..message(id, CLIPS, ZOE, texte) };
+                suivre(&etat, ContenuEvenement::MessageCree { message }, cx);
+                assert_eq!(joues(), Vec::from_iter(attendu), "{texte} : {reglages:?}");
+            }
+        }
     }
 
     #[gpui_kit::test]
