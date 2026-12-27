@@ -182,12 +182,11 @@ fn vignette(
         .focus_visible(|s| s.shadow(halo))
         .tooltip(infobulle(nom))
         .children(source.into().map(|source| {
-            // Sans identifiant, GPUI n'anime pas l'image.
-            img(source)
-                .id("image")
-                .size(e(20.))
-                .rounded(jetons::RAYON_LIGNE)
-                .object_fit(ObjectFit::Cover)
+            div().size(e(20.)).child(ImageAnimee::new(
+                source,
+                jetons::RAYON_LIGNE,
+                ObjectFit::Cover,
+            ))
         }))
 }
 
@@ -904,7 +903,7 @@ impl Discussion {
                     div().flex().items_center().justify_center().w_full().h(hauteur).map(|d| {
                         match source {
                             Ok(source) => d.children(source.map(|source| {
-                                img(source).id("image").size_full().object_fit(ObjectFit::Contain)
+                                ImageAnimee::new(source, px(0.), ObjectFit::Contain)
                             })),
                             Err(raison) => d.text_color(c.secondaire).child(raison),
                         }

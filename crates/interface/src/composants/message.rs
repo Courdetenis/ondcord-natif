@@ -5,11 +5,11 @@ use std::{ops::Range, rc::Rc};
 use gpui_kit::{
     AnyElement, App, ElementId, FontStyle, FontWeight, HighlightStyle, Hsla, ImageSource,
     InteractiveElement as _, InteractiveText, ObjectFit, Pixels, Role, SharedString, StyledText,
-    UnderlineStyle, Window, base::Button, div, img, prelude::*, px,
+    UnderlineStyle, Window, base::Button, div, prelude::*, px,
 };
 use protocole::IdUtilisateur;
 
-use super::{Avatar, Bouton, Changement, Reaction, Typo, icone_pleine, infobulle};
+use super::{Avatar, Bouton, Changement, ImageAnimee, Reaction, Typo, icone_pleine, infobulle};
 use crate::{
     jetons::{self, e},
     markdown::{Bloc, Texte, lien_sur},
@@ -222,13 +222,9 @@ fn gif(
         .overflow_hidden()
         .map(|d| match image {
             Ok(None) => d,
-            Ok(Some(image)) => d.child(
-                img(image)
-                    .id("image")
-                    .size_full()
-                    .rounded(jetons::RAYON_CONTROLE)
-                    .object_fit(ObjectFit::Cover),
-            ),
+            Ok(Some(image)) => {
+                d.child(ImageAnimee::new(image, jetons::RAYON_CONTROLE, ObjectFit::Cover))
+            }
             Err(raison) => d
                 .p(e(3.))
                 .text_center()
@@ -322,9 +318,6 @@ impl RenderOnce for LigneMessage {
                 ),
                 Piece::Gif { .. } => return div().into_any_element(),
             };
-            let attente = move || {
-                div().size_full().rounded(jetons::RAYON_CONTROLE).bg(c.b3).into_any_element()
-            };
             Button::new(("piece", i))
                 .accessibility_label(nom)
                 .relative()
@@ -335,16 +328,7 @@ impl RenderOnce for LigneMessage {
                 .rounded(jetons::RAYON_CONTROLE)
                 .cursor_pointer()
                 .focus_visible(|s| s.shadow(halo.clone()))
-                .child(
-                    img(source)
-                        // Sans identifiant, GPUI n'anime pas un GIF.
-                        .id("image")
-                        .size_full()
-                        .rounded(jetons::RAYON_CONTROLE)
-                        .object_fit(ObjectFit::Cover)
-                        .with_loading(attente)
-                        .with_fallback(attente),
-                )
+                .child(ImageAnimee::new(source, jetons::RAYON_CONTROLE, ObjectFit::Cover))
                 .when_some(duree_ms, |b, ms| {
                     b.child(
                         div()
