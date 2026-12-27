@@ -97,18 +97,24 @@ impl Discussion {
         let mut visuels = Vec::new();
         let mut fichiers = Vec::new();
         for (i, piece) in message.pieces.iter().enumerate() {
-            let mut piece = piece.clone();
+            let piece = piece.clone();
             let (largeur, hauteur) = fil::ajuster(piece.largeur, piece.hauteur, place);
-            if piece.genre == Genre::Image {
-                let cote = largeur.min(hauteur) as f32 * window.scale_factor();
-                let recue = self.depot.update(cx, |d, cx| d.joint(&piece, cote as u32, cx));
+            let cote = largeur.min(hauteur) as f32 * window.scale_factor();
+            let source = match self.depot.update(cx, |d, cx| d.joint(&piece, cote as u32, cx)) {
+                Ok(Some(source)) => source,
                 // Pas encore là : la place reste grise.
-                piece.source =
-                    Some(recue.unwrap_or_else(|| ImageSource::Custom(Arc::new(|_, _| None))));
-            }
-            let Some(source) = piece.source.clone() else {
-                fichiers.push((i, piece));
-                continue;
+                Ok(None) if piece.genre == Genre::Image => {
+                    ImageSource::Custom(Arc::new(|_, _| None))
+                }
+                Ok(None) => {
+                    fichiers.push((i, piece, None));
+                    continue;
+                }
+                // Le fichier, lui, se télécharge toujours.
+                Err(raison) => {
+                    fichiers.push((i, piece, Some(raison)));
+                    continue;
+                }
             };
             visuels.push(piece.clone());
             ligne = ligne.piece(if piece.genre == Genre::Video {
@@ -165,8 +171,10 @@ impl Discussion {
             });
         });
 
-        let cartes: Vec<AnyElement> =
-            fichiers.into_iter().map(|(i, piece)| self.carte_fichier(id, i, piece, cx)).collect();
+        let cartes: Vec<AnyElement> = fichiers
+            .into_iter()
+            .map(|(i, piece, raison)| self.carte_fichier(id, i, piece, raison, cx))
+            .collect();
 
         let focus = self.focus.entry(id).or_insert_with(|| cx.focus_handle()).clone();
         let montrer = self.survole == Some(id)
@@ -215,6 +223,7 @@ impl Discussion {
         id: i64,
         i: usize,
         piece: Piece,
+        raison: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = couleurs(cx);
@@ -252,7 +261,8 @@ impl Discussion {
                         div()
                             .taille(jetons::TEXTE_SECONDAIRE)
                             .text_color(c.secondaire)
-                            .child(detail),
+                            .child(detail)
+                            .children(raison),
                     ),
             )
             .child(

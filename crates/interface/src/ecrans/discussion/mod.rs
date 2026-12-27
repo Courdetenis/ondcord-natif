@@ -579,11 +579,7 @@ impl Discussion {
                     let image = std::sync::Arc::new(image);
                     let piece = Piece {
                         octets: image.bytes.len() as u64,
-                        animee: matches!(
-                            image.format,
-                            gpui_kit::ImageFormat::Gif | gpui_kit::ImageFormat::Webp
-                        ),
-                        source: Some(image.clone().into()),
+                        source: None,
                         image: Some(image),
                         ..exemple::image(
                             "image collée.png",

@@ -11,8 +11,7 @@ use std::{
 
 use client_reseau::{Client, Echec};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EntityId, Global, Image, ImageFormat, ImageSource,
-    SharedString, Task,
+    App, AppContext as _, Context, Entity, EntityId, Global, Image, ImageSource, SharedString, Task,
 };
 use protocole::{
     EnvoiMessage, Gif, Horodatage, IdFichier, IdMessage, IdSalon, IdUtilisateur, PieceJointe,
@@ -23,7 +22,6 @@ use super::klipy::Klipy;
 pub use crate::composants::Envoi;
 use crate::{
     dates,
-    ecrans::serveurs::format_image,
     etat::Etat,
     markdown::{Bloc, analyser},
     photos,
@@ -52,8 +50,6 @@ pub enum Genre {
 pub struct Piece {
     pub nom: SharedString,
     pub genre: Genre,
-    /// GIF ou WebP : [`Depot::joint`] la décode, pas GPUI.
-    pub animee: bool,
     pub source: Option<ImageSource>,
     /// Fichier choisi sur ce PC.
     pub chemin: Option<PathBuf>,
@@ -78,11 +74,6 @@ pub fn genre(nom: &str) -> Genre {
     }
 }
 
-fn animable(nom: &str) -> bool {
-    let nom = nom.to_ascii_lowercase();
-    nom.ends_with(".gif") || nom.ends_with(".webp")
-}
-
 impl Piece {
     /// Lit la taille du fichier. L'erreur dit ce qui s'est passé.
     pub fn depuis(chemin: PathBuf) -> Result<Self, SharedString> {
@@ -97,9 +88,7 @@ impl Piece {
         }
         let genre = genre(&nom);
         Ok(Self {
-            source: matches!(genre, Genre::Image | Genre::Video)
-                .then(|| ImageSource::from(chemin.clone())),
-            animee: animable(&nom),
+            source: None,
             nom: nom.into(),
             genre,
             chemin: Some(chemin),
@@ -120,7 +109,6 @@ impl Piece {
                 "image/png" | "image/jpeg" | "image/gif" | "image/webp" => Genre::Image,
                 _ => Genre::Fichier,
             },
-            animee: matches!(piece.type_mime.as_str(), "image/gif" | "image/webp"),
             source: None,
             chemin: None,
             image: None,
@@ -539,7 +527,7 @@ impl Depot {
     fn remplacer(fil: &mut Fil, mut neuf: Message, ancien: &Message) {
         // Mon image reste celle de ce PC : pas de téléchargement ni de clignotement.
         for (n, a) in neuf.pieces.iter_mut().zip(&ancien.pieces) {
-            (n.source, n.chemin) = (a.source.clone(), a.chemin.clone());
+            (n.source, n.chemin, n.image) = (a.source.clone(), a.chemin.clone(), a.image.clone());
         }
         let place = fil.place(neuf.id);
         fil.messages.insert(place, neuf);
@@ -679,28 +667,24 @@ impl Depot {
         .detach();
     }
 
-    /// Une image du serveur, demandée au premier appel. Rien tant qu'elle n'est pas là.
+    /// L'image d'un serveur, demandée au premier appel. Rien tant qu'elle n'est pas là.
     pub fn image(&mut self, id: &IdFichier, cx: &mut Context<Self>) -> Option<ImageSource> {
         if let Some(image) = self.images.get(id) {
             return image.clone();
         }
         let demande = self.client.as_ref()?.fichier(id);
-        // shortcut: images gardées toute la session ; à borner si la mémoire dépasse l'objectif.
+        let decodage = self.klipy.decodage.clone();
+        // Gardées toute la session : une par serveur, et 8 Mo au plus chacune.
         self.images.insert(id.clone(), None);
         let id = id.clone();
         cx.spawn(async move |depot, cx| {
             // En cas d'échec la place reste grise ; redemandée après une resynchronisation.
             let Ok(octets) = demande.await else { return };
-            let Some(format) = format_image(&octets) else { return };
-            let image = match format {
-                // Celle d'un serveur, montrée en petit : GPUI garderait toutes ses images entières.
-                ImageFormat::Gif | ImageFormat::Webp => {
-                    let lire = async move { photos::vignette_animee(&octets, 160, 8 << 20) };
-                    let Some(lue) = cx.background_executor().spawn(lire).await else { return };
-                    ImageSource::Render(lue)
-                }
-                _ => ImageSource::Image(Arc::new(Image::from_bytes(format, octets.to_vec()))),
-            };
+            let tour = decodage.lock_owned().await;
+            // Montrée en petit : GPUI la garderait entière.
+            let lire = async move { (photos::serveur(&octets), tour) };
+            let (Some(image), _) = cx.background_executor().spawn(lire).await else { return };
+            let image = ImageSource::Render(image);
             let _ = depot.update(cx, |d, cx| {
                 d.images.insert(id, Some(image));
                 // Le rail et les réglages montrent aussi ces images.

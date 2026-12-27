@@ -284,7 +284,7 @@ impl Discussion {
                     .p(e(1.5))
                     .rounded(jetons::RAYON_CONTROLE)
                     .bg(c.b3)
-                    .child(apercu(source, 12., cx))
+                    .child(apercu(source.ok().flatten(), 12., cx))
                     .child(
                         div()
                             .max_w(e(36.))
@@ -610,12 +610,14 @@ impl Discussion {
                 let cote = f32::from(e(20.)) * window.scale_factor();
                 let source = self.depot.update(cx, |d, cx| d.joint(&gif, cote as u32, cx));
                 let vue = cx.entity();
-                vignette(("gif", i), gif.nom.clone(), source, cx).on_click(move |_, _, cx| {
-                    vue.update(cx, |vue, cx| {
-                        vue.fermer_panneau(cx);
-                        vue.envoyer("", vec![gif.clone()], cx);
-                    });
-                })
+                vignette(("gif", i), gif.nom.clone(), source.ok().flatten(), cx).on_click(
+                    move |_, _, cx| {
+                        vue.update(cx, |vue, cx| {
+                            vue.fermer_panneau(cx);
+                            vue.envoyer("", vec![gif.clone()], cx);
+                        });
+                    },
+                )
             })
             .collect::<Vec<_>>();
         recents.extend(fichiers);
@@ -895,13 +897,19 @@ impl Discussion {
                 let hauteur = fenetre.height - e(50.);
                 let video = piece.genre == Genre::Video;
                 let lecture = *lecture;
-                let image = piece.source.clone().map(|source| {
-                    img(source)
-                        .w_full()
-                        .h(hauteur.min(largeur * 0.5625))
-                        .object_fit(ObjectFit::Contain)
-                });
-                let contenu = div().flex().flex_col().gap(e(3.)).p(e(4.)).children(image).child(
+                let hauteur = hauteur.min(largeur * 0.5625);
+                let cote = f32::from(hauteur) * window.scale_factor();
+                let source = self.depot.update(cx, |d, cx| d.joint(piece, cote as u32, cx));
+                let image =
+                    div().flex().items_center().justify_center().w_full().h(hauteur).map(|d| {
+                        match source {
+                            Ok(source) => d.children(source.map(|source| {
+                                img(source).id("image").size_full().object_fit(ObjectFit::Contain)
+                            })),
+                            Err(raison) => d.text_color(c.secondaire).child(raison),
+                        }
+                    });
+                let contenu = div().flex().flex_col().gap(e(3.)).p(e(4.)).child(image).child(
                     div()
                         .flex()
                         .items_center()

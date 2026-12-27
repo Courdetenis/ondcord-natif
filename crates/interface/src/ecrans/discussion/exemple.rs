@@ -53,7 +53,6 @@ pub fn image(nom: &str, source: ImageSource, largeur: u32, hauteur: u32) -> Piec
     Piece {
         nom: nom.to_string().into(),
         genre: Genre::Image,
-        animee: false,
         source: Some(source),
         chemin: None,
         image: None,
@@ -112,7 +111,6 @@ fn fichier(nom: &str, octets: u64) -> Piece {
     Piece {
         nom: nom.to_string().into(),
         genre: Genre::Fichier,
-        animee: false,
         source: None,
         chemin: None,
         image: None,

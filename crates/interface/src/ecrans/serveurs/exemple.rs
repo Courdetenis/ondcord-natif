@@ -2,9 +2,10 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use gpui_kit::{App, Global, Image, SharedString};
+use gpui_kit::{App, Global, SharedString};
 use protocole::{ApercuInvitation, IdServeur, IdUtilisateur, ImageServeur};
 
+use super::operations::ImageLue;
 use crate::{
     dates,
     exemple::{ALEXIS, CANAPES, ZELIE},
@@ -33,7 +34,7 @@ impl From<protocole::Invitation> for Invitation {
 pub(super) struct DonneesServeur {
     pub invitations: Vec<Invitation>,
     pub sons: Vec<SharedString>,
-    pub autocollants: Vec<(SharedString, Option<Arc<Image>>)>,
+    pub autocollants: Vec<(SharedString, Option<Arc<ImageLue>>)>,
 }
 
 #[derive(Default)]

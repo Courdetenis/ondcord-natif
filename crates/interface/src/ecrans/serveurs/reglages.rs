@@ -18,7 +18,7 @@ use super::{
     choix::{ImageChoisie, ambiances, champ_texte, choisir_fichier, images},
     exemple::{Invitation, donnees},
     operations::{
-        deplacer_salon, envoyer_image, lire_image, lire_son, nom_valide, supprimer_salon,
+        ImageLue, deplacer_salon, envoyer_image, lire_image, lire_son, nom_valide, supprimer_salon,
         supprimer_serveur,
     },
 };
@@ -488,7 +488,7 @@ impl ReglagesServeur {
     fn changer_image(
         &mut self,
         image: protocole::ImageServeur,
-        envoyee: Option<std::sync::Arc<gpui_kit::Image>>,
+        envoyee: Option<std::sync::Arc<ImageLue>>,
         cx: &mut Context<Self>,
     ) {
         let Some(client) = self.client(cx) else {
@@ -932,7 +932,7 @@ impl ReglagesServeur {
                     .rounded(jetons::RAYON_CONTROLE)
                     .bg(c.b3)
                     .children(image.map(|image| {
-                        img(image).size(e(24.)).object_fit(gpui_kit::ObjectFit::Contain)
+                        img(image.source()).size(e(24.)).object_fit(gpui_kit::ObjectFit::Contain)
                     }))
                     .child(div().w_full().truncate().text_center().child(nom))
                     .when(admin, |d| {
