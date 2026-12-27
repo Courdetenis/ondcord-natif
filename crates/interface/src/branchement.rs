@@ -385,14 +385,15 @@ impl Etat {
 
     /// Quitte ce qui n'existe plus : salon supprimé, serveur perdu, appel coupé.
     fn verifier(&mut self, cx: &mut Context<Self>) {
+        if self.vocal.is_some_and(|v| self.salon(v).is_none()) {
+            self.quitter_ligne();
+            self.vocal = None;
+        }
         let salons = &self.salons;
         let salon_la = |id: IdSalon| salons.iter().any(|s| s.id == id);
         self.presents.retain(|p| salon_la(p.salon));
         let conversations = &self.conversations;
         self.non_lus.retain(|(s, _)| salon_la(*s) || conversations.iter().any(|c| c.salon == *s));
-        if self.vocal.is_some_and(|v| !salon_la(v)) {
-            self.vocal = None;
-        }
         let serveurs = &self.serveurs;
         let existe = |ecran: Ecran| match ecran {
             Ecran::Texte(s) | Ecran::Vocal(s) | Ecran::Partage(s, _) => salon_la(s),

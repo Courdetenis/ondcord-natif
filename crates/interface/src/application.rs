@@ -10,7 +10,9 @@ use client_reseau::{Client, Liaison, Nouvelle};
 use futures::{StreamExt as _, channel::mpsc::UnboundedReceiver};
 
 use crate::{
-    Ressources, branchement,
+    Ressources,
+    appel::Phase,
+    branchement,
     composants::*,
     ecrans,
     etat::{Ecran, Etat, PageReglages, Superposition, icone_salon, image_serveur, statut},
@@ -90,7 +92,10 @@ impl Application {
         .detach();
         let devant = |vue: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             let active = window.is_window_active();
-            vue.etat.update(cx, |etat, _| etat.fenetre_active = active);
+            vue.etat.update(cx, |etat, cx| {
+                etat.fenetre_active = active;
+                etat.accorder_lecture(cx);
+            });
             branchement::marquer_lu(&vue.etat, cx);
         };
         cx.observe_window_activation(window, devant).detach();
@@ -295,6 +300,11 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
                 let nombre = etat.presents_dans(id).count();
                 match (etat.client.is_some(), nombre) {
                     (false, _) => format!("18 ms, {nombre} personnes"),
+                    (true, _) if etat.phase() != Some(Phase::Dedans) => match etat.phase() {
+                        Some(Phase::Entree) => "Connexion…".into(),
+                        Some(_) => "Nouvel essai en cours…".into(),
+                        None => "Connexion perdue".into(),
+                    },
                     (true, 2..) => format!("{nombre} personnes"),
                     (true, _) => "Tu es seul pour l'instant".into(),
                 }

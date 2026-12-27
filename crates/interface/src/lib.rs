@@ -3,6 +3,7 @@
 //! Au démarrage : [`initialiser`], avec [`Ressources`] comme source d'actifs de l'application,
 //! puis [`theme::suivre_systeme`] sur la fenêtre ouverte par `gpui_kit::open_window`.
 
+mod appel;
 pub mod application;
 mod branchement;
 pub mod composants;

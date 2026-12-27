@@ -9,7 +9,10 @@ use protocole::{
     IdUtilisateur, ImageServeur, Membre, Presence, Relation, Role, Salon, Serveur, Utilisateur,
 };
 
-use crate::composants::{EtatAppel, Statut};
+use crate::{
+    appel::{Ligne, Phase},
+    composants::{EtatAppel, Statut},
+};
 
 /// Ce qui occupe la fenêtre.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -116,6 +119,8 @@ pub struct Etat {
     /// Le salon vocal où je suis.
     pub vocal: Option<IdSalon>,
     pub appel: EtatAppel,
+    /// L'appel réel. Absent dans un salon : la liaison s'est coupée.
+    pub(crate) ligne: Option<Ligne>,
     pub(crate) avatars: salon::Avatars,
 }
 
@@ -142,6 +147,7 @@ impl Etat {
             presents: Vec::new(),
             vocal: None,
             appel: EtatAppel::default(),
+            ligne: None,
             avatars: salon::Avatars::default(),
         }
     }
@@ -205,6 +211,15 @@ impl Etat {
 
     /// Rejoint le salon vocal, ou l'ouvre si j'y suis déjà.
     pub fn rejoindre(&mut self, id: IdSalon, cx: &mut Context<Self>) {
+        if self.client.is_some() {
+            let dedans = self.presents.iter().any(|p| p.id == self.moi && p.salon == id);
+            // Déjà là ou presque : on ne fait qu'ouvrir la vue.
+            let en_route = matches!(self.phase(), Some(Phase::Entree | Phase::Reconnexion));
+            if self.vocal != Some(id) || self.ligne.is_none() || !(dedans || en_route) {
+                self.appeler(id, cx);
+            }
+            return self.aller(Ecran::Vocal(id), cx);
+        }
         let moi = self.moi;
         self.presents.retain(|p| p.id != moi || p.salon == id);
         if !self.presents.iter().any(|p| p.id == moi) {
@@ -225,13 +240,12 @@ impl Etat {
     }
 
     pub fn raccrocher(&mut self, cx: &mut Context<Self>) {
-        let moi = self.moi;
-        self.presents.retain(|p| p.id != moi);
+        self.quitter_ligne();
         self.vocal = None;
         (self.appel.camera, self.appel.partage) = (false, false);
         if matches!(self.ecran, Ecran::Vocal(_) | Ecran::Partage(..)) {
-            let texte = self.salons_de(self.serveur, false).next().map(|s| s.id);
-            self.aller(texte.map_or(Ecran::Amis, Ecran::Texte), cx);
+            let ecran = self.accueil();
+            self.aller(ecran, cx);
         }
         cx.notify();
     }
@@ -242,11 +256,15 @@ impl Etat {
         for p in self.presents.iter_mut().filter(|p| p.id == moi) {
             (p.micro_coupe, p.niveau) = (coupe, 0.);
         }
+        self.accorder_micro();
+        self.annoncer(cx);
         cx.notify();
     }
 
     pub fn couper_casque(&mut self, cx: &mut Context<Self>) {
         self.appel.casque_coupe = !self.appel.casque_coupe;
+        self.accorder_micro();
+        self.annoncer(cx);
         cx.notify();
     }
 
