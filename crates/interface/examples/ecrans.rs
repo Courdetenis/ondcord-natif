@@ -64,9 +64,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dessiner(&mut cx, 5)?;
         let mut reste = scene.clics.len();
         for (x, y) in scene.clics {
-            // Un x négatif : clic droit.
+            // `x` négatif : clic droit. `y` négatif : survol sans clic.
+            let position = point(px(x.abs()), px(y.abs()));
             let button = if *x < 0. { MouseButton::Right } else { MouseButton::Left };
-            let position = point(px(x.abs()), px(*y));
+            let survol = *y < 0.;
             cx.update_window(fenetre, |_, window, cx| {
                 let evenements = [
                     PlatformInput::MouseMove(MouseMoveEvent { position, ..Default::default() }),
@@ -83,7 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ..Default::default()
                     }),
                 ];
-                for evenement in evenements {
+                for evenement in evenements.into_iter().take(if survol { 1 } else { 3 }) {
                     window.dispatch_event(evenement, cx);
                 }
             })?;

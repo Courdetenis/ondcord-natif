@@ -1,11 +1,12 @@
 //! Pastille de serveur, ligne de salon, membre en vocal.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use crate::composants::mouvement;
 use gpui_kit::{
-    App, ClickEvent, ElementId, FontWeight, Hsla, ImageSource, SharedString, Window, base::Button,
-    div, img, prelude::*, px,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, ImageSource, MouseButton,
+    MouseDownEvent, Pixels, Point, SharedString, Window, anchored, base::Button, deferred, div,
+    img, prelude::*, px,
 };
 
 use super::{Avatar, Typo, anneau, bouton::Action, icone, icone_pleine, infobulle};
@@ -13,6 +14,13 @@ use crate::{
     jetons::{self, e},
     theme::{contour, couleurs},
 };
+
+/// Clic droit, à l'endroit du curseur.
+type ClicDroit = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
+type Bulle = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+/// Délai d'une infobulle (`docs/08-details.md`).
+const DELAI_BULLE: Duration = Duration::from_millis(400);
 
 /// Pastille du rail : image de serveur ou icône (conversations, ajout).
 #[derive(IntoElement)]
@@ -24,6 +32,8 @@ pub struct PastilleServeur {
     selectionnee: bool,
     non_lus: u32,
     action: Option<Action>,
+    clic_droit: Option<ClicDroit>,
+    bulle: Option<Bulle>,
 }
 
 impl PastilleServeur {
@@ -36,7 +46,23 @@ impl PastilleServeur {
             selectionnee: false,
             non_lus: 0,
             action: None,
+            clic_droit: None,
+            bulle: None,
         }
+    }
+
+    pub fn on_clic_droit(
+        mut self,
+        f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.clic_droit = Some(Rc::new(f));
+        self
+    }
+
+    /// Carte détaillée à droite, à la place de l'infobulle du nom.
+    pub fn bulle(mut self, f: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Self {
+        self.bulle = Some(Rc::new(f));
+        self
     }
 
     pub fn image(mut self, image: impl Into<ImageSource>) -> Self {
@@ -66,9 +92,14 @@ impl PastilleServeur {
 }
 
 impl RenderOnce for PastilleServeur {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
         let halo = c.halo(c.b0, c.accent);
+        // Survolée, puis montrée après le délai.
+        let survol =
+            window.use_keyed_state((self.id.clone(), "bulle"), cx, |_, _| (false, false)).clone();
+        let carte =
+            self.bulle.as_ref().filter(|_| survol.read(cx).1).map(|dessiner| dessiner(window, cx));
         // Le halo suit la forme de la vignette.
         let rayon = if self.image.is_some() { jetons::RAYON_IMAGE } else { jetons::RAYON_CONTROLE };
         let vignette = match self.image {
@@ -97,6 +128,7 @@ impl RenderOnce for PastilleServeur {
         let halo_survol = halo.clone();
         let id = self.id.clone();
         div()
+            .id((self.id.clone(), "pastille"))
             .relative()
             .flex()
             .flex_none()
@@ -104,13 +136,46 @@ impl RenderOnce for PastilleServeur {
             .justify_center()
             .w(jetons::RAIL)
             .h(e(12.))
+            .when_some(self.clic_droit, |d, f| {
+                d.on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
+                    f(ev.position, window, cx);
+                })
+            })
+            .when(self.bulle.is_some(), |d| {
+                d.on_hover(move |dessus: &bool, _, cx| {
+                    let dessus = *dessus;
+                    survol.update(cx, |s, cx| {
+                        *s = (dessus, false);
+                        cx.notify();
+                    });
+                    if dessus {
+                        let survol = survol.downgrade();
+                        cx.spawn(async move |cx| {
+                            cx.background_executor().timer(DELAI_BULLE).await;
+                            _ = survol.update(cx, |s, cx| {
+                                if s.0 {
+                                    s.1 = true;
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
+                    }
+                })
+            })
+            .children(carte.map(|carte| {
+                div().absolute().left(jetons::RAIL).top_0().child(
+                    deferred(anchored().snap_to_window_with_margin(e(2.)).child(carte))
+                        .with_priority(1),
+                )
+            }))
             .child(
                 Button::new(self.id)
                     .accessibility_label(self.nom.clone())
                     .size(e(11.))
                     .rounded(rayon)
                     .cursor_pointer()
-                    .tooltip(infobulle(self.nom))
+                    .when(self.bulle.is_none(), |b| b.tooltip(infobulle(self.nom.clone())))
                     .hover(|s| s.shadow(halo_survol))
                     .focus_visible(|s| s.shadow(halo))
                     .when_some(self.action, |b, f| b.on_click(move |e, w, cx| f(e, w, cx)))
@@ -152,8 +217,10 @@ pub struct LigneSalon {
     tuile: Option<Hsla>,
     selectionnee: bool,
     vive: bool,
+    muette: bool,
     non_lus: u32,
     action: Option<Action>,
+    clic_droit: Option<ClicDroit>,
 }
 
 impl LigneSalon {
@@ -169,8 +236,10 @@ impl LigneSalon {
             tuile: None,
             selectionnee: false,
             vive: false,
+            muette: false,
             non_lus: 0,
             action: None,
+            clic_droit: None,
         }
     }
 
@@ -190,6 +259,20 @@ impl LigneSalon {
         self
     }
 
+    /// En silence : grisée, la pastille ne compte que les mentions.
+    pub fn muette(mut self, muette: bool) -> Self {
+        self.muette = muette;
+        self
+    }
+
+    pub fn on_clic_droit(
+        mut self,
+        f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.clic_droit = Some(Rc::new(f));
+        self
+    }
+
     /// Mise en avant sans compteur : un salon vocal occupé.
     pub fn vive(mut self, vive: bool) -> Self {
         self.vive = vive;
@@ -206,7 +289,7 @@ impl RenderOnce for LigneSalon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
         let halo = c.halo(c.b1, c.accent);
-        let vive = self.vive || self.non_lus > 0;
+        let vive = !self.muette && (self.vive || self.non_lus > 0);
         let marquee = self.selectionnee || vive;
         // En clair, la ligne choisie est blanche et son icône rose soutenu.
         let fond_choisi = if c.clair { c.blanc } else { c.b4 };
@@ -230,9 +313,14 @@ impl RenderOnce for LigneSalon {
             }
         };
         let id = self.id.clone();
+        let nom_lu: SharedString = match self.muette {
+            true => format!("{}, en silence", self.nom).into(),
+            false => self.nom.clone(),
+        };
         Button::new(self.id)
-            .accessibility_label(self.nom.clone())
+            .accessibility_label(nom_lu)
             .selected(self.selectionnee)
+            .when(self.muette && !self.selectionnee, |b| b.opacity(0.5))
             .flex_none()
             .justify_start()
             .gap(e(2.5))
@@ -268,6 +356,11 @@ impl RenderOnce for LigneSalon {
                 )
             })
             .when_some(self.action, |b, f| b.on_click(move |ev, w, cx| f(ev, w, cx)))
+            .when_some(self.clic_droit, |b, f| {
+                b.on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
+                    f(ev.position, window, cx);
+                })
+            })
     }
 }
 

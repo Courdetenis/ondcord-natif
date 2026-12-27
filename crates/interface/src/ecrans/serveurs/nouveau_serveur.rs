@@ -15,6 +15,7 @@ use protocole::{Ambiance, ApercuInvitation, CreationServeur, IdUtilisateur, Memb
 use super::{
     choix::{ImageChoisie, ambiances, champ_texte, image, images},
     exemple::apercu,
+    invitation::PREFIXE_LIEN,
     operations::{ajouter_serveur, envoyer_image, nom_valide},
 };
 use crate::{
@@ -159,7 +160,7 @@ impl CreerServeur {
 
     /// Premier appui : l'aperçu de l'invitation. Second : on entre.
     fn suivre_code(&mut self, client: client_reseau::Client, cx: &mut Context<Self>) {
-        let code = self.code.read(cx).value().trim().to_string();
+        let code = self.code_saisi(cx);
         if code.is_empty() || std::mem::replace(&mut self.occupe, true) {
             return;
         }
@@ -172,13 +173,20 @@ impl CreerServeur {
         attendre(demande, cx, move |vue, reponse, cx| {
             vue.occupe = false;
             // Le code a pu changer pendant l'attente.
-            if vue.code.read(cx).value().trim() == code {
+            if vue.code_saisi(cx) == code {
                 match reponse {
                     Ok(apercu) => vue.apercu = Some(apercu),
                     Err(erreur) => vue.erreur = Some(erreur),
                 }
             }
         });
+    }
+
+    /// Le code seul, même si on a collé le lien entier.
+    fn code_saisi(&self, cx: &Context<Self>) -> String {
+        let saisi = self.code.read(cx).value();
+        let saisi = saisi.trim();
+        saisi.strip_prefix(PREFIXE_LIEN).unwrap_or(saisi).to_string()
     }
 
     fn valider_code(&mut self, cx: &mut Context<Self>) {
@@ -198,7 +206,7 @@ impl CreerServeur {
             self.etat.update(cx, |etat, cx| etat.aller(Ecran::Texte(salon), cx));
             return;
         }
-        match apercu(&self.code.read(cx).value()) {
+        match apercu(&self.code_saisi(cx)) {
             Ok(a) => (self.apercu, self.erreur) = (Some(a), None),
             Err(refus) => self.erreur = Some(refus.message().into()),
         }

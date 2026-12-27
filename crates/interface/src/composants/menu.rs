@@ -6,15 +6,15 @@
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, Global, KeyDownEvent, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, Role, SharedString, Task, Window, WindowId, anchored,
-    deferred, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Global, KeyDownEvent,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, Role, SharedString, Task, Window, WindowId,
+    anchored, deferred, div, prelude::*, px,
 };
 
 use super::{Typo as _, icone, infobulle, mouvement, racine};
 use crate::{
     jetons::{self, e},
-    theme::{contour, couleurs},
+    theme::{Couleurs, contour, couleurs, filet_interieur},
 };
 
 const LARGEUR: Pixels = px(248.);
@@ -33,6 +33,18 @@ enum Contenu {
     Libre(Dessiner),
 }
 
+/// Ce qui montre qu'une ligne est choisie.
+#[derive(Clone, Copy, PartialEq)]
+enum Marque {
+    Aucune,
+    /// Coche à droite, seulement quand c'est choisi.
+    Coche(bool),
+    /// Un seul choix parmi plusieurs : rond à gauche.
+    Radio(bool),
+    /// Interrupteur : case à droite, vide ou cochée.
+    Case(bool),
+}
+
 /// Une ligne de menu. Une action interdite par le rôle ne s'ajoute pas ; une action
 /// impossible pour l'instant se grise avec [`Entree::grisee`].
 #[derive(Clone)]
@@ -40,7 +52,10 @@ pub struct Entree {
     texte: SharedString,
     icone: Option<&'static str>,
     raccourci: Option<SharedString>,
-    coche: Option<bool>,
+    marque: Marque,
+    detail: Option<SharedString>,
+    suite: bool,
+    large: Option<Pixels>,
     danger: bool,
     raison: Option<SharedString>,
     contenu: Contenu,
@@ -52,7 +67,10 @@ impl Entree {
             texte: texte.into(),
             icone: None,
             raccourci: None,
-            coche: None,
+            marque: Marque::Aucune,
+            detail: None,
+            suite: false,
+            large: None,
             danger: false,
             raison: None,
             contenu,
@@ -95,7 +113,35 @@ impl Entree {
     }
 
     pub fn coche(mut self, cochee: bool) -> Self {
-        self.coche = Some(cochee);
+        self.marque = Marque::Coche(cochee);
+        self
+    }
+
+    pub fn radio(mut self, choisie: bool) -> Self {
+        self.marque = Marque::Radio(choisie);
+        self
+    }
+
+    pub fn case(mut self, cochee: bool) -> Self {
+        self.marque = Marque::Case(cochee);
+        self
+    }
+
+    /// Seconde ligne, plus petite : ce que le choix permet.
+    pub fn detail(mut self, texte: impl Into<SharedString>) -> Self {
+        self.detail = Some(texte.into());
+        self
+    }
+
+    /// Chevron : l'action ouvre un autre menu à la place de celui-ci.
+    pub fn suite(mut self) -> Self {
+        self.suite = true;
+        self
+    }
+
+    /// Largeur du sous-menu de cette ligne.
+    pub fn large(mut self, largeur: Pixels) -> Self {
+        self.large = Some(largeur);
         self
     }
 
@@ -118,6 +164,7 @@ impl Entree {
 
 struct Ouvert {
     position: Point<Pixels>,
+    largeur: Pixels,
     entrees: Rc<Vec<Entree>>,
     /// Ligne en couleur du menu.
     ligne: Option<usize>,
@@ -142,6 +189,17 @@ impl Global for Menus {}
 
 /// Ouvre le menu à `position`, en général celle du clic. Remplace celui qui était ouvert.
 pub fn ouvrir(position: Point<Pixels>, entrees: Vec<Entree>, window: &mut Window, cx: &mut App) {
+    ouvrir_large(position, LARGEUR, entrees, window, cx);
+}
+
+/// Le même, plus large que d'habitude (menus des maquettes 21 et 36).
+pub fn ouvrir_large(
+    position: Point<Pixels>,
+    largeur: Pixels,
+    entrees: Vec<Entree>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     if entrees.is_empty() {
         return;
     }
@@ -152,6 +210,7 @@ pub fn ouvrir(position: Point<Pixels>, entrees: Vec<Entree>, window: &mut Window
         };
         menu.ouvert = Some(Ouvert {
             position,
+            largeur,
             entrees: Rc::new(entrees),
             ligne: None,
             sous_ouvert: false,
@@ -182,6 +241,31 @@ fn par_lettre(entrees: &[Entree], de: Option<usize>, lettre: &str) -> Option<usi
     (0..n).map(|pas| (depart + pas) % n).find(|i| {
         entrees[*i].choisissable() && entrees[*i].texte.to_lowercase().starts_with(&lettre)
     })
+}
+
+fn rond(marque: Marque, survol: bool, c: Couleurs) -> Option<Div> {
+    let Marque::Radio(choisi) = marque else { return None };
+    let bord = match (survol, choisi) {
+        (true, _) => c.sur_accent,
+        (false, true) => c.accent,
+        (false, false) => c.discret,
+    };
+    let rond = div().flex_none().size(e(4.5)).rounded_full().border_color(bord);
+    Some(match choisi {
+        true => rond.border(px(5.5)),
+        false => rond.border(px(1.5)),
+    })
+}
+
+fn case(cochee: bool, survol: bool, c: Couleurs) -> Div {
+    let case =
+        div().flex().flex_none().items_center().justify_center().size(e(4.5)).rounded(px(5.));
+    match (cochee, survol) {
+        (true, false) => case.bg(c.accent).child(icone("check", c.sur_accent).size(e(3.5))),
+        (true, true) => case.bg(c.sur_accent).child(icone("check", c.accent).size(e(3.5))),
+        (false, false) => case.border(px(1.5)).border_color(c.discret),
+        (false, true) => case.border(px(1.5)).border_color(c.sur_accent),
+    }
 }
 
 impl Menu {
@@ -351,8 +435,14 @@ impl Menu {
         let ligne = if sous { ouvert.sous_ligne } else { ouvert.ligne };
         // À droite s'il y a la place, sinon à gauche du menu.
         let largeur_fenetre = window.viewport_size().width;
-        let gauche = ouvert.position.x.min(largeur_fenetre - LARGEUR - MARGE);
-        let a_droite = gauche + LARGEUR * 2. + MARGE <= largeur_fenetre;
+        let principale = ouvert.largeur;
+        let secondaire = ouvert
+            .ligne
+            .and_then(|i| ouvert.entrees.get(i))
+            .and_then(|e| e.large)
+            .unwrap_or(LARGEUR);
+        let gauche = ouvert.position.x.min(largeur_fenetre - principale - MARGE);
+        let a_droite = gauche + principale + secondaire + MARGE <= largeur_fenetre;
         let mut lignes = Vec::with_capacity(entrees.len());
         for (i, entree) in entrees.iter().enumerate() {
             let element = match &entree.contenu {
@@ -376,6 +466,10 @@ impl Menu {
                         (false, false) => (None, c.texte),
                     };
                     let discret = if choisie { texte } else { c.discret };
+                    let dessin = match (choisie, entree.danger) {
+                        (false, false) => c.secondaire,
+                        _ => texte,
+                    };
                     let enfant = (choisie && !sous && sous_menu && ouvert.sous_ouvert)
                         .then(|| self.entrees(true))
                         .flatten()
@@ -385,9 +479,9 @@ impl Menu {
                                 .top(px(-6.))
                                 .map(|d| {
                                     if a_droite {
-                                        d.left(LARGEUR - px(8.))
+                                        d.left(principale - px(8.))
                                     } else {
-                                        d.left(-LARGEUR - px(4.))
+                                        d.left(-secondaire - px(4.))
                                     }
                                 })
                                 .child(
@@ -405,8 +499,12 @@ impl Menu {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap(px(10.))
-                        .h(jetons::CONTROLE)
+                        .gap(px(12.))
+                        .map(|d| match entree.detail {
+                            None => d.h(jetons::CONTROLE),
+                            Some(_) => d.py(e(2.)),
+                        })
+                        .font_weight(FontWeight::MEDIUM)
                         .px(px(10.))
                         .rounded(px(9.))
                         .when_some(fond, |d, fond| d.bg(fond))
@@ -421,20 +519,49 @@ impl Menu {
                             cx.stop_propagation();
                             m.valider(sous, i, window, cx);
                         }))
-                        .when_some(entree.icone, |d, nom| d.child(icone(nom, texte)))
-                        .child(div().flex_1().min_w_0().truncate().child(entree.texte.clone()))
+                        .when_some(entree.icone, |d, nom| d.child(icone(nom, dessin)))
+                        .when_some(rond(entree.marque, choisie, c), |d, rond| d.child(rond))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().truncate().child(entree.texte.clone()))
+                                .when_some(entree.detail.clone(), |d, detail| {
+                                    d.child(
+                                        div()
+                                            .taille(jetons::TEXTE_SECONDAIRE)
+                                            .font_weight(FontWeight::NORMAL)
+                                            .text_color(discret)
+                                            .child(detail),
+                                    )
+                                }),
+                        )
                         .when_some(entree.raccourci.clone(), |d, touches| {
-                            d.child(
-                                div()
-                                    .taille(jetons::TEXTE_SECONDAIRE)
-                                    .text_color(discret)
-                                    .child(touches),
-                            )
+                            d.child(div().flex().flex_none().gap(e(1.5)).children(
+                                touches.split(' ').map(|touche| {
+                                    div()
+                                        .px(e(1.75))
+                                        .rounded(jetons::RAYON_PETIT)
+                                        .shadow(filet_interieur(discret.opacity(0.35), px(1.)))
+                                        .taille(jetons::TEXTE_SECONDAIRE)
+                                        .text_color(discret)
+                                        .child(touche.to_string())
+                                }),
+                            ))
                         })
-                        .when(entree.coche == Some(true), |d| {
+                        .when(entree.marque == Marque::Coche(true), |d| {
                             d.child(icone("check", texte).size(e(4.)))
                         })
-                        .when(sous_menu, |d| d.child(icone("caret-right", discret).size(e(3.5))))
+                        .when_some(
+                            match entree.marque {
+                                Marque::Case(cochee) => Some(cochee),
+                                _ => None,
+                            },
+                            |d, cochee| d.child(case(cochee, choisie, c)),
+                        )
+                        .when(sous_menu || entree.suite, |d| {
+                            d.child(icone("caret-right", discret).size(e(3.5)))
+                        })
                         .children(enfant)
                         .into_any()
                 }
@@ -460,10 +587,10 @@ impl Menu {
             })
             .flex()
             .flex_col()
-            .w(LARGEUR)
+            .w(if sous { secondaire } else { principale })
             .p(px(6.))
             .rounded(px(14.))
-            .bg(c.b1)
+            .bg(c.fond_menu())
             .shadow(vec![ombre, contour(c.filet, px(1.))])
             .children(lignes);
         mouvement::menu(panneau).into_any_element()
@@ -493,7 +620,8 @@ impl Render for Menu {
                     .child(panneau),
             ),
         )
-        .with_priority(2)
+        // Au-dessus des fenêtres modales, qui ont leurs propres listes.
+        .with_priority(usize::MAX / 2)
         .into_any_element()
     }
 }

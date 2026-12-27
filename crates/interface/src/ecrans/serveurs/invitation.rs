@@ -2,18 +2,25 @@
 
 use client_reseau::{Client, Echec};
 use gpui_kit::{
-    ClipboardItem, Context, Entity, FontWeight, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    AnyElement, ClipboardItem, Context, Entity, FontWeight, SharedString, Subscription, Window,
+    base::{Button, input::InputState},
+    div,
+    prelude::*,
+    px,
 };
 use protocole::{CreationInvitation, EnvoiMessage, IdServeur, IdUtilisateur, Membre, Role};
 
 use super::{
+    choix::champ_texte,
     exemple::{Invitation, donnees},
     operations::nouveau_code,
 };
 use crate::{
     branchement::attendre,
-    composants::*,
+    composants::{
+        menu::{self, Entree},
+        *,
+    },
     ecrans::discussion::cle,
     etat::Etat,
     jetons::{self, e},
@@ -21,13 +28,22 @@ use crate::{
 };
 
 const DUREES: [(&str, &str, Option<u64>); 4] = [
-    ("30 min", "expire dans 30 minutes", Some(1800)),
-    ("1 jour", "expire dans 1 jour", Some(86_400)),
-    ("7 jours", "expire dans 7 jours", Some(604_800)),
+    ("Dans 30 minutes", "expire dans 30 minutes", Some(1800)),
+    ("Dans 1 jour", "expire dans 1 jour", Some(86_400)),
+    ("Dans 7 jours", "expire dans 7 jours", Some(604_800)),
     ("Jamais", "n'expire pas", None),
 ];
 const UTILISATIONS: [(&str, Option<u32>); 3] =
-    [("1", Some(1)), ("10", Some(10)), ("Sans limite", None)];
+    [("1 fois", Some(1)), ("10 fois", Some(10)), ("Sans limite", None)];
+/// Ce qu'on copie ; « J'ai un code » accepte le lien entier.
+pub(super) const PREFIXE_LIEN: &str = "ondcord://";
+
+/// Une liste déroulante de la maquette 38.
+#[derive(Clone, Copy)]
+enum Liste {
+    Duree,
+    Nombre,
+}
 
 pub struct Inviter {
     etat: Entity<Etat>,
@@ -41,18 +57,23 @@ pub struct Inviter {
     erreur: Option<SharedString>,
     /// Amis qui ont reçu un code en message privé.
     invites: Vec<IdUtilisateur>,
-    _abonnement: Subscription,
+    recherche: Entity<InputState>,
+    _abonnements: [Subscription; 2],
 }
 
 impl Inviter {
     pub fn new(etat: Entity<Etat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let modale = cx.new(|cx| EtatModale::new(cx));
         modale.update(cx, |m, cx| m.ouvrir(window, cx));
-        let _abonnement = cx.observe(&modale, |vue: &mut Self, modale, cx| {
-            if !modale.read(cx).est_ouverte() {
-                vue.etat.update(cx, |etat, cx| etat.fermer(cx));
-            }
-        });
+        let recherche = champ_texte("Chercher un ami", window, cx);
+        let _abonnements = [
+            cx.observe(&modale, |vue: &mut Self, modale, cx| {
+                if !modale.read(cx).est_ouverte() {
+                    vue.etat.update(cx, |etat, cx| etat.fermer(cx));
+                }
+            }),
+            cx.observe(&recherche, |_, _, cx| cx.notify()),
+        ];
         let serveur = etat.read(cx).serveur;
         let mut vue = Self {
             etat,
@@ -60,12 +81,13 @@ impl Inviter {
             modale,
             code: SharedString::default(),
             duree: 2,
-            utilisations: 1,
+            utilisations: 0,
             copie: false,
             occupe: false,
             erreur: None,
             invites: Vec::new(),
-            _abonnement,
+            recherche,
+            _abonnements,
         };
         vue.generer(cx);
         vue
@@ -103,7 +125,8 @@ impl Inviter {
                 }
             });
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(self.code.to_string()));
+        let lien = format!("{PREFIXE_LIEN}{}", self.code);
+        cx.write_to_clipboard(ClipboardItem::new_string(lien));
         if self.etat.read(cx).client.is_some() {
             self.copie = true;
         } else if !self.copie {
@@ -150,34 +173,112 @@ impl Inviter {
         });
     }
 
-    fn ami(
-        &self,
-        id: IdUtilisateur,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn ami(&self, id: IdUtilisateur, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let c = couleurs(cx);
         let (nom, avatar) =
-            self.etat.update(cx, |etat, _| (etat.nom(id), etat.avatar(id, e(8.), false, window)));
-        let membre = self.etat.read(cx).role(self.serveur, id).is_some();
-        let invite = self.invites.contains(&id);
-        let libelle = match (membre, invite) {
-            (true, _) => "Membre",
-            (_, true) => "Code envoyé",
-            _ => "Inviter",
+            self.etat.update(cx, |etat, _| (etat.nom(id), etat.avatar(id, e(10.), false, window)));
+        let etat = self.etat.read(cx);
+        // Ce qui le situe : un autre serveur en commun, sinon son activité.
+        let commun = etat
+            .membres
+            .iter()
+            .filter(|m| m.utilisateur == id && m.serveur != self.serveur)
+            .find_map(|m| etat.serveur(m.serveur));
+        let detail = commun
+            .map(|s| format!("{} en commun", s.nom))
+            .or_else(|| etat.utilisateur(id).and_then(|u| u.activite.clone()))
+            .unwrap_or_default();
+        let droite = if self.invites.contains(&id) {
+            div()
+                .flex()
+                .items_center()
+                .gap(e(2.))
+                .pr(e(4.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(icone_pleine("check-circle", c.succes))
+                .child("Envoyée")
+                .into_any_element()
+        } else {
+            Bouton::new(("inviter", id.0 as usize), "Inviter")
+                .on_click(cx.listener(move |vue, _, _, cx| vue.inviter(id, cx)))
+                .into_any_element()
         };
         div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(e(3.))
-            .h(jetons::CHAMP)
-            .px(px(2.))
-            .child(Avatar::new(e(8.), avatar))
-            .child(div().flex_1().min_w_0().truncate().child(nom))
+            .gap(e(3.5))
+            .h(e(14.))
+            .child(Avatar::new(e(10.), avatar))
             .child(
-                Bouton::new(("inviter", id.0 as usize), libelle)
-                    .desactive(membre || invite)
-                    .on_click(cx.listener(move |vue, _, _, cx| vue.inviter(id, cx))),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(nom))
+                    .child(
+                        div()
+                            .taille(jetons::TEXTE_SECONDAIRE)
+                            .text_color(c.secondaire)
+                            .truncate()
+                            .child(detail),
+                    ),
+            )
+            .child(droite)
+            .into_any_element()
+    }
+
+    fn choisir(&mut self, liste: Liste, i: usize, cx: &mut Context<Self>) {
+        match liste {
+            Liste::Duree => self.duree = i,
+            Liste::Nombre => self.utilisations = i,
+        }
+        self.generer(cx);
+    }
+
+    fn deroulante(&self, liste: Liste, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let c = couleurs(cx);
+        let (nom, choisi, choix): (_, _, Vec<&'static str>) = match liste {
+            Liste::Duree => ("Expire", self.duree, DUREES.map(|d| d.0).to_vec()),
+            Liste::Nombre => {
+                ("Utilisations", self.utilisations, UTILISATIONS.map(|u| u.0).to_vec())
+            }
+        };
+        let halo = c.halo(c.b2, c.accent);
+        let vue = cx.entity();
+        div()
+            .flex_1()
+            .child(
+                div()
+                    .taille(jetons::TEXTE_SECONDAIRE)
+                    .text_color(c.secondaire)
+                    .mb(e(1.))
+                    .child(nom),
+            )
+            .child(
+                Button::new(nom)
+                    .accessibility_label(format!("{nom} : {}", choix[choisi]))
+                    .flex()
+                    .justify_between()
+                    .w_full()
+                    .h(jetons::CHAMP)
+                    .px(e(3.5))
+                    .rounded(jetons::RAYON_CONTROLE)
+                    .bg(c.b3)
+                    .cursor_pointer()
+                    .focus_visible(|s| s.shadow(halo))
+                    .child(choix[choisi])
+                    .child(icone("caret-down", c.texte).size(e(4.)))
+                    .on_click(move |_, window, cx| {
+                        let lignes = choix.iter().enumerate().map(|(i, texte)| {
+                            let vue = vue.clone();
+                            Entree::action(*texte, move |_, cx| {
+                                vue.update(cx, |v, cx| v.choisir(liste, i, cx));
+                            })
+                            .coche(i == choisi)
+                        });
+                        let lignes = lignes.collect();
+                        menu::ouvrir(window.mouse_position(), lignes, window, cx);
+                    }),
             )
     }
 }
@@ -208,15 +309,23 @@ impl Render for Inviter {
         let c = couleurs(cx);
         let nom =
             self.etat.read(cx).serveur(self.serveur).map(|s| s.nom.clone()).unwrap_or_default();
-        let libelle = |texte: &'static str| {
-            div().mt(e(5.)).mb(e(2.)).font_weight(FontWeight::SEMIBOLD).child(texte)
+        let cherche = self.recherche.read(cx).value().to_lowercase();
+        let etat = self.etat.read(cx);
+        // Les membres n'ont pas à être invités.
+        let amis: Vec<_> =
+            etat.amis.iter().copied().filter(|id| etat.role(self.serveur, *id).is_none()).collect();
+        let aucun = amis.is_empty();
+        let trouves: Vec<_> =
+            amis.into_iter().filter(|id| etat.nom(*id).to_lowercase().contains(&cherche)).collect();
+        let vide = match (aucun, trouves.is_empty()) {
+            (true, _) => Some("Tous tes amis sont déjà là. Envoie ce lien aux autres."),
+            (_, true) => Some("Aucun ami à ce nom."),
+            _ => None,
         };
-        let amis = self.etat.read(cx).amis.clone();
-        let lignes: Vec<_> = amis.iter().map(|id| self.ami(*id, window, cx)).collect();
+        let lignes: Vec<_> = trouves.into_iter().map(|id| self.ami(id, window, cx)).collect();
         let fermer = self.modale.clone();
-        let (vue_duree, vue_nombre) = (cx.entity(), cx.entity());
         let haut = window.viewport_size().height - e(10.);
-        // Rien n'est créé tant que la personne ne demande pas le code.
+        // Rien n'est créé tant que la personne ne demande pas le lien.
         let a_creer = self.code.is_empty();
         let bouton = match (a_creer, self.copie) {
             (true, _) => "Créer et copier",
@@ -236,6 +345,7 @@ impl Render for Inviter {
                     .flex_none()
                     .items_center()
                     .gap(e(3.))
+                    .mb(e(4.))
                     .child(
                         div()
                             .titre(jetons::TITRE_20)
@@ -248,65 +358,61 @@ impl Render for Inviter {
                         move |_, window, cx| fermer.update(cx, |m, cx| m.fermer(window, cx)),
                     )),
             )
-            .child(libelle("Code d'invitation"))
+            .child(Champ::new(&self.recherche).icone("magnifying-glass"))
             .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(e(3.))
-                    .h(jetons::CHAMP + e(2.))
-                    .pl(e(3.5))
-                    .pr(e(1.5))
-                    .rounded(jetons::RAYON_CONTROLE)
-                    .bg(c.b3)
-                    .child(div().flex_1().map(|d| match a_creer {
-                        true => d.text_color(c.discret).child("Pas encore de code"),
-                        false => d.titre(jetons::TITRE_20).child(self.code.clone()),
-                    }))
-                    .child(
-                        Bouton::new("copier", bouton)
-                            .principal()
-                            .desactive(self.occupe)
-                            .on_click(cx.listener(|vue, _, _, cx| vue.copier(cx))),
-                    ),
-            )
-            .children(self.erreur.clone().map(|m| div().mt(e(2.)).text_color(c.erreur).child(m)))
-            .child(libelle("Durée"))
-            .child(Segmente::new("duree", DUREES.map(|d| d.0), self.duree).on_change(
-                move |i, _, cx| {
-                    vue_duree.update(cx, |vue, cx| {
-                        vue.duree = i;
-                        vue.generer(cx);
-                    });
-                },
-            ))
-            .child(libelle("Nombre d'utilisations"))
-            .child(Segmente::new("nombre", UTILISATIONS.map(|u| u.0), self.utilisations).on_change(
-                move |i, _, cx| {
-                    vue_nombre.update(cx, |vue, cx| {
-                        vue.utilisations = i;
-                        vue.generer(cx);
-                    });
-                },
-            ))
-            .child(libelle("Tes amis"))
-            .child(if lignes.is_empty() {
-                div()
-                    .text_color(c.discret)
-                    .child("Pas encore d'amis. Envoie-leur le code.")
-                    .into_any_element()
-            } else {
                 div()
                     .id("amis-invites")
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .max_h(jetons::CHAMP * 4.)
+                    .mt(e(2.))
+                    .max_h(e(42.))
                     .overflow_y_scroll()
-                    .children(lignes)
-                    .into_any_element()
-            });
-        modale(&self.modale, "Inviter des amis", px(480.), contenu, cx)
+                    .children(vide.map(|texte| div().py(e(3.)).text_color(c.discret).child(texte)))
+                    .children(lignes),
+            )
+            .child(div().flex_none().h(px(1.)).my(e(3.)).bg(c.filet))
+            .child(div().font_weight(FontWeight::SEMIBOLD).mb(e(2.)).child("Ou envoie ce lien"))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(e(2.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .h(jetons::CHAMP)
+                            .px(e(3.5))
+                            .rounded(jetons::RAYON_CONTROLE)
+                            .bg(c.b3)
+                            .map(|d| match a_creer {
+                                true => d.text_color(c.discret).child("Pas encore de lien"),
+                                false => d.child(format!("{PREFIXE_LIEN}{}", self.code)),
+                            }),
+                    )
+                    .child(
+                        Bouton::new("copier", bouton)
+                            .principal()
+                            .grand()
+                            .icone("copy")
+                            .desactive(self.occupe)
+                            .on_click(cx.listener(|vue, _, _, cx| vue.copier(cx))),
+                    ),
+            )
+            .children(self.erreur.clone().map(|m| div().mt(e(2.)).text_color(c.erreur).child(m)))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap(e(2.5))
+                    .mt(e(4.))
+                    .child(self.deroulante(Liste::Duree, cx))
+                    .child(self.deroulante(Liste::Nombre, cx)),
+            );
+        modale(&self.modale, "Inviter des amis", px(540.), contenu, cx)
     }
 }

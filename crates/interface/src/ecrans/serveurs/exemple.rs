@@ -33,6 +33,7 @@ impl From<protocole::Invitation> for Invitation {
 #[derive(Clone, Default)]
 pub(super) struct DonneesServeur {
     pub invitations: Vec<Invitation>,
+    pub bannis: Vec<IdUtilisateur>,
     pub sons: Vec<SharedString>,
     pub autocollants: Vec<(SharedString, Option<Arc<ImageLue>>)>,
 }
@@ -67,6 +68,7 @@ fn initiales(serveur: IdServeur) -> DonneesServeur {
         ],
         sons: ["Décollage", "Tambour", "Applaudissements", "Raté"].map(Into::into).to_vec(),
         autocollants: Vec::new(),
+        bannis: Vec::new(),
     }
 }
 
