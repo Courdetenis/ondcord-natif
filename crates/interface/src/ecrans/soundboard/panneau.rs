@@ -24,7 +24,7 @@ use super::{Banque, COULEURS, Chargement, ICONES, Son, accorder, ajout, banque, 
 use crate::{
     appel::{Phase, SonJoue},
     branchement::attendre_dans,
-    bureau::rang_du_son,
+    bureau::{rang_du_son, signe},
     composants::*,
     etat::{Etat, Superposition},
     exemple::KIWI,
@@ -87,7 +87,7 @@ impl Soundboard {
             if !reel
                 && k.modifiers.alt
                 && !k.modifiers.control
-                && let Some(n) = rang_du_son(&k.key)
+                && let Some(n) = rang_du_son(&signe(k))
                 && let Some(id) = v.banque.read(cx).sons.get(n).map(|s| s.id)
             {
                 v.jouer(id, cx);

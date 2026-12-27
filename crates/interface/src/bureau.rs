@@ -44,7 +44,25 @@ const SYSTEME: OperatingSystem =
 /// Chiffres du haut d'un clavier français, sans Maj.
 const AZERTY: [&str; 9] = ["&", "é", "\"", "'", "(", "-", "è", "_", "ç"];
 
-/// Rang du son visé par une touche.
+/// Ce que GPUI écrit sous Linux quand la touche ne donne aucun signe ASCII.
+const NOMMES: [(&str, &str); 4] =
+    [("eacute", "é"), ("egrave", "è"), ("ccedilla", "ç"), ("agrave", "à")];
+
+/// Le signe d'une touche. GPUI nomme `ù` et `²` d'après leur place sur un clavier américain, `'` et
+/// `` ` `` : seul le texte qu'elles écrivent les distingue.
+pub(crate) fn signe(touche: &Keystroke) -> String {
+    let ecrit = touche.key_char.as_deref().unwrap_or_default();
+    let mut signes = ecrit.chars();
+    match (signes.next(), signes.next()) {
+        (Some(c), None) if !c.is_ascii() && !c.is_whitespace() => ecrit.to_lowercase(),
+        _ => {
+            let nomme = NOMMES.iter().find(|(nom, _)| *nom == touche.key);
+            nomme.map_or(touche.key.as_str(), |(_, signe)| signe).to_owned()
+        }
+    }
+}
+
+/// Rang du son visé par un signe.
 pub(crate) fn rang_du_son(touche: &str) -> Option<usize> {
     match touche.parse::<usize>() {
         Ok(n @ 1..=9) => Some(n - 1),
@@ -82,14 +100,14 @@ pub(crate) fn combinaison(mods: Modifiers, touche: &str) -> SharedString {
 /// La même chose, depuis l'écriture gardée : `ctrl-shift-m`.
 pub(crate) fn lisible(touches: &str) -> SharedString {
     match Keystroke::parse_with_os(touches, SYSTEME) {
-        Ok(k) => combinaison(k.modifiers, &k.key),
+        Ok(k) => combinaison(k.modifiers, &signe(&k)),
         Err(_) => touches.to_owned().into(),
     }
 }
 
 /// L'écriture à garder.
 pub(crate) fn ecriture(touche: &Keystroke) -> String {
-    touche.unparse(SYSTEME)
+    Keystroke { key: signe(touche), ..touche.clone() }.unparse(SYSTEME)
 }
 
 /// « Alt+1 » donne aussi « Alt+2 » à « Alt+9 » aux sons suivants. Une autre touche ne sert qu'au
@@ -279,12 +297,13 @@ impl Etat {
             return;
         }
         // Le même chiffre s'écrit « 1 » ou « & » selon le clavier.
+        let recu = signe(touche);
+        let rang = rang_du_son(&recu);
         let meme = |voulue: &str| {
             Keystroke::parse_with_os(voulue, SYSTEME).is_ok_and(|v| {
-                let chiffre = rang_du_son(&v.key);
+                let voulu = signe(&v);
                 v.modifiers == mods
-                    && (v.key == touche.key
-                        || chiffre.is_some() && chiffre == rang_du_son(&touche.key))
+                    && (voulu == recu || rang.is_some() && rang == rang_du_son(&voulu))
             })
         };
         let trouvee = self.touches.demandes.iter().find(|r| meme(&r.touches));
@@ -498,6 +517,26 @@ mod tests {
         assert_eq!(lisible("alt--").as_ref(), "Alt+-");
         assert_eq!(rang_du_son("ç"), Some(8));
         assert_eq!(rang_du_son("0"), None);
+        // Un clavier français, comme `keystroke_from_xkb` de GPUI le raconte.
+        for (nom, ecrit, garde, rang) in [
+            ("&", "&", "alt-&", Some(0)),
+            ("eacute", "é", "alt-é", Some(1)),
+            ("'", "'", "alt-'", Some(3)),
+            ("-", "-", "alt--", Some(5)),
+            ("egrave", "è", "alt-è", Some(6)),
+            ("ccedilla", "ç", "alt-ç", Some(8)),
+            ("agrave", "à", "alt-à", None),
+            ("'", "ù", "alt-ù", None),
+            ("`", "²", "alt-²", None),
+        ] {
+            let modifiers = Modifiers { alt: true, ..Default::default() };
+            let touche = Keystroke { modifiers, key: nom.into(), key_char: Some(ecrit.into()) };
+            assert_eq!(ecriture(&touche), garde);
+            assert_eq!(rang_du_son(&signe(&touche)), rang, "{ecrit}");
+            let relue = Keystroke::parse_with_os(garde, SYSTEME).unwrap();
+            assert_eq!((signe(&relue).as_str(), relue.modifiers.alt), (ecrit, true));
+        }
+        assert_eq!(lisible("alt-eacute").as_ref(), "Alt+É");
         assert_eq!(touches_des_sons("alt-1")[8], "alt-9");
         assert_eq!(touches_des_sons("alt-&")[5], "alt--");
         for seule in ["f1", "²", "alt-é", "ctrl-œ", ""] {
