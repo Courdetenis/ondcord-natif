@@ -390,7 +390,13 @@ impl Etat {
             p.notifier_messages.then(|| nom.to_string())
         } else {
             let ici = self.salon(salon).map(|s| format!("{nom} dans #{}", s.nom));
-            ici.filter(|_| p.notifier_mentions && message.mentions.contains(&self.moi))
+            // Silence, niveau choisi et « @tous » ignoré.
+            ici.filter(|_| {
+                self.previent(message).is_some_and(|mention| match mention {
+                    true => p.notifier_mentions,
+                    false => p.notifier_messages,
+                })
+            })
         };
         let Some(titre) = titre else { return };
         let extrait = discussion::extrait(message, self.moi, |id| Some(self.nom(id).to_string()));

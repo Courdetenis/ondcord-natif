@@ -130,8 +130,16 @@ pub(crate) fn superposition(
             let rejoindre = superposition == Superposition::Rejoindre;
             cx.new(|cx| serveurs::CreerServeur::new(etat, rejoindre, window, cx)).into()
         }
-        Superposition::CreerSalon => {
-            cx.new(|cx| serveurs::CreerSalon::new(etat, window, cx)).into()
+        Superposition::CreerSalon
+        | Superposition::CreerSalonDans(..)
+        | Superposition::ModifierSalon(_) => {
+            cx.new(|cx| serveurs::CreerSalon::new(etat, superposition, window, cx)).into()
+        }
+        Superposition::NomCategorie(id) => {
+            cx.new(|cx| serveurs::NomCategorie::new(etat, id, window, cx)).into()
+        }
+        Superposition::Confirmer(quoi) => {
+            cx.new(|cx| serveurs::Confirmation::new(etat, quoi, window, cx)).into()
         }
         Superposition::Inviter => cx.new(|cx| serveurs::Inviter::new(etat, window, cx)).into(),
         Superposition::Profil(qui) => {

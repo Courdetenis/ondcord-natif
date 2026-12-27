@@ -6,7 +6,6 @@ use gpui_kit::{
     Window, WindowBounds, WindowDecorations, WindowOptions, base::Button, div, prelude::*, px,
     size,
 };
-use protocole::{GenreSalon, IdSalon};
 
 use client_reseau::{Client, Liaison, Nouvelle};
 use futures::{StreamExt as _, channel::mpsc::UnboundedReceiver};
@@ -18,7 +17,7 @@ use crate::{
     bureau::{Manque, manque},
     composants::*,
     ecrans::{self, partage::PetitLecteur},
-    etat::{Ecran, Etat, PageReglages, Superposition, icone_salon, image_serveur, statut},
+    etat::{Ecran, Etat, PageReglages, Superposition, statut},
     exemple, images,
     jetons::{self, e},
     preferences,
@@ -137,6 +136,11 @@ impl Application {
         .detach();
         cx.observe_keystrokes(|vue, ev: &KeystrokeEvent, _, cx| {
             vue.etat.update(cx, |etat, cx| etat.touche_fenetre(&ev.keystroke, cx));
+            // « Tout lire », annoncé par le menu du serveur.
+            if ev.keystroke.key == "escape" && ev.keystroke.modifiers.shift {
+                let serveur = vue.etat.read(cx).serveur;
+                ecrans::serveurs::tout_lire(&vue.etat, serveur, cx);
+            }
         })
         .detach();
         Self::avec(etat, cx)
@@ -198,126 +202,9 @@ impl Application {
         Some(vue)
     }
 
-    fn aller(
-        &self,
-        ecran: Ecran,
-    ) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
-        let etat = self.etat.clone();
-        move |_, _, cx| etat.update(cx, |etat, cx| etat.aller(ecran, cx))
-    }
-
-    fn rail(&self, cx: &App) -> impl IntoElement {
-        let etat = self.etat.read(cx);
-        let prive = matches!(etat.ecran, Ecran::Amis | Ecran::Prive(_));
-        let ajout = self.etat.clone();
-        let en_attente = etat.prives_en_attente();
-        RailServeurs::default()
-            .child(
-                PastilleServeur::new("prives", "Messages privés")
-                    .icone("chats-circle")
-                    .selectionnee(prive)
-                    .non_lus(en_attente)
-                    .on_click(self.aller(Ecran::Amis)),
-            )
-            .child(separateur_rail(cx))
-            .children(etat.serveurs.iter().map(|s| {
-                let non_lus = etat.salons_de(s.id, false).map(|salon| etat.non_lus(salon.id)).sum();
-                let actif = !prive && etat.serveur == s.id;
-                let (montrer, id) = (self.etat.clone(), s.id);
-                PastilleServeur::new(("serveur", s.id.0 as usize), s.nom.clone())
-                    .image(image_serveur(&s.image, cx))
-                    .selectionnee(actif)
-                    .non_lus(if actif { 0 } else { non_lus })
-                    .on_click(move |_, _, cx| {
-                        montrer.update(cx, |etat, cx| etat.montrer_serveur(id, cx));
-                    })
-            }))
-            .child(
-                PastilleServeur::new("ajouter", "Créer ou rejoindre un serveur")
-                    .icone("plus")
-                    .on_click(move |_, _, cx| {
-                        ajout.update(cx, |e, cx| e.ouvrir(Superposition::CreerServeur, cx));
-                    }),
-            )
-    }
-
-    fn colonne(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (ecran, serveur) = {
-            let etat = self.etat.read(cx);
-            (etat.ecran, etat.serveur)
-        };
-        let nom: SharedString =
-            self.etat.read(cx).serveur(serveur).map(|s| s.nom.clone()).unwrap_or_default().into();
-        let salons = |vocaux, cx: &App| -> Vec<_> {
-            self.etat.read(cx).salons_de(serveur, vocaux).cloned().collect()
-        };
-        let choisi = |id: IdSalon| match ecran {
-            Ecran::Texte(e) | Ecran::Vocal(e) | Ecran::Partage(e, _) => e == id,
-            _ => false,
-        };
-        let mut lignes = vec![TitreSection::new("Discussions").premier().into_any_element()];
-        for salon in salons(false, cx) {
-            lignes.push(
-                LigneSalon::new(("salon", salon.id.0 as usize), "hash", salon.nom.clone())
-                    .selectionnee(choisi(salon.id))
-                    .non_lus(self.etat.read(cx).non_lus(salon.id))
-                    .on_click(self.aller(Ecran::Texte(salon.id)))
-                    .into_any_element(),
-            );
-        }
-        lignes.push(TitreSection::new("Vocaux").into_any_element());
-        for salon in salons(true, cx) {
-            let presents: Vec<_> = self.etat.read(cx).presents_dans(salon.id).copied().collect();
-            let vide = presents.is_empty();
-            let etat = self.etat.clone();
-            let id = salon.id;
-            lignes.push(
-                LigneSalon::new(("salon", id.0 as usize), icone_vocal(&salon), salon.nom.clone())
-                    .selectionnee(choisi(id))
-                    .vive(!vide)
-                    .on_click(move |_, _, cx| etat.update(cx, |e, cx| e.rejoindre(id, cx)))
-                    .into_any_element(),
-            );
-            for p in presents {
-                let (nom, image) = self.etat.update(cx, |etat, _| {
-                    (etat.nom(p.id), etat.avatar(p.id, e(6.), p.niveau > 0., window))
-                });
-                let etat = self.etat.clone();
-                lignes.push(
-                    LigneMembreVocal::new(("present", p.id.0 as usize), nom, image)
-                        .parle(p.niveau)
-                        .when(p.partage, |l| l.etat("screencast"))
-                        .when(p.camera, |l| l.etat("video-camera"))
-                        .when(p.enceintes, |l| l.etat("speaker-hifi"))
-                        .when(p.micro_coupe, |l| l.etat("microphone-slash"))
-                        .on_click(move |_, _, cx| {
-                            etat.update(cx, |e, cx| e.ouvrir(Superposition::Profil(p.id), cx));
-                        })
-                        .into_any_element(),
-                );
-            }
-            if !vide {
-                lignes.push(div().h(e(1.5)).flex_none().into_any_element());
-            }
-        }
-        ColonneSalons::new(nom)
-            .menu(self.aller(Ecran::ReglagesServeur(serveur)))
-            .children(lignes)
-            .pied(self.pied(window, cx))
-    }
-
     /// Appel en cours, si on regarde autre chose, et carte de la personne.
     pub(crate) fn pied(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         pied(&self.etat, window, cx)
-    }
-}
-
-fn icone_vocal(salon: &protocole::Salon) -> &'static str {
-    // Les noms usuels ont leur icône dans la maquette 01.
-    match (salon.nom.as_str(), salon.genre) {
-        ("Ranked", _) => "trophy",
-        ("AFK", _) => "moon",
-        (_, GenreSalon::Vocal { .. } | GenreSalon::Texte) => icone_salon(salon),
     }
 }
 
@@ -571,9 +458,12 @@ impl Render for Application {
         // Une page neuve entre en douceur ; la même, mise à jour, ne bouge pas.
         let page = ("page", vue.entity_id());
         let superposee = self.superposition(window, cx);
-        let rail = ecrans::avec_rail(ecran).then(|| self.rail(cx).into_any_element());
-        let colonne = ecrans::avec_colonne(self.etat.read(cx))
-            .then(|| self.colonne(window, cx).into_any_element());
+        let rail = ecrans::avec_rail(ecran)
+            .then(|| ecrans::serveurs::rail(&self.etat, cx).into_any_element());
+        let colonne = ecrans::avec_colonne(self.etat.read(cx)).then(|| {
+            let pied = self.pied(window, cx).into_any_element();
+            ecrans::serveurs::colonne(&self.etat, pied, window, cx).into_any_element()
+        });
         racine(cx)
             .relative()
             .size_full()

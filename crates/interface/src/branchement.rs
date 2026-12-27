@@ -120,6 +120,7 @@ pub(crate) fn appliquer(etat: &Entity<Etat>, contenu: ContenuEvenement, cx: &mut
         ContenuEvenement::MessageCree { message } => {
             let moi = etat.read(cx).moi;
             let (salon, auteur) = (message.salon, message.auteur);
+            let mentionne = etat.read(cx).mentionne(&message);
             if auteur != moi {
                 etat.update(cx, |etat, cx| etat.notifier_message(&message, cx));
             }
@@ -128,6 +129,9 @@ pub(crate) fn appliquer(etat: &Entity<Etat>, contenu: ContenuEvenement, cx: &mut
                 etat.update(cx, |etat, cx| {
                     let non_lus = etat.non_lus(salon) + 1;
                     etat.definir_non_lus(salon, non_lus);
+                    if mentionne {
+                        etat.ajouter_mention(salon);
+                    }
                     cx.notify();
                 });
                 marquer_lu(etat, cx);
@@ -143,6 +147,7 @@ pub(crate) fn appliquer(etat: &Entity<Etat>, contenu: ContenuEvenement, cx: &mut
         ContenuEvenement::LectureChangee { lecture } => {
             etat.update(cx, |etat, cx| {
                 etat.definir_non_lus(lecture.salon, lecture.non_lus);
+                etat.definir_mentions(lecture.salon, lecture.mentions);
                 cx.notify();
             });
             marquer_lu(etat, cx);
@@ -298,6 +303,12 @@ impl Etat {
             .iter()
             .filter(|l| l.non_lus > 0)
             .map(|l| (l.salon, l.non_lus))
+            .collect();
+        self.mentions = complet
+            .lectures
+            .iter()
+            .filter(|l| l.mentions > 0)
+            .map(|l| (l.salon, l.mentions))
             .collect();
         self.presents.clear();
         for presence in complet.vocaux {
@@ -470,6 +481,7 @@ impl Etat {
         if nombre > 0 {
             self.non_lus.push((salon, nombre));
         } else {
+            self.definir_mentions(salon, 0);
             self.message_lu(salon);
         }
     }
@@ -516,7 +528,14 @@ impl Etat {
         if serveur_perdu
             && matches!(
                 self.superposition,
-                Some(Superposition::CreerSalon | Superposition::Inviter)
+                Some(
+                    Superposition::CreerSalon
+                        | Superposition::CreerSalonDans(..)
+                        | Superposition::ModifierSalon(_)
+                        | Superposition::NomCategorie(_)
+                        | Superposition::Confirmer(_)
+                        | Superposition::Inviter
+                )
             )
         {
             self.superposition = None;

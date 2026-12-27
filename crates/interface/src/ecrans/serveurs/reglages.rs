@@ -296,7 +296,8 @@ impl ReglagesServeur {
                     });
                 }
                 self.etat.update(cx, |etat, cx| {
-                    super::operations::ajouter_salon(etat, serveur, nom, genre);
+                    let salon = super::operations::simple(nom, genre);
+                    super::operations::ajouter_salon(etat, serveur, salon);
                     cx.notify();
                 });
                 self.nouveau_salon.update(cx, |n, cx| n.set_value("", window, cx));

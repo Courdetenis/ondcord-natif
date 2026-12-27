@@ -10,7 +10,8 @@ use std::{
 use client_reseau::{Client, Echec};
 use gpui_kit::{ImageSource, RenderImage};
 use protocole::{
-    Ambiance, Decor, GenreSalon, IdSalon, IdServeur, ImageServeur, Membre, Role, Salon, Serveur,
+    Ambiance, CreationSalon, Decor, GenreSalon, IdSalon, IdServeur, ImageServeur, Membre, Role,
+    Salon, Serveur,
     limites::{AUTOCOLLANT_MAX_OCTETS, PIECE_JOINTE_MAX_OCTETS},
 };
 
@@ -33,25 +34,17 @@ pub(super) fn nom_valide(nom: &str) -> Result<String, &'static str> {
 }
 
 /// Ajoute le salon à la fin du serveur.
-pub(super) fn ajouter_salon(
-    etat: &mut Etat,
-    serveur: IdServeur,
-    nom: String,
-    genre: GenreSalon,
-) -> IdSalon {
+pub(super) fn ajouter_salon(etat: &mut Etat, serveur: IdServeur, salon: CreationSalon) -> IdSalon {
     let id = IdSalon(etat.salons.iter().map(|s| s.id.0).max().unwrap_or(0) + 1);
     let position = etat.salons.iter().filter(|s| s.serveur == serveur).count() as u32;
-    etat.salons.push(Salon {
-        id,
-        serveur,
-        nom,
-        genre,
-        position,
-        categorie: None,
-        reserve_a: None,
-        places: None,
-    });
+    let CreationSalon { nom, genre, categorie, reserve_a, places } = salon;
+    etat.salons.push(Salon { id, serveur, nom, genre, position, categorie, reserve_a, places });
     id
+}
+
+/// Un salon ouvert à tous, hors catégorie.
+pub(super) fn simple(nom: String, genre: GenreSalon) -> CreationSalon {
+    CreationSalon { nom, genre, categorie: None, reserve_a: None, places: None }
 }
 
 /// Ajoute le serveur avec un salon texte et un vocal ; rend le salon texte.
@@ -65,8 +58,8 @@ pub(super) fn ajouter_serveur(
     let id = IdServeur(etat.serveurs.iter().map(|s| s.id.0).max().unwrap_or(0) + 1);
     etat.serveurs.push(Serveur { id, nom, image, ambiance });
     etat.membres.push(Membre { serveur: id, utilisateur: etat.moi, role, arrive_le: 0 });
-    let texte = ajouter_salon(etat, id, "général".into(), GenreSalon::Texte);
-    ajouter_salon(etat, id, "Le salon".into(), GenreSalon::Vocal { decor: Decor::Salon });
+    let texte = ajouter_salon(etat, id, simple("général".into(), GenreSalon::Texte));
+    ajouter_salon(etat, id, simple("Le salon".into(), GenreSalon::Vocal { decor: Decor::Salon }));
     (id, texte)
 }
 
@@ -233,7 +226,7 @@ mod tests {
             Ambiance::Cassis,
             Role::Proprietaire,
         );
-        let clips = ajouter_salon(&mut etat, serveur, "clips".into(), GenreSalon::Texte);
+        let clips = ajouter_salon(&mut etat, serveur, simple("clips".into(), GenreSalon::Texte));
         deplacer_salon(&mut etat.salons, clips, general);
         let textes: Vec<_> = etat.salons_de(serveur, false).map(|s| s.id).collect();
         assert_eq!(textes, [clips, general]);

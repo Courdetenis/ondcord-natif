@@ -61,6 +61,10 @@ pub(crate) struct Preferences {
     pub notifier_messages: bool,
     pub notifier_mentions: bool,
     pub notifier_arrivees: bool,
+    /// Catégories repliées, par identifiant.
+    pub replies: BTreeSet<i64>,
+    /// Les salons en silence quittent la colonne.
+    pub masquer_muets: bool,
 }
 
 impl Default for Preferences {
@@ -93,6 +97,8 @@ impl Default for Preferences {
             notifier_messages: true,
             notifier_mentions: true,
             notifier_arrivees: false,
+            replies: BTreeSet::new(),
+            masquer_muets: false,
             // Verr. maj, comme sur la maquette, n'existe pas dans les raccourcis de Windows et
             // changerait la casse à chaque phrase.
             raccourcis: [

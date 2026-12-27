@@ -166,6 +166,11 @@ impl Couleurs {
         vec![contour(couleur, px(4.)), contour(fond, px(2.))]
     }
 
+    /// Fond des menus (`maquettes/html/style2.css`).
+    pub fn fond_menu(&self) -> Hsla {
+        if self.clair { self.blanc } else { rgb(0x1A0A17).into() }
+    }
+
     /// Icône de la ligne choisie sur fond blanc, en mode clair.
     pub fn accent_fort(&self) -> Hsla {
         rgb(0xD63C7E).into()

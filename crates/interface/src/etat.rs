@@ -12,9 +12,9 @@ use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Task, WeakEntity
 use media_api::InfosEncodeur;
 use protocole::{
     Autocollant, Bonhomme, Categorie, ConversationPrivee, Decor, EtatRelation, GenreSalon,
-    GroupeSalons, Horodatage, IdFichier, IdSalon, IdServeur, IdUtilisateur, ImageServeur, Membre,
-    ModificationProfil, Presence, ReglageNotification, Relation, Role, Salon, Serveur, Son,
-    Utilisateur,
+    GroupeSalons, Horodatage, IdCategorie, IdFichier, IdSalon, IdServeur, IdUtilisateur,
+    ImageServeur, Membre, ModificationProfil, Presence, ReglageNotification, Relation, Role, Salon,
+    Serveur, Son, Utilisateur,
 };
 
 use crate::{
@@ -84,8 +84,25 @@ pub enum Superposition {
     /// La même fenêtre, sur « J'ai un code ».
     Rejoindre,
     CreerSalon,
+    /// La même fenêtre, dans une catégorie ; `true` : sur « Vocal ».
+    CreerSalonDans(Option<IdCategorie>, bool),
+    ModifierSalon(IdSalon),
+    /// Nom d'une catégorie : `None` pour en créer une.
+    NomCategorie(Option<IdCategorie>),
+    Confirmer(Confirmer),
     Inviter,
     Profil(IdUtilisateur),
+}
+
+/// Ce qui ne se fait qu'après un second clic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirmer {
+    Salon(IdSalon),
+    Categorie(IdCategorie),
+    Quitter(IdServeur),
+    Exclure(IdServeur, IdUtilisateur),
+    Bannir(IdServeur, IdUtilisateur),
+    Proprietaire(IdServeur, IdUtilisateur),
 }
 
 /// Une personne présente dans un salon vocal.
@@ -132,6 +149,8 @@ pub struct Etat {
     pub(crate) reglages: Vec<ReglageNotification>,
     /// Messages non lus, par salon.
     pub non_lus: Vec<(IdSalon, u32)>,
+    /// Parmi eux, ceux qui me mentionnent.
+    pub(crate) mentions: Vec<(IdSalon, u32)>,
     pub presents: Vec<Present>,
     /// Le salon vocal où je suis.
     pub vocal: Option<IdSalon>,
@@ -182,6 +201,7 @@ impl Etat {
             categories: Vec::new(),
             reglages: Vec::new(),
             non_lus: Vec::new(),
+            mentions: Vec::new(),
             presents: Vec::new(),
             vocal: None,
             appel: EtatAppel::default(),

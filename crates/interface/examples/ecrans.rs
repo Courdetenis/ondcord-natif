@@ -7,8 +7,8 @@
 use std::{path::PathBuf, time::Duration};
 
 use gpui_kit::{
-    HeadlessAppContext, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, base::Root,
-    point, prelude::*, px, size,
+    HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
+    base::Root, point, prelude::*, px, size,
 };
 use interface::{Ressources, application::Application, ecrans, theme};
 use protocole::Ambiance;
@@ -64,22 +64,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dessiner(&mut cx, 5)?;
         let mut reste = scene.clics.len();
         for (x, y) in scene.clics {
-            let position = point(px(*x), px(*y));
+            // `x` négatif : clic droit. `y` négatif : survol sans clic.
+            let position = point(px(x.abs()), px(y.abs()));
+            let button = if *x < 0. { MouseButton::Right } else { MouseButton::Left };
+            let survol = *y < 0.;
             cx.update_window(fenetre, |_, window, cx| {
                 let evenements = [
                     PlatformInput::MouseMove(MouseMoveEvent { position, ..Default::default() }),
                     PlatformInput::MouseDown(MouseDownEvent {
                         position,
+                        button,
                         click_count: 1,
                         ..Default::default()
                     }),
                     PlatformInput::MouseUp(MouseUpEvent {
                         position,
+                        button,
                         click_count: 1,
                         ..Default::default()
                     }),
                 ];
-                for evenement in evenements {
+                for evenement in evenements.into_iter().take(if survol { 1 } else { 3 }) {
                     window.dispatch_event(evenement, cx);
                 }
             })?;
