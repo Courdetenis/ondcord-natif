@@ -156,6 +156,9 @@ pub(crate) fn appliquer(etat: &Entity<Etat>, contenu: ContenuEvenement, cx: &mut
                 depot.update(cx, |d, _| _ = d.fils.remove(salon));
             }
             etat.update(cx, |etat, cx| {
+                if let Some(son) = etat.son_du_vocal(&autre) {
+                    crate::sons::jouer(son, cx);
+                }
                 if let ContenuEvenement::VocalRejoint { presence } = &autre {
                     etat.notifier_arrivee(presence.utilisateur, presence.salon, cx);
                 }
@@ -899,6 +902,31 @@ mod tests {
         assert_eq!(bulles().len(), 1, "suivies, elles disparaissent");
         etat.update(cx, |e, cx| e.oublier(None, cx));
         assert!(bulles().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn mon_salon_vocal_s_entend(cx: &mut TestAppContext) {
+        use crate::sons::essais::joues;
+        use audio::SonApplication::{Arrivee, Depart, Partage};
+        let etat = rempli(complet(), cx);
+        etat.update(cx, |e, _| e.presents.clear());
+        let rejoint = |qui| ContenuEvenement::VocalRejoint { presence: presence(qui, VOCAL) };
+        let quitte = |qui| ContenuEvenement::VocalQuitte { salon: VOCAL, utilisateur: qui };
+        let partage = || {
+            let mut presence = presence(ZOE, VOCAL);
+            presence.etat.partage = true;
+            ContenuEvenement::VocalChange { presence }
+        };
+        joues();
+        suivre(&etat, rejoint(ZOE), cx);
+        suivre(&etat, quitte(ZOE), cx);
+        assert!(joues().is_empty(), "je n'y suis pas");
+        etat.update(cx, |e, _| e.vocal = Some(VOCAL));
+        for contenu in [rejoint(MOI), rejoint(ZOE), partage(), partage(), quitte(ZOE), quitte(MOI)]
+        {
+            suivre(&etat, contenu, cx);
+        }
+        assert_eq!(joues(), [Arrivee, Partage, Depart]);
     }
 
     #[gpui_kit::test]

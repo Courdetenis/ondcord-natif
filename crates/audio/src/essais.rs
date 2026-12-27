@@ -534,8 +534,13 @@ fn le_mixage_suit_les_volumes_sans_allouer() {
     // Sourdine : voix et soundboard.
     commun.volume_voix.ecrire(1.0);
     commun.sourdine.store(true, Relaxed);
-    sons.jouer(son);
+    sons.jouer(son.clone());
     assert!(entendre() < -100.0);
+    // Un son de l'application s'entend quand même, à son propre volume.
+    entendre();
+    commun.volume_sons.ecrire(0.0);
+    sons.jouer_application(son, 0.5);
+    pres(entendre(), seul - 6.0);
 }
 
 #[test]

@@ -529,7 +529,7 @@ fn voix_pendant_un_partage_avec_son() {
     attendre(&mut signaux_b, 10, |s| *s == Signal::Connecte);
     let (dit, entendu) = (Oreille::new("a-bouche"), Oreille::new("b-sortie"));
     dormir(1.0);
-    let mut mesurer = |nom: &str| {
+    let mesurer = |nom: &str| {
         let depuis = maintenant();
         let parole = parler("a-bouche", voix(5, 130.0, 20.0, -12.0));
         dormir(20.0);

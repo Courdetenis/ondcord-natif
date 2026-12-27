@@ -21,6 +21,7 @@ mod essais;
 mod mixage;
 mod natif;
 mod salon;
+mod sons_application;
 mod traitement;
 
 pub use decodage::{lire_fichier, lire_opus};
@@ -29,6 +30,7 @@ use futures_channel::mpsc::{UnboundedReceiver, unbounded};
 use media_api::*;
 use mixage::Sons;
 use protocole::AccesVocal;
+pub use sons_application::SonApplication;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -97,6 +99,12 @@ impl Appel {
     /// ne prolonge pas l'appel.
     pub fn salon(&self) -> Option<Arc<livekit::Room>> {
         self.commun.salon().clone()
+    }
+
+    /// Par le même mixage que les voix, donc connu de l'anti-écho. S'entend même en sourdine.
+    /// `volume` : de 0 à 2.
+    pub fn jouer_application(&mut self, son: SonApplication, volume: f32) {
+        self.sons.jouer_application(son.echantillons(), volume);
     }
 
     /// Écoute ou non le son du partage de cette personne, au volume de `Canal::Partages`. Vaut

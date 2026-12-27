@@ -11,17 +11,24 @@ use std::sync::atomic::Ordering::Relaxed;
 const RESERVE: f64 = 40.0;
 const SONS_MAX: usize = 16;
 
+/// Un son à jouer. `application` : le volume d'un son de l'application, que ni la sourdine ni le
+/// volume de la soundboard ne changent.
+struct Demande {
+    son: Arc<[f32]>,
+    application: Option<f32>,
+}
+
 /// Bout interface de la soundboard.
 pub struct Sons {
-    demandes: Producer<Arc<[f32]>>,
+    demandes: Producer<Demande>,
     finis: Consumer<Arc<[f32]>>,
 }
 
 /// Bout audio de la soundboard.
 pub struct Lecture {
-    demandes: Consumer<Arc<[f32]>>,
+    demandes: Consumer<Demande>,
     finis: Producer<Arc<[f32]>>,
-    en_cours: [Option<(Arc<[f32]>, usize)>; SONS_MAX],
+    en_cours: [Option<(Demande, usize)>; SONS_MAX],
 }
 
 pub fn sons() -> (Sons, Lecture) {
@@ -36,10 +43,18 @@ pub fn sons() -> (Sons, Lecture) {
 
 impl Sons {
     pub fn jouer(&mut self, son: Arc<[f32]>) {
+        self.demander(Demande { son, application: None });
+    }
+
+    pub fn jouer_application(&mut self, son: Arc<[f32]>, volume: f32) {
+        self.demander(Demande { son, application: Some(volume.clamp(0.0, 2.0)) });
+    }
+
+    fn demander(&mut self, demande: Demande) {
         // La mémoire des sons finis se rend ici, pas dans le fil audio.
         while self.finis.pop().is_ok() {}
         // File pleine : 16 sons attendent déjà.
-        let _ = self.demandes.push(son);
+        let _ = self.demandes.push(demande);
     }
 
     /// Vrai dès qu'un son est joué jusqu'au bout, jusqu'au prochain [`Sons::jouer`].
@@ -51,22 +66,23 @@ impl Sons {
 impl Lecture {
     fn prendre_demandes(&mut self) {
         while let Some(place) = self.en_cours.iter_mut().find(|p| p.is_none()) {
-            let Ok(son) = self.demandes.pop() else { return };
-            *place = Some((son, 0));
+            let Ok(demande) = self.demandes.pop() else { return };
+            *place = Some((demande, 0));
         }
     }
 
     fn ajouter(&mut self, melange: &mut [f32], gain: Rampe) {
         for place in &mut self.en_cours {
-            let Some((son, lu)) = place else { continue };
-            for ((y, x), g) in melange.iter_mut().zip(&son[*lu..]).zip(gain.clone()) {
+            let Some((Demande { son, application }, lu)) = place else { continue };
+            let gain = application.map_or_else(|| gain.clone(), Rampe::fixe);
+            for ((y, x), g) in melange.iter_mut().zip(&son[*lu..]).zip(gain) {
                 *y += g * x;
             }
             *lu += melange.len();
             if *lu >= son.len()
-                && let Some((son, _)) = place.take()
+                && let Some((fini, _)) = place.take()
             {
-                let _ = self.finis.push(son);
+                let _ = self.finis.push(fini.son);
             }
         }
     }
@@ -80,6 +96,10 @@ pub struct Rampe {
 }
 
 impl Rampe {
+    fn fixe(gain: f32) -> Self {
+        Self { gain, pas: 0.0 }
+    }
+
     /// `actuel` prend la valeur de `cible`, atteinte au bout de `trames`.
     pub fn vers(actuel: &mut f32, cible: f32, trames: usize) -> Self {
         let depart = std::mem::replace(actuel, cible);

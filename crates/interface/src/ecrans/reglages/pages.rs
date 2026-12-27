@@ -24,6 +24,7 @@ use crate::{
     ecrans::partage::texte_du_son,
     etat::{Ecran, Etat, Superposition},
     jetons::{self, e},
+    sons::FAMILLES,
     theme::couleurs,
 };
 
@@ -546,10 +547,25 @@ impl Reglages {
     }
 
     pub(super) fn notifications(&self, cx: &Context<Self>) -> AnyElement {
+        let familles = FAMILLES.iter().enumerate().map(|(i, (nom, detail))| {
+            let vue = cx.entity();
+            let controle = Interrupteur::new(("son", i), *nom, self.sons_familles[i]).on_change(
+                move |v, _, cx| {
+                    vue.update(cx, |this, cx| {
+                        this.sons_familles[i] = v;
+                        this.garder(cx);
+                        cx.notify();
+                    });
+                },
+            );
+            ligne(*nom, *detail, controle, cx)
+        });
+        let silence = "Rien ne s'affiche en « ne pas déranger », ni pour le salon que tu lis. Un \
+                       clic droit sur un serveur ou un salon règle ce qui prévient";
         page("Notifications")
             .child(self.bascule(
-                "Messages privés",
-                "Une notification à chaque message reçu",
+                "Messages",
+                "En privé et dans tes serveurs",
                 |v| &mut v.notifier_messages,
                 self.notifier_messages,
                 cx,
@@ -568,19 +584,17 @@ impl Reglages {
                 self.notifier_arrivees,
                 cx,
             ))
-            // Pas encore faits : la ligne ne paraît que sur les photos d'exemple.
-            .when(!self.reel, |d| {
-                d.child(self.bascule(
-                    "Sons de l'application",
-                    "Arrivées, départs et messages",
-                    |v| &mut v.sons,
-                    self.sons,
-                    cx,
-                ))
-            })
-            .when(self.reel, |d| {
-                let texte = "Rien ne s'affiche en « ne pas déranger », ni pour le salon que tu lis";
-                d.child(explication(texte, cx).mt(e(3.)))
+            .child(explication(silence, cx).mt(e(3.)))
+            .child(titre_section("Sons de l'application").mt(e(8.)))
+            .child(self.bascule(
+                "Jouer les sons",
+                "De petites notes pour ce qui se passe autour de toi",
+                |v| &mut v.sons,
+                self.sons,
+                cx,
+            ))
+            .when(self.sons, |d| {
+                d.child(volume("Volume des sons", &self.volume_application, cx)).children(familles)
             })
             .into_any_element()
     }

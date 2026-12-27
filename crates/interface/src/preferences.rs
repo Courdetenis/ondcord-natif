@@ -61,6 +61,11 @@ pub(crate) struct Preferences {
     pub notifier_messages: bool,
     pub notifier_mentions: bool,
     pub notifier_arrivees: bool,
+    /// Les sons de l'application, puis chaque famille de [`crate::sons::FAMILLES`].
+    pub sons: bool,
+    pub sons_familles: [bool; 6],
+    /// En pourcentage.
+    pub volume_application: f32,
 }
 
 impl Default for Preferences {
@@ -93,6 +98,9 @@ impl Default for Preferences {
             notifier_messages: true,
             notifier_mentions: true,
             notifier_arrivees: false,
+            sons: true,
+            sons_familles: [true; 6],
+            volume_application: 70.,
             // Verr. maj, comme sur la maquette, n'existe pas dans les raccourcis de Windows et
             // changerait la casse à chaque phrase.
             raccourcis: [

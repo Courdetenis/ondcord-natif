@@ -160,6 +160,7 @@ pub(crate) trait Moteur: MoteurAudio {
         None
     }
     fn ecouter_partage(&self, _utilisateur: i64, _actif: bool) {}
+    fn jouer_application(&mut self, _son: audio::SonApplication, _volume: f32) {}
 }
 
 impl Moteur for audio::Appel {
@@ -169,6 +170,9 @@ impl Moteur for audio::Appel {
     }
     fn ecouter_partage(&self, utilisateur: i64, actif: bool) {
         self.ecouter_partage(utilisateur, actif);
+    }
+    fn jouer_application(&mut self, son: audio::SonApplication, volume: f32) {
+        self.jouer_application(son, volume);
     }
 }
 
@@ -224,6 +228,9 @@ impl Etat {
             // Le serveur l'annonce aussi, avec le reste de l'état de la personne.
             SignalVideo::Publiee { .. } | SignalVideo::Retiree { .. } => return,
             SignalVideo::PartageDemarre { source: _, encodeur } => {
+                if !self.appel.partage {
+                    crate::sons::jouer(audio::SonApplication::Partage, cx);
+                }
                 if !encodeur.materiel {
                     let phrase = match &self.encodeur {
                         Some(avant) if avant.materiel => {

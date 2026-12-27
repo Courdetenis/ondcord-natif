@@ -96,6 +96,7 @@ impl Application {
             etat.fenetre_active = window.is_window_active();
             etat.fenetre_visible = window.is_visible();
         });
+        crate::sons::brancher(etat.downgrade(), cx);
         let suivi = etat.clone();
         cx.spawn(async move |_, cx| {
             while let Some(nouvelle) = nouvelles.next().await {

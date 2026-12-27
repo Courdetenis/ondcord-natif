@@ -169,6 +169,9 @@ impl Etat {
         let (Some(ligne), Some(salon)) = (&mut self.ligne, self.vocal) else { return };
         match signal {
             Signal::Connecte => {
+                if ligne.phase == Phase::Entree {
+                    crate::sons::jouer(audio::SonApplication::Arrivee, cx);
+                }
                 ligne.phase = Phase::Dedans;
                 // Sans attendre que LiveKit prévienne le serveur, qui préviendra tout le monde.
                 let moi = self.moi;

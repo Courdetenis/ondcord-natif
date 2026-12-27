@@ -292,6 +292,9 @@ impl Etat {
     }
 
     pub fn raccrocher(&mut self, cx: &mut Context<Self>) {
+        if self.ligne.is_some() {
+            crate::sons::jouer(audio::SonApplication::Depart, cx);
+        }
         self.quitter_ligne();
         (self.vocal, self.petit) = (None, None);
         if matches!(self.ecran, Ecran::Vocal(_) | Ecran::Partage(..)) {
@@ -318,6 +321,18 @@ impl Etat {
     }
 
     fn regler_coupures(&mut self, micro: bool, casque: bool, cx: &mut Context<Self>) {
+        if self.client.is_some() {
+            use audio::SonApplication as Son;
+            crate::sons::jouer(
+                match (casque != self.appel.casque_coupe, casque, micro) {
+                    (true, true, _) => Son::CasqueCoupe,
+                    (true, false, _) => Son::CasqueRetabli,
+                    (false, _, true) => Son::MicroCoupe,
+                    (false, _, false) => Son::MicroRetabli,
+                },
+                cx,
+            );
+        }
         (self.appel.micro_coupe, self.appel.casque_coupe) = (micro, casque);
         let moi = self.moi;
         for p in self.presents.iter_mut().filter(|p| p.id == moi) {
