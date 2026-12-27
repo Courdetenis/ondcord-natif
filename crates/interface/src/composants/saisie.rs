@@ -211,7 +211,7 @@ impl Render for Saisie {
                     .when(self.longueur > COMPTEUR_DES, |d| {
                         d.child(
                             div()
-                                .when(trop, |d| d.text_color(c.danger))
+                                .when(trop, |d| d.text_color(c.erreur))
                                 .child(format!("{} / {MESSAGE_MAX}", self.longueur)),
                         )
                     }),

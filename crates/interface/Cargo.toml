@@ -15,11 +15,23 @@ client-reseau.workspace = true
 futures = "0.3.34"
 jiff = "1.1.1"
 gpui-kit.workspace = true
+# La version de GPUI Kit, avec les formats des photos de profil et des aperçus de GIF.
+image = { version = "=0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 media-api.workspace = true
 protocole.workspace = true
+rendu-video.workspace = true
 salon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# La version de GPUI, pour la page Performances.
+sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
+video.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+capture-linux.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+capture-windows.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

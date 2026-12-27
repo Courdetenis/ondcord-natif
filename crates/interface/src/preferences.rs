@@ -11,10 +11,13 @@ use gpui_kit::{
     base::{ReduceMotionPreference, set_reduce_motion_preference},
 };
 use media_api::{OuvertureMicro, ProfilEcoute, ReductionBruit, ReglagesAudio};
-use protocole::Ambiance;
+use protocole::{Ambiance, Gif};
 use serde::{Deserialize, Serialize};
 
-use crate::theme::{self, Mode};
+use crate::{
+    bureau::PARLER,
+    theme::{self, Mode},
+};
 
 /// Un champ ajouté plus tard prend sa valeur par défaut dans un ancien fichier.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -40,6 +43,21 @@ pub(crate) struct Preferences {
     pub animations_reduites: Option<bool>,
     /// Personnes coupées pour moi seul.
     pub muets: BTreeSet<i64>,
+    /// Identifiant de la caméra ; absent : la première.
+    pub camera: Option<String>,
+    pub camera_coupee: bool,
+    /// Derniers choix de la fenêtre de partage : 1080p, 60 images par seconde, son du jeu.
+    pub partage_haut: bool,
+    pub partage_fluide: bool,
+    pub partage_son: bool,
+    pub gifs_recents: Vec<Gif>,
+    /// Le micro s'ouvre avec une touche plutôt qu'à la voix.
+    pub touche_parler: bool,
+    /// Dans l'ordre de [`crate::bureau::ACTIONS`], avec l'écriture de GPUI : `alt-1`.
+    pub raccourcis: [Option<String>; 5],
+    pub notifier_messages: bool,
+    pub notifier_mentions: bool,
+    pub notifier_arrivees: bool,
 }
 
 impl Default for Preferences {
@@ -58,6 +76,26 @@ impl Default for Preferences {
             personnes: BTreeMap::new(),
             animations_reduites: None,
             muets: BTreeSet::new(),
+            camera: None,
+            camera_coupee: true,
+            partage_haut: true,
+            partage_fluide: true,
+            partage_son: true,
+            gifs_recents: Vec::new(),
+            touche_parler: false,
+            notifier_messages: true,
+            notifier_mentions: true,
+            notifier_arrivees: false,
+            // Verr. maj, comme sur la maquette, n'existe pas dans les raccourcis de Windows et
+            // changerait la casse à chaque phrase.
+            raccourcis: [
+                Some("ctrl-shift-m"),
+                Some("ctrl-shift-d"),
+                Some("f8"),
+                Some("alt-1"),
+                None,
+            ]
+            .map(|t| t.map(str::to_owned)),
         }
     }
 }
@@ -73,8 +111,12 @@ impl Preferences {
                 1 => ReductionBruit::Douce,
                 _ => ReductionBruit::Forte,
             },
-            // shortcut: pas de touche pour parler tant que les raccourcis globaux ne sont pas branchés.
-            ouverture: OuvertureMicro::Voix,
+            // Sans touche choisie, le micro ne s'ouvrirait jamais.
+            ouverture: if self.touche_parler && self.raccourcis[PARLER].is_some() {
+                OuvertureMicro::Touche
+            } else {
+                OuvertureMicro::Voix
+            },
             gain_automatique: self.gain_automatique,
             niveau_micro: self.niveau_micro / 100.,
         }

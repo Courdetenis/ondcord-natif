@@ -12,8 +12,10 @@
 mod apm;
 mod appareils;
 mod chaine;
+mod decodage;
 #[cfg(test)]
 mod essai_appel;
+mod essai_micro;
 #[cfg(test)]
 mod essais;
 mod mixage;
@@ -21,23 +23,25 @@ mod natif;
 mod salon;
 mod traitement;
 
-use apm::ReglagesApm;
-use appareils::Cibles;
+pub use decodage::{lire_fichier, lire_opus};
+pub use essai_micro::{EssaiMicro, jouer_hors_appel};
 use futures_channel::mpsc::{UnboundedReceiver, unbounded};
 use media_api::*;
 use mixage::Sons;
 use protocole::AccesVocal;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
+use traitement::Commandes;
 
 /// Un appel en cours. Le lâcher raccroche et rend les appareils.
 pub struct Appel {
     commun: Arc<Commun>,
-    apm: mpsc::Sender<ReglagesApm>,
-    cibles: mpsc::Sender<Cibles>,
+    commandes: Commandes,
     sons: Sons,
+    partages: UnboundedSender<(i64, bool)>,
     /// Le lâcher raccroche.
     _fin: oneshot::Sender<()>,
 }
@@ -65,16 +69,14 @@ impl Appel {
         let (signaux, recus) = unbounded();
         let commun = Arc::new(Commun::default());
         commun.regler(&reglages);
-        let (apm, ordres_apm) = mpsc::channel();
-        let (cibles, ordres_cibles) = mpsc::channel();
+        let (commandes, ordres) = traitement::commandes(&reglages);
         let (sons, lecture) = mixage::sons();
+        let (partages, ordres_partages) = tokio::sync::mpsc::unbounded_channel();
         let (fin, fini) = oneshot::channel();
         let depart = salon::Depart {
             acces,
-            apm: (&reglages).into(),
-            cibles: (&reglages).into(),
-            ordres_apm,
-            ordres_cibles,
+            ordres,
+            ordres_partages,
             lecture,
             commun: commun.clone(),
             signaux: signaux.clone(),
@@ -84,7 +86,24 @@ impl Appel {
         if fil.spawn(move || salon::tenir(depart)).is_err() {
             let _ = signaux.unbounded_send(Signal::Coupe("Le vocal ne démarre pas.".into()));
         }
-        (Appel { commun, apm, cibles, sons, _fin: fin }, recus)
+        (Appel { commun, commandes, sons, partages, _fin: fin }, recus)
+    }
+
+    /// Présent une fois connecté, jusqu'à la fin de l'appel. `video` y publie et s'y abonne, avec
+    /// `Room::subscribe`.
+    ///
+    /// Le salon n'abonne à rien tout seul : `set_subscribed(true)` est à demander par piste.
+    /// `set_subscribed` et `publish_track` paniquent hors d'un contexte tokio. Garder cette valeur
+    /// ne prolonge pas l'appel.
+    pub fn salon(&self) -> Option<Arc<livekit::Room>> {
+        self.commun.salon().clone()
+    }
+
+    /// Écoute ou non le son du partage de cette personne, au volume de `Canal::Partages`. Vaut
+    /// aussi pour ses partages suivants, et se demande même avant la connexion.
+    pub fn ecouter_partage(&self, utilisateur: i64, actif: bool) {
+        // Appel déjà coupé : plus rien à écouter.
+        let _ = self.partages.send((utilisateur, actif));
     }
 }
 
@@ -96,9 +115,7 @@ impl MoteurAudio for Appel {
     /// Un appareil débranché est remplacé par celui par défaut, sans erreur.
     fn regler(&mut self, reglages: ReglagesAudio) -> Resultat<()> {
         self.commun.regler(&reglages);
-        // Appel déjà coupé : plus rien à régler.
-        let _ = self.apm.send((&reglages).into());
-        let _ = self.cibles.send((&reglages).into());
+        self.commandes.regler(&reglages);
         Ok(())
     }
 
@@ -111,6 +128,8 @@ impl MoteurAudio for Appel {
         self.commun.sourdine.store(active, Relaxed);
     }
 
+    /// Ce qui est dit jusqu'à 150 ms avant l'appui part aussi ; le relâchement laisse 200 ms pour
+    /// finir le mot.
     fn touche_parler(&mut self, appuyee: bool) {
         self.commun.touche_appuyee.store(appuyee, Relaxed);
     }
@@ -121,17 +140,12 @@ impl MoteurAudio for Appel {
             Canal::Voix => self.commun.volume_voix.ecrire(volume),
             Canal::Soundboard => self.commun.volume_sons.ecrire(volume),
             Canal::Personne(id) => self.commun.personne(id).volume.ecrire(volume),
-            // shortcut: le son des partages n'est pas reçu, à brancher avec le partage d'écran
-            Canal::Partages => {}
+            Canal::Partages => self.commun.volume_partages.ecrire(volume),
         }
     }
 
     fn niveaux_micro(&self) -> NiveauxMicro {
-        NiveauxMicro {
-            capte: self.commun.capte.vider(),
-            envoye: self.commun.envoye.vider(),
-            parle: self.commun.parle.load(Relaxed),
-        }
+        self.commun.niveaux()
     }
 
     fn niveau_personne(&self, utilisateur: i64) -> f32 {
@@ -145,7 +159,11 @@ impl MoteurAudio for Appel {
 
 /// Peut prendre quelques dizaines de millisecondes.
 pub fn peripheriques() -> Resultat<Peripheriques> {
-    natif::lister().map_err(|erreur| ErreurMedia::Systeme(format!("{erreur:#}")))
+    natif::lister().map_err(panne)
+}
+
+fn panne(erreur: anyhow::Error) -> ErreurMedia {
+    ErreurMedia::Systeme(format!("{erreur:#}"))
 }
 
 /// Un `f32` partagé sans verrou.
@@ -186,6 +204,7 @@ struct Commun {
     niveau_micro: Reel,
     volume_voix: Reel,
     volume_sons: Reel,
+    volume_partages: Reel,
     capte: Reel,
     envoye: Reel,
     parle: AtomicBool,
@@ -195,6 +214,8 @@ struct Commun {
     termine: AtomicBool,
     /// Jamais pris par le fil audio.
     personnes: Mutex<HashMap<i64, Arc<Personne>>>,
+    /// Jamais pris par le fil audio.
+    salon: Mutex<Option<Arc<livekit::Room>>>,
 }
 
 impl Default for Commun {
@@ -207,12 +228,14 @@ impl Default for Commun {
             niveau_micro: Reel::new(1.0),
             volume_voix: Reel::new(1.0),
             volume_sons: Reel::new(1.0),
+            volume_partages: Reel::new(1.0),
             capte: Reel::new(0.0),
             envoye: Reel::new(0.0),
             parle: AtomicBool::new(false),
             dernier_micro: AtomicI64::new(i64::MIN / 2),
             termine: AtomicBool::new(false),
             personnes: Mutex::default(),
+            salon: Mutex::default(),
         }
     }
 }
@@ -223,8 +246,20 @@ impl Commun {
         self.par_touche.store(reglages.ouverture == OuvertureMicro::Touche, Relaxed);
     }
 
+    fn niveaux(&self) -> NiveauxMicro {
+        NiveauxMicro {
+            capte: self.capte.vider(),
+            envoye: self.envoye.vider(),
+            parle: self.parle.load(Relaxed),
+        }
+    }
+
     fn personnes(&self) -> MutexGuard<'_, HashMap<i64, Arc<Personne>>> {
         self.personnes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn salon(&self) -> MutexGuard<'_, Option<Arc<livekit::Room>>> {
+        self.salon.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn personne(&self, id: i64) -> Arc<Personne> {

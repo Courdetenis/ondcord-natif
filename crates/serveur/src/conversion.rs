@@ -1,7 +1,9 @@
 //! Sons de la soundboard : décodés, découpés, ramenés au volume commun, réécrits en Ogg Opus.
 //!
 //! Le fichier d'origine peut être long ou piégé : seule la partie demandée est gardée en mémoire,
-//! et le calcul s'arrête au bout de [`CALCUL_MAX`].
+//! et le calcul s'arrête au bout de [`CALCUL_MAX`]. Les décodeurs réservent de la mémoire avant de
+//! lire le premier paquet, jusqu'à 4 Go pour un Vorbis de quelques Ko : ils tournent dans un
+//! processus à part, borné par le système et sans aucun secret.
 
 use anyhow::{Context, bail, ensure};
 use ebur128::{EbuR128, Mode};
@@ -9,8 +11,12 @@ use ogg::{PacketWriteEndInfo, PacketWriter};
 use opus::{Application, Bitrate, Channels};
 use protocole::limites::{SON_PLAFOND_DBTP, SON_VOLUME_LUFS};
 use std::{
+    env,
     f64::consts::PI,
+    fs::File,
     io::Cursor,
+    path::Path,
+    process::Command,
     time::{Duration, Instant},
 };
 use symphonia::core::{
@@ -33,8 +39,63 @@ const DEBIT: i32 = 96_000;
 /// Il faut 400 ms pour mesurer un volume : un son plus court est mesuré en boucle.
 const MESURE_MIN: usize = 19_200;
 
+#[cfg(unix)]
+const MEMOIRE_MAX: u64 = 512 * 1024 * 1024;
+/// Commande interne du serveur, voir [`enfant`].
+pub const COMMANDE: &str = "convertir-son";
+const DUREE: &str = "duree_ms=";
+
+/// Convertit `entree` dans `sortie` et rend la durée, sans risque pour le serveur.
+pub fn convertir_a_part(
+    entree: &Path,
+    sortie: &Path,
+    debut_ms: u32,
+    fin_ms: u32,
+) -> anyhow::Result<u32> {
+    let mut commande = Command::new(env::current_exe()?);
+    #[cfg(not(test))]
+    commande.arg(COMMANDE);
+    #[cfg(test)]
+    commande.args(["conversion::tests::processus", "--exact", "--ignored", "--nocapture"]);
+    let fini = commande
+        .env_clear()
+        .env("ENTREE", entree)
+        .env("SORTIE", sortie)
+        .env("DEBUT_MS", debut_ms.to_string())
+        .env("FIN_MS", fin_ms.to_string())
+        .output()?;
+    if !fini.status.success() {
+        let erreurs = String::from_utf8_lossy(&fini.stderr);
+        bail!("{} : {}", fini.status, erreurs.trim());
+    }
+    let texte = String::from_utf8(fini.stdout)?;
+    let duree = texte.lines().find_map(|l| l.strip_prefix(DUREE)).context("durée absente")?;
+    Ok(duree.parse()?)
+}
+
+/// Le processus lancé par [`convertir_a_part`]. Dépasser une borne le tue, lui seul.
+pub fn enfant() -> anyhow::Result<()> {
+    #[cfg(unix)]
+    {
+        use rustix::process::{Resource, Rlimit, setrlimit};
+        for (ressource, max) in [
+            (Resource::As, MEMOIRE_MAX),
+            (Resource::Cpu, CALCUL_MAX.as_secs() + 10),
+            (Resource::Core, 0),
+        ] {
+            setrlimit(ressource, Rlimit { current: Some(max), maximum: Some(max) })?;
+        }
+    }
+    let nombre = |nom| anyhow::Ok(env::var(nom)?.parse::<u32>()?);
+    let entree = File::open(env::var_os("ENTREE").context("ENTREE absente")?)?;
+    let (opus, duree) = convertir(entree, nombre("DEBUT_MS")?, nombre("FIN_MS")?)?;
+    std::fs::write(env::var_os("SORTIE").context("SORTIE absente")?, opus)?;
+    println!("\n{DUREE}{duree}");
+    Ok(())
+}
+
 /// Le son découpé en Ogg Opus 48 kHz mono, et sa durée.
-pub fn convertir(
+fn convertir(
     source: impl MediaSource + 'static,
     debut_ms: u32,
     fin_ms: u32,
@@ -317,6 +378,73 @@ mod tests {
         }
         let ultrason = reechantillonner(&sinus(96_000, 30_000.0, 0.5, 200), 96_000);
         assert!(amplitude(&ultrason) < 0.001);
+    }
+
+    /// Lancé par [`convertir_a_part`] pendant les essais.
+    #[test]
+    #[ignore = "processus des autres essais"]
+    fn processus() {
+        enfant().unwrap();
+    }
+
+    #[cfg(unix)]
+    /// Un Vorbis valide, avec des tables de 16 Mo ajoutées devant les siennes.
+    fn bombe() -> Vec<u8> {
+        let mut lecteur = ogg::PacketReader::new(Cursor::new(VORBIS));
+        let mut sortie = PacketWriter::new(Vec::new());
+        let mut rang = 0;
+        while let Some(paquet) = lecteur.read_packet().unwrap() {
+            let (fin, position) = (paquet.last_in_stream(), paquet.absgp_page());
+            let mut donnees = paquet.data;
+            if rang == 2 {
+                let bits_de = |v: u64, n: u32| (0..n).map(move |i| v >> i & 1 == 1);
+                let ajoutees = 255 - usize::from(donnees[7]);
+                let mut bits: Vec<bool> = Vec::new();
+                for _ in 0..ajoutees {
+                    // Signature, 31 dimensions, 131 072 entrées, longueurs triées, toutes de 17.
+                    for (v, n) in [(0x56_4342, 24), (31, 16), (1 << 17, 24), (1, 1), (16, 5)] {
+                        bits.extend(bits_de(v, n));
+                    }
+                    // Les 131 072 d'un coup, puis des vecteurs d'une seule valeur d'un bit.
+                    for (v, n) in [(1 << 17, 18), (1, 4), (0, 32), (0, 32), (0, 4), (0, 1), (0, 1)]
+                    {
+                        bits.extend(bits_de(v, n));
+                    }
+                }
+                bits.extend(donnees[8..].iter().flat_map(|o| bits_de((*o).into(), 8)));
+                donnees.truncate(7);
+                donnees.push(255);
+                donnees.extend(
+                    bits.chunks(8)
+                        .map(|c| c.iter().enumerate().fold(0, |o, (i, b)| o | u8::from(*b) << i)),
+                );
+            }
+            let suite = match (rang < 3, fin) {
+                (_, true) => PacketWriteEndInfo::EndStream,
+                (true, _) => PacketWriteEndInfo::EndPage,
+                _ => PacketWriteEndInfo::NormalPacket,
+            };
+            sortie.write_packet(donnees, 1, suite, position).unwrap();
+            rang += 1;
+        }
+        sortie.into_inner()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bombe_arretee_sans_toucher_au_serveur() {
+        let dossier = env::temp_dir().join(format!("ondcord-test-son-{}", std::process::id()));
+        std::fs::create_dir_all(&dossier).unwrap();
+        let (entree, sortie) = (dossier.join("entree"), dossier.join("sortie"));
+        std::fs::write(&entree, VORBIS).unwrap();
+        assert_eq!(convertir_a_part(&entree, &sortie, 200, 700).unwrap(), 500);
+        assert!(std::fs::read(&sortie).unwrap().starts_with(b"OggS"));
+        let bombe = bombe();
+        assert!(bombe.len() < 20_000, "{}", bombe.len());
+        std::fs::write(&entree, bombe).unwrap();
+        let erreur = convertir_a_part(&entree, &sortie, 200, 700).unwrap_err().to_string();
+        std::fs::remove_dir_all(&dossier).unwrap();
+        assert!(erreur.contains("memory allocation"), "{erreur}");
     }
 
     /// Un fichier abîmé donne un son ou un refus, jamais une panne ni une attente.

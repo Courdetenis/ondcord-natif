@@ -1,6 +1,6 @@
 //! Le lien entre l'application et le serveur : le seul endroit qui applique ce qui arrive.
 
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf};
 
 use client_reseau::{Client, Nouvelle, Reponse};
 use gpui_kit::{App, Context, Entity, SharedString, Window};
@@ -9,6 +9,7 @@ use protocole::*;
 use crate::{
     ecrans::discussion::Depot,
     etat::{Ecran, Etape, Etat, Present, Superposition},
+    photos::Photo,
 };
 
 /// Attend la réponse sans bloquer l'interface, puis la rend à la vue si elle est toujours là.
@@ -97,8 +98,9 @@ pub(crate) fn recevoir(etat: &Entity<Etat>, nouvelle: Nouvelle, cx: &mut App) {
                 Depot::de(etat, cx).update(cx, |d, cx| d.ecrit(salon, utilisateur, cx));
             }
         }
-        // La soundboard n'est pas encore branchée.
-        Nouvelle::Ephemere(Ephemere::SonJoue { .. }) => {}
+        Nouvelle::Ephemere(Ephemere::SonJoue { salon, son, par }) => {
+            etat.update(cx, |etat, cx| etat.son_joue(salon, son, par, cx));
+        }
         Nouvelle::Liaison(liaison) => etat.update(cx, |etat, cx| {
             if etat.liaison != Some(liaison) {
                 etat.liaison = Some(liaison);
@@ -117,6 +119,9 @@ pub(crate) fn appliquer(etat: &Entity<Etat>, contenu: ContenuEvenement, cx: &mut
         ContenuEvenement::MessageCree { message } => {
             let moi = etat.read(cx).moi;
             let (salon, auteur) = (message.salon, message.auteur);
+            if auteur != moi {
+                etat.update(cx, |etat, cx| etat.notifier_message(&message, cx));
+            }
             depot.update(cx, |d, cx| d.recevoir(message, moi, cx));
             if auteur != moi {
                 etat.update(cx, |etat, cx| {
@@ -150,6 +155,9 @@ pub(crate) fn appliquer(etat: &Entity<Etat>, contenu: ContenuEvenement, cx: &mut
                 depot.update(cx, |d, _| _ = d.fils.remove(salon));
             }
             etat.update(cx, |etat, cx| {
+                if let ContenuEvenement::VocalRejoint { presence } = &autre {
+                    etat.notifier_arrivee(presence.utilisateur, presence.salon, cx);
+                }
                 etat.suivre(autre);
                 etat.verifier(cx);
                 cx.notify();
@@ -175,17 +183,48 @@ fn preparer_images(etat: &Entity<Etat>, cx: &mut App) {
             depot.image(&id, cx);
         }
     });
+    preparer_photos(etat, cx);
+}
+
+/// Demande les photos de profil qui manquent et oublie celles que plus personne ne porte.
+fn preparer_photos(etat: &Entity<Etat>, cx: &mut App) {
+    let voulues: HashSet<_> =
+        etat.read(cx).utilisateurs.iter().filter_map(|u| u.photo.clone()).collect();
+    etat.update(cx, |etat, cx| {
+        let perdues = etat.photos.extract_if(|id, _| !voulues.contains(id));
+        for photo in perdues.filter_map(|(_, photo)| photo).collect::<Vec<_>>() {
+            photo.liberer(cx);
+        }
+        let Some(client) = etat.client.clone() else { return };
+        for id in voulues {
+            if etat.photos.contains_key(&id) {
+                continue;
+            }
+            etat.photos.insert(id.clone(), None);
+            let demande = client.fichier(&id);
+            cx.spawn(async move |etat, cx| {
+                // En cas d'échec le bonhomme reste ; redemandée avec le prochain état complet.
+                let Ok(octets) = demande.await else { return };
+                let lire = async move { Photo::lire(&octets) };
+                let photo = cx.background_executor().spawn(lire).await;
+                let _ = etat.update(cx, |etat, cx| {
+                    if let Some(place) = etat.photos.get_mut(&id) {
+                        *place = photo;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    });
 }
 
 /// Le salon ouvert est lu jusqu'au dernier message, si la fenêtre est devant.
 pub(crate) fn marquer_lu(etat: &Entity<Etat>, cx: &mut App) {
     let lu = etat.read(cx);
-    let salon = match lu.ecran {
-        Ecran::Texte(salon) => Some(salon),
-        Ecran::Prive(avec) => lu.conversation(avec),
-        _ => None,
+    let Some(salon) = lu.salon_montre().filter(|s| lu.fenetre_active && lu.non_lus(*s) > 0) else {
+        return;
     };
-    let Some(salon) = salon.filter(|s| lu.fenetre_active && lu.non_lus(*s) > 0) else { return };
     let client = lu.client.clone();
     let Some(dernier) = Depot::de(etat, cx).read(cx).dernier(salon) else { return };
     if let Some(client) = client {
@@ -215,6 +254,8 @@ impl Etat {
 
     /// Vide tout et revient à l'écran de connexion.
     pub(crate) fn oublier(&mut self, avis: Option<SharedString>, cx: &mut Context<Self>) {
+        self.rendre_touches(cx);
+        self.retirer_bulles();
         let (client, fenetre_active) = (self.client.take(), self.fenetre_active);
         *self = Self { client, avis, fenetre_active, ..Self::new(IdUtilisateur(0), IdServeur(0)) };
         Depot::oublier(cx);
@@ -232,12 +273,14 @@ impl Etat {
 
     /// Remplace tout par l'état du serveur, sans quitter l'écran si ce qu'il montre existe encore.
     pub(crate) fn remplir(&mut self, complet: EtatComplet, cx: &mut Context<Self>) {
+        self.photos.retain(|_, photo| photo.is_some());
         self.moi = complet.moi;
         self.utilisateurs = complet.utilisateurs;
         self.relations = complet.relations;
         self.serveurs = complet.serveurs;
         self.membres = complet.membres;
         self.salons = complet.salons;
+        self.sons = complet.sons;
         self.conversations = complet.conversations;
         self.non_lus = complet
             .lectures
@@ -307,9 +350,10 @@ impl Etat {
             C::VocalRejoint { presence } | C::VocalChange { presence } => self.asseoir(presence),
             C::VocalQuitte { salon, utilisateur } => {
                 self.presents.retain(|p| p.id != utilisateur || p.salon != salon);
+                self.depart_vocal(utilisateur);
             }
-            // La soundboard n'est pas encore branchée.
-            C::SonChange { .. } | C::SonSupprime { .. } => {}
+            C::SonChange { son } => self.ajouter_son(son),
+            C::SonSupprime { son, .. } => self.sons.retain(|s| s.id != son),
             // Traités par `appliquer`.
             C::MessageCree { .. }
             | C::MessageModifie { .. }
@@ -346,6 +390,12 @@ impl Etat {
         self.ranger();
     }
 
+    pub(crate) fn ajouter_son(&mut self, son: Son) {
+        poser(&mut self.sons, son, |s| s.id);
+        self.ranger();
+        self.preparer_sons();
+    }
+
     fn salons_du(&self, serveur: IdServeur) -> Vec<IdSalon> {
         self.salons.iter().filter(|s| s.serveur == serveur).map(|s| s.id).collect()
     }
@@ -354,6 +404,7 @@ impl Etat {
         self.serveurs.retain(|s| s.id != id);
         self.membres.retain(|m| m.serveur != id);
         self.salons.retain(|s| s.serveur != id);
+        self.sons.retain(|s| s.serveur != id);
     }
 
     /// Une personne n'est que dans un salon vocal à la fois.
@@ -373,9 +424,10 @@ impl Etat {
         poser(&mut self.presents, present, |p| p.id);
     }
 
-    /// Salons dans l'ordre choisi ; amis tirés des relations.
+    /// Salons et sons dans l'ordre choisi ; amis tirés des relations.
     fn ranger(&mut self) {
         self.salons.sort_by_key(|s| (s.serveur, s.position, s.id));
+        self.sons.sort_by_key(|s| (s.serveur, s.position, s.id));
         let amis = self.relations.iter().filter(|r| r.etat == EtatRelation::Ami);
         self.amis = amis.map(|r| r.avec).collect();
     }
@@ -384,6 +436,8 @@ impl Etat {
         self.non_lus.retain(|(s, _)| *s != salon);
         if nombre > 0 {
             self.non_lus.push((salon, nombre));
+        } else {
+            self.message_lu(salon);
         }
     }
 
@@ -716,6 +770,67 @@ mod tests {
         let lecture = Lecture { salon: CLIPS, dernier_lu: None, non_lus: 0, mentions: 0 };
         suivre(&etat, ContenuEvenement::LectureChangee { lecture }, cx);
         assert_eq!(etat.read_with(cx, |e, _| e.non_lus(CLIPS)), 0);
+    }
+
+    #[gpui_kit::test]
+    fn notifie_seulement_ce_que_je_ne_vois_pas(cx: &mut TestAppContext) {
+        use crate::{bureau::essais::BUREAU, preferences::modifier};
+        let etat = rempli(complet(), cx);
+        let faux = crate::faux_serveur::FauxServeur::connecte(personne(MOI, "Moi"), |_, _| {
+            crate::faux_serveur::refuser(protocole::CodeErreur::Introuvable, "Rien ici.")
+        });
+        cx.executor().allow_parking();
+        let prive = IdSalon(30);
+        etat.update(cx, |e, _| {
+            e.client = Some(faux.client.clone());
+            e.ajouter_conversation(ConversationPrivee { salon: prive, avec: ZOE });
+        });
+        let recu = |id, salon, texte: &str, mentions: &[IdUtilisateur], cx: &mut TestAppContext| {
+            let message = Message { mentions: mentions.into(), ..message(id, salon, ZOE, texte) };
+            suivre(&etat, ContenuEvenement::MessageCree { message }, cx);
+        };
+        let bulles = || BUREAU.with_borrow(|b| b.bulles.clone());
+        let active = |oui, cx: &mut TestAppContext| {
+            etat.update(cx, |e, _| e.fenetre_active = oui);
+        };
+        active(true, cx);
+        recu(1, GENERAL, "coucou <@1>", &[MOI], cx);
+        recu(2, CLIPS, "sans mention", &[], cx);
+        assert!(bulles().is_empty(), "sous les yeux, ou sans mention");
+        recu(3, CLIPS, "viens **vite** <@1>", &[MOI], cx);
+        assert_eq!(bulles(), [["salon-11", "Zoé dans #s11", "viens vite @Moi"]]);
+        recu(4, prive, "un", &[], cx);
+        recu(5, prive, &"é".repeat(300), &[], cx);
+        assert_eq!(bulles().len(), 2, "la suivante remplace la précédente");
+        assert_eq!(bulles()[1][1], "Zoé");
+        assert_eq!(bulles()[1][2].chars().count(), 201);
+
+        // Lu ici ou sur un autre appareil, elle disparaît.
+        let lecture = Lecture { salon: prive, dernier_lu: None, non_lus: 0, mentions: 0 };
+        suivre(&etat, ContenuEvenement::LectureChangee { lecture }, cx);
+        assert_eq!(bulles().len(), 1);
+
+        // Fenêtre derrière : même le salon ouvert prévient. Les réglages et le statut font taire.
+        active(false, cx);
+        recu(6, GENERAL, "<@1>", &[MOI], cx);
+        assert_eq!(bulles().len(), 2);
+        cx.update(|cx| modifier(cx, |p| p.notifier_messages = false));
+        recu(7, prive, "chut", &[], cx);
+        cx.update(|cx| modifier(cx, |p| (p.notifier_messages, p.notifier_arrivees) = (true, true)));
+        etat.update(cx, |e, _| {
+            let moi = e.utilisateurs.iter_mut().find(|u| u.id == MOI).unwrap();
+            moi.presence = protocole::Presence::NePasDeranger;
+        });
+        recu(8, prive, "chut", &[], cx);
+        assert_eq!(bulles().len(), 2);
+        etat.update(cx, |e, _| {
+            let moi = e.utilisateurs.iter_mut().find(|u| u.id == MOI).unwrap();
+            moi.presence = protocole::Presence::EnLigne;
+        });
+        suivre(&etat, ContenuEvenement::VocalRejoint { presence: presence(ZOE, VOCAL) }, cx);
+        assert_eq!(bulles()[2][1], "Zoé est en vocal");
+        etat.update(cx, |e, cx| e.oublier(None, cx));
+        assert!(bulles().is_empty());
     }
 
     #[gpui_kit::test]

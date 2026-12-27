@@ -88,7 +88,7 @@ fn oublier_salons(etat: &mut Etat, retirer: impl Fn(&Salon) -> bool) {
     etat.presents.retain(|p| !morts.contains(&p.salon));
     if etat.vocal.is_some_and(|v| morts.contains(&v)) {
         etat.vocal = None;
-        (etat.appel.camera, etat.appel.partage) = (false, false);
+        etat.quitter_ligne();
     }
     if let Some(Ecran::Texte(s) | Ecran::Vocal(s) | Ecran::Partage(s, _)) = etat.precedent
         && morts.contains(&s)

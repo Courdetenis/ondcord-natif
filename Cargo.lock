@@ -723,6 +723,7 @@ dependencies = [
  "anyhow",
  "cc",
  "futures-channel",
+ "futures-executor",
  "futures-util",
  "livekit",
  "livekit-token",
@@ -731,6 +732,7 @@ dependencies = [
  "protocole",
  "rtrb",
  "serde_json",
+ "symphonia",
  "tokio",
  "webrtc-sys-build",
  "windows 0.62.2",
@@ -4503,15 +4505,21 @@ name = "interface"
 version = "0.1.0"
 dependencies = [
  "audio",
+ "capture-linux",
+ "capture-windows",
  "client-reseau",
  "futures",
  "gpui-kit",
+ "image",
  "jiff 1.1.1",
  "media-api",
  "protocole",
+ "rendu-video",
  "salon",
  "serde",
  "serde_json",
+ "sysinfo",
+ "video",
 ]
 
 [[package]]
@@ -6272,6 +6280,7 @@ dependencies = [
  "ogg",
  "opus",
  "protocole",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.3",

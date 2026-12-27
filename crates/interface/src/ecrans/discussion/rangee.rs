@@ -8,6 +8,7 @@ use protocole::IdMessage;
 use super::{
     Discussion, Fenetre, exemple,
     fil::{self, Depot, Genre, Piece},
+    klipy::Place,
 };
 use crate::{
     composants::{self, *},
@@ -122,6 +123,21 @@ impl Discussion {
             } else {
                 composants::Piece::Image { source, nom: piece.nom.clone(), largeur, hauteur }
             });
+        }
+        if let Some(gif) = &message.gif {
+            let taille = fil::ajuster(gif.largeur, gif.hauteur, place);
+            let cote = taille.0.min(taille.1) as f32 * window.scale_factor();
+            let image = self.depot.update(cx, |d, cx| d.gif(&gif.adresse, cote as u32, cx));
+            let nom = match gif.description.trim() {
+                "" => "GIF".into(),
+                description => SharedString::new(description),
+            };
+            let image = match image {
+                Place::Attente => Ok(None),
+                Place::Image(image) => Ok(Some(ImageSource::Render(image))),
+                Place::Perdue(raison) => Err(raison),
+            };
+            ligne = ligne.piece(composants::Piece::Gif { image, nom, taille });
         }
         for (icone, nombre, mienne) in message.reactions.clone() {
             let vue = cx.entity();

@@ -2,6 +2,8 @@
 
 mod exemple;
 mod fil;
+mod gifs;
+mod klipy;
 mod panneaux;
 mod rangee;
 
@@ -27,12 +29,12 @@ use protocole::{
 };
 
 use self::{
-    fil::{Charge, Envoi, Genre, Piece},
+    fil::{Charge, Envoi, Genre, Joint, Piece},
     panneaux::{Droite, Fenetre, Panneau},
 };
 pub(crate) use self::{
-    fil::{Depot, cle},
-    panneaux::annonce,
+    fil::{Depot, cle, extrait},
+    panneaux::{actions, annonce},
 };
 use crate::{
     branchement::{attendre, marquer_lu},
@@ -65,6 +67,7 @@ pub struct Discussion {
     survole: Option<i64>,
     focus: HashMap<i64, FocusHandle>,
     panneau: Option<Panneau>,
+    gifs: gifs::Gifs,
     /// `None` : les membres si la fenêtre est assez large.
     droite: Option<Droite>,
     reagir: Option<i64>,
@@ -122,6 +125,7 @@ impl Discussion {
         cx: &mut Context<Self>,
     ) -> Self {
         let depot = Depot::de(&etat, cx);
+        depot.update(cx, |d, _| d.fil_ouvert());
         let reel = etat.read(cx).client.is_some();
         let saisie = cx.new(|cx| Saisie::new(indication, window, cx));
         let brouillon = depot.update(cx, |d, _| d.fil(salon).brouillon.clone());
@@ -135,6 +139,7 @@ impl Discussion {
         });
         let recherche = cx.new(|cx| InputState::new(window, cx).placeholder("Chercher un mot"));
         let modale = cx.new(|cx| EtatModale::new(cx));
+        let gifs = gifs::Gifs::new(window, cx);
         cx.observe(&etat, |_, _, cx| cx.notify()).detach();
         cx.observe(&depot, |vue, _, cx| {
             vue.accorder(cx);
@@ -157,7 +162,8 @@ impl Discussion {
         cx.on_release(|vue, cx| {
             let texte = vue.saisie.read(cx).texte(cx).to_string();
             let (salon, edition) = (vue.salon, vue.edition);
-            vue.depot.update(cx, |d, _| {
+            vue.depot.update(cx, |d, cx| {
+                d.fil_ferme(cx);
                 if edition.is_none() {
                     d.fil(salon).brouillon = texte;
                 }
@@ -183,6 +189,7 @@ impl Discussion {
             survole: None,
             focus: HashMap::new(),
             panneau: None,
+            gifs,
             droite: None,
             reagir: None,
             reponse: None,
@@ -365,10 +372,14 @@ impl Discussion {
     }
 
     fn envoyer(&mut self, texte: &str, pieces: Vec<Piece>, cx: &mut Context<Self>) {
+        self.envoyer_avec(texte, Joint { pieces, ..Joint::default() }, cx);
+    }
+
+    fn envoyer_avec(&mut self, texte: &str, mut joint: Joint, cx: &mut Context<Self>) {
         let salon = self.salon;
         let moi = self.etat.read(cx).moi;
-        let reponse = self.reponse.take();
-        let id = self.depot.update(cx, |d, cx| d.envoyer(salon, moi, texte, reponse, pieces, cx));
+        joint.reponse_a = self.reponse.take();
+        let id = self.depot.update(cx, |d, cx| d.envoyer(salon, moi, texte, joint, cx));
         self.accorder_liste(cx);
         self.liste.scroll_to(ListOffset { item_ix: self.ids.len(), offset_in_item: px(0.) });
         self.surligne = None;
@@ -448,7 +459,12 @@ impl Discussion {
         match evenement {
             EvenementSaisie::Envoyer(texte) => self.valider(texte.clone(), window, cx),
             EvenementSaisie::Joindre => self.basculer(Panneau::Plus, cx),
-            EvenementSaisie::Gif => self.basculer(Panneau::Gif, cx),
+            EvenementSaisie::Gif => {
+                self.basculer(Panneau::Gif, cx);
+                if self.panneau.is_some() {
+                    self.ouvrir_gifs(window, cx);
+                }
+            }
             EvenementSaisie::Autocollant => self.basculer(Panneau::Autocollant, cx),
             EvenementSaisie::Emoji => self.basculer(Panneau::Emoji, cx),
             EvenementSaisie::Ecrit => {
@@ -463,8 +479,17 @@ impl Discussion {
     }
 
     fn basculer(&mut self, panneau: Panneau, cx: &mut Context<Self>) {
-        self.panneau = (self.panneau != Some(panneau)).then_some(panneau);
+        let ouvert = self.panneau == Some(panneau);
+        self.fermer_panneau(cx);
+        self.panneau = (!ouvert).then_some(panneau);
         cx.notify();
+    }
+
+    /// Vrai s'il y en avait un.
+    fn fermer_panneau(&mut self, cx: &mut Context<Self>) -> bool {
+        self.gifs.vider();
+        cx.notify();
+        self.panneau.take().is_some()
     }
 
     fn joindre(&mut self, chemins: &[PathBuf], cx: &mut Context<Self>) {
@@ -484,7 +509,7 @@ impl Discussion {
 
     /// Fenêtre de choix du système.
     fn choisir(&mut self, pour: Panneau, window: &mut Window, cx: &mut Context<Self>) {
-        self.panneau = None;
+        self.fermer_panneau(cx);
         let choix = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -578,8 +603,10 @@ impl Discussion {
 
     /// Échap : ferme ce qui est ouvert, du plus proche au plus lointain.
     fn echapper(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.panneau.take().is_some()
-            || self.reagir.take().is_some()
+        if self.fermer_panneau(cx) {
+            // Le champ de recherche disparaît avec son panneau.
+            window.focus(&self.saisie.focus_handle(cx), cx);
+        } else if self.reagir.take().is_some()
             || self.reponse.take().is_some()
             || self.erreur.take().is_some()
         {
@@ -662,23 +689,22 @@ impl Discussion {
                 panneaux::annonce(
                     "warning",
                     "Les messages ne sont pas arrivés",
-                    "Vérifie ta connexion, puis réessaie.".into(),
+                    "Vérifie ta connexion, puis réessaie.",
                     cx,
                 )
-                .child(
-                    Bouton::new("relire", "Réessayer")
-                        .principal()
-                        .on_click(move |_, _, cx| vue.update(cx, Self::lire)),
-                )
+                .child(panneaux::actions([Bouton::new("relire", "Réessayer")
+                    .grand()
+                    .principal()
+                    .on_click(move |_, _, cx| vue.update(cx, Self::lire))]))
                 .into_any_element()
             }
             Charge::Pret if self.ids.is_empty() => panneaux::annonce(
                 "hash",
                 "C'est calme ici",
                 if self.privee {
-                    format!("Dis bonjour à {}.", self.nom).into()
+                    format!("Dis bonjour à {}.", self.nom)
                 } else {
-                    format!("Écris le premier message dans {}.", self.nom).into()
+                    format!("Écris le premier message dans {}.", self.nom)
                 },
                 cx,
             )
@@ -697,11 +723,12 @@ impl Discussion {
 
 impl Render for Discussion {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.depot.update(cx, |d, cx| d.oublier_gifs_caches(cx));
         let c = couleurs(cx);
         let vue = cx.entity();
         let fermer_panneau = cx.listener(|vue, _: &gpui_kit::MouseDownEvent, _, cx| {
-            if vue.panneau.take().is_some() {
-                cx.notify();
+            if vue.panneau.is_some() {
+                vue.fermer_panneau(cx);
             }
         });
         let haut = div()
@@ -725,7 +752,8 @@ impl Render for Discussion {
                 let salon = vue.salon;
                 let pieces =
                     vue.depot.read(cx).fils.get(&salon).is_some_and(|f| !f.pieces.is_empty());
-                if vide && pieces && !entree.shift {
+                let cherche = vue.gifs.champ.focus_handle(cx).is_focused(window);
+                if vide && pieces && !entree.shift && !cherche {
                     vue.valider(String::new(), window, cx);
                     cx.stop_propagation();
                 }
@@ -736,7 +764,7 @@ impl Render for Discussion {
                 }
             }))
             .child(self.saisie.clone())
-            .children(self.panneau.map(|p| self.panneau_saisie(p, cx)));
+            .children(self.panneau.map(|p| self.panneau_saisie(p, window, cx)));
 
         let centre = div()
             .group("centre")
