@@ -795,7 +795,9 @@ async fn pannes_expliquees() {
     let (ecoute, libre) = ecouter().await;
     drop(ecoute);
     let refuse = echec(&libre.to_string(), "port fermé").await;
-    assert!(refuse.message.contains("éteint"), "{refuse}");
+    // Windows insiste 2 s sur un port fermé : le délai court de l'essai passe avant.
+    let lent = cfg!(windows) && refuse.message.contains("trop de temps");
+    assert!(refuse.message.contains("éteint") || lent, "{refuse}");
 
     // Un certificat que personne n'a signé.
     let certificat = rcgen::generate_simple_self_signed(["localhost".into()]).unwrap();

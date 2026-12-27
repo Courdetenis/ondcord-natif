@@ -274,7 +274,16 @@ impl Interieur {
                 continue;
             }
             let dossier = self.racine.join(&nom);
-            let _ = spawn_blocking(move || fs::remove_dir_all(dossier)).await;
+            // Windows refuse d'effacer un fichier encore ouvert par une session qui se ferme.
+            for _ in 0..20 {
+                let dossier = dossier.clone();
+                match spawn_blocking(move || fs::remove_dir_all(dossier)).await {
+                    Ok(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    _ => break,
+                }
+            }
             let _ = self.au_trousseau(move |t| t.effacer(&nom)).await;
         }
     }

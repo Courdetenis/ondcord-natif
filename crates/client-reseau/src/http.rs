@@ -306,10 +306,10 @@ fn panne(erreur: reqwest::Error) -> Echec {
             "Le certificat de ce serveur est refusé : la connexion ne serait pas sûre. \
              Vérifie l'adresse et l'heure de ton ordinateur.",
         )
-    } else if erreur.is_timeout() {
-        trop_lent()
     } else if erreur.is_connect() {
         eteint()
+    } else if erreur.is_timeout() {
+        trop_lent()
     } else {
         hors_ligne("La connexion a été coupée. Vérifie ta connexion, puis réessaie.")
     }
