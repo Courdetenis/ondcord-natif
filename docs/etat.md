@@ -15,7 +15,7 @@ Mis à jour le 27 décembre 2026. L'historique des sessions précédentes est da
   - Les défauts des deux relectures sont corrigés. Parcours réel complet, sept fonctions comprises : `crates/interface/essai-reel.sh <binaire ondcord-serveur> [partie…]`.
   - Paquets : NAS par `outils/paquet-nas.sh` (soundboard essayée dans la vraie image) ; Linux et Windows par la CI de `main`, artefacts `ondcord-linux`, `ondcord-windows-installeur` et `ondcord-windows`, avec le son des partages en stéréo.
   - Reste de la phase 3 : performances (mémoire au-dessus de l'objectif en regardant un partage), accessibilité et clavier, mise à jour intégrée, Flatpak.
-  - À trancher par Alexis : la vidéo s'arrête quand OndCord n'est pas la fenêtre active, donc pas de partage regardé sur un second écran pendant un jeu.
+  - Voix, onde, webcams, partages et GIF continuent quand la fenêtre est visible sans être active, par exemple sur un second écran pendant un jeu. Ils s'arrêtent fenêtre réduite. Windows ne dit pas quand une fenêtre est entièrement recouverte : elle compte alors comme visible.
   - À trancher par Alexis : l'icône de l'application (onde sur fond rose), et F8 au lieu de « Verr. maj » pour la touche pour parler, que Windows ne sait pas réserver.
 - **Pas encore disponible** dans l'application : décors d'Apparence, appels privés, discussion du salon vocal.
 

@@ -333,7 +333,7 @@ impl Reglages {
             self.mesures.pop_front();
         }
         self.mesures.push_back(micro);
-        if self.etat.read(cx).fenetre_active {
+        if self.etat.read(cx).fenetre_visible {
             cx.notify();
         }
     }

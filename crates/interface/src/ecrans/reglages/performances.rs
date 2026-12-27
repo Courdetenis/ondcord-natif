@@ -31,7 +31,7 @@ pub(super) fn relever(cx: &mut Context<Reglages>) -> Task<()> {
                 let etat = vue.etat.read(cx);
                 let video = etat.flux().map(|f| f.mesures()).unwrap_or_default();
                 let releve = Releve { application, video };
-                if etat.fenetre_active && vue.releve != releve {
+                if etat.fenetre_visible && vue.releve != releve {
                     vue.releve = releve;
                     cx.notify();
                 }

@@ -332,7 +332,7 @@ impl Etat {
         }
     }
 
-    /// Reprend les abonnements : salon rejoint, fenêtre passée devant ou derrière.
+    /// Reprend les abonnements : salon rejoint, fenêtre montrée ou réduite.
     pub(crate) fn accorder_videos(&self) {
         for cle in self.regards.keys() {
             self.accorder_video(*cle, true);
@@ -342,13 +342,13 @@ impl Etat {
     fn accorder_video(&self, (qui, genre): Cle, regardee: bool) {
         let Some(ligne) = &self.ligne else { return };
         if let Some(videos) = &ligne.videos {
-            videos.flux.regarder(qui.0, genre, regardee && self.fenetre_active);
+            videos.flux.regarder(qui.0, genre, regardee && self.fenetre_visible);
         }
         if let Some(moteur) = &ligne.moteur
             && genre == GenreVideo::Partage
             && qui != self.moi
         {
-            // Le son continue quand la fenêtre passe derrière.
+            // Le son continue quand la fenêtre est réduite.
             moteur.ecouter_partage(qui.0, regardee && !self.partages_muets.contains(&qui));
         }
     }
@@ -461,8 +461,8 @@ impl Render for VueVideo {
     }
 }
 
-/// L'aperçu de ma caméra, hors appel. Personne d'autre ne le voit. Le lâcher l'éteint, passer
-/// derrière une autre fenêtre aussi.
+/// L'aperçu de ma caméra, hors appel. Personne d'autre ne le voit. Le lâcher l'éteint, réduire
+/// la fenêtre aussi.
 pub(crate) struct ApercuWebcam {
     camera: Option<String>,
     allumee: Option<Allumee>,
@@ -479,8 +479,8 @@ struct Allumee {
 impl ApercuWebcam {
     pub fn new(camera: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.on_release_in(window, |vue, window, cx| vue.ecran.vider(window, cx)).detach();
-        cx.observe_window_activation(window, |vue, window, cx| {
-            match window.is_window_active() {
+        cx.observe_window_visibility(window, |vue, visibilite, window, cx| {
+            match visibilite.is_visible() {
                 true if vue.allumee.is_none() => vue.allumer(window, cx),
                 // Pas avant la première image : la fenêtre qui passe devant est peut-être celle où
                 // le bureau demande l'accord.
@@ -513,7 +513,7 @@ impl ApercuWebcam {
                         vue.erreur = essai.erreur().map(Into::into);
                         return cx.notify();
                     };
-                    if !window.is_window_active() {
+                    if !window.is_visible() {
                         return vue.eteindre(window, cx);
                     }
                     vue.ecran.presenter(image, window, cx);
@@ -538,7 +538,7 @@ impl Render for ApercuWebcam {
         let phrase = match &self.erreur {
             Some(raison) => Some(raison.clone()),
             None if self.allumee.is_none() => {
-                Some("En pause tant qu'OndCord est derrière une autre fenêtre.".into())
+                Some("En pause tant que la fenêtre est réduite.".into())
             }
             None => (!self.recue).then(|| "La caméra s'allume…".into()),
         };
@@ -700,7 +700,7 @@ pub(crate) mod essais {
 #[cfg(test)]
 mod tests {
     use audio::Signal;
-    use gpui_kit::{TestAppContext, base::Root, test::TestWindowExt as _};
+    use gpui_kit::{TestAppContext, WindowVisibility, base::Root, test::TestWindowExt as _};
     use media_api::{GenreSource, InfosEncodeur, SourceEcran};
     use video::{MesuresEnvoi, MesuresReception};
 
@@ -720,7 +720,7 @@ mod tests {
     }
 
     fn entrer(etat: &mut Etat, media: &Media, cx: &mut Context<Etat>) {
-        etat.fenetre_active = true;
+        (etat.fenetre_active, etat.fenetre_visible) = (true, true);
         etat.vocal = Some(LE_CANAPE);
         etat.ligne_d_essai(media.clone(), cx);
         etat.signal_d_essai(Signal::Connecte, cx);
@@ -789,7 +789,7 @@ mod tests {
             assert_eq!(e.avis.take().as_deref(), Some("La fenêtre a été fermée."));
         });
 
-        // Regarder : l'image et le son, puis l'image seule s'arrête derrière une autre fenêtre.
+        // Regarder : l'image et le son, puis l'image seule s'arrête fenêtre réduite.
         etat.update(cx, |e, cx| e.aller(Page::Partage(LE_CANAPE, NONO), cx));
         cx.run_until_parked();
         assert_eq!(media.ordres(), ["regarder 3 Partage oui", "écouter 3 oui"]);
@@ -802,9 +802,9 @@ mod tests {
         media.reveiller();
         cx.run_until_parked();
         assert!(recue(cx));
-        for (devant, attendu) in [(false, "non"), (true, "oui")] {
+        for (visible, attendu) in [(false, "non"), (true, "oui")] {
             etat.update(cx, |e, _| {
-                e.fenetre_active = devant;
+                e.fenetre_visible = visible;
                 e.accorder_videos();
             });
             let regard = format!("regarder 3 Partage {attendu}");
@@ -862,10 +862,13 @@ mod tests {
         assert_eq!(allumees(), 1);
         cx.deactivate_window();
         cx.run_until_parked();
-        assert_eq!(allumees(), 0, "derrière");
-        cx.update(|window, _| window.activate_window());
+        assert_eq!(allumees(), 1, "derrière un jeu");
+        cx.simulate_visibility_change(WindowVisibility::Hidden);
         cx.run_until_parked();
-        assert_eq!(allumees(), 1, "revenue devant");
+        assert_eq!(allumees(), 0, "réduite");
+        cx.simulate_visibility_change(WindowVisibility::Visible);
+        cx.run_until_parked();
+        assert_eq!(allumees(), 1, "revenue");
         etat.update(cx, |e, cx| e.aller(Page::Reglages(PageReglages::Apparence), cx));
         cx.run_until_parked();
         assert_eq!(allumees(), 0, "autre page");
@@ -975,7 +978,7 @@ mod tests {
         let faux = serveur();
         let reglages = |page, touche: bool, refus: bool| {
             move |e: &mut Etat, cx: &mut Context<Etat>| {
-                e.fenetre_active = true;
+                (e.fenetre_active, e.fenetre_visible) = (true, true);
                 modifier(cx, |p| p.touche_parler = touche);
                 e.touches.refus = refus.then(|| "non pris en charge : pas de portail".into());
                 e.aller(Page::Reglages(page), cx);
@@ -1029,7 +1032,7 @@ mod tests {
         let faux = serveur();
         let reglages = |page| {
             move |e: &mut Etat, cx: &mut Context<Etat>| {
-                e.fenetre_active = true;
+                (e.fenetre_active, e.fenetre_visible) = (true, true);
                 e.aller(Page::Reglages(page), cx);
             }
         };

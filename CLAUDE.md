@@ -13,7 +13,7 @@ Alternative à Discord pour 10 personnes maximum. Client natif en Rust (GPUI), L
 ## Performances
 
 - Rien ne se redessine quand rien ne change. Aucune boucle de rendu permanente.
-- Fenêtre masquée ou en arrière-plan : animations et décodage vidéo à l'arrêt, le son continue.
+- Fenêtre réduite ou entièrement cachée : animations et décodage vidéo à l'arrêt, le son continue. Visible derrière un jeu ou sur un second écran, tout continue (décision d'Alexis, 27 décembre 2026).
 - Aucune allocation, aucun verrou bloquant et aucun journal dans le fil audio temps réel.
 - Une image vidéo ne repasse pas par le CPU sans mesure qui le justifie.
 - Chaque changement sur le média ou le rendu donne ses mesures avant et après.

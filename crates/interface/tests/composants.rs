@@ -246,7 +246,8 @@ fn l_onde_ne_redessine_que_quand_il_faut(cx: &mut TestAppContext) {
     parler(&vue, 0.3, cx);
     cx.deactivate_window();
     cx.run_until_parked();
-    assert_eq!(une_seconde_de_voix(&vue, cx), 0, "arrière-plan");
+    let derriere = une_seconde_de_voix(&vue, cx);
+    assert!((10..=30).contains(&derriere), "derrière un jeu, l'onde vit : {derriere} rendus");
 }
 
 #[gpui_kit::test]

@@ -7,7 +7,7 @@ use std::{
     collections::HashSet, f32::consts::TAU, fs, path::PathBuf, process::Stdio, time::Instant,
 };
 
-use gpui_kit::{ElementId, test::TestWindowExt as _};
+use gpui_kit::{ElementId, WindowVisibility, test::TestWindowExt as _};
 use protocole::{
     CodeErreur, Gif, IdMessage, IdSalon, IdUtilisateur, ModificationProfil, PageGifs, Presence,
 };
@@ -450,13 +450,18 @@ fn partage(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     partager(&mut banc);
     banc.doit_entendre("le son du PC de A chez B", true);
 
-    // Fenêtre de B derrière : plus rien ne se décode, le son continue.
+    // Fenêtre de B derrière un jeu ou sur un second écran : l'image et la voix restent.
     banc.b.cx.deactivate_window();
+    banc.images_neuves("l'image continue derrière", GenreVideo::Partage);
+    assert!(banc.b.lire(|e| !e.fenetre_active && e.fenetre_visible));
+
+    // Réduite : plus rien ne se décode, le son continue.
+    banc.b.cx.simulate_visibility_change(WindowVisibility::Hidden);
     banc.jusqu_a("décodage arrêté", 5, |banc| banc.b.decodees() == 0);
     let avant = banc.b.images(qui, GenreVideo::Partage);
-    banc.doit_entendre("le son, fenêtre derrière", true);
+    banc.doit_entendre("le son, fenêtre réduite", true);
     assert_eq!(banc.b.images(qui, GenreVideo::Partage), avant);
-    banc.b.cx.update(|window, _| window.activate_window());
+    banc.b.cx.simulate_visibility_change(WindowVisibility::Visible);
     banc.images_neuves("l'image revient", GenreVideo::Partage);
 
     // Réduit, puis arrêté par A : B se retrouve au salon, sans rien de plus.

@@ -257,7 +257,14 @@ impl Etat {
         self.rendre_touches(cx);
         self.retirer_bulles();
         let (client, fenetre_active) = (self.client.take(), self.fenetre_active);
-        *self = Self { client, avis, fenetre_active, ..Self::new(IdUtilisateur(0), IdServeur(0)) };
+        let fenetre_visible = self.fenetre_visible;
+        *self = Self {
+            client,
+            avis,
+            fenetre_active,
+            fenetre_visible,
+            ..Self::new(IdUtilisateur(0), IdServeur(0))
+        };
         Depot::oublier(cx);
         crate::ecrans::amis::oublier(cx);
         cx.notify();

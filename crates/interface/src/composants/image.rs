@@ -10,7 +10,7 @@ use gpui_kit::{
 use crate::theme::couleurs;
 
 /// Remplit sa place. GPUI redessinerait toute la vue à la fréquence de l'écran pour un GIF ; ici, la
-/// vue se réveille à la durée de chaque image, et jamais derrière une autre fenêtre.
+/// vue se réveille à la durée de chaque image, et jamais fenêtre réduite.
 #[derive(IntoElement)]
 pub(crate) struct ImageAnimee {
     source: ImageSource,
@@ -33,7 +33,7 @@ struct Lecture {
 fn rang(image: &Arc<RenderImage>, window: &mut Window, cx: &mut App) -> usize {
     let debut = || Lecture { image: image.clone(), rang: 0, reveil: None };
     let lecture = window.use_keyed_state("lecture", cx, |_, _| debut());
-    let bouge = window.is_window_active() && !cx.reduce_motion();
+    let bouge = window.is_visible() && !cx.reduce_motion();
     lecture.update(cx, |lecture, cx| {
         if !Arc::ptr_eq(&lecture.image, image) {
             *lecture = debut();
@@ -84,7 +84,7 @@ impl RenderOnce for ImageAnimee {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{Context, TestAppContext, px};
+    use gpui_kit::{Context, TestAppContext, WindowVisibility, px};
     use image::{Delay, Frame, RgbaImage};
 
     use super::*;
@@ -99,7 +99,7 @@ mod tests {
         }
     }
 
-    /// Dix images par seconde font dix dessins, pas soixante, et aucun derrière une autre fenêtre.
+    /// Dix images par seconde font dix dessins, pas soixante, même derrière un jeu, et aucun fenêtre réduite.
     #[gpui_kit::test]
     fn un_gif_ne_redessine_qu_a_chaque_image(cx: &mut TestAppContext) {
         cx.update(|cx| crate::initialiser(cx).unwrap());
@@ -122,8 +122,16 @@ mod tests {
         let devant = dessins(cx);
         assert!((9..=11).contains(&devant), "{devant} dessins en une seconde");
         cx.deactivate_window();
-        assert_eq!(dessins(cx), 0);
-        cx.update(|window, _| window.activate_window());
+        let derriere = dessins(cx);
+        assert!((9..=11).contains(&derriere), "{derriere} dessins derrière un jeu");
+        cx.simulate_visibility_change(WindowVisibility::Hidden);
+        // L'application redessine aussi à ce moment-là : l'image s'arrête à ce dessin.
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert!(dessins(cx) <= 1, "réduite");
+        assert_eq!(dessins(cx), 0, "réduite");
+        cx.simulate_visibility_change(WindowVisibility::Visible);
+        cx.update(|window, _| window.refresh());
         assert!(dessins(cx) >= 9, "reprend");
     }
 }

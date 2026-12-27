@@ -323,11 +323,11 @@ impl Etat {
         }
     }
 
-    /// Les niveaux ne se lisent que pendant un appel et fenêtre devant.
+    /// Les niveaux ne se lisent que pendant un appel et fenêtre visible.
     pub(crate) fn accorder_lecture(&mut self, cx: &mut Context<Self>) {
-        let devant = self.fenetre_active;
+        let visible = self.fenetre_visible;
         let Some(ligne) = &mut self.ligne else { return };
-        let voulue = devant && ligne.moteur.is_some();
+        let voulue = visible && ligne.moteur.is_some();
         if voulue == ligne.lecture.is_some() {
             return;
         }
@@ -522,13 +522,14 @@ mod tests {
             assert_eq!((e.presents.len(), e.avis.is_some()), (2, true));
         });
 
-        // Fenêtre derrière : aucune lecture.
+        // Fenêtre réduite : aucune lecture.
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
         assert!(lu(&|r| r.lectures == 0));
         releve.lock().unwrap().voix_de_zoe = 0.3;
         etat.update(cx, |e, cx| {
-            e.fenetre_active = true;
+            // Visible derrière un jeu suffit.
+            e.fenetre_visible = true;
             e.accorder_lecture(cx);
         });
         let compte = Arc::new(Mutex::new(0));
@@ -542,9 +543,9 @@ mod tests {
             let niveau = |id| e.presents.iter().find(|p| p.id == id).map(|p| p.niveau);
             assert_eq!((niveau(ZOE), niveau(MOI)), (Some(0.3125), Some(0.)));
         });
-        // Repassée derrière : les anneaux s'éteignent.
+        // Réduite : les anneaux s'éteignent.
         etat.update(cx, |e, cx| {
-            e.fenetre_active = false;
+            e.fenetre_visible = false;
             e.accorder_lecture(cx);
             assert!(e.presents.iter().all(|p| p.niveau == 0.));
             e.couper_casque(cx);

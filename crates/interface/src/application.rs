@@ -58,6 +58,9 @@ pub fn lancer() {
                 ..Default::default()
             }),
             window_decorations: Some(WindowDecorations::Client),
+            // Un partage regardé sur un second écran pendant un jeu garde ses 60 images par seconde.
+            // Rien ne se dessine pour autant quand rien ne change.
+            inactive_frame_interval: None,
             ..Default::default()
         };
         let fenetre = gpui_kit::open_window(options, cx, |window, cx| {
@@ -87,7 +90,10 @@ impl Application {
     ) -> Self {
         let etat = cx.new(|_| Etat::reel(client));
         // Selon le système, la fenêtre naît déjà devant et rien ne le signale ensuite.
-        etat.update(cx, |etat, _| etat.fenetre_active = window.is_window_active());
+        etat.update(cx, |etat, _| {
+            etat.fenetre_active = window.is_window_active();
+            etat.fenetre_visible = window.is_visible();
+        });
         let suivi = etat.clone();
         cx.spawn(async move |_, cx| {
             while let Some(nouvelle) = nouvelles.next().await {
@@ -109,15 +115,22 @@ impl Application {
         })
         .detach();
         let devant = |vue: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            let active = window.is_window_active();
+            let (active, visible) = (window.is_window_active(), window.is_visible());
             vue.etat.update(cx, |etat, cx| {
                 etat.fenetre_active = active;
+                etat.fenetre_visible = visible;
                 etat.accorder_lecture(cx);
                 etat.accorder_videos();
             });
             branchement::marquer_lu(&vue.etat, cx);
         };
         cx.observe_window_activation(window, devant).detach();
+        cx.observe_window_visibility(window, move |vue, _, window, cx| {
+            devant(vue, window, cx);
+            // Les GIF arrêtés pendant ce temps repartent au prochain dessin.
+            window.refresh();
+        })
+        .detach();
         cx.observe_keystrokes(|vue, ev: &KeystrokeEvent, _, cx| {
             vue.etat.update(cx, |etat, cx| etat.touche_fenetre(&ev.keystroke, cx));
         })

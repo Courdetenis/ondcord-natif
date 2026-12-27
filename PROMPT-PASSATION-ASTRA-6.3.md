@@ -55,7 +55,6 @@ Alexis ne les a pas encore essayés, à ma connaissance.
 
 # À trancher par Alexis
 
-- La vidéo s'arrête quand OndCord n'est pas la fenêtre active. On ne peut donc pas regarder un partage sur un second écran en jouant.
 - L'icône de l'application : une onde sur fond rose.
 - Regarder un partage prend environ 700 Mo, dont 210 pour le pilote NVIDIA, contre un objectif de 350.
 

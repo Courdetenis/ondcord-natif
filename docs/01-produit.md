@@ -34,7 +34,7 @@ Messages en Markdown simple (gras, italique, code, listes, citations, liens), me
 Envois, 25 Mo maximum par fichier : images, GIF animés, vidéos, sons et autres fichiers, par le bouton, par glisser-déposer ou en collant. Images, GIF et vidéos s'affichent dans la discussion ; les autres fichiers se téléchargent. Autocollants : une collection par serveur, ajoutée par ses membres, envoyée en un clic.
 
 Critères :
-- Un GIF ou une vidéo hors de l'écran, ou une fenêtre en arrière-plan, ne consomme rien.
+- Un GIF ou une vidéo hors de l'écran, ou une fenêtre réduite, ne consomme rien.
 - 10 000 messages dans un salon : défilement fluide, liste virtualisée.
 - Reprise après coupure réseau sans message perdu ni en double.
 
@@ -85,7 +85,7 @@ Critères :
 
 ## 9. Apparence et réglages (maquettes 7, 10, 20)
 
-Clair, sombre, automatique selon le système. Décors assortis au mode. Animation des décors désactivable, figée automatiquement quand l'application est en arrière-plan. Taille du texte, contraste, réduction des animations. Raccourcis modifiables. Page Performances : consommation, codec utilisé, encodeur actif, latence.
+Clair, sombre, automatique selon le système. Décors assortis au mode. Animation des décors désactivable, figée automatiquement quand la fenêtre est réduite ou cachée. Taille du texte, contraste, réduction des animations. Raccourcis modifiables. Page Performances : consommation, codec utilisé, encodeur actif, latence.
 
 ## 10. Hors périmètre
 

@@ -109,6 +109,9 @@ pub struct Etat {
     pub(crate) avis: Option<SharedString>,
     /// Vrai quand la fenêtre est devant : seul ce qui se voit est marqué lu.
     pub(crate) fenetre_active: bool,
+    /// Vrai même derrière un jeu ou sur un second écran : voix, vidéos et animations continuent. Faux
+    /// une fois la fenêtre réduite, ou entièrement cachée si le système le dit.
+    pub(crate) fenetre_visible: bool,
     pub ecran: Ecran,
     /// Écran à retrouver en quittant les réglages.
     pub(crate) precedent: Option<Ecran>,
@@ -159,6 +162,7 @@ impl Etat {
             liaison: None,
             avis: None,
             fenetre_active: false,
+            fenetre_visible: false,
             ecran: Ecran::default(),
             precedent: None,
             superposition: None,

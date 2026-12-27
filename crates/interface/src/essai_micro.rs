@@ -180,7 +180,7 @@ mod tests {
         let aller = |ecran, cx: &mut gpui_kit::VisualTestContext| {
             etat.update(cx, |e, cx| {
                 e.client = Some(faux.client.clone());
-                e.fenetre_active = true;
+                (e.fenetre_active, e.fenetre_visible) = (true, true);
                 e.aller(ecran, cx);
             });
             cx.run_until_parked();

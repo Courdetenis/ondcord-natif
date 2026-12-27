@@ -32,3 +32,4 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 | 27/12/2026 | GIF en ligne par KLIPY, chaque application lui parle directement, avec une clé posée sur le NAS | demande d'Alexis ; Tenor est fermé ; KLIPY et GIPHY interdisent le relais et la copie par un serveur, KLIPY voit donc l'adresse IP de qui cherche ou affiche un GIF |
 | 27/12/2026 | Vidéo affichée par image recopiée, sans correctif de GPUI | 2,75 % de CPU au banc, sous le budget de 8 % ; le correctif attend l'essai sur Windows 11 |
 | 27/12/2026 | Exclure un membre supprime tous les codes d'invitation du serveur | sinon il revient avec celui d'un autre |
+| 27/12/2026 | Voix, vidéos et animations continuent tant que la fenêtre est visible, même inactive ; elles s'arrêtent réduite ou entièrement cachée | demande d'Alexis : OndCord sur un second écran pendant un jeu |
