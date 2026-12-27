@@ -256,11 +256,14 @@ fn parcours(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     attendre("pseudo", &a, cx, |e| e.nom(moi_b) == "Deuxieme");
 
     // Exclu : le serveur disparaît chez lui.
+    b.update(cx_b, |e, cx| e.aller(Ecran::Texte(general), cx));
     drop(client.retirer_membre(id, moi_b));
     attendre("exclusion", &b, cx_b, |e| e.serveurs.is_empty() && e.ecran == Ecran::Accueil);
 
-    // Une nouvelle ouverture reprendrait la session, qu'une déconnexion efface.
-    assert!(!trousseau_a.0.lock().unwrap().is_empty());
+    // La session gardée rouvre directement à l'intérieur ; une déconnexion l'efface.
+    let (rouverte, cx_b) = ouvrir(&dossier.join("b"), &trousseau_b, cx_b);
+    assert_eq!(rouverte.read_with(cx_b, |e, _| e.ecran), Ecran::Ouverture);
+    attendre("réouverture", &rouverte, cx_b, |e| e.moi == moi_b && e.ecran == Ecran::Accueil);
 
     a.update(cx, |e, cx| e.deconnecter(cx));
     attendre("déconnexion", &a, cx, |e| e.ecran == Ecran::Connexion && e.serveurs.is_empty());
