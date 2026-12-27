@@ -98,7 +98,9 @@ pub(crate) fn ecriture(touche: &Keystroke) -> String {
 /// « Alt+1 » donne aussi « Alt+2 » à « Alt+9 » aux sons suivants. Une autre touche ne sert qu'au
 /// premier.
 fn touches_des_sons(premiere: &str) -> Vec<String> {
-    let (avant, touche) = premiere.split_at(premiere.len() - 1);
+    // « ² » et « é » tiennent sur plusieurs octets.
+    let fin = premiere.char_indices().next_back().map_or(0, |(i, _)| i);
+    let (avant, touche) = premiere.split_at(fin);
     let serie = avant.is_empty() || avant.ends_with('-');
     match touche {
         "1" if serie => (1..=9).map(|n| format!("{avant}{n}")).collect(),
@@ -483,7 +485,9 @@ mod tests {
         assert_eq!(rang_du_son("0"), None);
         assert_eq!(touches_des_sons("alt-1")[8], "alt-9");
         assert_eq!(touches_des_sons("alt-&")[5], "alt--");
-        assert_eq!(touches_des_sons("f1"), ["f1"]);
+        for seule in ["f1", "²", "alt-é", "ctrl-œ", ""] {
+            assert_eq!(touches_des_sons(seule), [seule]);
+        }
 
         let mut p = Preferences::default();
         let ids = |p: &Preferences| voulus(p).into_iter().map(|r| r.id).collect::<Vec<_>>();
