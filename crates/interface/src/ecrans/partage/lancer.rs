@@ -12,6 +12,7 @@ use super::{
 use crate::{
     composants::*,
     etat::Etat,
+    images::systeme,
     jetons::{self, e},
     preferences::{modifier, preferences},
     theme::couleurs,
@@ -140,9 +141,9 @@ impl LancerPartage {
         self.vider(window, cx);
         (self.choisie, self.erreur) = (0, None);
         cx.notify();
-        let recherche = cx
-            .background_executor()
-            .spawn(async { (video::choix_source(), video::sources().map_err(|e| e.to_string())) });
+        let recherche = cx.background_executor().spawn(async {
+            (systeme::choix_source(), systeme::sources().map_err(|e| e.to_string()))
+        });
         cx.spawn_in(window, async move |vue, cx| {
             let (choix, trouvees) = recherche.await;
             let trouvees = trouvees.unwrap_or_else(|raison| {
@@ -177,7 +178,8 @@ impl LancerPartage {
             }
             for id in ids {
                 let cherchee = id.clone();
-                let image = cx.background_executor().spawn(async move { video::apercu(&cherchee) });
+                let image =
+                    cx.background_executor().spawn(async move { systeme::apercu(&cherchee) });
                 // Fenêtre fermée entre-temps : sa vignette reste vide.
                 let Ok(image) = image.await else { continue };
                 let suite = vue.update_in(cx, |vue, window, cx| {
@@ -288,8 +290,12 @@ impl LancerPartage {
         let focus = c.focus();
         let rangee = div().id("sources").flex().flex_none().gap(e(4.)).mt(e(5.)).h(e(28.));
         // Au-delà de la maquette, la rangée défile.
-        rangee.when(self.sources.len() > 4, |d| d.overflow_x_scroll()).children(
-            self.sources.iter().enumerate().map(|(i, source)| {
+        // La marge rendue laisse passer le contour de la vignette choisie.
+        rangee
+            .when(self.sources.len() > 4, |d| {
+                d.overflow_x_scroll().p(e(1.)).m(-e(1.)).mt(e(4.)).h(e(30.))
+            })
+            .children(self.sources.iter().enumerate().map(|(i, source)| {
                 let choisie = i == self.choisie;
                 let image = match &source.vignette {
                     Vignette::Image(image) => img(image.clone())
@@ -347,8 +353,7 @@ impl LancerPartage {
                         vue.choisie = i;
                         cx.notify();
                     }))
-            }),
-        )
+            }))
     }
 
     fn reglages(&self, en_cours: bool, cx: &mut Context<Self>) -> Div {

@@ -4502,6 +4502,7 @@ dependencies = [
  "salon",
  "serde",
  "serde_json",
+ "sysinfo",
  "video",
 ]
 

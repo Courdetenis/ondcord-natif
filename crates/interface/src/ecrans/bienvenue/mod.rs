@@ -65,18 +65,14 @@ fn choisir(cx: &mut App, changer: impl FnOnce(&mut Choix)) {
     cx.refresh_windows();
 }
 
-/// L'avancement du parcours. L'étape de la webcam attend que la vidéo soit branchée.
-pub(super) fn etapes(courante: usize, reel: bool) -> Etapes {
-    if reel {
-        return Etapes::new(["Bonhomme", "Micro", "Prêt"], courante.min(2));
-    }
+/// L'avancement du parcours.
+pub(super) fn etapes(courante: usize) -> Etapes {
     Etapes::new(["Bonhomme", "Micro", "Webcam", "Prêt"], courante)
 }
 
 /// L'étape d'avant, ou rien à la création du compte.
-fn precedente(etape: Etape, reel: bool) -> Option<Etape> {
+fn precedente(etape: Etape) -> Option<Etape> {
     match etape {
-        Etape::Pret if reel => Some(Etape::Micro),
         Etape::Compte => None,
         Etape::Couleur => Some(Etape::Compte),
         Etape::Visage => Some(Etape::Couleur),
@@ -122,13 +118,16 @@ impl Bienvenue {
     }
 
     fn aller(&mut self, etape: Etape, window: &mut Window, cx: &mut Context<Self>) {
-        self.appareils.arreter();
+        self.appareils.arreter(cx);
+        if self.reel && etape == Etape::Webcam {
+            self.chercher_cameras(cx);
+        }
         window.blur(cx);
         self.etat.update(cx, |etat, cx| etat.aller(Ecran::Bienvenue(etape), cx));
     }
 
     fn avancement(&self, courante: usize) -> impl IntoElement {
-        div().flex_none().mb(e(10.)).child(etapes(courante, self.reel))
+        div().flex_none().mb(e(10.)).child(etapes(courante))
     }
 }
 
@@ -151,7 +150,7 @@ impl Render for Bienvenue {
             .bg(couleurs(cx).b0)
             .on_key_down(cx.listener(move |vue, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape"
-                    && let Some(avant) = precedente(etape, vue.reel)
+                    && let Some(avant) = precedente(etape)
                 {
                     vue.aller(avant, window, cx);
                 }
@@ -250,10 +249,9 @@ mod tests {
     fn retour_remonte_jusqu_au_compte() {
         let mut etape = Etape::Pret;
         for _ in 0..6 {
-            etape = precedente(etape, false).unwrap();
+            etape = precedente(etape).unwrap();
         }
         assert_eq!(etape, Etape::Compte);
-        assert_eq!(precedente(etape, false), None);
-        assert_eq!(precedente(Etape::Pret, true), Some(Etape::Micro));
+        assert_eq!(precedente(etape), None);
     }
 }

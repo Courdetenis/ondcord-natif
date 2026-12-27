@@ -1,4 +1,5 @@
-//! Les vidéos de l'appel : mon partage, ma webcam, ce que montrent les autres.
+//! Les vidéos de l'appel : mon partage, ma webcam, ce que montrent les autres. Et l'aperçu de la
+//! caméra hors appel.
 //!
 //! Une image neuve ne redessine que la vue qui la montre. Fenêtre derrière : plus d'abonnement ni de
 //! décodage, le son des partages continue.
@@ -7,13 +8,76 @@ use futures::{
     StreamExt as _,
     channel::mpsc::{UnboundedReceiver, unbounded},
 };
-use gpui_kit::{App, Context, Entity, EventEmitter, Task, WeakEntity, Window, div, prelude::*};
-use media_api::{ImageVideo, MoteurAudio};
+use gpui_kit::{
+    App, Context, Entity, EventEmitter, SharedString, Task, WeakEntity, Window, div, prelude::*,
+};
+use media_api::{ImageVideo, MoteurAudio, Webcam};
 use protocole::IdUtilisateur;
 use rendu_video::Ecran;
 use video::{DemandePartage, GenreVideo, MesuresVideo, SignalVideo, Videos};
 
-use crate::{etat::Etat, jetons, preferences::preferences};
+use crate::{
+    etat::Etat,
+    jetons::{self, e},
+    preferences::preferences,
+    theme::couleurs,
+};
+
+/// L'écran et la caméra de cet ordinateur.
+#[cfg(not(test))]
+pub(crate) mod systeme {
+    pub use video::{EssaiWebcam, apercu, choix_source, sources, webcams};
+}
+
+/// Un essai n'ouvre jamais l'écran ni la caméra de la personne qui le lance.
+#[cfg(test)]
+pub(crate) mod systeme {
+    use std::sync::Mutex;
+
+    use media_api::{
+        ChoixSource, GenreSource, ImageVideo, Resultat, SourceEcran, Webcam, factice::image_test,
+    };
+
+    pub fn choix_source() -> ChoixSource {
+        ChoixSource::Application
+    }
+
+    pub fn sources() -> Resultat<Vec<SourceEcran>> {
+        let source = |i: usize| SourceEcran {
+            id: i.to_string(),
+            nom: format!("Fenêtre {i}"),
+            genre: GenreSource::Fenetre { processus: Some(i as u32) },
+        };
+        Ok((1..=6).map(source).collect())
+    }
+
+    pub fn apercu(source: &str) -> Resultat<ImageVideo> {
+        Ok(image_test(640, 360, source.len() as u32 * 9, 0))
+    }
+
+    pub fn webcams() -> Resultat<Vec<Webcam>> {
+        Ok(["a", "b"].map(|id| Webcam { id: id.into(), nom: format!("Caméra {id}") }).into())
+    }
+
+    /// Une image et plus rien ; aucune pour la caméra « b ».
+    pub struct EssaiWebcam(Mutex<Option<ImageVideo>>, Option<String>);
+
+    impl EssaiWebcam {
+        pub fn demarrer(camera: Option<String>, reveil: Box<dyn Fn() + Send + Sync>) -> Self {
+            reveil();
+            match camera.as_deref() {
+                Some("b") => Self(Mutex::new(None), Some("La caméra est prise.".into())),
+                _ => Self(Mutex::new(Some(image_test(640, 360, 20, 0))), None),
+            }
+        }
+        pub fn image(&self) -> Option<ImageVideo> {
+            self.0.lock().unwrap().take()
+        }
+        pub fn erreur(&self) -> Option<String> {
+            self.1.clone()
+        }
+    }
+}
 
 /// Une vidéo à la fois par personne et par genre.
 pub(crate) type Cle = (IdUtilisateur, GenreVideo);
@@ -212,6 +276,13 @@ impl Etat {
         }
     }
 
+    /// Une autre caméra vient d'être choisie.
+    pub(crate) fn changer_camera(&self, cx: &App) {
+        if self.appel.camera {
+            self.allumer_camera(cx);
+        }
+    }
+
     /// Reprend les abonnements : salon rejoint, fenêtre passée devant ou derrière.
     pub(crate) fn accorder_videos(&self) {
         for cle in self.regards.keys() {
@@ -316,6 +387,96 @@ impl Render for VueVideo {
         };
         div().size_full().child(self.ecran.element(rayon))
     }
+}
+
+/// L'aperçu de ma caméra, hors appel. Personne d'autre ne le voit. Le lâcher l'éteint.
+pub(crate) struct ApercuWebcam {
+    essai: systeme::EssaiWebcam,
+    ecran: Ecran,
+    recue: bool,
+    erreur: Option<SharedString>,
+    _suivi: Task<()>,
+}
+
+impl ApercuWebcam {
+    pub fn new(camera: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (reveil, mut reveils) = unbounded();
+        let reveil = Box::new(move || _ = reveil.unbounded_send(()));
+        let essai = systeme::EssaiWebcam::demarrer(camera, reveil);
+        let suivi = cx.spawn_in(window, async move |vue, cx| {
+            while reveils.next().await.is_some() {
+                let suite = vue.update_in(cx, |vue, window, cx| {
+                    let Some(image) = vue.essai.image() else {
+                        vue.erreur = vue.essai.erreur().map(Into::into);
+                        return cx.notify();
+                    };
+                    // La caméra reste ouverte derrière une autre fenêtre : l'éteindre redemanderait
+                    // l'accord à chaque retour.
+                    if window.is_window_active() || !vue.recue {
+                        vue.ecran.presenter(image, window, cx);
+                        vue.recue = true;
+                        cx.notify();
+                    }
+                });
+                if suite.is_err() {
+                    return;
+                }
+            }
+        });
+        cx.on_release_in(window, |vue, window, cx| vue.ecran.vider(window, cx)).detach();
+        Self { essai, ecran: Ecran::default(), recue: false, erreur: None, _suivi: suivi }
+    }
+}
+
+impl Render for ApercuWebcam {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = couleurs(cx);
+        let phrase = match &self.erreur {
+            Some(raison) => Some(raison.clone()),
+            None => (!self.recue).then(|| "La caméra s'allume…".into()),
+        };
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size_full()
+            .rounded(jetons::RAYON_CONTROLE)
+            .bg(c.b0)
+            .text_center()
+            .text_color(c.secondaire)
+            .child(match phrase {
+                Some(phrase) => div().px(e(6.)).child(phrase).into_any_element(),
+                None => self.ecran.element(jetons::RAYON_CONTROLE).into_any_element(),
+            })
+    }
+}
+
+/// Cherche les caméras hors du fil d'affichage. Rien ne s'allume.
+pub(crate) fn lister_cameras<V: 'static>(
+    cx: &mut Context<V>,
+    suite: impl FnOnce(&mut V, Vec<Webcam>, &mut Context<V>) + 'static,
+) {
+    let recherche = cx.background_executor().spawn(async { systeme::webcams() });
+    cx.spawn(async move |vue, cx| {
+        // Une liste illisible vaut une liste vide : l'aperçu dira pourquoi.
+        let trouvees = recherche.await.unwrap_or_default();
+        let _ = vue.update(cx, |vue, cx| {
+            suite(vue, trouvees, cx);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// Noms à proposer et rang du choix gardé : la première si elle n'est plus là.
+pub(crate) fn noms_des_cameras(
+    cameras: &[Webcam],
+    garde: Option<&str>,
+) -> (Vec<SharedString>, Option<usize>) {
+    let rang = cameras.iter().position(|c| Some(c.id.as_str()) == garde).unwrap_or(0);
+    let noms: Vec<_> = cameras.iter().map(|c| c.nom.clone().into()).collect();
+    let rang = (!noms.is_empty()).then_some(rang);
+    (noms, rang)
 }
 
 #[cfg(test)]
@@ -434,6 +595,7 @@ mod tests {
     use audio::Signal;
     use gpui_kit::{TestAppContext, base::Root};
     use media_api::{GenreSource, InfosEncodeur, SourceEcran};
+    use video::{MesuresEnvoi, MesuresReception};
 
     use super::{essais::Media, *};
     use crate::{
@@ -441,6 +603,7 @@ mod tests {
         etat::Ecran as Page,
         exemple::{LE_CANAPE, NONO},
         faux_serveur::{FauxServeur, personne, photographier, refuser},
+        preferences::modifier,
     };
 
     fn serveur() -> FauxServeur {
@@ -564,6 +727,142 @@ mod tests {
             assert!(e.encodeur.is_none());
         });
         assert_eq!(media.ordres(), ["fin de la vidéo"]);
+    }
+
+    #[gpui_kit::test]
+    fn webcam_eteinte_puis_allumee_a_la_demande(cx: &mut TestAppContext) {
+        let faux = serveur();
+        let media = Media::default();
+        cx.executor().allow_parking();
+        cx.update(|cx| crate::initialiser(cx).unwrap());
+        let mut etat = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let vue = cx.new(Application::exemple);
+            etat = Some(vue.read(cx).etat.clone());
+            Root::new(vue, window, cx)
+        });
+        let etat = etat.unwrap();
+        etat.update(cx, |e, cx| {
+            e.client = Some(faux.client.clone());
+            e.aller(Page::Vocal(LE_CANAPE), cx);
+            entrer(e, &media, cx);
+        });
+        cx.run_until_parked();
+        assert!(media.ordres().is_empty(), "coupée en arrivant");
+
+        etat.update(cx, |e, cx| {
+            modifier(cx, |p| p.camera = Some("a".into()));
+            e.basculer_camera(cx);
+            assert!(!e.appel.camera, "pas avant la première image");
+        });
+        assert_eq!(media.ordres(), [r#"webcam Some(Some("a"))"#]);
+        media.signaler(SignalVideo::WebcamDemarree);
+        cx.run_until_parked();
+        // La grille s'impose et montre aussi la mienne.
+        assert_eq!(media.ordres(), ["regarder 1 Webcam oui"]);
+        etat.update(cx, |e, cx| {
+            for p in e.presents.iter_mut().filter(|p| p.id == NONO) {
+                p.camera = true;
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(media.ordres(), ["regarder 3 Webcam oui"]);
+        etat.update(cx, |e, cx| e.basculer_camera(cx));
+        media.signaler(SignalVideo::WebcamArretee(Some("La caméra a été débranchée.".into())));
+        cx.run_until_parked();
+        etat.update(cx, |e, _| assert!(!e.appel.camera && e.avis.take().is_some()));
+        assert_eq!(media.ordres(), ["webcam None", "regarder 1 Webcam non"]);
+        etat.update(cx, |e, cx| e.aller(Page::Amis, cx));
+        cx.run_until_parked();
+        assert_eq!(media.ordres(), ["regarder 3 Webcam non"]);
+
+        // « Caméra coupée en arrivant » décoché : elle s'allume en entrant.
+        etat.update(cx, |e, cx| {
+            modifier(cx, |p| p.camera_coupee = false);
+            e.raccrocher(cx);
+            entrer(e, &media, cx);
+        });
+        assert_eq!(media.ordres(), ["fin de la vidéo", r#"webcam Some(Some("a"))"#]);
+    }
+
+    #[test]
+    #[ignore = "photos, à regarder"]
+    fn photo_webcam() {
+        let faux = serveur();
+        let reglages = |page| {
+            move |e: &mut Etat, cx: &mut Context<Etat>| {
+                e.fenetre_active = true;
+                e.aller(Page::Reglages(page), cx);
+            }
+        };
+        use crate::etat::{Etape, PageReglages as P};
+        photographier(&faux, "reglages-webcam", false, reglages(P::Webcam), &[]);
+        photographier(&faux, "reglages-webcam-apercu", true, reglages(P::Webcam), &[(688., 374.)]);
+        photographier(&faux, "reglages-partage", false, reglages(P::Partage), &[]);
+        photographier(
+            &faux,
+            "reglages-performances",
+            false,
+            |e, cx| {
+                let media = Media::default();
+                entrer(e, &media, cx);
+                media.0.lock().unwrap().mesures = mesures();
+                e.aller(Page::Reglages(P::Performances), cx);
+            },
+            &[],
+        );
+        photographier(
+            &faux,
+            "arrivee-webcam",
+            false,
+            |e, cx| e.aller(Page::Bienvenue(Etape::Micro), cx),
+            &[(1341., 847.), (1266., 456.)],
+        );
+        photographier(
+            &faux,
+            "vocal-webcam",
+            false,
+            |e, cx| {
+                entrer(e, &Media::default(), cx);
+                e.montrer_camera(true, cx);
+                e.aller(Page::Vocal(LE_CANAPE), cx);
+            },
+            &[],
+        );
+    }
+
+    fn mesures() -> MesuresVideo {
+        MesuresVideo {
+            partage: Some(MesuresEnvoi {
+                encodeur: InfosEncodeur { nom: "NVENC".into(), materiel: true },
+                largeur: 1920,
+                hauteur: 1080,
+                capturees_s: 60.,
+                envoyees_s: 59.8,
+                perdues_s: 0.,
+                encodage_ms: 3.2,
+                debit_bits_s: 7_800_000,
+                debit_vise_bits_s: 8_000_000,
+                pertes: 0.,
+                aller_retour_ms: 18.4,
+            }),
+            webcam: None,
+            receptions: vec![MesuresReception {
+                utilisateur: 3,
+                genre: GenreVideo::Partage,
+                decodeur: "OpenH264".into(),
+                largeur: 1280,
+                hauteur: 720,
+                decodees_s: 30.1,
+                lues_s: 30.,
+                decodage_ms: 2.,
+                debit_bits_s: 3_100_000,
+                pertes: 0.,
+                gigue_ms: 1.,
+                latence_ms: Some(84.),
+            }],
+        }
     }
 
     #[test]

@@ -13,7 +13,7 @@ use protocole::{
 };
 
 use super::{
-    Reglages,
+    Reglages, VueCamera,
     communs::{explication, libelle, ligne, titre_page, titre_section, volume},
     exemple,
 };
@@ -33,7 +33,7 @@ const PRESENCES: [(Presence, &str); 4] = [
 ];
 
 /// Une page : titre puis contenu, sur une colonne étroite.
-fn page(titre: &'static str) -> Div {
+pub(super) fn page(titre: &'static str) -> Div {
     div().flex().flex_col().max_w(e(160.)).child(div().flex().mb(e(6.)).child(titre_page(titre)))
 }
 
@@ -299,46 +299,48 @@ impl Reglages {
             .into_any_element()
     }
 
-    pub(super) fn webcam(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn webcam(&mut self, _: &Window, cx: &mut Context<Self>) -> AnyElement {
         let c = couleurs(cx);
         let vue = cx.entity();
         let apercu = self.apercu;
+        let absente = self.reel && self.cameras.is_empty() && !self.etat.read(cx).appel.camera;
+        let bouton =
+            Bouton::new("apercu", if apercu { "Fermer l'aperçu" } else { "Voir l'aperçu" })
+                .desactive(absente)
+                .on_click(move |_, _, cx| {
+                    vue.update(cx, |v, cx| {
+                        v.apercu = !v.apercu;
+                        cx.notify();
+                    });
+                });
+        let cadre = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(e(3.))
+            .h(e(60.))
+            .mt(e(4.))
+            .rounded(jetons::RAYON_MODALE)
+            .bg(c.b0);
+        let cadre = match &self.vue_camera {
+            Some(camera) => cadre.h(e(100.)).p(e(3.)).child(match camera {
+                VueCamera::Appel(vue) => div().flex_1().min_h_0().w_full().child(vue.clone()),
+                VueCamera::Essai(vue) => div().flex_1().min_h_0().w_full().child(vue.clone()),
+            }),
+            None => cadre.child(icone("video-camera", c.discret).size(e(10.))).child(explication(
+                match (absente, apercu) {
+                    (true, _) => "Branche une caméra pour te voir ici.",
+                    (_, true) => "Pas d'image : la webcam arrivera avec la partie vidéo.",
+                    _ => "Aperçu éteint. Personne ne te voit.",
+                },
+                cx,
+            )),
+        };
         page("Webcam")
             .child(libelle("Caméra"))
             .child(self.camera.clone())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(e(3.))
-                    .h(e(60.))
-                    .mt(e(4.))
-                    .rounded(jetons::RAYON_MODALE)
-                    .bg(c.b0)
-                    .child(icone("video-camera", c.discret).size(e(10.)))
-                    .child(explication(
-                        if apercu {
-                            "Pas d'image : la webcam arrivera avec la partie vidéo."
-                        } else {
-                            "Aperçu éteint. Personne ne te voit."
-                        },
-                        cx,
-                    ))
-                    .child(
-                        Bouton::new(
-                            "apercu",
-                            if apercu { "Fermer l'aperçu" } else { "Voir l'aperçu" },
-                        )
-                        .on_click(move |_, _, cx| {
-                            vue.update(cx, |v, cx| {
-                                v.apercu = !v.apercu;
-                                cx.notify();
-                            });
-                        }),
-                    ),
-            )
+            .child(cadre.child(bouton))
             .child(div().h(e(4.)))
             .child(self.bascule(
                 "Caméra coupée en arrivant",
@@ -347,13 +349,16 @@ impl Reglages {
                 self.camera_coupee,
                 cx,
             ))
-            .child(self.bascule(
-                "Flouter l'arrière-plan",
-                "Utilise un peu la carte graphique",
-                |v| &mut v.flou,
-                self.flou,
-                cx,
-            ))
+            // Pas encore fait : la ligne ne paraît que sur les photos d'exemple.
+            .when(!self.reel, |d| {
+                d.child(self.bascule(
+                    "Flouter l'arrière-plan",
+                    "Utilise un peu la carte graphique",
+                    |v| &mut v.flou,
+                    self.flou,
+                    cx,
+                ))
+            })
             .into_any_element()
     }
 
@@ -370,17 +375,25 @@ impl Reglages {
             .child(libelle("Images par seconde").mt(e(5.)))
             .child(self.segmente("cadence", ["30", "60"], |v| &mut v.cadence, self.cadence, cx))
             .child(libelle("Encodeur").mt(e(5.)))
-            .child(self.segmente(
-                "encodeur",
-                ["Automatique", "Carte graphique", "Processeur"],
-                |v| &mut v.encodeur,
-                self.encodeur,
-                cx,
-            ))
-            .child(
-                explication("Automatique prend la carte graphique si elle sait le faire", cx)
-                    .mt(e(2.)),
-            )
+            // La carte graphique passe toujours devant : rien à choisir pour de vrai.
+            .when(!self.reel, |d| {
+                d.child(self.segmente(
+                    "encodeur",
+                    ["Automatique", "Carte graphique", "Processeur"],
+                    |v| &mut v.encodeur,
+                    self.encodeur,
+                    cx,
+                ))
+            })
+            .child(match self.reel {
+                true => {
+                    explication("La carte graphique si elle sait le faire, sinon le processeur", cx)
+                }
+                false => {
+                    explication("Automatique prend la carte graphique si elle sait le faire", cx)
+                        .mt(e(2.))
+                }
+            })
             .child(div().h(e(5.)))
             .child(self.bascule(
                 "Son du jeu",
@@ -389,13 +402,22 @@ impl Reglages {
                 self.son_du_jeu,
                 cx,
             ))
-            .child(self.bascule(
-                "Sans vos voix",
-                "Personne ne s'entend en double",
-                |v| &mut v.sans_voix,
-                self.sans_voix,
-                cx,
-            ))
+            .child(match self.reel {
+                // Les voix ne partent jamais dans un partage.
+                true => ligne(
+                    "Sans vos voix",
+                    "Personne ne s'entend en double",
+                    Interrupteur::new("Sans vos voix", "Sans vos voix", true).desactive(true),
+                    cx,
+                ),
+                false => self.bascule(
+                    "Sans vos voix",
+                    "Personne ne s'entend en double",
+                    |v| &mut v.sans_voix,
+                    self.sans_voix,
+                    cx,
+                ),
+            })
             .into_any_element()
     }
 
@@ -542,35 +564,6 @@ impl Reglages {
                 self.sons,
                 cx,
             ))
-            .into_any_element()
-    }
-
-    pub(super) fn performances(&self, cx: &Context<Self>) -> AnyElement {
-        let c = couleurs(cx);
-        page("Performances")
-            .children(exemple::MESURES.map(|(nom, valeur)| {
-                div()
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .h(e(11.))
-                    .border_b_1()
-                    .border_color(c.filet)
-                    .child(nom)
-                    .child(div().text_color(c.secondaire).child(valeur))
-            }))
-            .child(
-                explication("Valeurs d'exemple tant que la vidéo n'est pas branchée", cx).mt(e(3.)),
-            )
-            .child(
-                ligne(
-                    "Codec",
-                    "Le même pour tout le monde, lisible partout",
-                    div().font_weight(FontWeight::SEMIBOLD).child("H.264"),
-                    cx,
-                )
-                .mt(e(4.)),
-            )
             .into_any_element()
     }
 

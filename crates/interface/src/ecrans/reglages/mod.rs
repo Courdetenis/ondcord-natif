@@ -6,20 +6,22 @@ mod apparence;
 mod communs;
 mod exemple;
 mod pages;
+mod performances;
 mod photo;
 mod voix;
 
 use std::collections::VecDeque;
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, SharedString, Subscription,
+    AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, SharedString, Subscription, Task,
     Window,
     base::{input::InputState, slider::SliderState},
     div,
     prelude::*,
 };
 
-use media_api::{NiveauxMicro, Peripheriques};
+use media_api::{NiveauxMicro, Peripheriques, Webcam};
+use video::GenreVideo;
 
 use crate::{
     appel::{Mesure, garde, lister, options},
@@ -27,6 +29,7 @@ use crate::{
     composants::*,
     ecrans::Scene,
     etat::{Ecran, Etat, PageReglages, Superposition, image_serveur},
+    images::{ApercuWebcam, VueVideo, lister_cameras, noms_des_cameras, regarder},
     jetons::e,
     preferences::{modifier, preferences},
     theme::{CouleurPad, couleurs},
@@ -57,6 +60,17 @@ const PAGES: [&[Entree]; 2] = {
         ],
     ]
 };
+
+enum VueCamera {
+    Appel(Entity<VueVideo>),
+    Essai(Entity<ApercuWebcam>),
+}
+
+impl VueCamera {
+    fn en_appel(&self) -> bool {
+        matches!(self, Self::Appel(_))
+    }
+}
 
 pub struct Reglages {
     etat: Entity<Etat>,
@@ -101,14 +115,22 @@ pub struct Reglages {
 
     // Webcam et partage
     camera: Entity<ListeDeroulante>,
+    cameras: Vec<Webcam>,
     camera_coupee: bool,
     flou: bool,
     apercu: bool,
+    /// Ma caméra pendant l'aperçu : celle de l'appel si elle y filme déjà.
+    vue_camera: Option<VueCamera>,
     definition: usize,
     cadence: usize,
     encodeur: usize,
     son_du_jeu: bool,
     sans_voix: bool,
+
+    // Performances
+    releve: performances::Releve,
+    /// Une lecture par seconde, tant que la page est ouverte.
+    _releve: Option<Task<()>>,
 
     // Raccourcis
     raccourcis: Vec<(&'static str, Option<SharedString>)>,
@@ -186,6 +208,7 @@ impl Reglages {
 
         if reel {
             Self::suivre_le_son(&etat, &micro, &sortie, cx);
+            Self::suivre_la_camera(&camera, window, cx);
         }
         let choix = cx.new(|cx| crate::ecrans::createur::Choix::new(etat.clone(), window, cx));
         Self {
@@ -217,13 +240,17 @@ impl Reglages {
             avis_profil: None,
             avis_mot_de_passe: None,
             camera,
-            camera_coupee: true,
+            cameras: Vec::new(),
+            camera_coupee: gardees.camera_coupee,
             flou: false,
             apercu: false,
-            definition: 1,
-            cadence: 1,
+            vue_camera: None,
+            definition: usize::from(gardees.partage_haut),
+            cadence: usize::from(gardees.partage_fluide),
             encodeur: 0,
-            son_du_jeu: true,
+            son_du_jeu: gardees.partage_son,
+            releve: performances::Releve::default(),
+            _releve: None,
             sans_voix: true,
             raccourcis: exemple::RACCOURCIS
                 .iter()
@@ -284,6 +311,64 @@ impl Reglages {
         .detach();
     }
 
+    fn suivre_la_camera(
+        camera: &Entity<ListeDeroulante>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        lister_cameras(cx, |vue, trouvees, cx| {
+            let (noms, rang) = noms_des_cameras(&trouvees, preferences(cx).camera.as_deref());
+            vue.camera.update(cx, |l, cx| l.definir(noms, rang, cx));
+            vue.cameras = trouvees;
+        });
+        cx.subscribe_in(camera, window, |vue, _, ev: &EvenementListe, window, cx| {
+            if let EvenementListe::Choix(rang) = *ev {
+                let choisie = vue.cameras.get(rang).map(|c| c.id.clone());
+                modifier(cx, |p| p.camera = choisie);
+                vue.etat.read(cx).changer_camera(cx);
+                // L'aperçu repart sur la nouvelle.
+                vue.vue_camera = None;
+                vue.accorder_page(Some(PageReglages::Webcam), window, cx);
+                cx.notify();
+            }
+        })
+        .detach();
+    }
+
+    /// Ouvre ou referme ce qui ne tourne que sur une page.
+    fn accorder_page(
+        &mut self,
+        page: Option<PageReglages>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.reel {
+            return;
+        }
+        self.apercu &= page == Some(PageReglages::Webcam);
+        let en_appel = self.etat.read(cx).appel.camera;
+        if !self.apercu || self.vue_camera.as_ref().is_some_and(|v| v.en_appel() != en_appel) {
+            self.vue_camera = None;
+        }
+        if self.apercu && self.vue_camera.is_none() {
+            self.vue_camera = Some(match en_appel {
+                true => {
+                    let moi = self.etat.read(cx).moi;
+                    VueCamera::Appel(regarder(&self.etat, (moi, GenreVideo::Webcam), window, cx))
+                }
+                false => {
+                    let choisie = preferences(cx).camera;
+                    VueCamera::Essai(cx.new(|cx| ApercuWebcam::new(choisie, window, cx)))
+                }
+            });
+        }
+        match page == Some(PageReglages::Performances) {
+            true if self._releve.is_none() => self._releve = Some(performances::relever(cx)),
+            true => {}
+            false => self._releve = None,
+        }
+    }
+
     /// Enregistre ce que la page « Voix et son » vient de changer et l'applique à l'appel.
     fn garder_voix(&mut self, cx: &mut Context<Self>) {
         if !self.reel {
@@ -295,9 +380,13 @@ impl Reglages {
         let [niveau, voix, sons, partages] =
             self.volumes.each_ref().map(|v| v.read(cx).value().end());
         let (enceintes, bruit, gain) = (self.enceintes == 1, self.bruit, self.gain_auto);
+        let camera_coupee = self.camera_coupee;
+        let partage = (self.definition == 1, self.cadence == 1, self.son_du_jeu);
         modifier(cx, |p| {
             (p.enceintes, p.bruit, p.gain_automatique) = (enceintes, bruit, gain);
             (p.niveau_micro, p.volumes) = (niveau, [voix, sons, partages]);
+            p.camera_coupee = camera_coupee;
+            (p.partage_haut, p.partage_fluide, p.partage_son) = partage;
         });
         if preferences(cx) != avant {
             self.etat.update(cx, |etat, cx| {
@@ -391,16 +480,14 @@ impl Render for Reglages {
         use PageReglages as P;
         let c = couleurs(cx);
         let page = self.page(cx);
+        self.accorder_page(page, window, cx);
         let contenu = match page {
-            Some(P::Webcam) if self.reel => self.indisponible("Webcam", cx),
-            Some(P::Partage) if self.reel => self.indisponible("Partage d'écran", cx),
             Some(P::Raccourcis) if self.reel => self.indisponible("Raccourcis", cx),
             Some(P::Notifications) if self.reel => self.indisponible("Notifications", cx),
-            Some(P::Performances) if self.reel => self.indisponible("Performances", cx),
             Some(P::Profil) => self.profil(window, cx),
             Some(P::Bonhomme) => self.bonhomme(window, cx),
             Some(P::VoixEtSon) => self.voix_et_son(cx),
-            Some(P::Webcam) => self.webcam(cx),
+            Some(P::Webcam) => self.webcam(window, cx),
             Some(P::Partage) => self.partage(cx),
             Some(P::Apparence) => self.apparence(cx),
             Some(P::Raccourcis) => self.raccourcis(cx),

@@ -1,5 +1,5 @@
-//! Micro et casque (maquette 15), webcam (maquette 16). Avec un serveur, seuls les appareils et
-//! l'écoute se choisissent : l'essai et la webcam ne servent qu'aux photos.
+//! Micro et casque (maquette 15), webcam (maquette 16). Avec un serveur, le micro ne s'essaie pas
+//! ici : la prise et la réécoute ne servent qu'aux photos.
 
 use std::time::Duration;
 
@@ -14,13 +14,14 @@ use gpui_kit::{
 use protocole::{Accessoire, Bonhomme};
 
 use super::{Bienvenue, Choix, Situation, choisir, choix, commun::*, exemple};
-use media_api::Peripheriques;
+use media_api::{Peripheriques, Webcam};
 
 use crate::{
     appel::{garde, lister, options},
     composants::*,
     ecrans::createur::calques,
     etat::{Etape, Etat},
+    images::{ApercuWebcam, lister_cameras, noms_des_cameras},
     jetons::{self, e},
     preferences::{modifier, preferences},
     theme::{contour, couleurs, filet_interieur},
@@ -36,6 +37,12 @@ fn grand_apercu(b: &Bonhomme, bouche_ouverte: bool, cx: &mut gpui_kit::App) -> I
     calques::debout(b, bouche_ouverte, cx)
         .map(ImageSource::Render)
         .unwrap_or_else(|| image!("createur/fond.png"))
+}
+
+/// Le même réglage que « Webcam » dans les réglages : éteinte tant qu'on ne dit pas le contraire.
+fn couper_camera(coupee: bool, cx: &mut gpui_kit::App) {
+    modifier(cx, |p| p.camera_coupee = coupee);
+    cx.refresh_windows();
 }
 
 /// Un essai dure 5 secondes, avancé par pas de 100 ms.
@@ -81,6 +88,9 @@ pub(super) struct Appareils {
     essai: Essai,
     son_d_essai: bool,
     apercu: bool,
+    cameras: Vec<Webcam>,
+    /// La vraie caméra, allumée tant que c'est là.
+    camera_allumee: Option<Entity<ApercuWebcam>>,
     minuterie: Option<Task<()>>,
     _abonnements: Vec<Subscription>,
 }
@@ -159,6 +169,8 @@ impl Appareils {
             essai: Essai::Pret,
             son_d_essai: false,
             apercu: false,
+            cameras: Vec::new(),
+            camera_allumee: None,
             minuterie: None,
             _abonnements,
         }
@@ -175,7 +187,7 @@ impl Appareils {
         };
         let micro = liste("Micro", "microphone", "Aucun micro détecté");
         let sortie = liste("Sortie", "speaker-high", "Aucune sortie détectée");
-        let camera = liste("Caméra", "video-camera", INDISPONIBLE);
+        let camera = liste("Caméra", "video-camera", "Aucune caméra détectée");
         lister(cx, |vue, trouves, cx| {
             let gardees = preferences(cx);
             for (liste, appareils, garde) in [
@@ -200,12 +212,26 @@ impl Appareils {
                     modifier(cx, |p| p.sortie = choisie);
                 }
             }),
+            cx.subscribe_in(&camera, window, |vue, _, ev: &EvenementListe, window, cx| match *ev {
+                EvenementListe::Choix(rang) => {
+                    let choisie = vue.appareils.cameras.get(rang).map(|c| c.id.clone());
+                    modifier(cx, |p| p.camera = choisie);
+                    if vue.appareils.camera_allumee.is_some() {
+                        vue.allumer(true, window, cx);
+                    }
+                }
+                EvenementListe::Action => {
+                    vue.allumer(vue.appareils.camera_allumee.is_none(), window, cx);
+                }
+            }),
         ];
         Self::avec(micro, sortie, camera, abonnements)
     }
 
     /// Coupe l'essai et l'aperçu en quittant l'étape.
-    pub(super) fn arreter(&mut self) {
+    pub(super) fn arreter(&mut self, cx: &mut Context<Bienvenue>) {
+        self.camera_allumee = None;
+        self.accorder_action(cx);
         self.minuterie = None;
         self.essai = Essai::Pret;
         self.son_d_essai = false;
@@ -213,7 +239,38 @@ impl Appareils {
     }
 }
 
+impl Appareils {
+    /// « Voir l'aperçu » n'apparaît qu'avec une caméra.
+    fn accorder_action(&self, cx: &mut Context<Bienvenue>) {
+        if self.cameras.is_empty() {
+            return;
+        }
+        let texte =
+            if self.camera_allumee.is_some() { "Couper l'aperçu" } else { "Voir l'aperçu" };
+        self.camera.update(cx, |l, cx| l.changer_action(Some(texte.into()), cx));
+    }
+}
+
 impl Bienvenue {
+    pub(super) fn chercher_cameras(&self, cx: &mut Context<Self>) {
+        lister_cameras(cx, |vue, trouvees, cx| {
+            let (noms, rang) = noms_des_cameras(&trouvees, preferences(cx).camera.as_deref());
+            vue.appareils.camera.update(cx, |l, cx| l.definir(noms, rang, cx));
+            vue.appareils.cameras = trouvees;
+            vue.appareils.accorder_action(cx);
+        });
+    }
+
+    /// La caméra ne s'allume que sur demande.
+    fn allumer(&mut self, oui: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // L'ancienne s'éteint d'abord : deux ouvertures se disputeraient la même caméra.
+        self.appareils.camera_allumee = None;
+        self.appareils.camera_allumee =
+            oui.then(|| cx.new(|cx| ApercuWebcam::new(preferences(cx).camera, window, cx)));
+        self.appareils.accorder_action(cx);
+        cx.notify();
+    }
+
     fn lancer_essai(&mut self, essai: Essai, cx: &mut Context<Self>) {
         self.appareils.essai = essai;
         self.appareils.son_d_essai = false;
@@ -277,6 +334,9 @@ impl Bienvenue {
                     .child("Plus tard")
                     .on_click(cx.listener(move |v, _, w, cx| {
                         choisir(cx, plus_tard);
+                        if v.reel && avant == Etape::Micro {
+                            couper_camera(true, cx);
+                        }
                         v.aller(apres, w, cx);
                     })),
             )
@@ -486,7 +546,7 @@ impl Bienvenue {
             )
             .child(self.pied_etape(
                 Etape::Accessoires,
-                if reel { Etape::Pret } else { Etape::Webcam },
+                Etape::Webcam,
                 |c| (c.micro, c.sortie, c.enceintes) = (0, 0, false),
                 cx,
             ));
@@ -506,10 +566,17 @@ impl Bienvenue {
     fn source(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         let choix = choix(cx);
-        let detectee =
-            !matches!(choix.situation, Situation::Aucun | Situation::Refuse | Situation::Recherche);
-        let webcam = choix.webcam && detectee;
-        let carte = |i: usize, nom: &'static str, precision: &'static str, dessin: AnyElement| {
+        let reel = self.reel;
+        let detectee = match reel {
+            true => !self.appareils.cameras.is_empty(),
+            false => !matches!(
+                choix.situation,
+                Situation::Aucun | Situation::Refuse | Situation::Recherche
+            ),
+        };
+        let voulue = if reel { !preferences(cx).camera_coupee } else { choix.webcam };
+        let webcam = voulue && detectee;
+        let carte = |i: usize, nom: &'static str, precision: SharedString, dessin: AnyElement| {
             let choisie = (i == 1) == webcam;
             let halo = c.halo(c.b0, c.texte);
             Radio::new((ElementId::from("source"), i.to_string()))
@@ -553,7 +620,10 @@ impl Bienvenue {
                         ),
                 )
                 .child(dessin)
-                .on_change(move |_, _, _, cx| choisir(cx, |c| c.webcam = i == 1))
+                .on_change(move |_, _, _, cx| match reel {
+                    true => couper_camera(i == 0, cx),
+                    false => choisir(cx, |c| c.webcam = i == 1),
+                })
         };
         let b = moi(self.etat.read(cx));
         let apercu = calques::profil(&b, 88, cx)
@@ -564,11 +634,15 @@ impl Bienvenue {
             .flex_col()
             .flex_none()
             .gap(e(2.))
-            .child(carte(0, "Mon bonhomme", "Il bouge et parle avec ta voix", apercu))
+            .child(carte(0, "Mon bonhomme", "Il bouge et parle avec ta voix".into(), apercu))
             .child(carte(
                 1,
                 "Ma webcam",
-                if detectee { exemple::CAMERA_DETECTEE } else { "Aucune caméra détectée" },
+                match self.appareils.cameras.first() {
+                    _ if !detectee => "Aucune caméra détectée".into(),
+                    Some(camera) => format!("{}, détectée", camera.nom).into(),
+                    None => exemple::CAMERA_DETECTEE.into(),
+                },
                 icone("video-camera", c.secondaire).size(e(6.)).into_any_element(),
             ))
     }
@@ -576,48 +650,50 @@ impl Bienvenue {
     fn options_camera(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         let choix = choix(cx);
-        let ligne =
-            |nom: &'static str, precision: &'static str, actif, changer: fn(&mut Choix, bool)| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(e(4.))
-                    .min_h(e(15.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(nom))
-                            .child(
-                                div()
-                                    .taille(jetons::TEXTE_SECONDAIRE)
-                                    .text_color(c.secondaire)
-                                    .child(precision),
-                            ),
-                    )
-                    .child(Interrupteur::new(nom, nom, actif).on_change(move |v, _, cx| {
-                        choisir(cx, |c| changer(c, v));
-                    }))
-            };
-        div()
-            .flex_none()
-            .mt(e(5.))
-            .px(e(5.))
-            .py(e(1.))
-            .rounded(jetons::RAYON_IMAGE)
-            .bg(c.b1)
-            .child(ligne(
-                "Caméra coupée en arrivant",
-                "Personne ne te voit sans ton accord",
-                !choix.camera_allumee,
-                |c, v| c.camera_allumee = !v,
-            ))
+        let ligne = |nom: &'static str,
+                     precision: &'static str,
+                     actif,
+                     changer: fn(&mut gpui_kit::App, bool)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(e(4.))
+                .min_h(e(15.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(nom))
+                        .child(
+                            div()
+                                .taille(jetons::TEXTE_SECONDAIRE)
+                                .text_color(c.secondaire)
+                                .child(precision),
+                        ),
+                )
+                .child(Interrupteur::new(nom, nom, actif).on_change(move |v, _, cx| {
+                    changer(cx, v);
+                }))
+        };
+        let boite =
+            div().flex_none().mt(e(5.)).px(e(5.)).py(e(1.)).rounded(jetons::RAYON_IMAGE).bg(c.b1);
+        let (arrivee, accord) =
+            ("Caméra coupée en arrivant", "Personne ne te voit sans ton accord");
+        if self.reel {
+            // Le flou de la maquette attend d'exister.
+            let coupee = preferences(cx).camera_coupee;
+            return boite.child(ligne(arrivee, accord, coupee, |cx, v| couper_camera(v, cx)));
+        }
+        boite
+            .child(ligne(arrivee, accord, !choix.camera_allumee, |cx, v| {
+                choisir(cx, |c| c.camera_allumee = !v);
+            }))
             .child(div().h(px(1.)).bg(c.filet))
             .child(ligne(
                 "Flouter l'arrière-plan",
                 "Utilise un peu la carte graphique",
                 choix.flou,
-                |c, v| c.flou = v,
+                |cx, v| choisir(cx, |c| c.flou = v),
             ))
     }
 
@@ -689,6 +765,9 @@ impl Bienvenue {
             .left_0()
             .child(self.nom_sur_image(false, cx))
             .when(self.appareils.apercu, |d| d.child(self.apercu(cx)))
+            .children(self.appareils.camera_allumee.clone().map(|camera| {
+                div().absolute().left(e(10.)).right(e(10.)).bottom(e(10.)).h(e(76.)).child(camera)
+            }))
             .into_any_element();
         let image = grand_apercu(&moi(self.etat.read(cx)), false, cx);
         deux_colonnes(image, Some(sur_image), false, formulaire, cx)
