@@ -36,7 +36,7 @@ fn seulement_deplacee(ancienne: &str, neuve: &str) -> bool {
 }
 
 /// Pose la fiche et l'icône d'OndCord. Un fichier modifié par la personne reste tel quel.
-fn installer() -> Result<()> {
+fn poser() -> Result<()> {
     let donnees = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|d| d.is_absolute())
@@ -58,15 +58,20 @@ fn installer() -> Result<()> {
     Ok(())
 }
 
+/// Sans fiche, le bureau montre un nom et une icône par défaut : pas de quoi refuser le reste.
+pub fn installer() {
+    if let Err(e) = poser() {
+        tracing::warn!("fiche de l'application : {e:#}");
+    }
+}
+
 /// Une connexion au bus de session, au nom d'OndCord.
 ///
 /// Une connexion neuve à chaque fois : le portail n'accepte d'être informé du nom que par le premier
 /// message, et GPUI partage déjà celle d'`ashpd`. Sans nom, le bureau range nos raccourcis sous celui
 /// du terminal, ou les refuse.
 pub async fn connexion() -> Result<Connection> {
-    if let Err(e) = installer() {
-        tracing::warn!("fiche de l'application : {e:#}");
-    }
+    installer();
     let connexion = Connection::session().await.context("bus de session")?;
     let nom = ashpd::AppID::try_from(APPLICATION).context("identifiant")?;
     if let Err(e) = ashpd::register_host_app_with_connection(connexion.clone(), nom).await {

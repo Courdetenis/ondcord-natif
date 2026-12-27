@@ -104,6 +104,33 @@ class Portail(Raccourcis):
         return dbus.UInt32(0), {"streams": dbus.Array([flux], signature="(ua{sv})")}
 
 
+class Bulles(dbus.service.Object):
+    """Note chaque appel dans `notifications`, une ligne chacun."""
+
+    NOM = "org.freedesktop.Notifications"
+    dernier = 0
+
+    def noter(self, *champs):
+        with open(DOSSIER + "/notifications", "a") as f:
+            f.write("|".join(map(str, champs)) + "\n")
+
+    @dbus.service.method(NOM, out_signature="as")
+    def GetCapabilities(self):
+        return ["body", "body-markup"]
+
+    @dbus.service.method(NOM, in_signature="susssasa{sv}i", out_signature="u")
+    def Notify(self, app, ancien, icone, titre, corps, actions, indices, duree):
+        if not ancien:
+            Bulles.dernier += 1
+        numero = ancien or Bulles.dernier
+        self.noter("affiche", numero, app, icone, indices["desktop-entry"], titre, corps)
+        return dbus.UInt32(numero)
+
+    @dbus.service.method(NOM, in_signature="u")
+    def CloseNotification(self, numero):
+        self.noter("ferme", numero)
+
+
 def surveiller():
     mots = ordre().split()
     if mots and mots[0] in ("Activated", "Deactivated"):
@@ -120,5 +147,7 @@ dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 bus = dbus.SessionBus()
 nom = dbus.service.BusName(IMPL + "desktop.essai", bus)
 portail = Portail(bus, "/org/freedesktop/portal/desktop")
+nom_bulles = dbus.service.BusName(Bulles.NOM, bus)
+Bulles(bus, "/org/freedesktop/Notifications")
 GLib.timeout_add(50, surveiller)
 GLib.MainLoop().run()

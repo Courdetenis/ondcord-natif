@@ -13,8 +13,8 @@ use std::{
 use anyhow::{Result, ensure};
 use media_api::{
     CaptureEcran, CaptureSonSysteme, CaptureWebcam, ContenuImage, DmaBuf, ErreurMedia, EtatTouche,
-    EvenementCapture, GenreSource, ImageVideo, ModeSon, Nv12, Raccourci, RaccourcisGlobaux,
-    ReglagesCapture, ReglagesEncodage,
+    EvenementCapture, GenreSource, ImageVideo, ModeSon, Notification, Notifications, Nv12,
+    Raccourci, RaccourcisGlobaux, ReglagesCapture, ReglagesEncodage,
 };
 use pipewire::{
     self as pw,
@@ -1020,5 +1020,46 @@ fn webcam_choisie_puis_eteinte() {
     let fin = Instant::now() + Duration::from_secs(5);
     while matches!(recu.recv_timeout(Duration::from_secs(2)).unwrap(), EvenementCapture::Image(_)) {
         assert!(Instant::now() < fin);
+    }
+}
+
+#[test]
+#[ignore = "à lancer avec essai.sh"]
+fn notifications_remplacees_par_cle() {
+    verifier_bac();
+    let bac = std::env::var("XDG_RUNTIME_DIR").unwrap();
+    let mut bulles = crate::notifications::Bulles::default();
+    let afficher = |b: &mut crate::notifications::Bulles, cle: &str, corps: &str| {
+        let texte = |t: &str| t.to_owned();
+        b.afficher(Notification { cle: texte(cle), titre: texte("Léa"), corps: texte(corps) })
+            .unwrap();
+    };
+    // Sans effet : rien n'a encore été affiché.
+    bulles.retirer("salon");
+    afficher(&mut bulles, "salon", "Salut");
+    afficher(&mut bulles, "lea", "Tu viens ?");
+    afficher(&mut bulles, "salon", "<img src='http://x'> & co");
+    bulles.retirer("lea");
+    afficher(&mut bulles, "lea", "Bon");
+    let debut = "OndCord|fr.ondcord.OndCord|fr.ondcord.OndCord|Léa";
+    let attendu = format!(
+        "affiche|1|{debut}|Salut\naffiche|2|{debut}|Tu viens ?\n\
+         affiche|1|{debut}|&lt;img src='http://x'&gt; &amp; co\nferme|2\naffiche|3|{debut}|Bon\n"
+    );
+    let fin = Instant::now() + Duration::from_secs(5);
+    loop {
+        let recu = std::fs::read_to_string(format!("{bac}/notifications")).unwrap_or_default();
+        if recu == attendu {
+            break;
+        }
+        assert!(Instant::now() < fin, "reçu :\n{recu}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Le bureau trouve le nom et l'icône à côté, dans le dossier jetable.
+    for fichier in [
+        "applications/fr.ondcord.OndCord.desktop",
+        "icons/hicolor/scalable/apps/fr.ondcord.OndCord.svg",
+    ] {
+        assert!(std::path::Path::new(&format!("{bac}/donnees/{fichier}")).exists(), "{fichier}");
     }
 }

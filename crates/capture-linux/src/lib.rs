@@ -11,6 +11,7 @@ mod essais;
 mod gpu;
 mod h264;
 mod identite;
+mod notifications;
 mod nvenc;
 mod nvenc_sys;
 mod portail;
@@ -22,8 +23,8 @@ mod vaapi;
 mod webcam;
 
 use media_api::{
-    CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, ErreurMedia, RaccourcisGlobaux,
-    Resultat,
+    CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, ErreurMedia, Notifications,
+    RaccourcisGlobaux, Resultat,
 };
 
 pub fn capture_ecran() -> Box<dyn CaptureEcran> {
@@ -52,6 +53,10 @@ pub fn webcam() -> Box<dyn CaptureWebcam> {
 
 pub fn raccourcis() -> Box<dyn RaccourcisGlobaux> {
     Box::new(raccourcis::Raccourcis::default())
+}
+
+pub fn notifications() -> Box<dyn Notifications> {
+    Box::new(notifications::Bulles::default())
 }
 
 /// Une [`ErreurMedia`] glissée dans la chaîne d'erreurs garde son sens.
