@@ -405,7 +405,9 @@ pub async fn etat_complet(State(etat): App, moi: Moi) -> Resultat<Json<EtatCompl
              WHERE serveur IN (SELECT serveur FROM membres WHERE utilisateur = ?)
              ORDER BY serveur, position, id"
         ),
-        reglages: lire!("SELECT json FROM reglages_json WHERE utilisateur = ?"),
+        reglages: lire!(
+            "SELECT json FROM reglages_json WHERE utilisateur = ? ORDER BY serveur, salon"
+        ),
         utilisateurs: lire!("SELECT json FROM vus WHERE moi = ?"),
         relations: lire!("SELECT json FROM relations_json WHERE utilisateur = ?"),
         serveurs: lire!(

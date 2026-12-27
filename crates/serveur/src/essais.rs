@@ -34,6 +34,7 @@ use tower::ServiceExt;
 
 mod inscription;
 mod migration;
+mod personnes;
 mod salons;
 
 const CODE: &str = "code-de-test-0123456789";
@@ -77,6 +78,11 @@ const SON: &[u8] = include_bytes!("../essais/son.mp3");
 
 fn infos_son() -> Value {
     json!({"nom": "Fanfare", "icone": "music-note", "couleur": "ciel", "debut_ms": 0, "fin_ms": 500})
+}
+
+fn reglage(genre: &str, id: i64) -> Value {
+    json!({"cible": {"type": genre, "id": id}, "niveau": "mentions", "silence_jusqu_a": null,
+        "ignorer_tous": false})
 }
 
 fn lu<T: DeserializeOwned>(reponse: Reponse) -> T {
@@ -379,6 +385,10 @@ async fn droits_de_chaque_route() {
     let envoi = json!({"cle": "x", "texte": "x", "reponse_a": null, "pieces_jointes": []});
     let salon = json!({"nom": "x", "genre": {"type": "texte"}});
     let invit = json!({"utilisations": null, "duree_s": null});
+    let categorie: Categorie = lu(e
+        .faire(&alice, "POST", &format!("/serveurs/{serveur}/categories"), json!({"nom": "Jeux"}))
+        .await);
+    let categorie = categorie.id.0;
     let interdites = [
         ("GET", format!("/utilisateurs/{a}"), Value::Null),
         ("PUT", format!("/amis/{a}"), Value::Null),
@@ -399,6 +409,18 @@ async fn droits_de_chaque_route() {
             json!({"groupes": [{"categorie": null, "salons": [vocal, texte]}]}),
         ),
         ("PATCH", format!("/salons/{texte}"), json!({"nom": "x"})),
+        ("POST", format!("/serveurs/{serveur}/categories"), json!({"nom": "x"})),
+        ("PATCH", format!("/categories/{categorie}"), json!({"nom": "x"})),
+        ("DELETE", format!("/categories/{categorie}"), Value::Null),
+        ("PUT", format!("/serveurs/{serveur}/proprietaire"), json!({"utilisateur": b})),
+        ("GET", format!("/serveurs/{serveur}/bannis"), Value::Null),
+        ("PUT", format!("/serveurs/{serveur}/bannis/{b}"), Value::Null),
+        ("DELETE", format!("/serveurs/{serveur}/bannis/{b}"), Value::Null),
+        ("PUT", format!("/utilisateurs/{a}/note"), json!({"note": "x"})),
+        ("PUT", "/reglages".into(), reglage("serveur", serveur)),
+        ("PUT", "/reglages".into(), reglage("salon", texte)),
+        ("PUT", "/reglages".into(), reglage("salon", p)),
+        ("POST", format!("/salons/{p}/vocal"), Value::Null),
         ("DELETE", format!("/salons/{vocal}"), Value::Null),
         ("GET", format!("/salons/{texte}/messages"), Value::Null),
         ("GET", format!("/salons/{p}/messages"), Value::Null),
