@@ -1,0 +1,301 @@
+//! WebSocket : événements numérotés, reprise après coupure, et présence.
+//!
+//! La base est la seule file d'attente. Chaque écriture réveille les connexions, qui lisent la suite
+//! de ce que leur personne a le droit de voir : une reprise et le direct sont la même lecture.
+
+use crate::{
+    App, Etat,
+    base::dernier_numero,
+    comptes::{self, Moi},
+    echec::{Echec, Resultat, echec},
+    messages, vocal,
+};
+use axum::{
+    extract::{
+        State, WebSocketUpgrade,
+        ws::{Message as Trame, WebSocket},
+    },
+    response::Response,
+};
+use protocole::{
+    CodeErreur, Ephemere, IdSalon, IdUtilisateur, MessageClient, MessageServeur, VERSION,
+};
+use std::{
+    sync::{Arc, PoisonError},
+    time::Duration,
+};
+use tokio::{sync::broadcast::error::RecvError, time::timeout};
+
+const TRAME_MAX: usize = 8 * 1024;
+const ACTIVITE_MAX: usize = 128;
+const CONNEXIONS_PAR_PERSONNE: u32 = 10;
+const ATTENTE_BONJOUR: Duration = Duration::from_secs(10);
+/// Au-delà, le client ne lit plus : il reprendra plus tard.
+const ATTENTE_ENVOI: Duration = Duration::from_secs(20);
+const BATTEMENT: Duration = Duration::from_secs(25);
+/// Une coupure courte ne fait pas clignoter la présence.
+pub const SURSIS: Duration = Duration::from_secs(8);
+const PAR_LECTURE: i64 = 200;
+
+/// Diffusé en mémoire : à qui, et le message prêt à envoyer.
+pub type Diffusion = Arc<(Vec<i64>, String)>;
+
+pub async fn ouvrir(State(etat): App, demande: WebSocketUpgrade) -> Resultat<Response> {
+    let place = etat.attentes.clone().try_acquire_owned().map_err(|_| {
+        echec(CodeErreur::TropRapide, "Trop de connexions en attente. Réessaie dans un instant.")
+    })?;
+    Ok(demande.max_message_size(TRAME_MAX).max_frame_size(TRAME_MAX).on_upgrade(
+        async move |mut prise| {
+            let accueil = timeout(ATTENTE_BONJOUR, accueillir(&etat, &mut prise)).await;
+            drop(place);
+            let fin = match accueil {
+                Ok(Ok(Some((moi, dernier)))) => suivre(&etat, &mut prise, moi, dernier).await,
+                Ok(Ok(None)) | Err(_) => Ok(()),
+                Ok(Err(refus)) => Err(refus),
+            };
+            if let Err(Echec(erreur)) = fin {
+                envoyer(&mut prise, &MessageServeur::Erreur { erreur }).await;
+            }
+            let _ = timeout(ATTENTE_ENVOI, prise.send(Trame::Close(None))).await;
+        },
+    ))
+}
+
+async fn envoyer_texte(prise: &mut WebSocket, texte: String) -> bool {
+    matches!(timeout(ATTENTE_ENVOI, prise.send(Trame::Text(texte.into()))).await, Ok(Ok(())))
+}
+
+async fn envoyer(prise: &mut WebSocket, message: &MessageServeur) -> bool {
+    match serde_json::to_string(message) {
+        Ok(texte) => envoyer_texte(prise, texte).await,
+        Err(_) => false,
+    }
+}
+
+fn session_perdue() -> Echec {
+    echec(CodeErreur::NonConnecte, "Ta session a expiré. Reconnecte-toi.")
+}
+
+fn illisible() -> Echec {
+    echec(CodeErreur::Invalide, "Message illisible.")
+}
+
+/// Attend `Bonjour`. Rend la personne et son dernier numéro, ou rien si la connexion se ferme là.
+async fn accueillir(etat: &Etat, prise: &mut WebSocket) -> Resultat<Option<(Moi, i64)>> {
+    let Some(Ok(Trame::Text(trame))) = prise.recv().await else { return Ok(None) };
+    // La version d'abord : un autre client peut écrire son Bonjour autrement.
+    let version = serde_json::from_str::<serde_json::Value>(&trame).map_err(|_| illisible())?;
+    if version["type"] == "bonjour" && version["version"] != VERSION {
+        return Err(echec(
+            CodeErreur::VersionIncompatible,
+            "OndCord et le serveur n'ont pas la même version. Mets l'application à jour.",
+        ));
+    }
+    let Ok(MessageClient::Bonjour { jeton, dernier_evenement, .. }) = serde_json::from_str(&trame)
+    else {
+        return Err(illisible());
+    };
+    let (moi, dernier, reprise) = {
+        let mut cx = etat.base.lire().await?;
+        let moi = Moi::trouver(&mut cx, &jeton.0).await?.ok_or_else(session_perdue)?;
+        let actuel = dernier_numero(&mut cx).await?;
+        let premier = comptes::premier_numero(&mut cx).await?;
+        // Un numéro trop grand vient d'avant une restauration.
+        let dernier = dernier_evenement.map_or(actuel, |n| i64::try_from(n).unwrap_or(i64::MAX));
+        (moi, dernier, (premier..=actuel).contains(&dernier))
+    };
+    if !reprise {
+        envoyer(prise, &MessageServeur::Resynchroniser).await;
+        return Ok(None);
+    }
+    comptes::prolonger_session(etat, moi).await?;
+    Ok(envoyer(prise, &MessageServeur::Bienvenue).await.then_some((moi, dernier)))
+}
+
+/// Compte les connexions d'une personne. La dernière à partir annonce son absence.
+struct Connexion {
+    etat: Arc<Etat>,
+    id: i64,
+}
+
+impl Connexion {
+    async fn ouvrir(etat: &Arc<Etat>, id: i64) -> Resultat<Self> {
+        {
+            let mut connectes = etat.connectes.lock().unwrap_or_else(PoisonError::into_inner);
+            let nombre = connectes.entry(id).or_default();
+            if *nombre >= CONNEXIONS_PAR_PERSONNE {
+                return Err(echec(CodeErreur::TropRapide, "Trop d'appareils connectés à la fois."));
+            }
+            *nombre += 1;
+        }
+        let connexion = Self { etat: etat.clone(), id };
+        comptes::annoncer_connexion(etat, id, true).await?;
+        Ok(connexion)
+    }
+}
+
+impl Drop for Connexion {
+    fn drop(&mut self) {
+        let mut connectes = self.etat.connectes.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(nombre) = connectes.get_mut(&self.id) {
+            *nombre -= 1;
+            if *nombre == 0 {
+                connectes.remove(&self.id);
+                tokio::spawn(annoncer_absence(self.etat.clone(), self.id, SURSIS));
+            }
+        }
+    }
+}
+
+pub async fn annoncer_absence(etat: Arc<Etat>, id: i64, sursis: Duration) {
+    tokio::time::sleep(sursis).await;
+    let parti = || {
+        let connectes = etat.connectes.lock().unwrap_or_else(PoisonError::into_inner);
+        !connectes.contains_key(&id)
+    };
+    if parti() && comptes::annoncer_connexion(&etat, id, false).await.is_ok() && !parti() {
+        // Revenue pendant l'écriture : son arrivée a pu passer avant son départ.
+        let _ = comptes::annoncer_connexion(&etat, id, true).await;
+    }
+}
+
+async fn suivre(
+    etat: &Arc<Etat>,
+    prise: &mut WebSocket,
+    moi: Moi,
+    mut dernier: i64,
+) -> Resultat<()> {
+    // Abonné avant la première lecture : rien ne tombe entre les deux.
+    let mut reveil = etat.base.suivre();
+    let mut ephemeres = etat.ephemeres.subscribe();
+    let _connexion = Connexion::ouvrir(etat, moi.id).await?;
+    let mut battement = tokio::time::interval(BATTEMENT);
+    let mut silence = 0;
+    let mut a_livrer = true;
+    loop {
+        if a_livrer && !livrer(etat, prise, moi, &mut dernier).await? {
+            return Ok(());
+        }
+        a_livrer = false;
+        tokio::select! {
+            change = reveil.changed() => {
+                change?;
+                a_livrer = true;
+            }
+            ephemere = ephemeres.recv() => match ephemere {
+                Ok(e) if e.0.contains(&moi.id) => {
+                    if !envoyer_texte(prise, e.1.clone()).await {
+                        return Ok(());
+                    }
+                }
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return Ok(()),
+            },
+            trame = prise.recv() => {
+                silence = 0;
+                match trame {
+                    Some(Ok(Trame::Text(trame))) => {
+                        let cle = format!("direct {}", moi.session);
+                        etat.limites.compter(cle, 100, Duration::from_secs(10))?;
+                        let message = serde_json::from_str(&trame).map_err(|_| illisible())?;
+                        if let Err(Echec(erreur)) = traiter(etat, moi, message).await
+                            && !envoyer(prise, &MessageServeur::Erreur { erreur }).await
+                        {
+                            return Ok(());
+                        }
+                    }
+                    Some(Ok(Trame::Ping(_) | Trame::Pong(_))) => {}
+                    Some(Ok(Trame::Binary(_))) => return Err(illisible()),
+                    Some(Ok(Trame::Close(_)) | Err(_)) | None => return Ok(()),
+                }
+            }
+            _ = battement.tick() => {
+                silence += 1;
+                let ping = Trame::Ping(axum::body::Bytes::new());
+                if silence > 3 || !matches!(timeout(ATTENTE_ENVOI, prise.send(ping)).await, Ok(Ok(()))) {
+                    return Ok(());
+                }
+                // Une commande d'administration ferme des sessions sans pouvoir réveiller personne.
+                a_livrer = true;
+            }
+        }
+    }
+}
+
+/// Envoie la suite des événements. Rend faux si le client ne reçoit plus.
+async fn livrer(etat: &Etat, prise: &mut WebSocket, moi: Moi, dernier: &mut i64) -> Resultat<bool> {
+    loop {
+        let (evenements, actuel) = {
+            let mut cx = etat.base.lire().await?;
+            if !moi.encore_valide(&mut cx).await? {
+                return Err(session_perdue());
+            }
+            // Les droits se jugent maintenant, pas au moment de l'événement.
+            let evenements: Vec<(i64, String)> = sqlx::query_as(
+                "SELECT numero, contenu FROM evenements e
+                 WHERE numero > ?1 AND (utilisateur IS NULL OR utilisateur = ?2)
+                    AND (serveur IS NULL OR EXISTS (SELECT 1 FROM membres m
+                        WHERE m.serveur = e.serveur AND m.utilisateur = ?2 AND e.numero > m.depuis))
+                 ORDER BY numero LIMIT ?3",
+            )
+            .bind(*dernier)
+            .bind(moi.id)
+            .bind(PAR_LECTURE)
+            .fetch_all(&mut *cx)
+            .await?;
+            (evenements, dernier_numero(&mut cx).await?)
+        };
+        let complet = evenements.len() < PAR_LECTURE as usize;
+        for (numero, contenu) in evenements {
+            let texte = format!(r#"{{"type":"evenement","numero":{numero},"contenu":{contenu}}}"#);
+            if !envoyer_texte(prise, texte).await {
+                return Ok(false);
+            }
+            *dernier = numero;
+        }
+        if complet {
+            *dernier = actuel;
+            return Ok(true);
+        }
+    }
+}
+
+async fn traiter(etat: &Etat, moi: Moi, message: MessageClient) -> Resultat<()> {
+    match message {
+        MessageClient::Bonjour { .. } => Err(illisible()),
+        MessageClient::EntrainDEcrire { salon } => ecrit(etat, moi, salon).await,
+        MessageClient::EtatVocal { etat: nouveau } => {
+            vocal::changer_etat(etat, moi.id, nouveau).await
+        }
+        MessageClient::JouerSon { .. } => Err(crate::pas_encore("La soundboard")),
+        MessageClient::Activite { activite } => {
+            let activite = activite.map(|a| a.trim().to_owned()).filter(|a| !a.is_empty());
+            if activite.as_ref().is_some_and(|a| a.chars().count() > ACTIVITE_MAX) {
+                return Err(echec(CodeErreur::Invalide, "Cette activité est trop longue."));
+            }
+            let mut a = etat.base.ecrire().await?;
+            let avant = a.vues().await?;
+            sqlx::query("UPDATE utilisateurs SET activite = ? WHERE id = ?")
+                .bind(activite)
+                .bind(moi.id)
+                .execute(&mut *a)
+                .await?;
+            a.publier_vues(&avant).await?;
+            Ok(a.valider().await?)
+        }
+    }
+}
+
+async fn ecrit(etat: &Etat, moi: Moi, salon: IdSalon) -> Resultat<()> {
+    let pour = {
+        let mut cx = etat.base.lire().await?;
+        messages::exiger_ecriture(&mut cx, salon.0, moi.id).await?;
+        messages::lecteurs(&mut cx, salon.0).await?
+    };
+    let contenu = Ephemere::Ecrit { salon, utilisateur: IdUtilisateur(moi.id) };
+    let texte = serde_json::to_string(&MessageServeur::Ephemere { contenu })?;
+    let pour = pour.into_iter().filter(|id| *id != moi.id).collect();
+    // Personne à l'écoute : rien à faire.
+    let _ = etat.ephemeres.send(Arc::new((pour, texte)));
+    Ok(())
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installe ou met à jour le serveur OndCord sur le NAS Debian 13.
 # usage : sudo bash installer.sh        (dans le dossier décompressé)
-# Peut se relancer sans risque : les réponses et les secrets déjà choisis sont gardés.
+# Peut se relancer sans risque : comptes, messages, réponses et secrets sont gardés.
 set -euo pipefail
 umask 077
 source_="$(cd "$(dirname "$0")" && pwd)"
@@ -30,11 +30,15 @@ docker compose version >/dev/null 2>&1 || manque+=(docker.io docker-cli docker-c
 command -v curl >/dev/null || manque+=(curl ca-certificates)
 command -v ss >/dev/null || manque+=(iproute2)
 command -v openssl >/dev/null || manque+=(openssl)
-[[ -d /etc/cron.d ]] || manque+=(cron)
 if ((${#manque[@]})); then
   echo "À installer : ${manque[*]}"
   apt-get update -q
   apt-get install -y -q "${manque[@]}"
+fi
+if ! command -v cron >/dev/null; then
+  apt-get update -q
+  # Sans les paquets recommandés : ils installeraient un serveur de courriel.
+  apt-get install -y -q --no-install-recommends cron
 fi
 docker info >/dev/null 2>&1 || arret "Docker ne tourne pas : systemctl status docker"
 
@@ -75,22 +79,34 @@ echo "Libres ou déjà à OndCord."
 
 dire "Fichiers"
 install -d -m 755 "$cible"
+if [[ -f $cible/donnees/ondcord.db ]]; then
+  # Avec l'ancienne version, avant de toucher à quoi que ce soit.
+  (cd "$cible" && docker compose run --rm -T --no-deps ondcord sauvegarder </dev/null) ||
+    arret "la sauvegarde avant mise à jour a échoué, rien n'a été changé"
+fi
+image=$(gzip -dc "$source_/image.tar.gz" | docker load | sed -n 's/^Loaded image: //p' | tail -1)
+[[ -n $image ]] || arret "image.tar.gz est illisible : recopie le paquet"
 if [[ $source_ != "$cible" ]]; then
-  install -m 644 "$source_"/{compose.yaml,compose.prototype.yaml,livekit.yaml,Caddyfile} "$cible/"
+  install -m 644 "$source_"/{compose.yaml,livekit.yaml,Caddyfile} "$cible/"
   install -m 755 "$source_/diagnostic.sh" "$cible/"
 fi
 install -d -o 10001 -g 10001 -m 700 "$cible/donnees"
-secret=$(lire_env LIVEKIT_SECRET) code=$(lire_env ONDCORD_CODE_ACCES)
-cat >"$cible/.env" <<FIN
-COMPOSE_FILE=compose.yaml:compose.prototype.yaml
+rm -f "$cible/compose.prototype.yaml"
+secret=$(lire_env LIVEKIT_SECRET)
+# Ce que tu as ajouté toi-même, et le code du logiciel d'essais, restent.
+connues='COMPOSE_FILE|COMPOSE_PROFILES|ONDCORD_IMAGE|DOMAINE_API|DOMAINE_VOIX|LIVEKIT_SECRET|TUNNEL_TOKEN'
+autres=$([[ -f $cible/.env ]] && grep -vE "^($connues)=|^$" "$cible/.env" || true)
+cat >"$cible/.env.nouveau" <<FIN
+COMPOSE_FILE=compose.yaml
 COMPOSE_PROFILES=$profil
-ONDCORD_IMAGE=ondcord-serveur:proto
+ONDCORD_IMAGE=$image
 DOMAINE_API=$api
 DOMAINE_VOIX=$voix
 LIVEKIT_SECRET=${secret:-$(openssl rand -hex 32)}
-ONDCORD_CODE_ACCES=${code:-$(openssl rand -hex 8)}
 TUNNEL_TOKEN=$tunnel
+$autres
 FIN
+mv "$cible/.env.nouveau" "$cible/.env"
 # Tampons réseau : ceux de Debian sont trop petits pour la vidéo.
 printf 'net.core.rmem_max=5000000\nnet.core.wmem_max=5000000\n' >/etc/sysctl.d/90-ondcord.conf
 chmod 644 /etc/sysctl.d/90-ondcord.conf
@@ -100,18 +116,29 @@ if [[ -n ${jeton:-} ]]; then
   printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&ip="\n' "$nom" "$jeton" >"$cible/duckdns.conf"
 fi
 if [[ -f $cible/duckdns.conf ]]; then
-  [[ $(curl -sS --max-time 20 -K "$cible/duckdns.conf") == OK ]] || {
-    rm "$cible/duckdns.conf" "$cible/.env"
-    arret "DuckDNS refuse ce nom ou ce jeton. Relance le script."
-  }
+  if [[ $(curl -sS --max-time 20 -K "$cible/duckdns.conf") != OK ]]; then
+    # Déjà accepté lors d'une installation passée : une panne de DuckDNS n'efface rien.
+    if [[ -n ${jeton:-} ]]; then
+      rm "$cible/duckdns.conf"
+      sed -i '/^COMPOSE_PROFILES=/d' "$cible/.env"
+      arret "DuckDNS refuse ce nom ou ce jeton. Relance le script."
+    fi
+    echo "DuckDNS ne répond pas. L'adresse sera mise à jour dans quelques minutes."
+  fi
   echo "*/5 * * * * root curl -s -o /dev/null -K $cible/duckdns.conf" >/etc/cron.d/ondcord-duckdns
   chmod 644 /etc/cron.d/ondcord-duckdns
 fi
 
+cat >/etc/cron.d/ondcord-sauvegarde <<FIN
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+15 4 * * * root cd $cible && docker compose exec -T ondcord /ondcord-serveur sauvegarder >sauvegarde.log 2>&1
+FIN
+chmod 644 /etc/cron.d/ondcord-sauvegarde
+
 dire "Démarrage"
-gzip -dc "$source_/image.tar.gz" | docker load
 cd "$cible"
-docker compose up -d
+# Compose ne voit pas qu'un fichier de réglages a changé : tout repart à neuf.
+docker compose up -d --remove-orphans --force-recreate
 for _ in {1..60}; do
   if [[ $(curl -fsS --max-time 3 http://127.0.0.1:8080/sante 2>/dev/null) == ok &&
         $(curl -fsS --max-time 3 http://127.0.0.1:7880/ 2>/dev/null) == OK ]]; then pret=1; break; fi
@@ -119,6 +146,22 @@ for _ in {1..60}; do
 done
 [[ -n ${pret:-} ]] || { docker compose logs --tail 20; arret "les services ne répondent pas, voir ci-dessus"; }
 locale=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+
+ondcord() { docker compose exec -T ondcord /ondcord-serveur "$@"; }
+nombre=$(ondcord admin nombre </dev/null) || arret "la base ne répond pas : docker compose logs ondcord"
+if [[ $nombre == 0 ]]; then
+  dire "Ton compte"
+  echo "Pseudo : 2 à 24 lettres ou chiffres. Mot de passe : 10 caractères au moins, il ne s'affiche pas."
+  while true; do
+    demander pseudo "Ton pseudo" '[^[:space:]]{2,24}'
+    demander mdp "Ton mot de passe" '.{10,}' cache
+    demander encore "Le même mot de passe" '.*' cache
+    if [[ $mdp != "$encore" ]]; then echo "  Les deux sont différents, recommence."; continue; fi
+    # Par l'entrée standard : un argument se lirait dans la liste des processus.
+    if printf '%s\n' "$mdp" | ondcord admin creer "$pseudo"; then break; fi
+  done
+  unset mdp encore
+fi
 
 cat <<FIN
 
@@ -131,10 +174,13 @@ FIN
 if [[ $profil == caddy ]]; then printf '   80 en TCP\n   443 en TCP\n'; fi
 cat <<FIN
 
-Dans le logiciel :
+Dans OndCord, sur ton PC :
    Adresse       $api
-   Code d'accès  $(lire_env ONDCORD_CODE_ACCES)
+   Pseudo        ${pseudo:-celui de ton compte}
+   Mot de passe  celui que tu as choisi
 
+Crée ensuite ton serveur, puis « Inviter » donne le code à envoyer à tes amis.
+$([[ -z $(lire_env ONDCORD_CODE_ACCES) ]] || printf '\nLogiciel d'"'"'essais, code d'"'"'accès : %s\n' "$(lire_env ONDCORD_CODE_ACCES)")
 Une fois la box réglée, contrôle avec l'adresse IPv4 publique de la box :
    cd $cible && sudo ./diagnostic.sh ADRESSE_IPV4
 FIN
