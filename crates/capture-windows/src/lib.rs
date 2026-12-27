@@ -13,8 +13,9 @@ mod gpu;
 mod h264;
 mod son;
 mod systeme;
+mod touches;
 
-use media_api::{CaptureEcran, CaptureSonSysteme, Encodeur, Resultat};
+use media_api::{CaptureEcran, CaptureSonSysteme, Encodeur, RaccourcisGlobaux, Resultat};
 
 /// Écrans et fenêtres, par Windows Graphics Capture.
 pub fn capture_ecran() -> Box<dyn CaptureEcran> {
@@ -32,4 +33,9 @@ pub fn capture_son() -> Box<dyn CaptureSonSysteme> {
 /// taille demandée.
 pub fn encodeur() -> Resultat<Box<dyn Encodeur>> {
     Ok(Box::new(encodeur::Encodeur::nouveau().map_err(systeme::erreur)?))
+}
+
+/// Appui et relâchement, même quand OndCord n'est pas devant, par Raw Input.
+pub fn raccourcis() -> Box<dyn RaccourcisGlobaux> {
+    Box::<touches::Raccourcis>::default()
 }
