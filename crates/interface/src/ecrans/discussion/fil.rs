@@ -270,6 +270,11 @@ impl Message {
         if self.envoye_le == 0 { self.jour.clone() } else { dates::jour(self.envoye_le).into() }
     }
 
+    /// Envoi en millisecondes, 0 pour un exemple.
+    pub fn envoye_le(&self) -> Horodatage {
+        self.envoye_le
+    }
+
     pub fn jour_exemple(mut self, jour: &'static str) -> Self {
         self.jour = jour.into();
         self
@@ -414,6 +419,8 @@ pub struct Depot {
     /// Images reçues ; vide pendant le téléchargement ou après un échec.
     images: HashMap<IdFichier, Option<ImageSource>>,
     pub epingles: HashMap<IdSalon, Epingles>,
+    /// Message à montrer à l'ouverture de son salon.
+    pub cible: Option<(IdSalon, i64)>,
 }
 
 struct Courant(EntityId, Entity<Depot>);
@@ -441,6 +448,7 @@ impl Depot {
             klipy: Klipy::default(),
             images: HashMap::new(),
             epingles: HashMap::new(),
+            cible: None,
         });
         cx.set_global(Courant(etat.entity_id(), depot.clone()));
         depot

@@ -671,7 +671,8 @@ impl Discussion {
             .flex()
             .flex_col()
             .flex_none()
-            .w(jetons::PANNEAU_DROIT)
+            // La recherche montre des extraits : plus large (maquette 33).
+            .w(if droite == Droite::Recherche { e(108.) } else { jetons::PANNEAU_DROIT })
             .h_full()
             .overflow_y_scroll()
             .px(e(4.))
@@ -680,7 +681,8 @@ impl Discussion {
         match droite {
             Droite::Rien => None,
             Droite::Membres => Some(self.membres(cadre, window, cx)),
-            Droite::Recherche | Droite::Epingles => Some(self.resultats(cadre, droite, cx)),
+            Droite::Recherche => Some(self.panneau_recherche(cadre, cx)),
+            Droite::Epingles => Some(self.epingles(cadre, cx)),
         }
     }
 
@@ -786,50 +788,34 @@ impl Discussion {
             .children(hors_ligne.1)
     }
 
-    /// Recherche ou messages épinglés du salon.
-    fn resultats(
-        &mut self,
-        cadre: Stateful<Div>,
-        droite: Droite,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    /// Les messages épinglés du salon.
+    fn epingles(&mut self, cadre: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = couleurs(cx);
-        let recherche = droite == Droite::Recherche;
-        let mot = self.recherche.read(cx).value().trim().to_string();
         let etat = self.etat.read(cx);
         let ici = self.depot.read(cx).fils.get(&self.salon);
-        // Avec un serveur, c'est lui qui cherche dans tout l'historique.
+        // Avec un serveur, la liste vient de lui : elle couvre tout l'historique.
         let reel = etat.client.is_some();
         let epingles = self.depot.read(cx).epingles.get(&self.salon).map(|e| &e.recus);
-        let source = match (reel, recherche, epingles) {
-            (false, ..) => ici.map_or(&self.trouves, |f| &f.messages),
-            (true, false, Some(Some(Ok(liste)))) => liste,
-            (true, false, _) => &Vec::new(),
-            (true, true, _) => &self.trouves,
+        let source: &[fil::Message] = match (reel, epingles) {
+            (false, _) => ici.map_or(&[], |f| &f.messages),
+            (true, Some(Some(Ok(liste)))) => liste,
+            (true, _) => &[],
         };
         let trouves: Vec<_> = source
             .iter()
-            .filter(|m| match recherche {
-                true => !mot.is_empty() && (reel || m.contient(&mot)),
-                false => m.epingle,
-            })
+            .filter(|m| m.epingle)
             .map(|m| {
                 let extrait = m.extrait(|id| etat.utilisateur(id).map(|u| u.pseudo.clone()));
                 (m.id, m.auteur, m.jour(), m.heure.clone(), extrait)
             })
             .collect();
-        let vide = trouves.is_empty().then(|| match (recherche, mot.is_empty()) {
-            (true, true) => format!("Tape un mot pour chercher dans {}.", self.nom),
-            (true, false) if self.cherche.is_some() => "Recherche…".into(),
-            (true, false) => "Rien trouvé. Essaie un autre mot.".into(),
+        let vide = trouves.is_empty().then(|| match epingles {
             _ if reel && !matches!(epingles, Some(Some(_))) => "Chargement…".into(),
-            _ => match epingles {
-                Some(Some(Err(raison))) => raison.to_string(),
-                _ if self.tient_les_epingles(cx) => {
-                    "Rien d'épinglé ici. Survole un message pour l'épingler.".into()
-                }
-                _ => "Rien d'épinglé ici.".into(),
-            },
+            Some(Some(Err(raison))) => raison.to_string(),
+            _ if self.tient_les_epingles(cx) => {
+                "Rien d'épinglé ici. Survole un message pour l'épingler.".into()
+            }
+            _ => "Rien d'épinglé ici.".into(),
         });
         let cartes: Vec<_> = trouves
             .into_iter()
@@ -841,7 +827,7 @@ impl Discussion {
                     etat.utilisateur(auteur).map_or(c.discret, |u| c.pseudo(u.bonhomme.corps));
                 let vue = cx.entity();
                 let halo = c.halo(c.b1, c.accent);
-                Button::new(("trouve", id as usize))
+                Button::new(("epingle", id as usize))
                     .accessibility_label(format!("{nom} : {extrait}"))
                     .flex()
                     .flex_col()
@@ -881,19 +867,7 @@ impl Discussion {
             })
             .collect();
         cadre
-            .child(div().flex_none().titre(jetons::TITRE_16).mb(e(3.)).child(if recherche {
-                "Recherche"
-            } else {
-                "Messages épinglés"
-            }))
-            .when(recherche, |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .mb(e(3.))
-                        .child(Champ::new(&self.recherche).icone("magnifying-glass")),
-                )
-            })
+            .child(div().flex_none().titre(jetons::TITRE_16).mb(e(3.)).child("Messages épinglés"))
             .children(vide.map(|texte: String| {
                 div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.secondaire).child(texte)
             }))

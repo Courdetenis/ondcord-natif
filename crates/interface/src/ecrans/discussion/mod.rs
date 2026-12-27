@@ -8,6 +8,7 @@ mod klipy;
 mod panneaux;
 mod rangee;
 mod reactions;
+mod recherche;
 mod selecteur;
 
 use std::{
@@ -105,7 +106,9 @@ pub struct Discussion {
     fenetre: Option<Fenetre>,
     recherche: Entity<InputState>,
     /// Réponse du serveur à la recherche, et la demande en cours.
-    trouves: Vec<fil::Message>,
+    trouves: Vec<(IdSalon, fil::Message)>,
+    /// Résultats du plus ancien au plus récent.
+    anciens: bool,
     cherche: Option<Task<()>>,
     /// Message à montrer dès qu'il sera chargé.
     cible: Option<i64>,
@@ -287,6 +290,7 @@ impl Discussion {
             fenetre: None,
             recherche,
             trouves: Vec::new(),
+            anciens: false,
             cherche: None,
             cible: None,
             signale: None,
@@ -298,6 +302,8 @@ impl Discussion {
             vue.etroit = etroit;
             vue.saisie.update(cx, |s, cx| s.inserer(ecrit, window, cx));
         }
+        // Un résultat de recherche d'un autre salon.
+        vue.cible = vue.depot.update(cx, |d, _| d.cible.take_if(|c| c.0 == salon).map(|c| c.1));
         vue.accorder(cx);
         vue.accorder_membres(cx);
         if !reel && vue.charge(cx) == Charge::EnCours {
@@ -337,38 +343,6 @@ impl Discussion {
     /// Lance une action ; l'échec se montre au-dessus du champ, l'effet revient par un événement.
     fn demander(&mut self, demande: Reponse<()>, cx: &mut Context<Self>) {
         attendre(demande, cx, |vue, reponse, _| vue.erreur = reponse.err());
-    }
-
-    fn chercher(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self.etat.read(cx).client.clone() else { return };
-        let mot = self.recherche.read(cx).value().trim().to_string();
-        if mot.is_empty() {
-            (self.cherche, self.trouves) = (None, Vec::new());
-            return;
-        }
-        let (salon, moi) = (self.salon, self.etat.read(cx).moi);
-        // Remplacer la tâche abandonne la recherche précédente.
-        self.cherche = Some(cx.spawn(async move |vue, cx| {
-            cx.background_executor().timer(RECHERCHE).await;
-            let page = client
-                .rechercher(protocole::Recherche {
-                    texte: mot,
-                    salon: Some(salon),
-                    ..Default::default()
-                })
-                .await;
-            let _ = vue.update(cx, |vue, cx| {
-                vue.cherche = None;
-                match page {
-                    Ok(page) => {
-                        let messages = page.messages.into_iter();
-                        vue.trouves = messages.map(|m| fil::Message::recu(m, moi)).collect();
-                    }
-                    Err(echec) => vue.erreur = Some(echec.message.into()),
-                }
-                cx.notify();
-            });
-        }));
     }
 
     /// Les personnes qui voient ce salon.
@@ -1155,6 +1129,10 @@ pub fn scenes() -> Vec<Scene> {
         scene!("23-emojis", GENERAL, false, &[(1121., 852.)]),
         scene!("23-emojis-clair", GENERAL, true, &[(1121., 852.)]),
         scene!("24-stickers", GENERAL, false, &[(1091., 852.)]),
+        scene!("48-filtres", GENERAL, false, &[(1090., 62.)]),
+        scene!("48-filtres-clair", GENERAL, true, &[(1090., 62.)]),
+        // Le premier filtre, « de : », puis la première personne proposée.
+        scene!("33-resultats", GENERAL, false, &[(1090., 62.), (1304., 156.), (1304., 156.)]),
         scene!("01-chat", GENERAL, false, &[]),
         scene!("01-chat-clair", GENERAL, true, &[]),
         scene!("01-medias", IdSalon(2), false, &[]),
@@ -1167,7 +1145,6 @@ pub fn scenes() -> Vec<Scene> {
         scene!("01-plus", GENERAL, false, &[(368., 852.)]),
         scene!("01-gif", GENERAL, false, &[(1061., 852.)]),
         scene!("01-autocollants", GENERAL, false, &[(1091., 852.)]),
-        scene!("01-recherche", GENERAL, false, &[(1090., 62.)]),
         scene!("01-epingles", IdSalon(2), false, &[(1042., 62.)]),
         scene!("01-image", GENERAL, false, &[(688., 530.)]),
         scene!("01-sans-membres", GENERAL, false, &[(1138., 62.)]),
