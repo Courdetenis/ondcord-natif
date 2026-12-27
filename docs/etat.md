@@ -10,6 +10,12 @@ Mis à jour le 26 décembre 2026. L'historique des sessions précédentes est da
 - **Design de l'application : construit en entier avant la partie technique**, à la demande d'Alexis. Les 20 maquettes et les écrans sans maquette existent dans `crates/interface/src/ecrans/`, avec des données d'exemple. Rien n'est branché : ni réseau, ni son, ni vidéo.
 
 - **Étape en cours : brancher l'application au serveur**, voir [branchement.md](branchement.md).
+  **En pause depuis le 27 décembre 2026 vers 1 h 15**, à la demande d'Alexis. Rien de ceci n'a encore marché ensemble.
+  - Liaison (`client-reseau`) : finie et fusionnée. Jamais essayée contre le vrai serveur.
+  - Serveur : `worktree-agent-ac825603c0f1cf66f`, écrit avec installation et guide ; essais du vocal et parcours de bout en bout en cours. Conteneur `ondcord-test-nas` arrêté, à relancer ou à supprimer.
+  - Vocal : `worktree-agent-aa20f98ad33bbb957`, écrit ; essais d'appel et partie Windows en cours. Sa copie garde un branchement d'essai dans `crates/ondcord`, non enregistré exprès.
+  - Application : `worktree-agent-af9048bcf88f80d07`, connexion, serveurs, messages, vocal, comptes et réglages branchés ; parcours complet contre un vrai serveur à passer.
+  - Ensuite : finir ces trois branches, relire la sécurité du serveur, fusionner, tester de bout en bout, construire le paquet du NAS et les deux applications.
 
 ## L'application
 
