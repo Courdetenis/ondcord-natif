@@ -59,7 +59,30 @@ docker compose exec ondcord ondcord-serveur motdepasse reinitialiser <pseudo>
 docker compose exec ondcord ondcord-serveur sauvegarder
 ```
 
-Le premier compte se crée par cette commande. Il n'y a pas de serveur de mail : l'administrateur réinitialise les mots de passe.
+Le premier compte se crée par cette commande. L'administrateur réinitialise les mots de passe oubliés.
+
+## Courriel d'inscription
+
+Le serveur peut envoyer un code à 6 chiffres pour confirmer l'adresse d'un nouveau compte. Il lui faut une boîte d'envoi ordinaire, réglée dans `/opt/ondcord/.env` :
+
+| Réglage | Rôle | Exemple avec Gmail |
+|---|---|---|
+| `SMTP_HOTE` | serveur d'envoi | `smtp.gmail.com` |
+| `SMTP_PORT` | 465 si vide ; 587 pour STARTTLS | vide |
+| `SMTP_UTILISATEUR` | adresse de la boîte | `ton.adresse@gmail.com` |
+| `SMTP_MOT_DE_PASSE` | mot de passe d'application | 16 lettres, sans espaces |
+| `SMTP_EXPEDITEUR` | adresse affichée ; comme l'utilisateur si vide | vide |
+
+Google refuse le mot de passe habituel. Il faut activer la validation en deux étapes, puis créer un **mot de passe d'application** sur myaccount.google.com/apppasswords. Les commandes et la vérification sont dans `deploiement/LISEZ-MOI.md`, « Inscription par courriel ».
+
+| | Avec courriel | Sans |
+|---|---|---|
+| S'inscrire | pseudo, mot de passe, adresse, puis le code reçu | invitation obligatoire, adresse facultative |
+| Invitation | facultative : fait aussi rejoindre un serveur | obligatoire |
+| Compte créé | seulement quand le code est juste | tout de suite |
+| Comptes sans adresse | se connectent comme avant | se connectent comme avant |
+
+Un code sert une fois, pendant une heure, avec 5 essais. L'inscription attend à part : mot de passe haché, code et jeton gardés sous forme d'empreinte, effacés à l'expiration. Limites : 5 courriels par heure et par adresse, 100 par jour pour tout le serveur, 20 demandes par 5 minutes et par adresse IP, 50 comptes. Une adresse déjà prise reçoit un courriel qui le dit ; l'application, elle, montre la même réponse que pour une adresse libre. Le journal ne contient ni adresse, ni code.
 
 ## Image Docker
 

@@ -235,6 +235,58 @@ Sur un NAS neuf : installe d'abord, puis remets les sauvegardes copiées avant d
 sudo tar xzf ~/ondcord-sauvegarde.tar.gz -C donnees sauvegardes && sudo chown -R 10001:10001 donnees/sauvegardes
 ```
 
+## Inscription par courriel
+
+Facultatif. Avec un courriel réglé, tes amis s'inscrivent sans code : un pseudo, un mot de passe et leur adresse, puis un code à 6 chiffres reçu par courriel. Sans, rien ne change : il faut une invitation pour créer un compte.
+
+Les comptes déjà créés sans adresse continuent de se connecter.
+
+**1. Prépare un mot de passe d'application Gmail.** Une adresse Gmail faite pour OndCord est préférable à la tienne : son nom s'affiche dans les courriels.
+
+1. Sur myaccount.google.com, « Sécurité », active la « Validation en deux étapes ». Google l'exige.
+2. Ouvre myaccount.google.com/apppasswords, écris `OndCord`, puis « Créer ».
+3. Google montre 16 lettres, une seule fois. C'est ce mot de passe qu'il faut, pas celui du compte.
+
+**2. Remplis les réglages. NAS :**
+
+```bash
+sudo nano /opt/ondcord/.env
+```
+
+Ajoute à la fin, avec ton adresse et tes 16 lettres sans espaces :
+
+```text
+SMTP_HOTE=smtp.gmail.com
+SMTP_UTILISATEUR=ton.adresse@gmail.com
+SMTP_MOT_DE_PASSE=abcdefghijklmnop
+```
+
+Un autre fournisseur marche aussi. Ajoute `SMTP_PORT=587` s'il demande STARTTLS, et `SMTP_EXPEDITEUR=adresse@…` si l'adresse d'envoi n'est pas l'utilisateur. Un mot de passe qui contient `$`, `#` ou une espace se met entre apostrophes.
+
+**3. Relance :**
+
+```bash
+cd /opt/ondcord && sudo docker compose up -d
+```
+
+**Vérification :**
+
+```bash
+sudo docker compose logs ondcord | grep courriel
+```
+
+La dernière ligne doit dire `le compte répond`. Sinon :
+
+| Message | Quoi faire |
+|---|---|
+| `utilisateur ou mot de passe refusé (535)` | mot de passe d'application mal recopié, ou celui du compte |
+| `serveur de courriel injoignable` | `SMTP_HOTE` ou `SMTP_PORT` faux, ou la box bloque ce port |
+| `courriel non réglé` | `SMTP_HOTE` est vide |
+
+Crée ensuite un compte d'essai avec une autre adresse à toi : le code arrive en quelques secondes. Regarde aussi les indésirables.
+
+Pour revenir aux invitations obligatoires, efface ces lignes et relance. Le serveur envoie 100 courriels par jour au plus, et 5 par heure à une même adresse.
+
 ## Recherche de GIF
 
 Facultative. Sans clé, tout le reste marche : on envoie toujours ses propres GIF comme des fichiers.

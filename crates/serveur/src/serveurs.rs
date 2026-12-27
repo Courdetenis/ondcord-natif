@@ -87,13 +87,16 @@ async fn ajouter_membre(a: &mut Action, serveur: i64, id: i64, role: Role) -> Re
     use ContenuEvenement as C;
     let avant = a.vues().await?;
     let depuis = dernier_numero(a).await?;
-    sqlx::query("INSERT INTO membres (serveur, utilisateur, role, depuis) VALUES (?, ?, ?, ?)")
-        .bind(serveur)
-        .bind(id)
-        .bind(texte(&role)?)
-        .bind(depuis)
-        .execute(&mut **a)
-        .await?;
+    sqlx::query(
+        "INSERT INTO membres (serveur, utilisateur, role, depuis, arrive_le) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(serveur)
+    .bind(id)
+    .bind(texte(&role)?)
+    .bind(depuis)
+    .bind(maintenant())
+    .execute(&mut **a)
+    .await?;
     // Ce qui a été dit avant son arrivée n'est pas « non lu ».
     sqlx::query(
         "INSERT OR REPLACE INTO lectures (utilisateur, salon, dernier_lu)
@@ -141,9 +144,13 @@ async fn ajouter_membre(a: &mut Action, serveur: i64, id: i64, role: Role) -> Re
     for contenu in &contenus {
         a.publier(Cible::Membre(serveur, id), contenu).await?;
     }
-    let membre =
-        Membre { serveur: IdServeur(serveur), utilisateur: IdUtilisateur(id), role, arrive_le: 0 };
-    a.publier(Cible::Serveur(serveur), &C::MembreChange { membre }).await
+    publier_membre(a, serveur, id).await
+}
+
+async fn publier_membre(a: &mut Action, serveur: i64, id: i64) -> Resultat<()> {
+    let sql = "SELECT json FROM membres_json WHERE serveur = ? AND utilisateur = ?";
+    let Some(membre) = un(a, sql, &[serveur, id]).await? else { return introuvable() };
+    a.publier(Cible::Serveur(serveur), &ContenuEvenement::MembreChange { membre }).await
 }
 
 pub async fn creer_serveur(
@@ -266,13 +273,7 @@ pub async fn changer_role(
             .bind(utilisateur)
             .execute(&mut *a)
             .await?;
-        let membre = Membre {
-            serveur: IdServeur(serveur),
-            utilisateur: IdUtilisateur(utilisateur),
-            role,
-            arrive_le: 0,
-        };
-        a.publier(Cible::Serveur(serveur), &ContenuEvenement::MembreChange { membre }).await?;
+        publier_membre(&mut a, serveur, utilisateur).await?;
     }
     a.valider().await?;
     Ok(VIDE)

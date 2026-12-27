@@ -5,18 +5,19 @@ use crate::{
     base::{self, Action, Vues, dernier_numero, existe, liste, maintenant, texte, un},
     echec::{Echec, Resultat, introuvable, refus},
     fichiers,
+    inscription::cle_email,
     limites::{Ip, alea, hexa},
-    serveurs, vocal,
+    vocal,
 };
 use axum::{
     Json,
     body::Body,
-    extract::{FromRequestParts, Path, Query, State},
+    extract::{FromRequestParts, State},
     http::{HeaderMap, StatusCode, header, request::Parts},
 };
 use protocole::{
-    ChangementMotDePasse, CodeErreur, Connexion, DisponibilitePseudo, EtatComplet, IdUtilisateur,
-    Inscription, ModificationProfil, Presence, ReponseInscription, Secret, Session, Utilisateur,
+    ChangementMotDePasse, CodeErreur, Connexion, EtatComplet, IdUtilisateur, ModificationProfil,
+    Presence, Secret, Session, Utilisateur,
     limites::{
         DESCRIPTION_MAX, MOT_DE_PASSE_MAX, MOT_DE_PASSE_MIN, PSEUDO_MAX, PSEUDO_MIN, cle_pseudo,
         mot_de_passe_valide, pseudo_valide,
@@ -24,7 +25,7 @@ use protocole::{
 };
 use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 const JOUR_MS: i64 = 24 * 3600 * 1000;
 /// Repoussée à chaque ouverture de l'application.
@@ -41,7 +42,7 @@ pub struct Moi {
     pub session: i64,
 }
 
-fn empreinte(jeton: &str) -> Vec<u8> {
+pub fn empreinte(jeton: &str) -> Vec<u8> {
     Sha256::digest(jeton).to_vec()
 }
 
@@ -163,7 +164,7 @@ pub async fn connexion(
     Ok(Json(session))
 }
 
-fn exiger_pseudo(pseudo: &str) -> Resultat<()> {
+pub fn exiger_pseudo(pseudo: &str) -> Resultat<()> {
     if pseudo_valide(pseudo) {
         return Ok(());
     }
@@ -187,6 +188,15 @@ fn exiger_mot_de_passe(mot_de_passe: &Secret) -> Resultat<()> {
     )
 }
 
+pub async fn exiger_place(cx: &mut SqliteConnection) -> Resultat<()> {
+    let comptes: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM utilisateurs").fetch_one(cx).await?;
+    if comptes >= COMPTES_MAX {
+        return refus(CodeErreur::Interdit, "Ce serveur a déjà ses 50 comptes, le maximum.");
+    }
+    Ok(())
+}
+
 /// Crée le compte. Sert aussi à `admin creer`.
 pub async fn creer(
     a: &mut Action,
@@ -194,19 +204,27 @@ pub async fn creer(
     mot_de_passe_hache: &str,
     email: Option<&str>,
 ) -> Resultat<i64> {
-    let comptes: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM utilisateurs").fetch_one(&mut **a).await?;
-    if comptes >= COMPTES_MAX {
-        return refus(CodeErreur::Interdit, "Ce serveur a déjà ses 50 comptes, le maximum.");
+    exiger_place(a).await?;
+    let email_cle = email.map(cle_email);
+    let deja: Option<i64> = sqlx::query_scalar("SELECT id FROM utilisateurs WHERE email_cle = ?")
+        .bind(&email_cle)
+        .fetch_optional(&mut **a)
+        .await?;
+    if deja.is_some() {
+        return refus(
+            CodeErreur::EmailPris,
+            "Cette adresse e-mail a déjà un compte. Connecte-toi.",
+        );
     }
     let creation = sqlx::query_scalar(
-        "INSERT INTO utilisateurs (pseudo, cle, mot_de_passe, email, bonhomme, etat_vocal, cree_le)
-         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (cle) DO NOTHING RETURNING id",
+        "INSERT INTO utilisateurs (pseudo, cle, mot_de_passe, email, email_cle, bonhomme, etat_vocal, cree_le)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (cle) DO NOTHING RETURNING id",
     )
     .bind(pseudo)
     .bind(cle_pseudo(pseudo))
     .bind(mot_de_passe_hache)
     .bind(email)
+    .bind(email_cle)
     .bind(texte(&protocole::Bonhomme::default())?)
     .bind(texte(&protocole::EtatVocal::default())?)
     .bind(maintenant())
@@ -222,50 +240,6 @@ pub async fn creer(
 pub fn exiger_identifiants(pseudo: &str, mot_de_passe: &Secret) -> Resultat<()> {
     exiger_pseudo(pseudo)?;
     exiger_mot_de_passe(mot_de_passe)
-}
-
-pub async fn inscription(
-    State(etat): App,
-    Ip(ip): Ip,
-    Json(demande): Json<Inscription>,
-) -> Resultat<Json<ReponseInscription>> {
-    etat.limites.compter(format!("inscription {ip}"), 20, CINQ_MINUTES)?;
-    let invitation = demande.invitation.unwrap_or_default();
-    let code = serveurs::code_valide(&etat, &etat.limites, &ip, &invitation).await?;
-    exiger_identifiants(&demande.pseudo, &demande.mot_de_passe)?;
-    let email = demande.email.as_deref().map(str::trim).filter(|e| !e.is_empty());
-    if email.is_some_and(|e| e.len() > 254 || !e.contains('@') || e.contains(char::is_whitespace)) {
-        return refus(CodeErreur::Invalide, "Cette adresse e-mail n'est pas valable.");
-    }
-    let hache = etat.hacheur.hacher(demande.mot_de_passe).await?;
-    let mut a = etat.base.ecrire().await?;
-    let id = creer(&mut a, &demande.pseudo, &hache, email).await?;
-    serveurs::utiliser_code(&mut a, &code, id).await?;
-    let session = ouvrir_session(&mut a, id).await?;
-    a.valider().await?;
-    Ok(Json(ReponseInscription::Session(session)))
-}
-
-/// Le code d'invitation est exigé : sans lui, n'importe qui listerait les comptes.
-pub async fn disponibilite(
-    State(etat): App,
-    Ip(ip): Ip,
-    Path(pseudo): Path<String>,
-    Query(q): Query<HashMap<String, String>>,
-) -> Resultat<Json<DisponibilitePseudo>> {
-    serveurs::code_valide(
-        &etat,
-        &etat.limites,
-        &ip,
-        q.get("invitation").map_or("", String::as_str),
-    )
-    .await?;
-    exiger_pseudo(&pseudo)?;
-    let pris: Option<i64> = sqlx::query_scalar("SELECT id FROM utilisateurs WHERE cle = ?")
-        .bind(cle_pseudo(&pseudo))
-        .fetch_optional(&mut *etat.base.lire().await?)
-        .await?;
-    Ok(Json(DisponibilitePseudo { libre: pris.is_none() }))
 }
 
 pub async fn deconnexion(State(etat): App, moi: Moi) -> Resultat<StatusCode> {

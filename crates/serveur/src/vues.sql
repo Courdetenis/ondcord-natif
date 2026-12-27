@@ -30,6 +30,8 @@ SELECT moi, id, json_object(
     'photo', photo,
     'presence', CASE WHEN moi = id OR visible THEN presence ELSE 'hors_ligne' END,
     'activite', CASE WHEN moi = id OR visible THEN activite END,
+    -- Hors ligne aussi, il trahirait une personne invisible qui le change.
+    'statut', CASE WHEN moi = id OR visible THEN statut END,
     'vu_le', CASE WHEN moi = id OR proche THEN vu_le END
 ) AS json
 FROM (
@@ -48,7 +50,9 @@ FROM serveurs;
 
 CREATE TEMP VIEW membres_json AS
 SELECT serveur, utilisateur,
-    json_object('serveur', serveur, 'utilisateur', utilisateur, 'role', role) AS json
+    json_object(
+        'serveur', serveur, 'utilisateur', utilisateur, 'role', role, 'arrive_le', arrive_le
+    ) AS json
 FROM membres;
 
 CREATE TEMP VIEW salons_json AS

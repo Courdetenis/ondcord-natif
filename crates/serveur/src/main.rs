@@ -6,11 +6,13 @@ mod autocollants;
 mod base;
 mod comptes;
 mod conversion;
+mod courriel;
 mod direct;
 mod echec;
 #[cfg(test)]
 mod essais;
 mod fichiers;
+mod inscription;
 mod limites;
 mod messages;
 mod reglages;
@@ -21,6 +23,7 @@ mod vocal;
 
 use crate::{
     base::{Base, maintenant},
+    courriel::Courriel,
     echec::Resultat,
     limites::{Hacheur, Limites},
     reglages::Reglages,
@@ -69,6 +72,7 @@ pub struct Etat {
     /// Adresses où une personne a déjà prouvé qui elle est, depuis le démarrage.
     adresses_connues: Mutex<HashSet<(i64, String)>>,
     hacheur: Hacheur,
+    courriel: Option<Courriel>,
     /// Une image à la fois : le réencodage prend un cœur entier.
     images: Arc<Semaphore>,
     /// Adresses des WebSockets qui n'ont pas encore dit bonjour.
@@ -91,6 +95,7 @@ impl Etat {
             limites_membres: Limites::default(),
             adresses_connues: Mutex::default(),
             hacheur: Hacheur::new()?,
+            courriel: reglages.smtp.as_ref().map(Courriel::new).transpose()?,
             images: Arc::new(Semaphore::new(1)),
             attentes: Mutex::default(),
             connectes: Mutex::default(),
@@ -148,8 +153,11 @@ fn application(etat: Arc<Etat>) -> anyhow::Result<Router> {
             "/invitations/{code}",
             get(serveurs::apercu).post(serveurs::rejoindre).delete(serveurs::supprimer_invitation),
         )
-        .route("/pseudos/{pseudo}", get(comptes::disponibilite))
-        .route("/inscription", post(comptes::inscription))
+        .route("/pseudos/{pseudo}", get(inscription::disponibilite))
+        .route("/inscription", post(inscription::inscrire))
+        .route("/inscription/options", get(inscription::options))
+        .route("/inscription/confirmation", post(inscription::confirmer))
+        .route("/inscription/renvoi", post(inscription::renvoyer))
         .route("/connexion", post(comptes::connexion))
         .route("/session", delete(comptes::deconnexion))
         .route("/etat", get(comptes::etat_complet))
@@ -220,6 +228,10 @@ async fn nettoyer(etat: &Etat) -> Resultat<()> {
         .execute(&mut *a)
         .await?;
     sqlx::query("DELETE FROM sessions WHERE expire_le < ?").bind(instant).execute(&mut *a).await?;
+    sqlx::query("DELETE FROM inscriptions WHERE expire_le < ?")
+        .bind(instant)
+        .execute(&mut *a)
+        .await?;
     sqlx::query("DELETE FROM invitations WHERE code NOT IN (SELECT code FROM invitations_json)")
         .execute(&mut *a)
         .await?;
@@ -248,6 +260,15 @@ async fn servir(adresse: SocketAddr) -> anyhow::Result<()> {
                     // L'échec est déjà dans le journal.
                     let _ = nettoyer(&etat).await;
                 }
+            }
+        }
+    });
+    tokio::spawn({
+        let etat = etat.clone();
+        async move {
+            match &etat.courriel {
+                Some(courriel) => courriel.essayer().await,
+                None => tracing::info!("courriel non réglé : inscription avec une invitation"),
             }
         }
     });

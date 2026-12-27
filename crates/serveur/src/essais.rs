@@ -32,6 +32,9 @@ use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::Message as Trame;
 use tower::ServiceExt;
 
+mod inscription;
+mod migration;
+
 const CODE: &str = "code-de-test-0123456789";
 const SECRET: &str = "secret-de-test-0123456789-0123456789";
 
@@ -91,6 +94,10 @@ fn reussi(reponse: Reponse) {
 
 impl Essai {
     async fn nouveau() -> Self {
+        Self::avec(variable).await
+    }
+
+    async fn avec(variable: impl Fn(&str) -> Option<String>) -> Self {
         // Montre le journal du serveur quand un essai échoue.
         let _ = tracing_subscriber::fmt().with_test_writer().try_init();
         let alea = crate::limites::hexa(&crate::limites::alea::<8>().unwrap());
@@ -327,6 +334,8 @@ fn refuse_de_demarrer_sans_reglages_surs() {
         ("LIVEKIT_URL_PUBLIQUE", Some("wss://a@b")),
         ("LIVEKIT_URL_PUBLIQUE", Some("wss://a; script-src *")),
         ("LIVEKIT_URL_PUBLIQUE", Some("wss://a?access_token=test")),
+        ("SMTP_HOTE", Some("smtp.exemple.fr")),
+        ("SMTP_MOT_DE_PASSE", Some("seul")),
     ] {
         let lu = Reglages::lire(|n| if n == nom { valeur.map(str::to_owned) } else { variable(n) });
         assert!(lu.is_err(), "{nom} = {valeur:?}");
