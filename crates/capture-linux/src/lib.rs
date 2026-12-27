@@ -1,3 +1,65 @@
 //! Capture d'écran, son du système, webcam et raccourcis globaux sous Linux.
+//!
+//! Rien ne s'ouvre avant l'appel d'une méthode. Le reste de l'application ne voit que les contrats
+//! de `media-api`.
 #![cfg(target_os = "linux")]
 #![allow(unsafe_code)]
+
+mod ecran;
+#[cfg(test)]
+mod essais;
+mod gpu;
+mod h264;
+mod identite;
+mod notifications;
+mod nvenc;
+mod nvenc_sys;
+mod portail;
+mod pw;
+mod raccourcis;
+mod son;
+mod va_sys;
+mod vaapi;
+mod webcam;
+
+use media_api::{
+    CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, ErreurMedia, Notifications,
+    RaccourcisGlobaux, Resultat,
+};
+
+pub fn capture_ecran() -> Box<dyn CaptureEcran> {
+    Box::new(ecran::Ecran::default())
+}
+
+pub fn capture_son() -> Box<dyn CaptureSonSysteme> {
+    Box::new(son::Son::default())
+}
+
+/// Matériel seulement. À créer et à utiliser sur un seul fil.
+pub fn encodeur() -> Resultat<Box<dyn Encodeur>> {
+    let nvidia = match nvenc::Nvenc::nouveau() {
+        Ok(e) => return Ok(Box::new(e)),
+        Err(e) => e,
+    };
+    match vaapi::Vaapi::nouveau() {
+        Ok(e) => Ok(Box::new(e)),
+        Err(e) => Err(ErreurMedia::NonPrisEnCharge(format!("NVENC : {nvidia:#} ; VAAPI : {e:#}"))),
+    }
+}
+
+pub fn webcam() -> Box<dyn CaptureWebcam> {
+    Box::new(webcam::Cameras::default())
+}
+
+pub fn raccourcis() -> Box<dyn RaccourcisGlobaux> {
+    Box::new(raccourcis::Raccourcis::default())
+}
+
+pub fn notifications() -> Box<dyn Notifications> {
+    Box::new(notifications::Bulles::default())
+}
+
+/// Une [`ErreurMedia`] glissée dans la chaîne d'erreurs garde son sens.
+fn erreur(e: anyhow::Error) -> ErreurMedia {
+    e.downcast().unwrap_or_else(|e| ErreurMedia::Systeme(format!("{e:#}")))
+}

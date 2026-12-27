@@ -14,6 +14,7 @@ mod mesures;
 #[cfg(target_os = "linux")]
 mod nvenc;
 #[cfg(target_os = "linux")]
+#[path = "../../../crates/capture-linux/src/nvenc_sys.rs"]
 mod nvenc_sys;
 #[cfg(target_os = "linux")]
 mod portail;
