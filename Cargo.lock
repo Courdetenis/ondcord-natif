@@ -4446,6 +4446,7 @@ dependencies = [
  "client-reseau",
  "futures",
  "gpui-kit",
+ "image",
  "jiff 1.1.1",
  "media-api",
  "protocole",

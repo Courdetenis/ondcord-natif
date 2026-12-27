@@ -45,3 +45,6 @@ pub(super) fn amis(i: usize) -> (f32, bool) {
     let parle = voix(i, 0.) * 0.9 > voix(i, 2.6) * 0.8;
     (if parle { voix(i, 0.) * 0.9 + 0.02 } else { 0.02 }, parle)
 }
+
+/// Prise à la place du choix de fichier.
+pub(super) const PHOTO: &[u8] = include_bytes!("../../../../../assets/exemples/course.png");

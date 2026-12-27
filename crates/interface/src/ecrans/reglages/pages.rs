@@ -1,14 +1,14 @@
 //! Les pages sans maquette.
 
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, KeystrokeEvent, Modifiers, PathPromptOptions,
-    SharedString, Window, div, img, prelude::*,
+    AnyElement, Context, Div, FontWeight, KeystrokeEvent, Modifiers, SharedString, Window, div,
+    prelude::*,
 };
 use protocole::{
     ChangementMotDePasse, EtatRelation, ModificationProfil, Presence, Secret,
     limites::{
-        DESCRIPTION_MAX, MOT_DE_PASSE_MIN, PIECE_JOINTE_MAX_OCTETS, PSEUDO_MAX, PSEUDO_MIN,
-        SONS_PAR_SERVEUR, mot_de_passe_valide, pseudo_valide,
+        DESCRIPTION_MAX, MOT_DE_PASSE_MIN, PSEUDO_MAX, PSEUDO_MIN, SONS_PAR_SERVEUR,
+        mot_de_passe_valide, pseudo_valide,
     },
 };
 
@@ -172,65 +172,19 @@ impl Reglages {
         cx.notify();
     }
 
-    fn choisir_photo(&mut self, cx: &mut Context<Self>) {
-        let choix = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
-        cx.spawn(async move |vue, cx| {
-            let chemin = match choix.await {
-                Ok(Ok(Some(chemins))) => chemins.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => return,
-                Ok(Err(_)) => None,
-            };
-            // La vue peut avoir été fermée pendant le choix.
-            let _ = vue.update(cx, |v, cx| {
-                v.avis_photo = match chemin {
-                    None => Some("Le choix de fichier n'a pas pu s'ouvrir. Réessaie.".into()),
-                    Some(chemin) => {
-                        let image = chemin.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                            ["png", "jpg", "jpeg", "webp"].contains(&e.to_lowercase().as_str())
-                        });
-                        let poids = std::fs::metadata(&chemin).map(|m| m.len());
-                        if image && poids.is_ok_and(|p| p <= PIECE_JOINTE_MAX_OCTETS) {
-                            v.photo = Some(chemin);
-                            None
-                        } else {
-                            Some("Prends une image PNG, JPEG ou WebP de 25 Mo au plus.".into())
-                        }
-                    }
-                };
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Mon avatar, ou la photo choisie.
+    /// Mon avatar : la photo, sinon le bonhomme.
     fn portrait(&self, cote: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        match &self.photo {
-            Some(chemin) => img(chemin.clone())
-                .size(e(cote))
-                .flex_none()
-                .rounded_full()
-                .object_fit(gpui_kit::ObjectFit::Cover)
-                .into_any_element(),
-            None => {
-                let image =
-                    self.etat.update(cx, |etat, _| etat.avatar(etat.moi, e(cote), false, window));
-                Avatar::new(e(cote), image).into_any_element()
-            }
-        }
+        let image = self.etat.update(cx, |etat, _| etat.avatar(etat.moi, e(cote), false, window));
+        Avatar::new(e(cote), image).into_any_element()
     }
 
     pub(super) fn profil(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let portrait = self.portrait(24., window, cx);
         let vue = cx.entity();
-        let presence = {
+        let (presence, photo) = {
             let etat = self.etat.read(cx);
-            etat.utilisateur(etat.moi).map(|u| u.presence)
+            let moi = etat.utilisateur(etat.moi);
+            (moi.map(|u| u.presence), moi.is_some_and(|u| u.photo.is_some()))
         };
         let rang = PRESENCES.iter().position(|(p, _)| Some(*p) == presence).unwrap_or(0);
         let longueur = self.description.read(cx).value().chars().count();
@@ -252,15 +206,12 @@ impl Reglages {
                     .items_center()
                     .gap(e(4.))
                     .child(portrait)
-                    .child(
-                        bouton("photo", "Choisir une photo", |v, _, cx| v.choisir_photo(cx))
-                            .desactive(self.reel),
-                    )
-                    .when(self.reel, |d| d.child(explication(INDISPONIBLE, cx)))
-                    .when(self.photo.is_some(), |d| {
-                        d.child(bouton("bonhomme", "Reprendre le bonhomme", |v, _, cx| {
-                            v.photo = None;
-                            cx.notify();
+                    .child(bouton("photo", "Choisir une photo", |v, window, cx| {
+                        v.choisir_photo(window, cx);
+                    }))
+                    .when(photo, |d| {
+                        d.child(bouton("bonhomme", "Reprendre le bonhomme", |v, window, cx| {
+                            v.retirer_photo(window, cx);
                         }))
                     }),
             )
@@ -327,6 +278,7 @@ impl Reglages {
                     });
                 }),
             ))
+            .children(self.fenetre_photo(cx))
             .into_any_element()
     }
 

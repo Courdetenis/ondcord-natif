@@ -15,6 +15,7 @@ pub mod etat;
 mod exemple;
 pub mod jetons;
 pub mod markdown;
+mod photos;
 mod preferences;
 mod ressources;
 pub mod theme;

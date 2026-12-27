@@ -2,19 +2,20 @@
 //!
 //! Rempli par le serveur ([`crate::branchement`]), ou par [`crate::exemple`] pour les photos.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use client_reseau::{Client, Liaison};
 use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Task, Window};
 use protocole::{
-    Bonhomme, ConversationPrivee, Decor, EtatRelation, GenreSalon, Horodatage, IdSalon, IdServeur,
-    IdUtilisateur, ImageServeur, Membre, ModificationProfil, Presence, Relation, Role, Salon,
-    Serveur, Utilisateur,
+    Bonhomme, ConversationPrivee, Decor, EtatRelation, GenreSalon, Horodatage, IdFichier, IdSalon,
+    IdServeur, IdUtilisateur, ImageServeur, Membre, ModificationProfil, Presence, Relation, Role,
+    Salon, Serveur, Utilisateur,
 };
 
 use crate::{
     appel::{Ligne, Phase},
     composants::{EtatAppel, Statut},
+    photos::Photo,
 };
 
 /// Ce qui occupe la fenêtre.
@@ -129,6 +130,8 @@ pub struct Etat {
     /// Dernier bonhomme choisi, pas encore envoyé.
     pub(crate) bonhomme_en_route: Option<Task<()>>,
     pub(crate) avatars: salon::Avatars,
+    /// Photos de profil ; vide pendant le téléchargement ou après un échec.
+    pub(crate) photos: HashMap<IdFichier, Option<Photo>>,
 }
 
 impl Etat {
@@ -158,6 +161,7 @@ impl Etat {
             ligne: None,
             bonhomme_en_route: None,
             avatars: salon::Avatars::default(),
+            photos: HashMap::new(),
         }
     }
 
@@ -347,7 +351,8 @@ impl Etat {
         lus + recues.count() as u32
     }
 
-    /// Avatar net à cette taille, fusionné une seule fois.
+    /// Photo de profil ou bonhomme, net à cette taille et préparé une seule fois. La vue Salon garde
+    /// toujours le bonhomme : elle ne passe pas par ici.
     pub fn avatar(
         &mut self,
         id: IdUtilisateur,
@@ -355,8 +360,24 @@ impl Etat {
         parle: bool,
         window: &Window,
     ) -> Option<ImageSource> {
+        if let Some(photo) = self.photo(id, taille, window) {
+            return Some(photo);
+        }
         let bonhomme = self.utilisateur(id)?.bonhomme;
         self.avatar_de(&bonhomme, taille, parle, window)
+    }
+
+    /// La photo de cette personne, si elle en a une et qu'elle est arrivée.
+    pub(crate) fn photo(
+        &mut self,
+        id: IdUtilisateur,
+        taille: Pixels,
+        window: &Window,
+    ) -> Option<ImageSource> {
+        let fichier = self.utilisateurs.iter().find(|u| u.id == id)?.photo.as_ref()?;
+        let photo = self.photos.get_mut(fichier)?.as_mut()?;
+        let pixels = (f32::from(taille) * window.scale_factor()).ceil() as u32;
+        Some(ImageSource::Render(photo.obtenir(pixels)))
     }
 
     /// Le même, pour quelqu'un que le serveur n'a pas encore présenté.

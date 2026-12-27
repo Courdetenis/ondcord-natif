@@ -6,9 +6,10 @@ mod apparence;
 mod communs;
 mod exemple;
 mod pages;
+mod photo;
 mod voix;
 
-use std::{collections::VecDeque, path::PathBuf};
+use std::collections::VecDeque;
 
 use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, SharedString, Subscription,
@@ -93,7 +94,7 @@ pub struct Reglages {
     /// Actuel, nouveau.
     mots_de_passe: [Entity<InputState>; 2],
     envoi_mot_de_passe: bool,
-    photo: Option<PathBuf>,
+    recadrage: Option<photo::Recadrage>,
     avis_photo: Option<SharedString>,
     avis_profil: Option<Result<SharedString, SharedString>>,
     avis_mot_de_passe: Option<Result<SharedString, SharedString>>,
@@ -211,7 +212,7 @@ impl Reglages {
             description,
             mots_de_passe,
             envoi_mot_de_passe: false,
-            photo: None,
+            recadrage: None,
             avis_photo: None,
             avis_profil: None,
             avis_mot_de_passe: None,
@@ -485,6 +486,8 @@ pub fn scenes() -> Vec<Scene> {
         scene!("reglages-profil", false, Profil, &[]),
         scene!("reglages-profil-clair", true, Profil, &[]),
         scene!("reglages-profil-erreurs", false, Profil, &[(420., 460.), (468., 793.)]),
+        scene!("reglages-photo", false, Profil, &[(545., 172.)]),
+        scene!("reglages-photo-clair", true, Profil, &[(545., 172.)]),
         scene!("reglages-bonhomme", false, Bonhomme, &[]),
         scene!("reglages-webcam", false, Webcam, &[]),
         scene!("reglages-partage", false, Partage, &[]),
@@ -499,7 +502,7 @@ pub fn scenes() -> Vec<Scene> {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{TestAppContext, base::Root};
+    use gpui_kit::{TestAppContext, base::Root, test::TestWindowExt as _};
 
     use super::*;
     use crate::application::Application;
@@ -522,5 +525,51 @@ mod tests {
         // Échap quitte les réglages et rend l'écran d'avant.
         cx.simulate_keystrokes("escape");
         assert_eq!(etat.read_with(cx, |e, _| e.ecran), Ecran::Amis);
+    }
+
+    #[gpui_kit::test]
+    fn photo_recadree_envoyee_puis_retiree(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).expect("initialisation"));
+        let mut vue = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let etat = cx.new(|_| crate::exemple::etat());
+            let reglages = cx.new(|cx| Reglages::new(etat, window, cx));
+            vue = Some(reglages.clone());
+            Root::new(reglages, window, cx)
+        });
+        let vue = vue.expect("vue");
+        let mienne = |v: &Reglages, cx: &gpui_kit::App| {
+            let etat = v.etat.read(cx);
+            etat.utilisateur(etat.moi).and_then(|u| u.photo.clone())
+        };
+        let image = || image::RgbaImage::from_pixel(400, 200, image::Rgba([9, 9, 9, 255]));
+
+        // Échap abandonne : rien ne part.
+        vue.update_in(cx, |v, window, cx| v.recadrer_photo(image(), window, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        assert!(vue.read_with(cx, |v, cx| v.recadrage.is_none() && mienne(v, cx).is_none()));
+
+        // Les flèches placent la photo, Tab mène à « Utiliser ».
+        vue.update_in(cx, |v, window, cx| v.recadrer_photo(image(), window, cx));
+        cx.run_until_parked();
+        let centre = |v: &Reglages, _: &gpui_kit::App| v.recadrage.as_ref().map(|r| r.centre());
+        cx.simulate_keystrokes("right");
+        assert_eq!(vue.read_with(cx, centre), Some((0.525, 0.5)));
+        cx.simulate_keystrokes("left left up");
+        let (x, y) = vue.read_with(cx, centre).expect("cadre");
+        assert!((x - 0.475).abs() < 1e-4 && y == 0.5, "la hauteur entière est prise");
+        for touche in ["tab", "tab", "tab", "enter"] {
+            cx.update(|window, cx| window.press(touche, cx));
+            cx.run_until_parked();
+        }
+        let posee = vue.read_with(cx, mienne).expect("photo");
+        vue.read_with(cx, |v, cx| {
+            assert!(v.recadrage.is_none(), "la fenêtre se ferme");
+            assert!(v.etat.read(cx).photos[&posee].is_some());
+        });
+
+        vue.update_in(cx, |v, window, cx| v.retirer_photo(window, cx));
+        assert_eq!(vue.read_with(cx, mienne), None);
     }
 }

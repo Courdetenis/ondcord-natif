@@ -1,6 +1,6 @@
 //! Le lien entre l'application et le serveur : le seul endroit qui applique ce qui arrive.
 
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf};
 
 use client_reseau::{Client, Nouvelle, Reponse};
 use gpui_kit::{App, Context, Entity, SharedString, Window};
@@ -9,6 +9,7 @@ use protocole::*;
 use crate::{
     ecrans::discussion::Depot,
     etat::{Ecran, Etape, Etat, Present, Superposition},
+    photos::Photo,
 };
 
 /// Attend la réponse sans bloquer l'interface, puis la rend à la vue si elle est toujours là.
@@ -175,6 +176,37 @@ fn preparer_images(etat: &Entity<Etat>, cx: &mut App) {
             depot.image(&id, cx);
         }
     });
+    preparer_photos(etat, cx);
+}
+
+/// Demande les photos de profil qui manquent et oublie celles que plus personne ne porte.
+fn preparer_photos(etat: &Entity<Etat>, cx: &mut App) {
+    let voulues: HashSet<_> =
+        etat.read(cx).utilisateurs.iter().filter_map(|u| u.photo.clone()).collect();
+    etat.update(cx, |etat, cx| {
+        etat.photos.retain(|id, _| voulues.contains(id));
+        let Some(client) = etat.client.clone() else { return };
+        for id in voulues {
+            if etat.photos.contains_key(&id) {
+                continue;
+            }
+            etat.photos.insert(id.clone(), None);
+            let demande = client.fichier(&id);
+            cx.spawn(async move |etat, cx| {
+                // En cas d'échec le bonhomme reste ; redemandée avec le prochain état complet.
+                let Ok(octets) = demande.await else { return };
+                let lire = async move { Photo::lire(&octets) };
+                let photo = cx.background_executor().spawn(lire).await;
+                let _ = etat.update(cx, |etat, cx| {
+                    if let Some(place) = etat.photos.get_mut(&id) {
+                        *place = photo;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    });
 }
 
 /// Le salon ouvert est lu jusqu'au dernier message, si la fenêtre est devant.
@@ -232,6 +264,7 @@ impl Etat {
 
     /// Remplace tout par l'état du serveur, sans quitter l'écran si ce qu'il montre existe encore.
     pub(crate) fn remplir(&mut self, complet: EtatComplet, cx: &mut Context<Self>) {
+        self.photos.retain(|_, photo| photo.is_some());
         self.moi = complet.moi;
         self.utilisateurs = complet.utilisateurs;
         self.relations = complet.relations;
