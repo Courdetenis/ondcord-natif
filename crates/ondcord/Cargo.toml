@@ -11,3 +11,7 @@ workspace = true
 # Les autres crates reviennent avec la partie technique : l'application montre d'abord ses écrans.
 [dependencies]
 interface.workspace = true
+
+# Icône et version de l'exécutable Windows. Même version que GPUI.
+[build-dependencies]
+embed-resource = "3.0.12"
