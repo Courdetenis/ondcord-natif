@@ -4505,15 +4505,21 @@ name = "interface"
 version = "0.1.0"
 dependencies = [
  "audio",
+ "capture-linux",
+ "capture-windows",
  "client-reseau",
  "futures",
  "gpui-kit",
+ "image",
  "jiff 1.1.1",
  "media-api",
  "protocole",
+ "rendu-video",
  "salon",
  "serde",
  "serde_json",
+ "sysinfo",
+ "video",
 ]
 
 [[package]]
@@ -7627,7 +7633,12 @@ name = "rendu-video"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "image",
+ "livekit",
+ "livekit-token",
  "media-api",
+ "tokio",
+ "video",
 ]
 
 [[package]]
@@ -9874,8 +9885,15 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "video"
 version = "0.1.0"
 dependencies = [
+ "capture-linux",
+ "capture-windows",
+ "futures-channel",
+ "futures-util",
  "livekit",
+ "livekit-token",
  "media-api",
+ "rtrb",
+ "tokio",
 ]
 
 [[package]]

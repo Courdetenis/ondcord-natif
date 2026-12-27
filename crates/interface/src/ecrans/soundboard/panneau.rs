@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use client_reseau::Liaison;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, KeystrokeEvent,
     MouseButton, MouseDownEvent, Pixels, Point, SharedString, Subscription, Task, Window, anchored,
@@ -14,14 +15,21 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use protocole::limites::{SON_INTERVALLE_MS, SONS_PAR_SERVEUR};
+use protocole::{
+    IdSon, IdUtilisateur, MessageClient,
+    limites::{SON_INTERVALLE_MS, SONS_PAR_SERVEUR},
+};
 
-use super::{Banque, COULEURS, Chargement, ICONES, Son, ajout, banque, exemple};
+use super::{Banque, COULEURS, Chargement, ICONES, Son, accorder, ajout, banque, exemple};
 use crate::{
+    appel::{Phase, SonJoue},
+    branchement::attendre_dans,
+    bureau::rang_du_son,
     composants::*,
     etat::{Etat, Superposition},
     exemple::KIWI,
     jetons::{self, e},
+    preferences::{modifier, preferences},
     theme::{contour, couleurs, filet_interieur},
 };
 
@@ -35,10 +43,12 @@ pub struct Soundboard {
     banque: Entity<Banque>,
     volume: Entity<SliderState>,
     /// Qui joue quoi.
-    joue: Option<(SharedString, u32)>,
+    joue: Option<(IdUtilisateur, i64)>,
     fin: Option<Task<()>>,
     dernier: Option<std::time::Instant>,
-    trop_vite: bool,
+    avis: Option<&'static str>,
+    /// La suppression demandée : en route, ou refusée avec sa raison.
+    retrait: Option<Result<(), SharedString>>,
     focus_menu: FocusHandle,
     /// Élément à qui rendre le focus en fermant le menu.
     avant_menu: Option<FocusHandle>,
@@ -50,21 +60,12 @@ pub struct Soundboard {
 
 /// Fenêtre ouverte depuis le menu d'un son.
 struct Modification {
-    id: u32,
+    id: i64,
     supprimer: bool,
     nom: Entity<InputState>,
     icone: &'static str,
     couleur: crate::theme::CouleurPad,
     _abonnement: Subscription,
-}
-
-/// Rang du pad visé par une touche, chiffres du haut d'un clavier AZERTY compris.
-fn rang(touche: &str) -> Option<usize> {
-    let azerty = ["&", "é", "\"", "'", "(", "-", "è", "_", "ç"];
-    match touche.parse::<usize>() {
-        Ok(n @ 1..=9) => Some(n - 1),
-        _ => azerty.iter().position(|t| *t == touche),
-    }
 }
 
 fn colonnes(largeur: Pixels) -> u16 {
@@ -74,14 +75,19 @@ fn colonnes(largeur: Pixels) -> u16 {
 impl Soundboard {
     pub fn new(etat: Entity<Etat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let banque = banque(etat.entity_id(), cx);
-        let depart = banque.read(cx).volume;
+        accorder(&etat, &banque, cx);
+        let reel = etat.read(cx).client.is_some();
+        let depart = if reel { preferences(cx).volumes[1] } else { banque.read(cx).volume };
+        banque.update(cx, |b, _| b.volume = depart);
         let volume = cx.new(|_| SliderState::new().max(100.).default_value(depart));
         let modale = cx.new(|cx| EtatModale::new(cx));
-        let touches = cx.observe_keystrokes(|v, ev: &KeystrokeEvent, _, cx| {
+        let touches = cx.observe_keystrokes(move |v, ev: &KeystrokeEvent, _, cx| {
             let k = &ev.keystroke;
-            if k.modifiers.alt
+            // Avec un serveur, `bureau` s'en charge, que le panneau soit ouvert ou non.
+            if !reel
+                && k.modifiers.alt
                 && !k.modifiers.control
-                && let Some(n) = rang(&k.key)
+                && let Some(n) = rang_du_son(&k.key)
                 && let Some(id) = v.banque.read(cx).sons.get(n).map(|s| s.id)
             {
                 v.jouer(id, cx);
@@ -90,14 +96,22 @@ impl Soundboard {
         let _abonnements = vec![
             touches,
             cx.observe(&banque, |_, _, cx| cx.notify()),
-            cx.observe(&etat, |_, _, cx| cx.notify()),
-            cx.subscribe(&volume, |v, _, ev: &SliderEvent, cx| {
+            cx.observe(&etat, |v, etat, cx| {
+                accorder(&etat, &v.banque, cx);
+                cx.notify();
+            }),
+            cx.subscribe(&etat, |v, _, ev: &SonJoue, cx| v.allumer(ev.par, ev.son.0, cx)),
+            cx.subscribe(&volume, move |v, _, ev: &SliderEvent, cx| {
                 let (SliderEvent::Change(valeur) | SliderEvent::Release(valeur)) = ev;
                 let valeur = valeur.end();
                 v.banque.update(cx, |b, cx| {
                     b.volume = valeur;
                     cx.notify();
                 });
+                if reel {
+                    modifier(cx, |p| p.volumes[1] = valeur);
+                    v.etat.update(cx, |etat, cx| etat.regler_volumes(cx));
+                }
             }),
             cx.observe_in(&modale, window, |v, modale, _, cx| {
                 if !modale.read(cx).est_ouverte() {
@@ -113,7 +127,8 @@ impl Soundboard {
             joue: None,
             fin: None,
             dernier: None,
-            trop_vite: false,
+            avis: None,
+            retrait: None,
             focus_menu: cx.focus_handle(),
             avant_menu: None,
             // La largeur réelle est mesurée au premier dessin.
@@ -123,46 +138,78 @@ impl Soundboard {
             _abonnements,
         };
         // La maquette montre Kiwi en train de jouer Klaxon.
-        let klaxon = vue.banque.read(cx).sons.iter().find(|s| s.nom == "Klaxon").map(|s| s.id);
+        let klaxon =
+            vue.banque.read(cx).sons.iter().find(|s| s.nom == "Klaxon" && !reel).map(|s| s.id);
         if let Some(id) = klaxon {
-            let nom = vue.etat.read(cx).nom(KIWI);
-            vue.allumer(nom, id, cx);
+            vue.allumer(KIWI, id, cx);
         }
         vue
     }
 
-    fn allumer(&mut self, qui: SharedString, id: u32, cx: &mut Context<Self>) {
+    #[cfg(test)]
+    pub(super) fn en_train(&self) -> Option<(IdUtilisateur, i64)> {
+        self.joue
+    }
+
+    #[cfg(test)]
+    pub(super) fn refus_de_retrait(&self) -> Option<SharedString> {
+        self.retrait.clone().and_then(Result::err)
+    }
+
+    #[cfg(test)]
+    pub(super) fn supprimer(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.modifier_son(id, true, window, cx);
+        self.enregistrer(window, cx);
+    }
+
+    fn allumer(&mut self, qui: IdUtilisateur, id: i64, cx: &mut Context<Self>) {
         self.joue = Some((qui, id));
+        self.avis = None;
+        self.eteindre_bientot(cx);
+    }
+
+    fn prevenir(&mut self, avis: &'static str, cx: &mut Context<Self>) {
+        self.avis = Some(avis);
+        self.eteindre_bientot(cx);
+    }
+
+    fn eteindre_bientot(&mut self, cx: &mut Context<Self>) {
         // Remplacer la tâche annule la précédente.
         self.fin = Some(cx.spawn(async move |vue, cx| {
             cx.background_executor().timer(ALLUME).await;
             let _ = vue.update(cx, |v, cx| {
                 v.joue = None;
-                v.trop_vite = false;
+                v.avis = None;
                 cx.notify();
             });
         }));
         cx.notify();
     }
 
-    fn jouer(&mut self, id: u32, cx: &mut Context<Self>) {
+    fn jouer(&mut self, id: i64, cx: &mut Context<Self>) {
         let maintenant = cx.background_executor().now();
         let intervalle = Duration::from_millis(SON_INTERVALLE_MS);
         if self.dernier.is_some_and(|d| maintenant.duration_since(d) < intervalle) {
-            self.trop_vite = true;
-            cx.notify();
+            self.prevenir("Un son par seconde au plus. Attends un instant.", cx);
             return;
         }
-        self.dernier = Some(maintenant);
-        self.trop_vite = false;
         let etat = self.etat.read(cx);
-        let moi = etat.nom(etat.moi);
-        self.allumer(moi, id, cx);
+        let Some(client) = &etat.client else {
+            self.dernier = Some(maintenant);
+            return self.allumer(etat.moi, id, cx);
+        };
+        // Hors ligne ou hors du salon, le serveur ne dirait rien.
+        if etat.phase() != Some(Phase::Dedans) || etat.liaison != Some(Liaison::EnLigne) {
+            return self.prevenir("Le son n'est pas parti : tu n'es plus relié au salon.", cx);
+        }
+        // Le pad s'allume et le son part quand le serveur l'annonce, pour moi comme pour les autres.
+        client.signaler(MessageClient::JouerSon { son: IdSon(id) });
+        self.dernier = Some(maintenant);
     }
 
     fn ouvrir_menu(
         &mut self,
-        id: u32,
+        id: i64,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -182,7 +229,13 @@ impl Soundboard {
         });
     }
 
-    fn modifier(&mut self, id: u32, supprimer: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn modifier_son(
+        &mut self,
+        id: i64,
+        supprimer: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.fermer_menu(cx);
         let Some(son) = self.banque.read(cx).son(id).cloned() else { return };
         let nom = cx.new(|cx| InputState::new(window, cx).placeholder("Nom du son"));
@@ -191,6 +244,7 @@ impl Soundboard {
             InputEvent::PressEnter { .. } => v.enregistrer(window, cx),
             _ => cx.notify(),
         });
+        self.retrait = None;
         self.modale.update(cx, |m, cx| m.ouvrir(window, cx));
         if !supprimer {
             nom.update(cx, |n, cx| n.focus(window, cx));
@@ -211,6 +265,20 @@ impl Soundboard {
         let nom = m.nom.read(cx).value().trim().to_string();
         let (id, supprimer, icone, couleur) = (m.id, m.supprimer, m.icone, m.couleur);
         if !supprimer && !ajout::nom_valide(&nom) {
+            return;
+        }
+        if let Some(client) = &self.etat.read(cx).client {
+            // Le serveur ne sait que supprimer. Le pad disparaît quand il l'annonce.
+            let demande = client.supprimer_son(IdSon(id));
+            self.retrait = Some(Ok(()));
+            attendre_dans(demande, window, cx, move |v, reponse, window, cx| match reponse {
+                Ok(()) => {
+                    v.retrait = None;
+                    v.modale.update(cx, |m, cx| m.fermer(window, cx));
+                }
+                Err(raison) => v.retrait = Some(Err(raison)),
+            });
+            cx.notify();
             return;
         }
         self.banque.update(cx, |b, cx| {
@@ -266,14 +334,9 @@ impl Soundboard {
 
     fn pad(&self, son: &Son, max: usize, cx: &mut Context<Self>) -> AnyElement {
         let id = son.id;
-        // `Pad` ne coupe pas un nom trop long.
-        let court: SharedString = if son.nom.chars().count() > max {
-            format!("{}…", son.nom.chars().take(max - 1).collect::<String>()).into()
-        } else {
-            son.nom.clone().into()
-        };
+        // Un nom que `Pad` coupera s'affiche en entier dans l'infobulle.
+        let coupe = son.nom.chars().count() > max;
         let complet: SharedString = son.nom.clone().into();
-        let coupe = court != complet;
         let vue = cx.entity();
         div()
             .id(("son", id as usize))
@@ -294,9 +357,9 @@ impl Soundboard {
                     v.ouvrir_menu(id, point(centre.width / 2., centre.height / 2.), window, cx);
                 }
             }))
-            .when(coupe, |d| d.tooltip(infobulle(complet)))
+            .when(coupe, |d| d.tooltip(infobulle(complet.clone())))
             .child(
-                Pad::new(("pad", id as usize), court, son.icone, son.couleur)
+                Pad::new(("pad", id as usize), complet, son.icone, son.couleur)
                     .joue(self.joue.as_ref().is_some_and(|(_, j)| *j == id))
                     .on_click(move |_, _, cx| vue.update(cx, |v, cx| v.jouer(id, cx))),
             )
@@ -386,13 +449,13 @@ impl Soundboard {
                 return None;
             }
             let son = banque.son(*id)?.nom.clone();
-            Some((qui.clone(), son))
+            Some((*qui, son))
         });
-        let avatar = joue.as_ref().map(|(qui, _)| {
-            self.etat.update(cx, |etat, _| {
-                let id = etat.utilisateurs.iter().find(|u| u.pseudo == qui.as_ref()).map(|u| u.id);
-                id.and_then(|id| etat.avatar(id, e(6.), false, window))
-            })
+        let joue = joue.map(|(qui, son)| {
+            let (nom, avatar) = self
+                .etat
+                .update(cx, |etat, _| (etat.nom(qui), etat.avatar(qui, e(6.), false, window)));
+            (nom, avatar, son)
         });
         let touche = |t: &'static str| {
             div()
@@ -406,15 +469,13 @@ impl Soundboard {
                 .child(t)
         };
         let ligne = || div().flex().flex_none().items_center().gap(e(2.5));
-        let gauche = if self.trop_vite {
-            ligne()
-                .child(icone("warning", c.voix).size(e(4.)))
-                .child("Un son par seconde au plus. Attends un instant.")
-        } else if let Some((qui, son)) = joue {
+        let gauche = if let Some(avis) = self.avis {
+            ligne().child(icone("warning", c.voix).size(e(4.))).child(avis)
+        } else if let Some((qui, avatar, son)) = joue {
             let barres = exemple::COURBE_JOUE
                 .map(|n| Barre { niveau: f32::from(n) / 100., couleur: c.accent });
             ligne()
-                .child(Avatar::new(e(6.), avatar.flatten()))
+                .child(Avatar::new(e(6.), avatar))
                 .child(format!("{qui} joue {son}"))
                 .child(CourbeAudio::new(barres.to_vec(), e(3.5)))
         } else {
@@ -446,6 +507,10 @@ impl Soundboard {
         let c = couleurs(cx);
         let (id, x, y) = self.banque.read(cx).menu?;
         let halo = c.focus();
+        let etat = self.etat.read(cx);
+        let reel = etat.client.is_some();
+        // Avec un serveur : ni renommer, ni changer l'icône, il n'a pas de quoi.
+        let retirer = !reel || etat.sons.iter().any(|s| s.id.0 == id && etat.peut_retirer(s));
         let ligne = |cle: &'static str, texte: &'static str, dessin, couleur, supprimer| {
             let vue = cx.entity();
             Button::new(cle)
@@ -461,7 +526,7 @@ impl Soundboard {
                 .child(icone(dessin, couleur))
                 .child(texte)
                 .on_click(move |_, window, cx| {
-                    vue.update(cx, |v, cx| v.modifier(id, supprimer, window, cx));
+                    vue.update(cx, |v, cx| v.modifier_son(id, supprimer, window, cx));
                 })
         };
         let menu = div()
@@ -484,9 +549,16 @@ impl Soundboard {
                     v.fermer_menu(cx);
                 }
             }))
-            .child(ligne("renommer", "Renommer", "pencil-simple", c.texte, false))
-            .child(ligne("apparence", "Icône et couleur", "palette", c.texte, false))
-            .child(ligne("supprimer", "Supprimer", "trash", c.danger, true));
+            .when(!reel, |d| {
+                d.child(ligne("renommer", "Renommer", "pencil-simple", c.texte, false))
+                    .child(ligne("apparence", "Icône et couleur", "palette", c.texte, false))
+            })
+            .when(retirer, |d| d.child(ligne("supprimer", "Supprimer", "trash", c.erreur, true)))
+            .when(!retirer, |d| {
+                d.child(div().p(e(3.)).text_color(c.secondaire).child(
+                    "Seule la personne qui l'a ajouté ou l'administration peut le supprimer.",
+                ))
+            });
         Some(deferred(
             anchored()
                 .position(point(px(x), px(y)))
@@ -546,11 +618,15 @@ impl Soundboard {
                 cx,
             ))
         };
+        let en_route = self.retrait == Some(Ok(()));
         let ok = Bouton::new("valider", if supprimer { "Supprimer" } else { "Enregistrer" })
             .grand()
-            .desactive(!valide)
+            .desactive(!valide || en_route)
             .on_click(move |_, window, cx| vue.update(cx, |v, cx| v.enregistrer(window, cx)));
         let ok = if supprimer { ok.danger() } else { ok.principal() };
+        if let Some(Err(raison)) = &self.retrait {
+            contenu = contenu.child(div().text_color(c.erreur).child(raison.clone()));
+        }
         let contenu = contenu.child(
             div()
                 .flex()
@@ -628,12 +704,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn colonnes_et_raccourcis() {
+    fn colonnes_selon_la_largeur() {
         assert_eq!(colonnes(px(1072.)), 8);
         assert_eq!(colonnes(px(592.)), 4);
         assert_eq!(colonnes(px(10.)), 1);
-        assert_eq!(rang("1"), Some(0));
-        assert_eq!(rang("ç"), Some(8));
-        assert_eq!(rang("0"), None);
     }
 }

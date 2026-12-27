@@ -16,13 +16,8 @@ pub(super) const MESURES: [(&str, &str); 5] = [
     ("Latence", "18 ms"),
     ("Encodeur actif", "Carte graphique, H.264"),
 ];
-pub(super) const RACCOURCIS: [(&str, Option<&str>); 5] = [
-    ("Couper le micro", Some("Ctrl+Maj+M")),
-    ("Couper le son", Some("Ctrl+Maj+D")),
-    ("Parler (appui maintenu)", Some("Verr. maj")),
-    ("Jouer le premier son", Some("Alt+1")),
-    ("Partager l'écran", None),
-];
+pub(super) const RACCOURCIS: [Option<&str>; 5] =
+    [Some("ctrl-shift-m"), Some("ctrl-shift-d"), Some("caps_lock"), Some("alt-1"), None];
 
 /// Nombre de barres des courbes de la maquette 07.
 pub(super) const BARRES: usize = 155;
@@ -45,3 +40,6 @@ pub(super) fn amis(i: usize) -> (f32, bool) {
     let parle = voix(i, 0.) * 0.9 > voix(i, 2.6) * 0.8;
     (if parle { voix(i, 0.) * 0.9 + 0.02 } else { 0.02 }, parle)
 }
+
+/// Prise à la place du choix de fichier.
+pub(super) const PHOTO: &[u8] = include_bytes!("../../../../../assets/exemples/course.png");

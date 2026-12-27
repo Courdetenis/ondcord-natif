@@ -3,7 +3,7 @@
 mod exemple;
 mod grille;
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, FontWeight, KeyDownEvent,
@@ -25,6 +25,7 @@ use crate::{
     dates,
     ecrans::{Scene, soundboard::Soundboard},
     etat::{Etat, Superposition, icone_salon},
+    images::VueVideo,
     jetons::{self, e},
     preferences::{self, preferences},
     theme::couleurs,
@@ -46,6 +47,8 @@ pub struct Vocal {
     menu: Option<IdUtilisateur>,
     focus_menu: FocusHandle,
     volume: Entity<SliderState>,
+    /// Les webcams de la vue Grille, abonnées tant qu'elles sont là.
+    webcams: HashMap<IdUtilisateur, Entity<VueVideo>>,
 }
 
 impl Vocal {
@@ -121,6 +124,7 @@ impl Vocal {
             menu: None,
             focus_menu: cx.focus_handle(),
             volume,
+            webcams: HashMap::new(),
         };
         vocal.asseoir(cx);
         vocal
@@ -196,22 +200,8 @@ impl Vocal {
         self.etat.update(cx, |etat, cx| match action {
             ActionAppel::Micro => etat.couper_micro(cx),
             ActionAppel::Casque => etat.couper_casque(cx),
-            ActionAppel::Camera => {
-                etat.appel.camera = !etat.appel.camera;
-                let (moi, camera) = (etat.moi, etat.appel.camera);
-                for p in etat.presents.iter_mut().filter(|p| p.id == moi) {
-                    p.camera = camera;
-                }
-                cx.notify();
-            }
-            ActionAppel::Partage if etat.appel.partage => {
-                etat.appel.partage = false;
-                let moi = etat.moi;
-                for p in etat.presents.iter_mut().filter(|p| p.id == moi) {
-                    p.partage = false;
-                }
-                cx.notify();
-            }
+            ActionAppel::Camera => etat.basculer_camera(cx),
+            ActionAppel::Partage if etat.appel.partage => etat.arreter_partage(cx),
             ActionAppel::Partage => etat.ouvrir(Superposition::LancerPartage, cx),
             ActionAppel::Soundboard => {
                 etat.appel.soundboard = !etat.appel.soundboard;
@@ -326,7 +316,7 @@ impl Vocal {
         let nombre = etat.presents_dans(self.salon).count();
         let appel = etat.appel;
         let dedans = etat.vocal == Some(self.salon);
-        let (reel, phase) = (etat.client.is_some(), etat.phase().filter(|_| dedans));
+        let phase = etat.phase().filter(|_| dedans);
         let salon = self.salon;
         let rejoindre = cx.listener(move |v: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
             v.etat.update(cx, |e, cx| e.rejoindre(salon, cx));
@@ -378,18 +368,27 @@ impl Vocal {
         };
         let seul = present && nombre == 1;
         let inviter = seul.then(|| {
-            Bouton::new("inviter-seul", "Tu es seul ici. Inviter un ami").on_click(cx.listener(
-                |v, _, _, cx| {
+            // Le texte d'un côté, ce qui se clique de l'autre.
+            let bouton = Bouton::new("inviter-seul", "Inviter un ami").icone("user-plus");
+            div()
+                .flex()
+                .items_center()
+                .gap(e(4.))
+                .pl(e(4.))
+                .pr(e(2.))
+                .py(e(2.))
+                .rounded(jetons::RAYON_MODALE)
+                .bg(c.b1)
+                .child("Tu es seul ici")
+                .child(bouton.principal().on_click(cx.listener(|v, _, _, cx| {
                     v.etat.update(cx, |e, cx| e.ouvrir(Superposition::Inviter, cx));
-                },
-            ))
+                })))
         });
         let vue = cx.entity();
         let barre = (present || phase.is_some()).then(|| {
             BarreAppel::new(appel, move |action, _, cx| {
                 vue.update(cx, |v, cx| v.appel(action, cx));
             })
-            .sans_images(reel)
         });
         let menu = self.menu.map(|id| self.menu_personne(id, cx).into_any_element());
 
@@ -573,6 +572,9 @@ impl Render for Vocal {
         let camera = etat.presents_dans(self.salon).any(|p| p.camera);
         let soundboard = etat.appel.soundboard && etat.vocal == Some(self.salon);
         let grille = self.grille || camera;
+        if !camera {
+            self.webcams.clear();
+        }
         let entete = self.entete(grille, camera, cx);
         let scene = self.scene(grille, window, cx);
         div()

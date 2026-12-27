@@ -1,6 +1,6 @@
-//! Données des maquettes 02 et 03, en attendant le serveur et le média.
+//! Données des maquettes 02 et 03, pour les photos.
 
-use super::Son;
+use super::{Son, mesure::Volume};
 use crate::theme::CouleurPad::{self, Ciel, Lavande, Menthe, Rose, Saumon, Soleil};
 
 pub(super) fn sons() -> Vec<Son> {
@@ -53,10 +53,15 @@ pub(super) const COURBE: [u8; 114] = [
 ];
 
 /// Courbe du fichier d'origine. Celle « Dans OndCord » en est la version baissée.
-pub(super) const ORIGINE: [u8; 55] = [
+const ORIGINE: [u8; 55] = [
     20, 100, 100, 65, 88, 100, 99, 40, 100, 85, 26, 40, 24, 27, 36, 83, 83, 26, 100, 100, 53, 98,
     100, 87, 49, 100, 73, 20, 33, 24, 30, 46, 94, 83, 38, 100, 100, 40, 100, 100, 74, 56, 93, 61,
     20, 24, 34, 30, 56, 100, 80, 51, 100, 100, 27,
 ];
 /// Hauteur « Dans OndCord » rapportée à l'origine : 9 dB de moins, à l'échelle de la maquette.
-pub(super) const BAISSE: f32 = 0.45;
+const BAISSE: f32 = 0.45;
+
+pub(super) fn volume() -> Volume {
+    let courbe = ORIGINE.map(|n| f32::from(n) / 100.).to_vec();
+    Volume { courbe, lufs: -5., gain: -9., echelle: BAISSE }
+}

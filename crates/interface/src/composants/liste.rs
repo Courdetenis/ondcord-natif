@@ -95,6 +95,13 @@ impl ListeDeroulante {
         self
     }
 
+    pub fn changer_action(&mut self, texte: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.action != texte {
+            self.action = texte;
+            cx.notify();
+        }
+    }
+
     /// Texte affiché quand rien n'est choisi.
     pub fn indication(mut self, texte: impl Into<SharedString>) -> Self {
         self.indication = texte.into();

@@ -177,7 +177,6 @@ fn au_hasard(actuel: Bonhomme, mut de: u64) -> Bonhomme {
 impl Render for Createur {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = couleurs(cx);
-        let reel = self.etat.read(cx).client.is_some();
         let etape = match self.etat.read(cx).ecran {
             Ecran::Bienvenue(etape) => etape,
             _ => Etape::Couleur,
@@ -203,7 +202,7 @@ impl Render for Createur {
                     .pb(e(10.))
                     .pl(gauche)
                     .pr(droite)
-                    .child(etapes(0, reel))
+                    .child(etapes(0))
                     .child(
                         div()
                             .mt(e(10.))

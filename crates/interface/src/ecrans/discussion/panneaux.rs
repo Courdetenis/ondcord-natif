@@ -1,19 +1,24 @@
 //! Autour de la liste : panneaux du champ d'écriture, colonne de droite, fenêtres et états.
 
+use std::time::Duration;
+
 use gpui_kit::{
     AnyElement, App, Context, Div, ExternalPaths, FontWeight, ImageSource, ObjectFit, SharedString,
     Stateful, Window, base::Button, div, img, prelude::*, px,
 };
-use protocole::{Decor, GenreSalon, limites::MESSAGE_MAX};
+use protocole::{Decor, GenreSalon, Gif, limites::MESSAGE_MAX};
 
 use super::{
     Discussion, exemple,
-    fil::{self, Genre, Piece},
+    fil::{self, GIFS_RECENTS, Genre, Piece},
+    gifs::Refus,
+    klipy::Place,
 };
 use crate::{
     composants::*,
     etat::{Superposition, statut},
     jetons::{self, e},
+    preferences::preferences,
     theme::{contour, couleurs},
 };
 
@@ -40,8 +45,13 @@ pub enum Fenetre {
     Supprimer(i64),
 }
 
-/// État vide ou erreur, au milieu de la zone des messages.
-pub fn annonce(dessin: &'static str, titre: &'static str, detail: SharedString, cx: &App) -> Div {
+/// État vide ou erreur, au milieu de la place donnée. Le même partout.
+pub fn annonce(
+    dessin: &'static str,
+    titre: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
     let c = couleurs(cx);
     div()
         .flex()
@@ -63,8 +73,13 @@ pub fn annonce(dessin: &'static str, titre: &'static str, detail: SharedString, 
                 .bg(c.b3)
                 .child(icone(dessin, c.accent).size(e(8.))),
         )
-        .child(div().titre(jetons::TITRE_20).child(titre))
-        .child(div().text_color(c.secondaire).child(detail))
+        .child(div().titre(jetons::TITRE_20).child(titre.into()))
+        .child(div().text_color(c.secondaire).child(detail.into()))
+}
+
+/// Les boutons d'une [`annonce`], toujours à la même distance de sa phrase.
+pub fn actions(boutons: impl IntoIterator<Item = Bouton>) -> Div {
+    div().flex().gap(e(3.)).mt(e(4.)).children(boutons)
 }
 
 /// Silhouettes immobiles : rien ne se redessine en attendant.
@@ -146,7 +161,12 @@ fn apercu(piece: &Piece, cote: f32, cx: &App) -> AnyElement {
 }
 
 /// Une vignette cliquable des panneaux.
-fn vignette(id: (&'static str, usize), nom: SharedString, source: ImageSource, cx: &App) -> Button {
+fn vignette(
+    id: (&'static str, usize),
+    nom: SharedString,
+    source: impl Into<Option<ImageSource>>,
+    cx: &App,
+) -> Button {
     let c = couleurs(cx);
     let halo = c.focus();
     Button::new(id)
@@ -161,7 +181,14 @@ fn vignette(id: (&'static str, usize), nom: SharedString, source: ImageSource, c
         .hover(|s| s.bg(c.b4))
         .focus_visible(|s| s.shadow(halo))
         .tooltip(infobulle(nom))
-        .child(img(source).size(e(20.)).rounded(jetons::RAYON_LIGNE).object_fit(ObjectFit::Cover))
+        .children(source.into().map(|source| {
+            // Sans identifiant, GPUI n'anime pas l'image.
+            img(source)
+                .id("image")
+                .size(e(20.))
+                .rounded(jetons::RAYON_LIGNE)
+                .object_fit(ObjectFit::Cover)
+        }))
 }
 
 impl Discussion {
@@ -305,6 +332,7 @@ impl Discussion {
     pub(super) fn panneau_saisie(
         &mut self,
         panneau: Panneau,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = couleurs(cx);
@@ -344,7 +372,7 @@ impl Discussion {
             let vue = cx.entity();
             move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
                 vue.update(cx, |vue, cx| {
-                    vue.panneau = None;
+                    vue.fermer_panneau(cx);
                     vue.envoyer("", vec![piece.clone()], cx);
                 });
             }
@@ -382,6 +410,11 @@ impl Discussion {
                     .child(choix("joindre-fichier", "file", "Fichier", cx))
                     .into_any_element()
             }
+            Panneau::Gif if reel => boite(101.)
+                .right(e(6.))
+                .child(self.recherche_gifs(window, cx))
+                .child(ajouter("ajouter-gif", "Choisir un GIF sur ce PC", cx))
+                .into_any_element(),
             Panneau::Gif => {
                 let gifs = self.depot.read(cx).gifs.clone();
                 let vignettes: Vec<_> = gifs
@@ -459,6 +492,132 @@ impl Discussion {
                     .into_any_element()
             }
         }
+    }
+
+    /// Champ, puis tendances ou résultats, qui défilent sous lui.
+    fn recherche_gifs(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let c = couleurs(cx);
+        let petit = |texte: SharedString| {
+            div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.secondaire).child(texte)
+        };
+        if let Some(Refus::SansCle(raison)) = &self.gifs.refus {
+            return div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(e(2.))
+                .px(e(4.))
+                .py(e(5.))
+                .text_center()
+                .child(icone("gif", c.discret).size(e(8.)))
+                .child(div().titre(jetons::TITRE_16).child("La recherche de GIF est éteinte"))
+                .child(petit(raison.clone()))
+                .into_any_element();
+        }
+        let vide = self.gifs.champ.read(cx).value().trim().is_empty();
+        let recents = if vide { self.gifs_recents(window, cx) } else { Vec::new() };
+        let trouves = self.gifs.trouves.clone();
+        let vignettes: Vec<_> = trouves
+            .into_iter()
+            .enumerate()
+            .map(|(i, gif)| self.vignette_klipy(("trouve", i), gif, window, cx))
+            .collect();
+        let etat: Option<SharedString> = match &self.gifs.refus {
+            Some(Refus::Echec(raison)) => Some(raison.clone()),
+            _ if self.gifs.en_cours() && vignettes.is_empty() => Some("Recherche…".into()),
+            _ if self.gifs.en_cours() || !vignettes.is_empty() => None,
+            _ => Some("Rien trouvé. Essaie un autre mot.".into()),
+        };
+        let rate = matches!(self.gifs.refus, Some(Refus::Echec(_)));
+        let bouton = (rate || self.gifs.reste).then(|| {
+            let vue = cx.entity();
+            Bouton::new("suite-gifs", if rate { "Réessayer" } else { "Plus de GIF" })
+                .desactive(self.gifs.en_cours())
+                .on_click(move |_, _, cx| {
+                    vue.update(cx, |vue, cx| vue.suite_gifs(Duration::ZERO, cx));
+                })
+        });
+        let titre = |texte: &'static str| {
+            div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.discret).child(texte)
+        };
+        let grille = || div().flex().flex_wrap().gap(e(2.));
+        div()
+            .flex()
+            .flex_col()
+            .gap(e(2.))
+            .child(Champ::new(&self.gifs.champ).icone("magnifying-glass"))
+            .child(
+                div()
+                    .id("gifs")
+                    .flex()
+                    .flex_col()
+                    .gap(e(2.))
+                    // Une hauteur fixe : le champ ne bouge pas pendant qu'on écrit.
+                    .h(e(58.))
+                    .overflow_y_scroll()
+                    .when(!recents.is_empty(), |d| {
+                        d.child(titre("Tes GIF récents")).child(grille().children(recents))
+                    })
+                    .when(vide && !vignettes.is_empty(), |d| d.child(titre("Tendances")))
+                    .child(grille().children(vignettes))
+                    .children(etat.map(petit))
+                    .children(bouton.map(|b| div().flex().child(b))),
+            )
+            .into_any_element()
+    }
+
+    fn vignette_klipy(
+        &mut self,
+        id: (&'static str, usize),
+        gif: Gif,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let nom: SharedString = match gif.description.trim() {
+            "" => "GIF".into(),
+            description => description.to_string().into(),
+        };
+        // Aux pixels de cet écran, pas plus : une page en montre deux douzaines.
+        let cote = f32::from(e(20.)) * window.scale_factor();
+        let place = self.depot.update(cx, |d, cx| d.gif(&gif.apercu, cote.ceil() as u32, cx));
+        // Perdu, la case reste grise et garde sa description.
+        let source = match place {
+            Place::Image(image) => Some(ImageSource::Render(image)),
+            Place::Attente | Place::Perdue(_) => None,
+        };
+        let vue = cx.entity();
+        vignette(id, nom, source, cx).on_click(move |_, _, cx| {
+            vue.update(cx, |vue, cx| vue.envoyer_gif(gif.clone(), cx));
+        })
+    }
+
+    /// Ceux de KLIPY d'abord, puis les fichiers envoyés depuis l'ouverture de l'application.
+    fn gifs_recents(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<Button> {
+        let mut recents = Vec::new();
+        for (i, gif) in preferences(cx).gifs_recents.into_iter().enumerate() {
+            recents.push(self.vignette_klipy(("recent", i), gif, window, cx));
+        }
+        let gifs = self.depot.read(cx).gifs.clone();
+        let fichiers = gifs
+            .into_iter()
+            .take(GIFS_RECENTS.saturating_sub(recents.len()))
+            .enumerate()
+            .map(|(i, gif)| {
+                let source = gif.source.clone().or_else(|| {
+                    let fichier = gif.fichier.clone()?;
+                    self.depot.update(cx, |d, cx| d.image(&fichier, cx))
+                });
+                let vue = cx.entity();
+                vignette(("gif", i), gif.nom.clone(), source, cx).on_click(move |_, _, cx| {
+                    vue.update(cx, |vue, cx| {
+                        vue.fermer_panneau(cx);
+                        vue.envoyer("", vec![gif.clone()], cx);
+                    });
+                })
+            })
+            .collect::<Vec<_>>();
+        recents.extend(fichiers);
+        recents
     }
 
     pub(super) fn panneau_droit(

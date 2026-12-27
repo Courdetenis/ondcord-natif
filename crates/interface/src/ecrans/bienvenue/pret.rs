@@ -4,9 +4,11 @@ use gpui_kit::{Context, FontWeight, SharedString, Window, div, img, prelude::*, 
 
 use super::{Bienvenue, choisir, choix, commun::*};
 use crate::{
+    bureau::{PARLER, lisible},
     composants::{Typo, icone_pleine},
     etat::Ecran,
     jetons::{self, e},
+    preferences::{modifier, preferences},
     theme::couleurs,
 };
 
@@ -74,19 +76,26 @@ impl Bienvenue {
             .child(deux_choix(
                 "ouverture",
                 ["Quand tu parles", "Avec une touche"],
-                choix(cx).touche,
+                if reel { preferences(cx).touche_parler } else { choix(cx).touche },
                 c.b2,
-                // La touche pour parler attend les raccourcis globaux.
-                move |v, cx| choisir(cx, |c| c.touche = v && !reel),
+                move |v, cx| match reel {
+                    true => {
+                        modifier(cx, |p| p.touche_parler = v);
+                        cx.refresh_windows();
+                    }
+                    false => choisir(cx, |c| c.touche = v),
+                },
                 cx,
             ))
-            .when(reel, |d| {
+            .when(reel && preferences(cx).touche_parler, |d| {
+                let touche = preferences(cx).raccourcis[PARLER].as_deref().map(lisible);
+                let touche = touche.unwrap_or_else(|| "aucune pour l'instant".into());
                 d.child(
                     div()
                         .mt(e(2.))
                         .taille(jetons::TEXTE_SECONDAIRE)
                         .text_color(c.secondaire)
-                        .child("Avec une touche : pas encore disponible"),
+                        .child(format!("Ta touche : {touche}. Elle se change dans les réglages")),
                 )
             });
         let etat = self.etat.clone();

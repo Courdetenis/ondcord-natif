@@ -65,7 +65,7 @@ impl Reglages {
         let interrupteur = Interrupteur::new(titre, titre, actif).on_change(move |v, _, cx| {
             vue.update(cx, |this, cx| {
                 *champ(this) = v;
-                this.garder_voix(cx);
+                this.garder(cx);
                 cx.notify();
             });
         });
@@ -84,7 +84,7 @@ impl Reglages {
         Segmente::new(id, choix, choisi).on_change(move |i, _, cx| {
             vue.update(cx, |this, cx| {
                 *champ(this) = i;
-                this.garder_voix(cx);
+                this.garder(cx);
                 cx.notify();
             });
         })
