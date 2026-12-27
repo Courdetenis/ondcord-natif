@@ -32,6 +32,8 @@ Le script te demande ton pseudo et ton mot de passe, puis affiche ce qu'il faut 
 
 Les prochaines mises à jour se font avec les mêmes commandes. Le script sauvegarde la base avant de changer quoi que ce soit.
 
+Si tu as modifié `livekit.yaml` ou `Caddyfile`, le script garde ta version et pose la nouvelle à côté, en `.nouveau`. Il le dit à la fin : compare les deux, reprends ce qui t'intéresse. `compose.yaml`, lui, est toujours remplacé, et ta version reste en `.ancien-…`. Pour qu'un changement y survive, mets-le dans un fichier à part et ajoute ce fichier à `COMPOSE_FILE` dans `.env` : `COMPOSE_FILE=compose.yaml:perso.yaml`.
+
 # Première installation
 
 ## 0. Avant tout : l'adresse de la box
@@ -232,6 +234,13 @@ Sur un NAS neuf : installe d'abord, puis remets les sauvegardes copiées avant d
 ```bash
 sudo tar xzf ~/ondcord-sauvegarde.tar.gz -C donnees sauvegardes && sudo chown -R 10001:10001 donnees/sauvegardes
 ```
+
+## Limites
+
+- 50 comptes, et 10 personnes par salon vocal.
+- 25 Mo par fichier et 2 Go par personne. Supprimer un message libère ses fichiers, un jour après l'envoi au plus tôt.
+- Sous 5 Go libres sur le disque, le serveur refuse les nouveaux fichiers. Les messages passent toujours.
+- Exclure quelqu'un d'un serveur ferme tous les codes d'invitation de ce serveur : crées-en de nouveaux ensuite.
 
 ## Divers
 
