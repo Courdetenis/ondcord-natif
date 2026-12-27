@@ -29,6 +29,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("initialisation : {erreur}");
         }
     });
+    // `LECTURE=18,60` : taille du texte en pixels et contraste, de 0 à 100.
+    if let Some((texte, contraste)) =
+        std::env::var("LECTURE").ok().as_deref().and_then(|l| l.split_once(','))
+    {
+        let lecture = [texte.parse()?, contraste.parse()?];
+        cx.update(|cx| theme::choisir_lecture(lecture, cx));
+    }
     // `FILM=1` garde aussi le mouvement qui suit le dernier clic.
     let film = std::env::var_os("FILM").is_some();
     // `TAILLE=960x600` photographie une autre fenêtre ; les clics visent toujours 1440 × 900.

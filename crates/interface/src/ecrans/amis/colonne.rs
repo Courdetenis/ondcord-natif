@@ -113,7 +113,7 @@ impl Render for Colonne {
                             .child(
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .line_height(e(5.))
+                                    .line_height(a_l_echelle(e(5.)))
                                     .truncate()
                                     .child(nom),
                             )

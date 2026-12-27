@@ -136,6 +136,35 @@ impl Couleurs {
         }
     }
 
+    /// `contraste` de 0 à 100. Au-dessus de la maquette, les textes s'éloignent des fonds et les
+    /// contrôles ressortent ; au-dessous, seul le texte principal s'adoucit, le reste étant déjà à
+    /// la limite de la lecture.
+    fn contrastees(self, contraste: f32) -> Self {
+        let neutre = LECTURE[1];
+        if contraste <= neutre {
+            let part = 0.7 * (1. - contraste.max(0.) / neutre);
+            if part == 0. {
+                return self;
+            }
+            return Self { texte: melanger(self.secondaire, self.texte, part), ..self };
+        }
+        let part = (contraste.min(100.) - neutre) / (100. - neutre);
+        let noir = rgb(0x000000).into();
+        let (bout, fond) = if self.clair { (noir, self.blanc) } else { (self.blanc, noir) };
+        let texte = melanger(bout, self.texte, part);
+        let creuser = |b| melanger(fond, b, 0.25 * part);
+        Self {
+            b0: creuser(self.b0),
+            b1: creuser(self.b1),
+            b2: creuser(self.b2),
+            texte,
+            secondaire: melanger(texte, self.secondaire, 0.8 * part),
+            discret: melanger(texte, self.discret, 0.7 * part),
+            filet: self.filet.opacity(1. + 2. * part),
+            ..self
+        }
+    }
+
     /// Couleur du pseudo, celle du bonhomme. En clair : 42 % de la couleur, le reste en texte.
     pub fn pseudo(&self, corps: CouleurCorps) -> Hsla {
         let couleur = Hsla::from(rgb(match corps {
@@ -254,6 +283,11 @@ fn depuis_oklab([l_, a, b]: [f32; 3]) -> Rgba {
     }
 }
 
+/// Taille du texte des maquettes, en pixels, et contraste, de 0 à 100.
+pub const LECTURE: [f32; 2] = [15., 60.];
+/// Tailles proposées.
+pub const TAILLES: [f32; 2] = [13., 18.];
+
 /// Le choix de la personne et l'état du système.
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
@@ -262,6 +296,8 @@ pub struct Theme {
     serveur: Option<Ambiance>,
     mode: Mode,
     systeme_clair: bool,
+    /// Voir [`LECTURE`].
+    lecture: [f32; 2],
     couleurs: Couleurs,
 }
 
@@ -292,6 +328,7 @@ pub fn initialiser(cx: &mut App) {
         serveur: None,
         mode: Mode::default(),
         systeme_clair: false,
+        lecture: LECTURE,
         couleurs: Couleurs::resoudre(Ambiance::default(), false),
     });
 }
@@ -302,6 +339,16 @@ pub fn choisir(ambiance: Ambiance, mode: Mode, cx: &mut App) {
         theme.ambiance = ambiance;
         theme.mode = mode;
     });
+}
+
+/// Comme [`LECTURE`]. Agit tout de suite dans toute la fenêtre.
+pub fn choisir_lecture(lecture: [f32; 2], cx: &mut App) {
+    appliquer(cx, |theme| theme.lecture = lecture);
+}
+
+/// 1 est la taille des maquettes.
+pub(crate) fn echelle_du_texte(cx: &App) -> f32 {
+    Theme::global(cx).lecture[0].clamp(TAILLES[0], TAILLES[1]) / LECTURE[0]
 }
 
 /// Prend l'ambiance du serveur ouvert, ou rend la sienne à la personne.
@@ -328,8 +375,10 @@ fn appliquer(cx: &mut App, changer: impl FnOnce(&mut Theme)) {
         Mode::Sombre => false,
         Mode::Automatique => theme.systeme_clair,
     };
-    let couleurs = Couleurs::resoudre(theme.serveur.unwrap_or(theme.ambiance), clair);
+    let couleurs = Couleurs::resoudre(theme.serveur.unwrap_or(theme.ambiance), clair)
+        .contrastees(theme.lecture[1]);
     let redessiner = couleurs != theme.couleurs
+        || theme.lecture != Theme::global(cx).lecture
         || theme.mode != Theme::global(cx).mode
         || theme.ambiance != Theme::global(cx).ambiance;
     theme.couleurs = couleurs;
@@ -382,6 +431,32 @@ mod tests {
                 let lu = contraste(c.erreur, fond);
                 assert!(lu >= 4.5, "{ambiance:?} : {lu:.2}");
             }
+        }
+    }
+
+    #[test]
+    fn plus_de_contraste_se_voit_et_ne_nuit_jamais() {
+        for (ambiance, clair) in [
+            (Ambiance::Cassis, false),
+            (Ambiance::Caramel, false),
+            (Ambiance::BleuNuit, false),
+            (Ambiance::LaitFraise, true),
+        ] {
+            let maquette = Couleurs::resoudre(ambiance, clair);
+            assert_eq!(maquette.contrastees(LECTURE[1]), maquette);
+            let lisible = |c: Couleurs| {
+                [c.texte, c.secondaire, c.discret, c.erreur].map(|t| contraste(t, c.b2))
+            };
+            let mut avant = lisible(maquette);
+            for cran in [70., 80., 90., 100.] {
+                let apres = lisible(maquette.contrastees(cran));
+                for (a, b) in avant.iter().zip(apres) {
+                    assert!(b >= *a - 0.01, "{ambiance:?} à {cran} : {a:.2} puis {b:.2}");
+                }
+                avant = apres;
+            }
+            assert!(avant[2] > 7., "le texte discret passe au niveau AAA : {:.2}", avant[2]);
+            assert!(lisible(maquette.contrastees(0.))[0] >= 7., "{ambiance:?} adouci");
         }
     }
 

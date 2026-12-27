@@ -51,6 +51,10 @@ impl Choix {
         Self { etat, onglet: Etape::Couleur, largeur: LARGEUR }
     }
 
+    pub(crate) fn tenir_dans(&mut self, largeur: Pixels) {
+        self.largeur = largeur.min(LARGEUR);
+    }
+
     fn onglets(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         let vue = cx.entity();

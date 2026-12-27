@@ -464,7 +464,7 @@ impl Soundboard {
                 .rounded(e(1.))
                 .bg(c.b2)
                 .shadow(filet_interieur(c.filet, px(1.)))
-                .text_size(px(12.))
+                .text_size(a_l_echelle(px(12.)))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(c.discret)
                 .child(t)

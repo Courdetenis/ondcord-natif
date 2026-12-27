@@ -561,6 +561,7 @@ impl Bienvenue {
             let faux = refusee.is_some();
             div()
                 .flex()
+                .items_end()
                 .gap(e(4.))
                 .mb(e(5.))
                 .child(

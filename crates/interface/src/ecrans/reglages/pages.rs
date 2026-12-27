@@ -250,6 +250,10 @@ impl Reglages {
 
     pub(super) fn bonhomme(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let image = self.etat.update(cx, |etat, _| etat.avatar(etat.moi, e(44.), false, window));
+        // Le rail, la colonne et les marges de la page.
+        let autour = jetons::RAIL + jetons::COLONNE_SALONS + e(30.);
+        let largeur = window.viewport_size().width - autour;
+        self.choix.update(cx, |choix, _| choix.tenir_dans(largeur));
         page("Mon bonhomme")
             .child(
                 div()

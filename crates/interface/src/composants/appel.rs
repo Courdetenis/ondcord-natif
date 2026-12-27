@@ -10,7 +10,7 @@ use gpui_kit::{
     px, size,
 };
 
-use super::{Changement, Typo, bouton::Action, cerne, icone, icone_pleine, infobulle};
+use super::{Changement, Typo, a_l_echelle, bouton::Action, cerne, icone, icone_pleine, infobulle};
 use crate::{
     jetons::{self, e},
     theme::{CouleurPad, contour, couleurs, filet_interieur},
@@ -136,7 +136,13 @@ impl RenderOnce for Pad {
             .focus_visible(|s| s.shadow(halo))
             .child(icone_pleine(self.icone, dessin).flex_none().size(px(21.)))
             // L'interligne d'un bouton couperait le bas des « g ».
-            .child(div().min_w_0().line_height(jetons::TEXTE.1).truncate().child(self.nom))
+            .child(
+                div()
+                    .min_w_0()
+                    .line_height(a_l_echelle(jetons::TEXTE.1))
+                    .truncate()
+                    .child(self.nom),
+            )
             .when_some(self.action, |b, f| b.on_click(move |ev, w, cx| f(ev, w, cx)))
     }
 }

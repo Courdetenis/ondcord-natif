@@ -7,6 +7,9 @@ pub fn e(n: f32) -> Pixels {
     px(n * 4.)
 }
 
+/// Le `rem` à la taille de texte des maquettes.
+pub const REM: Pixels = px(16.);
+
 pub const RAYON_LIGNE: Pixels = px(8.);
 pub const RAYON_CONTROLE: Pixels = px(12.);
 pub const RAYON_MODALE: Pixels = px(16.);

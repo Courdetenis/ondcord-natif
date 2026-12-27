@@ -3,19 +3,20 @@
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::{
-    AnyElement, Context, Image, ImageFormat, ImageSource, base::Button, div, img, prelude::*, px,
+    AnyElement, Context, FontWeight, Image, ImageFormat, ImageSource, base::Button, div, img,
+    prelude::*, px, relative,
 };
 use protocole::Ambiance;
 
 use super::{
     Reglages,
-    communs::{explication, ligne, titre_page, titre_section, volume},
+    communs::{curseur, explication, ligne, titre_page, titre_section},
 };
 use crate::{
     composants::*,
     jetons::{self, e},
     preferences::{modifier, reduire_animations},
-    theme::{self, Mode, Theme, couleurs},
+    theme::{self, Couleurs, Mode, Theme, couleurs, filet_interieur},
 };
 
 /// `crate::etat::png!` résout son chemin depuis le fichier appelant : trop court d'ici.
@@ -34,10 +35,10 @@ macro_rules! vignette {
 /// Proportion des vignettes : 317,3 × 216 points dans la maquette.
 const VIGNETTE: f32 = 635. / 432.;
 /// Ambiances du mode sombre. Lait fraise est celle du mode clair.
-const AMBIANCES: [(Ambiance, &str); 3] = [
-    (Ambiance::Cassis, "Cassis"),
-    (Ambiance::Caramel, "Caramel"),
-    (Ambiance::BleuNuit, "Bleu nuit"),
+const AMBIANCES: [(Ambiance, &str, &str); 3] = [
+    (Ambiance::Cassis, "Cassis", "Prune profond"),
+    (Ambiance::Caramel, "Caramel", "Brun chaud"),
+    (Ambiance::BleuNuit, "Bleu nuit", "Marine"),
 ];
 
 impl Reglages {
@@ -97,10 +98,84 @@ impl Reglages {
             .child(explication(detail, cx).mt(px(2.)))
     }
 
+    /// Une ambiance avec son aperçu : panneau, deux lignes de texte et un bouton.
+    fn carte_ambiance(
+        &self,
+        (ambiance, nom, detail): (Ambiance, &'static str, &'static str),
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let c = couleurs(cx);
+        let a = Couleurs::resoudre(ambiance, false);
+        let choisie = Theme::global(cx).ambiance() == ambiance;
+        let halo = c.halo(c.b2, c.texte);
+        let trait_ = |part: f32| div().h(e(2.)).w(relative(part)).rounded(e(1.)).bg(a.b4);
+        Button::new(nom)
+            .accessibility_label(nom)
+            .selected(choisie)
+            .flex()
+            .flex_col()
+            .items_stretch()
+            .flex_1()
+            .min_w(e(34.))
+            .p(e(1.))
+            .rounded(jetons::RAYON_IMAGE)
+            .shadow(match choisie {
+                true => filet_interieur(c.accent, px(2.)),
+                false => filet_interieur(c.filet, px(1.)),
+            })
+            .cursor_pointer()
+            .focus_visible(|s| s.shadow(halo))
+            .child(
+                div()
+                    .flex()
+                    .h(e(19.))
+                    .rounded(jetons::RAYON_SEGMENT)
+                    .overflow_hidden()
+                    .bg(a.b2)
+                    .child(div().flex_none().w(e(4.5)).h_full().bg(a.b0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .p(e(3.))
+                            .gap(px(7.))
+                            .child(trait_(0.62))
+                            .child(trait_(0.88))
+                            .child(div().mt_auto().w(e(11.)).h(e(4.)).rounded(px(5.)).bg(a.accent)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .px(e(2.))
+                    .pt(e(2.))
+                    .pb(px(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(nom))
+                            .child(
+                                div()
+                                    .taille(jetons::TEXTE_SECONDAIRE)
+                                    .text_color(c.discret)
+                                    .truncate()
+                                    .child(detail),
+                            ),
+                    )
+                    .when(choisie, |d| d.child(icone_pleine("check-circle", c.accent).size(e(5.)))),
+            )
+            .on_click(move |_, _, cx| {
+                let mode = Theme::global(cx).mode();
+                theme::choisir(ambiance, mode, cx);
+                modifier(cx, |p| p.ambiance = ambiance);
+            })
+    }
+
     pub(super) fn apparence(&self, cx: &Context<Self>) -> AnyElement {
         let reduit = cx.reduce_motion();
-        let ambiance = Theme::global(cx).ambiance();
-        let rang = AMBIANCES.iter().position(|(a, _)| *a == ambiance).unwrap_or(0);
         let vue = cx.entity();
 
         let decors = div()
@@ -135,13 +210,6 @@ impl Reglages {
             .flex_1()
             .min_w(e(90.))
             .child(titre_section("Lecture"))
-            .when(!self.reel, |d| {
-                d.child(volume("Taille du texte", &self.lecture[0], cx)).child(volume(
-                    "Contraste",
-                    &self.lecture[1],
-                    cx,
-                ))
-            })
             .child(ligne(
                 "Réduire les animations",
                 "Garde l'onde de la voix, coupe le reste",
@@ -153,7 +221,9 @@ impl Reglages {
                     },
                 ),
                 cx,
-            ));
+            ))
+            .child(curseur("Taille du texte", &self.lecture[0], "px", cx))
+            .child(curseur("Contraste", &self.lecture[1], "%", cx));
 
         div()
             .flex()
@@ -186,6 +256,14 @@ impl Reglages {
                         cx,
                     )),
             )
+            .child(titre_section("Couleur du mode sombre").mt(e(7.)).mb(e(3.)))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(e(4.))
+                    .children(AMBIANCES.map(|a| self.carte_ambiance(a, cx))),
+            )
             .child(
                 div()
                     .flex()
@@ -193,21 +271,10 @@ impl Reglages {
                     .items_start()
                     .gap_x(e(16.))
                     .gap_y(e(8.))
-                    .mt(e(9.))
+                    .mt(e(7.))
                     .child(decors)
                     .child(lecture),
             )
-            .child(titre_section("Ambiance").mt(e(8.)))
-            .child(div().flex().child(div().w(e(100.)).child(
-                Segmente::new("ambiance", AMBIANCES.map(|(_, nom)| nom), rang).on_change(
-                    |i, _, cx| {
-                        let mode = Theme::global(cx).mode();
-                        theme::choisir(AMBIANCES[i].0, mode, cx);
-                        modifier(cx, |p| p.ambiance = AMBIANCES[i].0);
-                    },
-                ),
-            )))
-            .child(explication("En mode sombre. Le mode clair reste Lait fraise", cx).mt(e(2.)))
             .into_any_element()
     }
 }

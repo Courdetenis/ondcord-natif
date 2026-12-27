@@ -407,6 +407,7 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
                                 div()
                                     .taille(jetons::TEXTE_SECONDAIRE)
                                     .text_color(c.discret)
+                                    .truncate()
                                     .child(detail),
                             ),
                     )
@@ -567,6 +568,7 @@ fn bords(_: &Window) -> Vec<gpui_kit::Div> {
 
 impl Render for Application {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        window.set_rem_size(jetons::REM * theme::echelle_du_texte(cx));
         let ecran = self.etat.read(cx).ecran;
         let c = couleurs(cx);
         // La vue qui part vit jusqu'au bout : celle qui arrive reprend sa vidéo sans trou.

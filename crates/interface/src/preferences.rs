@@ -28,6 +28,8 @@ pub(crate) struct Preferences {
     pub inscription: Option<InscriptionEnCours>,
     pub ambiance: Ambiance,
     pub mode: Mode,
+    /// Taille du texte et contraste : voir [`theme::LECTURE`].
+    pub lecture: [f32; 2],
     /// Identifiant du périphérique ; absent : celui du système.
     pub micro: Option<String>,
     pub sortie: Option<String>,
@@ -80,6 +82,7 @@ impl Default for Preferences {
             inscription: None,
             ambiance: Ambiance::default(),
             mode: Mode::default(),
+            lecture: theme::LECTURE,
             micro: None,
             sortie: None,
             enceintes: false,
@@ -178,6 +181,7 @@ fn ecrire(chemin: &Path, preferences: &Preferences) -> io::Result<()> {
 pub(crate) fn charger(chemin: PathBuf, cx: &mut App) {
     let preferences = lire(&chemin);
     theme::choisir(preferences.ambiance, preferences.mode, cx);
+    theme::choisir_lecture(preferences.lecture, cx);
     if let Some(reduites) = preferences.animations_reduites {
         reduire_animations(reduites, cx);
     }
