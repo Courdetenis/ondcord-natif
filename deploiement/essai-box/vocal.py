@@ -103,7 +103,7 @@ def usage(processus):
     cpu = (tics() - avant) / os.sysconf("SC_CLK_TCK") / 20 * 100
     with open(f"/proc/{processus.pid}/status") as etat:
         memoire = next(int(l.split()[1]) for l in etat if l.startswith("VmRSS"))
-    return f"{memoire / 1024:.0f} Mio, {cpu:.2f} %"
+    return f"{memoire / 1024:.1f} Mio, {cpu:.2f} %"
 
 
 CONFIGURATION = """
@@ -195,14 +195,13 @@ try:
     attendre("Bob part", lambda: presents() == {(ia, a)})
     livekit.send_signal(signal.SIGKILL)
     livekit.wait()
+    # Partie pendant la panne : aucun webhook ne le dira.
+    chez_alice.sortir("c")
+    assert presents() == {(ia, a)}
     livekit = lancer_livekit()
-    attendre("après une panne de LiveKit, la présence se corrige",
-             lambda: presents() == (
-                 {(ia, a)} if chez_alice.etat("c") == "connected" else set()), 45)
-
-    if chez_alice.etat("c") != "connected":
-        assert chez_alice.entrer(acces(ja, a), "c") is None
-        attendre("Alice revient", lambda: presents() == {(ia, a)})
+    attendre("après une panne de LiveKit, la présence se corrige", lambda: presents() == set(), 45)
+    assert chez_alice.entrer(acces(ja, a), "c") is None
+    attendre("Alice revient", lambda: presents() == {(ia, a)})
     print("une personne en vocal : serveur", usage(serveur), flush=True)
     appeler(ja, "DELETE", "/session")
     attendre("déconnectée, Alice est coupée", lambda: chez_alice.etat("c") == "disconnected")

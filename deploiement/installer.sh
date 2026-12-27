@@ -137,7 +137,8 @@ chmod 644 /etc/cron.d/ondcord-sauvegarde
 
 dire "Démarrage"
 cd "$cible"
-docker compose up -d --remove-orphans
+# Compose ne voit pas qu'un fichier de réglages a changé : tout repart à neuf.
+docker compose up -d --remove-orphans --force-recreate
 for _ in {1..60}; do
   if [[ $(curl -fsS --max-time 3 http://127.0.0.1:8080/sante 2>/dev/null) == ok &&
         $(curl -fsS --max-time 3 http://127.0.0.1:7880/ 2>/dev/null) == OK ]]; then pret=1; break; fi
