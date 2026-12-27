@@ -150,6 +150,7 @@ impl Etat {
             lecture: None,
         });
         self.accorder_touches(cx);
+        self.reessayer_touches(cx);
         self.dire_micro_ferme(cx);
         self.annoncer(cx);
         cx.notify();

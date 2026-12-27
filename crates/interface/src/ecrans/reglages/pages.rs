@@ -22,7 +22,7 @@ use crate::{
     bureau::{ACTIONS, SONS, ecriture, lisible},
     composants::*,
     ecrans::partage::texte_du_son,
-    etat::{Ecran, Superposition},
+    etat::{Ecran, Etat, Superposition},
     jetons::{self, e},
     theme::couleurs,
 };
@@ -533,7 +533,16 @@ impl Reglages {
                      réglages."
                 .into(),
         };
-        explication(texte, cx).mt(e(3.))
+        let refus = self.etat.read(cx).touches.refus.is_some();
+        let etat = self.etat.clone();
+        div().child(explication(texte, cx).mt(e(3.))).when(refus, |d| {
+            d.child(
+                div().flex().mt(e(3.)).child(
+                    Bouton::new("reessayer-touches", "Réessayer")
+                        .on_click(move |_, _, cx| etat.update(cx, Etat::reessayer_touches)),
+                ),
+            )
+        })
     }
 
     pub(super) fn notifications(&self, cx: &Context<Self>) -> AnyElement {

@@ -178,15 +178,23 @@ impl Etat {
             return;
         }
         self.demander_touches(voulus, cx);
-        self.touches.refus = None;
-        // L'avis de l'ancienne touche ne vaut plus.
-        self.avis.take_if(|avis| propose_la_voix(avis));
-        self.dire_micro_ferme(cx);
+    }
+
+    /// Redemande les touches que le bureau n'écoute plus : refusées, ou son portail s'est arrêté.
+    pub(crate) fn reessayer_touches(&mut self, cx: &mut Context<Self>) {
+        if self.touches.refus.is_some() {
+            self.demander_touches(voulus(&preferences(cx)), cx);
+        }
     }
 
     fn demander_touches(&mut self, voulus: Vec<Raccourci>, cx: &mut Context<Self>) {
         // Tenue pendant le changement, elle ne donnerait jamais son relâchement.
         self.parler(false);
+        self.touches.refus = None;
+        // L'avis de l'ancienne touche ne vaut plus.
+        self.avis.take_if(|avis| manque(avis).is_some());
+        self.dire_micro_ferme(cx);
+        cx.notify();
         self.touches.demandes.clone_from(&voulus);
         let (bureau, tour) = (self.touches.bureau.clone(), self.touches.tour.clone());
         let numero = tour.fetch_add(1, SeqCst) + 1;
@@ -313,12 +321,24 @@ impl Etat {
     }
 }
 
-const MICRO_SANS_BUREAU: &str = "Ton bureau refuse la touche pour parler : ton micro reste fermé.";
+const MICRO_SANS_BUREAU: &str =
+    "Ton bureau n'écoute pas ta touche pour parler : ton micro reste fermé.";
 const MICRO_SANS_TOUCHE: &str = "Ta touche pour parler n'est pas choisie : ton micro reste fermé.";
 
-/// Cet avis se règle en passant à la voix.
-pub(crate) fn propose_la_voix(avis: &str) -> bool {
-    [MICRO_SANS_BUREAU, MICRO_SANS_TOUCHE].contains(&avis)
+/// Ce qui empêche d'ouvrir le micro.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Manque {
+    Touche,
+    Bureau,
+}
+
+/// Cet avis dit que le micro reste fermé : le bandeau propose alors d'y remédier.
+pub(crate) fn manque(avis: &str) -> Option<Manque> {
+    match avis {
+        MICRO_SANS_TOUCHE => Some(Manque::Touche),
+        MICRO_SANS_BUREAU => Some(Manque::Bureau),
+        _ => None,
+    }
 }
 
 /// Au-delà, le bureau coupe de toute façon.
@@ -598,7 +618,8 @@ mod tests {
         BUREAU.with_borrow_mut(|b| b.recepteur = None);
         cx.run_until_parked();
         etat.update(cx, |e, cx| {
-            assert!(e.touches.refus.is_some() && propose_la_voix(&e.avis.take().unwrap()));
+            assert!(e.touches.refus.is_some());
+            assert_eq!(manque(&e.avis.take().unwrap()), Some(Manque::Bureau));
             assert_eq!(ouverture(cx), OuvertureMicro::Touche);
             // Redit à l'appel suivant : parler dans le vide ne se remarque pas.
             e.dire_micro_ferme(cx);
@@ -606,6 +627,19 @@ mod tests {
             e.touche_fenetre(&Keystroke::parse("ctrl-shift-m").unwrap(), cx);
             assert!(!e.appel.micro_coupe);
         });
+
+        // « Réessayer », ou l'appel suivant : le bureau écoute de nouveau.
+        etat.update(cx, |e, cx| {
+            e.reessayer_touches(cx);
+            assert!(e.touches.refus.is_none() && e.avis.is_none());
+        });
+        cx.run_until_parked();
+        assert_eq!(BUREAU.with_borrow(|b| b.demandes.len()), 3);
+        toucher("parler", Appuyee);
+        cx.run_until_parked();
+        assert!(tenue());
+        toucher("parler", Relachee);
+        cx.run_until_parked();
 
         // Un refus net au changement suivant se dit aussi.
         BUREAU.with_borrow_mut(|b| b.refuse = true);

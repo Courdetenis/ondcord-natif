@@ -192,7 +192,9 @@ impl Reglages {
                 let refus = self.etat.read(cx).touches.refus.is_some();
                 let texte = match &self.raccourcis[PARLER] {
                     _ if !self.reel => "La touche se choisit dans Raccourcis".into(),
-                    _ if refus => "Ton bureau refuse la touche : ton micro reste fermé".into(),
+                    _ if refus => {
+                        "Ton bureau n'écoute pas la touche : ton micro reste fermé".into()
+                    }
                     Some(touche) => {
                         format!("Maintiens {}. Elle se change dans Raccourcis", lisible(touche))
                     }
