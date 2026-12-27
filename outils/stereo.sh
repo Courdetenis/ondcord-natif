@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Correctif local au prototype, sans modifier le registre Cargo ni Cargo.lock.
+# compiler.sh avec le son des partages en stéréo : le SDK LiveKit 0.15.0 le publie en mono.
+# Corrige une copie du SDK dans target/, sans toucher au registre Cargo ni à Cargo.lock.
+# Tout ce qui est livré passe par ici. usage : ./outils/stereo.sh build --release -p ondcord
 set -euo pipefail
 cd "$(dirname "$0")/.."
 original=$(cargo metadata --locked --format-version 1 --filter-platform x86_64-unknown-linux-gnu |
@@ -13,6 +15,12 @@ cp -R "$original" "$travail/livekit"
 source_rs="$travail/livekit/src/room/participant/local_participant.rs"
 sed -i '/disable_dtx: !options.dtx,/a\        stereo: options.source == crate::prelude::TrackSource::ScreenshareAudio,' "$source_rs"
 grep -q 'stereo: options.source ==' "$source_rs"
+# Chemin fixe, remplacé seulement s'il change : sinon Cargo recompile le SDK à chaque fois.
+copie="$PWD/target/stereo"
+if ! diff -rq "$travail" "$copie" >/dev/null 2>&1; then
+    rm -rf -- "$copie"
+    mv "$travail" "$copie"
+fi
 # Git Bash : cargo veut un chemin Windows.
-if command -v cygpath >/dev/null 2>&1; then travail_cargo=$(cygpath -m "$travail"); else travail_cargo=$travail; fi
-./outils/compiler.sh "$@" --locked --config "paths=['$travail_cargo/livekit']"
+if command -v cygpath >/dev/null 2>&1; then copie_cargo=$(cygpath -m "$copie"); else copie_cargo=$copie; fi
+./outils/compiler.sh "$@" --locked --config "paths=['$copie_cargo/livekit']"

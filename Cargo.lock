@@ -6258,6 +6258,7 @@ name = "ondcord"
 version = "0.1.0"
 dependencies = [
  "capture-linux",
+ "embed-resource",
  "interface",
 ]
 

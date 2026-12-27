@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -56,18 +56,28 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
 
+      # Le banc de rendu a son espace Cargo à part, absent de --workspace : lui seul applique le
+      # correctif de GPUI.
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy --manifest-path prototypes/rendu-video/Cargo.toml --all-targets --locked -- -D warnings
+
+      # rust-cache ne garde rien après un échec, et tout se recompile à l'exécution suivante. Une fois
+      # tout compilé, un test raté ne doit plus faire perdre ce travail. Pas plus tôt : un cache
+      # incomplet resterait jusqu'au prochain changement de Cargo.lock.
+      - name: Compilation des tests
+        run: |
+          cargo test --no-run --workspace --locked ${{ runner.os == 'Windows' && '--exclude ondcord-serveur' || '' }}
+          cargo test --no-run --manifest-path prototypes/rendu-video/Cargo.toml --locked
+          echo CACHE_ON_FAILURE=true >> "$GITHUB_ENV"
 
       - name: Tests
         # Le serveur ne tourne que sous Linux, dans Docker.
         run: cargo test --workspace --locked ${{ runner.os == 'Windows' && '--exclude ondcord-serveur' || '' }}
 
-      # Espace Cargo à part, absent de --workspace : lui seul applique le correctif de GPUI.
       - name: Banc de rendu
-        run: |
-          cargo clippy --manifest-path prototypes/rendu-video/Cargo.toml --all-targets --locked -- -D warnings
-          cargo test --manifest-path prototypes/rendu-video/Cargo.toml --locked
+        run: cargo test --manifest-path prototypes/rendu-video/Cargo.toml --locked
 
   executables:
     name: Exécutables Windows
@@ -99,6 +109,7 @@ jobs:
           cp target/release/proto-{capture-windows,audio}.exe essais/
           cp prototypes/rendu-video/target/release/proto-rendu-video.exe essais/OndCord-Essais.exe
           (cd essais && sha256sum *.exe > SHA256SUMS)
+          echo CACHE_ON_FAILURE=true >> "$GITHUB_ENV" # voir « Compilation des tests »
 
       # Le seul vrai Windows à disposition : la fenêtre s'ouvre-t-elle, la liste se lit-elle ?
       - name: Ouverture du logiciel
@@ -135,7 +146,7 @@ jobs:
     name: OndCord pour Windows
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -151,9 +162,20 @@ jobs:
 
       - name: Construction
         run: |
-          ./outils/compiler.sh build --release --locked -p ondcord
+          ./outils/stereo.sh build --release -p ondcord
+          # Le journal de LiveKit garde le chemin de ses sources : preuve que la copie corrigée est dedans.
+          grep -qaE 'stereo[/\\]livekit[/\\]src' target/release/ondcord.exe
           mkdir application
           cp target/release/ondcord.exe application/OndCord.exe
+          echo CACHE_ON_FAILURE=true >> "$GITHUB_ENV" # voir « Compilation des tests »
+
+      - name: Installeur
+        shell: powershell
+        run: |
+          $infos = (Get-Item application\OndCord.exe).VersionInfo
+          if ($infos.ProductName -ne 'OndCord' -or -not $infos.ProductVersion) { throw "informations de version absentes" }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$($infos.ProductVersion)" "/DProgramme=$PWD\application" "/O$PWD\installeur" paquets\windows\ondcord.iss
+          if ($LASTEXITCODE) { throw "ISCC, code $LASTEXITCODE" }
 
       # Photo de la connexion, puis Entrée : le premier écran après la connexion.
       - name: Ouverture
@@ -177,6 +199,46 @@ jobs:
           if ($p.HasExited) { Write-Error "OndCord s'est fermé, code $($p.ExitCode)"; exit 1 }
           Stop-Process $p
 
+      - name: Installation, ouverture, désinstallation
+        shell: powershell
+        run: |
+          function Verifier($vrai, $quoi) { if ($vrai) { "ok : $quoi" } else { throw "échec : $quoi" } }
+          $dossier = "$env:LOCALAPPDATA\Programs\OndCord"
+          $menu = [Environment]::GetFolderPath('Programs')
+          $fiche = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\fr.ondcord.OndCord_is1'
+          $identite = 'HKCU:\Software\Classes\AppUserModelId\fr.ondcord.OndCord'
+          $temoins = "$env:APPDATA\ondcord\temoin.txt", "$env:LOCALAPPDATA\ondcord\temoin.txt"
+          $temoins | ForEach-Object { New-Item $_ -ItemType File -Force | Out-Null }
+
+          $i = Start-Process installeur\OndCord-Installeur.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          Verifier ($i.ExitCode -eq 0) "installation, code $($i.ExitCode)"
+          Verifier (Test-Path "$dossier\OndCord.exe") "programme dans le dossier de la personne"
+          Verifier ((Test-Path "HKCU:\$fiche") -and -not (Test-Path "HKLM:\$fiche")) "installé pour la personne seule"
+          $lien = (New-Object -ComObject Shell.Application).NameSpace($menu).ParseName('OndCord.lnk')
+          Verifier ($lien -and $lien.ExtendedProperty('System.AppUserModel.ID') -eq 'fr.ondcord.OndCord') "raccourci et identifiant"
+          Verifier ((Get-ItemProperty $identite).DisplayName -eq 'OndCord') "nom des notifications"
+
+          function Ouvrir {
+            Start-Process "$menu\OndCord.lnk"
+            Start-Sleep 12
+            $p = Get-Process OndCord -ErrorAction SilentlyContinue | Where-Object Path -eq "$dossier\OndCord.exe"
+            Verifier ($p -and $p.MainWindowHandle -ne 0) "fenêtre ouverte depuis le menu Démarrer"
+          }
+          Ouvrir
+
+          # Mise à jour, puis désinstallation, pendant qu'OndCord est ouvert : les cas les plus durs.
+          $i = Start-Process installeur\OndCord-Installeur.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          Verifier ($i.ExitCode -eq 0) "réinstallation par-dessus, code $($i.ExitCode)"
+          Ouvrir
+          $d = Start-Process "$dossier\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          Verifier ($d.ExitCode -eq 0) "désinstallation, code $($d.ExitCode)"
+          # Le désinstalleur continue un instant depuis une copie temporaire.
+          for ($n = 0; $n -lt 30 -and (Test-Path $dossier); $n++) { Start-Sleep 1 }
+          Verifier (-not (Test-Path $dossier)) "dossier retiré"
+          Verifier (-not (Test-Path "$menu\OndCord.lnk")) "raccourci retiré"
+          Verifier (-not (Test-Path "HKCU:\$fiche") -and -not (Test-Path $identite)) "registre nettoyé"
+          Verifier (@($temoins | Where-Object { Test-Path $_ }).Count -eq 2) "réglages et cache gardés"
+
       - name: Photos
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -189,4 +251,53 @@ jobs:
         with:
           name: ondcord-windows
           path: application/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ondcord-windows-installeur
+          path: installeur/
+          if-no-files-found: error
+
+  # La glibc de ce Linux est plus ancienne que celle du PC d'Alexis : l'AppImage s'ouvre chez plus d'amis.
+  application-linux:
+    name: OndCord pour Linux
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Bibliothèques système
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake nasm pkg-config libasound2-dev libclang-dev libdbus-1-dev \
+            libdrm-dev libfontconfig-dev libfreetype-dev libgbm-dev libglib2.0-dev \
+            libpipewire-0.3-dev libssl-dev libva-dev libwayland-dev libx11-xcb-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev
+
+      - name: Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Construction
+        run: |
+          ./outils/application-linux.sh
+          objdump -T essais/OndCord-Linux/OndCord | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+
+      # Une archive : un artefact perdrait le droit d'exécution.
+      - name: Archive
+        run: tar -czf OndCord-Linux.tar.gz -C essais OndCord-Linux
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ondcord-linux
+          path: OndCord-Linux.tar.gz
           if-no-files-found: error
