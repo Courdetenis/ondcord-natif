@@ -29,7 +29,9 @@ impl PetitLecteur {
     ) -> Self {
         cx.observe(&etat, |vue: &mut Self, etat, cx| {
             let (salon, qui) = vue.partage;
-            if !etat.read(cx).presents_dans(salon).any(|p| p.id == qui && p.partage) {
+            let fini = !etat.read(cx).presents_dans(salon).any(|p| p.id == qui && p.partage);
+            // Une seule fois : prévenir encore ramènerait ici sans fin, avant le prochain dessin.
+            if fini && etat.read(cx).petit == Some(vue.partage) {
                 etat.update(cx, |etat, cx| {
                     etat.petit = None;
                     cx.notify();
