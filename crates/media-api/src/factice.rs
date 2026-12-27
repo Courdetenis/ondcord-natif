@@ -291,6 +291,8 @@ impl RaccourcisGlobaux for RaccourcisFactices {
 pub struct NotificationsFactices(pub Vec<Notification>);
 
 impl Notifications for NotificationsFactices {
+    fn sur_clic(&mut self, _: RecepteurClics) {}
+
     fn afficher(&mut self, notification: Notification) -> Resultat<()> {
         self.retirer(&notification.cle);
         self.0.push(notification);

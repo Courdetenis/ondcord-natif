@@ -612,6 +612,17 @@ fn notifications(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     envoyer(prive, "fenêtre derrière");
     banc.jusqu_a("fenêtre derrière", 5, |_| bulles().len() == avant + 1);
 
+    // Un clic ramène la fenêtre sur le bon salon.
+    envoyer(general, &format!("reviens <@{}>", a.0));
+    banc.jusqu_a("mention derrière", 5, |_| bulles().len() == avant + 2);
+    let numero = bulles()[avant + 1].split('|').nth(1).unwrap().to_owned();
+    assert!(!banc.a.lire(|e| e.fenetre_active));
+    banc.bureau(&format!("cliquer {numero}"));
+    banc.jusqu_a("clic suivi", 5, |banc| {
+        banc.a.lire(|e| e.ecran == Ecran::Texte(general) && e.fenetre_active)
+    });
+    banc.a.aller(Ecran::Prive(b));
+
     let presence = Some(Presence::NePasDeranger);
     drop(client_a.modifier_profil(ModificationProfil { presence, ..Default::default() }));
     banc.jusqu_a("ne pas déranger", 5, |banc| {
@@ -619,7 +630,8 @@ fn notifications(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     });
     let avant = bulles().len();
     envoyer(prive, "chut");
-    envoyer(general, &mention);
+    // Une autre clé que la première : le serveur ne range pas deux fois le même message.
+    envoyer(general, &format!("chut <@{}>", a.0));
     banc.jusqu_a("compté sans bruit", 5, |banc| banc.a.lire(|e| e.non_lus(general) >= 1));
     banc.pendant(500);
     assert_eq!(bulles().len(), avant, "{:?}", bulles());

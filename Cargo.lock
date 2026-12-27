@@ -1173,7 +1173,11 @@ dependencies = [
  "livekit",
  "media-api",
  "pipewire",
+ "raw-window-handle",
  "tracing",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "xkbcommon 0.9.0",
  "zune-jpeg",
 ]
@@ -5421,6 +5425,7 @@ dependencies = [
 name = "media-api"
 version = "0.1.0"
 dependencies = [
+ "raw-window-handle",
  "thiserror 2.0.24",
 ]
 

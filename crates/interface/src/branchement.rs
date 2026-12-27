@@ -784,7 +784,10 @@ mod tests {
 
     #[gpui_kit::test]
     fn notifie_seulement_ce_que_je_ne_vois_pas(cx: &mut TestAppContext) {
-        use crate::{bureau::essais::BUREAU, preferences::modifier};
+        use crate::{
+            bureau::essais::{BUREAU, cliquer},
+            preferences::modifier,
+        };
         let etat = rempli(complet(), cx);
         let faux = crate::faux_serveur::FauxServeur::connecte(personne(MOI, "Moi"), |_, _| {
             crate::faux_serveur::refuser(protocole::CodeErreur::Introuvable, "Rien ici.")
@@ -839,6 +842,21 @@ mod tests {
         });
         suivre(&etat, ContenuEvenement::VocalRejoint { presence: presence(ZOE, VOCAL) }, cx);
         assert_eq!(bulles()[2][1], "Zoé est en vocal");
+
+        // Un clic mène au salon, à la conversation ou au vocal, et ferme ce qui les cacherait.
+        etat.update(cx, |e, cx| e.ouvrir(Superposition::CreerSalon, cx));
+        for (cle, ecran) in [
+            ("salon-11", Ecran::Texte(CLIPS)),
+            ("salon-30", Ecran::Prive(ZOE)),
+            ("vocal-2", Ecran::Vocal(VOCAL)),
+            ("salon-99", Ecran::Vocal(VOCAL)),
+        ] {
+            cliquer(cle);
+            cx.run_until_parked();
+            let ici = etat.read_with(cx, |e, _| (e.ecran, e.superposition));
+            assert_eq!(ici, (ecran, None), "{cle}");
+        }
+        assert_eq!(bulles().len(), 1, "suivies, elles disparaissent");
         etat.update(cx, |e, cx| e.oublier(None, cx));
         assert!(bulles().is_empty());
     }

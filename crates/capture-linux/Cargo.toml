@@ -23,7 +23,12 @@ libloading = "0.8"
 livekit.workspace = true
 media-api.workspace = true
 pipewire = { workspace = true, features = ["v0_3_65"] }
+raw-window-handle = { version = "0.6.2", features = ["std"] }
 tracing.workspace = true
+# Les versions de GPUI : la fenêtre à mettre devant est la sienne.
+wayland-backend = { version = "0.3.17", features = ["client_system", "dlopen"] }
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 # La même que GPUI : les noms de touches des portails sont ceux de libxkbcommon.
 xkbcommon = { version = "0.9", default-features = false }
 zune-jpeg = "0.5"
