@@ -377,7 +377,7 @@ impl RenderOnce for LigneMessage {
                 .gap(e(2.))
                 .mt(e(2.))
                 .taille(jetons::TEXTE_SECONDAIRE)
-                .text_color(c.danger)
+                .text_color(c.erreur)
                 .child(self.refus.unwrap_or_else(|| {
                     "Message non envoyé. Vérifie ta connexion, puis réessaie.".into()
                 }))

@@ -44,7 +44,7 @@ fn avis(avis: &Option<Result<SharedString, SharedString>>, cx: &Context<Reglages
     avis.as_ref().map(|a| {
         let (couleur, texte) = match a {
             Ok(texte) => (c.succes, texte),
-            Err(texte) => (c.danger, texte),
+            Err(texte) => (c.erreur, texte),
         };
         div().taille(jetons::TEXTE_SECONDAIRE).text_color(couleur).mt(e(2.)).child(texte.clone())
     })
@@ -187,7 +187,7 @@ impl Reglages {
             .child(
                 explication(format!("{longueur} / {DESCRIPTION_MAX}"), cx)
                     .mt(e(1.))
-                    .when(longueur > DESCRIPTION_MAX, |d| d.text_color(c.danger)),
+                    .when(longueur > DESCRIPTION_MAX, |d| d.text_color(c.erreur)),
             )
             .child(
                 div().flex().mt(e(3.)).child(

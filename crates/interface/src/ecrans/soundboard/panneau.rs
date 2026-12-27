@@ -558,7 +558,7 @@ impl Soundboard {
                 d.child(ligne("renommer", "Renommer", "pencil-simple", c.texte, false))
                     .child(ligne("apparence", "Icône et couleur", "palette", c.texte, false))
             })
-            .when(retirer, |d| d.child(ligne("supprimer", "Supprimer", "trash", c.danger, true)))
+            .when(retirer, |d| d.child(ligne("supprimer", "Supprimer", "trash", c.erreur, true)))
             .when(!retirer, |d| {
                 d.child(div().p(e(3.)).text_color(c.secondaire).child(
                     "Seule la personne qui l'a ajouté ou l'administration peut le supprimer.",
@@ -630,7 +630,7 @@ impl Soundboard {
             .on_click(move |_, window, cx| vue.update(cx, |v, cx| v.enregistrer(window, cx)));
         let ok = if supprimer { ok.danger() } else { ok.principal() };
         if let Some(Err(raison)) = &self.retrait {
-            contenu = contenu.child(div().text_color(c.danger).child(raison.clone()));
+            contenu = contenu.child(div().text_color(c.erreur).child(raison.clone()));
         }
         let contenu = contenu.child(
             div()

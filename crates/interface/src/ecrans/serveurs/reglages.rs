@@ -1043,7 +1043,7 @@ fn vide(texte: &'static str, cx: &App) -> Div {
 }
 
 fn erreur(texte: SharedString, cx: &App) -> Div {
-    div().mt(e(2.)).taille(jetons::TEXTE_SECONDAIRE).text_color(couleurs(cx).danger).child(texte)
+    div().mt(e(2.)).taille(jetons::TEXTE_SECONDAIRE).text_color(couleurs(cx).erreur).child(texte)
 }
 
 fn rangee(cx: &App) -> Div {

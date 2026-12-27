@@ -40,8 +40,10 @@ pub struct Couleurs {
     pub anneau: Hsla,
     /// Fond d'un message qui mentionne la personne.
     pub fond_mention: Hsla,
-    /// Raccrocher, supprimer.
+    /// Raccrocher, supprimer : le fond d'un bouton ou une icône.
     pub danger: Hsla,
+    /// Le même rouge en texte, lisible sur tous les fonds de l'ambiance.
+    pub erreur: Hsla,
     pub sur_accent: Hsla,
     pub sur_danger: Hsla,
     /// Boutons d'interrupteur, curseur, contour des éléments posés sur un décor.
@@ -122,6 +124,7 @@ impl Couleurs {
             ),
             succes: rgb(if clair { 0x1B7F58 } else { 0x7BE3B4 }).into(),
             danger: rgb(0xE5484D).into(),
+            erreur: rgb(if clair { 0xAE1C28 } else { 0xFF9592 }).into(),
             sur_accent: rgb(0x2B1025).into(),
             sur_danger: rgb(0xFFFFFF).into(),
             blanc: rgb(0xFFFFFF).into(),
@@ -353,6 +356,33 @@ mod tests {
             assert_ne!(hexa(Couleurs::resoudre(ambiance, false).b0), 0xFFCFE1);
         }
         assert_eq!(hexa(Couleurs::resoudre(Ambiance::LaitFraise, false).b0), 0x210F1E);
+    }
+
+    /// Rapport de contraste des WCAG.
+    fn contraste(a: Hsla, b: Hsla) -> f32 {
+        let luminance = |c: Hsla| {
+            let c = Rgba::from(c);
+            let l = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+            0.2126 * l(c.r) + 0.7152 * l(c.g) + 0.0722 * l(c.b)
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn une_erreur_se_lit_dans_les_quatre_ambiances() {
+        for (ambiance, clair) in [
+            (Ambiance::Cassis, false),
+            (Ambiance::Caramel, false),
+            (Ambiance::BleuNuit, false),
+            (Ambiance::LaitFraise, true),
+        ] {
+            let c = Couleurs::resoudre(ambiance, clair);
+            for fond in [c.b0, c.b1, c.b2, c.b3] {
+                let lu = contraste(c.erreur, fond);
+                assert!(lu >= 4.5, "{ambiance:?} : {lu:.2}");
+            }
+        }
     }
 
     #[test]

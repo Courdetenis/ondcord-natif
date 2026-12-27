@@ -78,7 +78,7 @@ impl RenderOnce for Champ {
                     .child(div().flex_1().min_w_0().child(Input::new(&self.etat))),
             )
             .when_some(self.erreur, |d, message| {
-                d.child(div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.danger).child(message))
+                d.child(div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.erreur).child(message))
             })
     }
 }

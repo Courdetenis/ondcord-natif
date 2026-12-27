@@ -870,9 +870,9 @@ impl Render for AjoutSon {
                         .items_center()
                         .gap(e(2.))
                         .mt(e(3.))
-                        .text_color(c.danger)
+                        .text_color(c.erreur)
                         .taille(jetons::TEXTE_SECONDAIRE)
-                        .child(icone("warning-circle", c.danger))
+                        .child(icone("warning-circle", c.erreur))
                         .child(texte),
                 )
             })

@@ -323,7 +323,7 @@ impl Reglages {
                     .child(Curseur::new(&r.zoom, "Agrandir la photo")),
             )
             .children(r.erreur.clone().map(|raison| {
-                div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.danger).child(raison)
+                div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.erreur).child(raison)
             }))
             .child(
                 div()
