@@ -131,7 +131,6 @@ async fn suivre(
         let _ = signaux.unbounded_send(signal);
     };
     let mut sans_micro: Option<String> = None;
-    // Une fois connecté, puis à chaque changement.
     let en_ligne = |sans_micro: &Option<String>| {
         signaler(Signal::Connecte);
         if let Some(raison) = sans_micro {
@@ -145,8 +144,9 @@ async fn suivre(
             _ = &mut fini => break None,
             Some(absence) = absences.recv() => {
                 sans_micro = absence;
+                // Pendant une coupure, le retour du réseau le dira.
                 if salon.connection_state() == ConnectionState::Connected {
-                    en_ligne(&sans_micro);
+                    signaler(sans_micro.clone().map_or(Signal::Connecte, Signal::SansMicro));
                 }
             }
             evenement = evenements.recv() => match evenement {

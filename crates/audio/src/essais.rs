@@ -53,13 +53,13 @@ fn gain(db: f32) -> f32 {
     10f32.powf(db / 20.0)
 }
 
-fn dbfs(signal: &[f32]) -> f32 {
+pub fn dbfs(signal: &[f32]) -> f32 {
     10.0 * (signal.iter().map(|x| x * x).sum::<f32>() / signal.len() as f32).max(1e-12).log10()
 }
 
 /// Syllabes : une consonne soufflée, puis une voyelle à trois formants, avec des pauses. Crête à
 /// `crete` dBFS.
-fn voix(graine: u64, hauteur: f32, secondes: f32, crete: f32) -> Vec<f32> {
+pub fn voix(graine: u64, hauteur: f32, secondes: f32, crete: f32) -> Vec<f32> {
     let total = (secondes * CADENCE as f32) as usize;
     let mut alea = Alea::new(graine);
     let mut sortie = vec![0.0; CADENCE / 4];

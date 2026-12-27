@@ -665,6 +665,7 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "livekit",
+ "livekit-token",
  "media-api",
  "pipewire",
  "protocole",

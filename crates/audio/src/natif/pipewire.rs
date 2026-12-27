@@ -16,8 +16,10 @@ use pw::spa::utils::Direction;
 use pw::stream::{StreamFlags, StreamListener, StreamRc};
 use pw::types::ObjectType;
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 
 /// Un flux ouvert. Il s'arrête quand cette valeur disparaît.
@@ -202,16 +204,51 @@ fn tourner(
             }
         })
         .register();
-    let _flux = ouvrir_flux(&coeur, role, cible)?;
+    let relie = Arc::new(AtomicBool::new(false));
+    let flux = ouvrir_flux(&coeur, role, cible, relie.clone())?;
+    let _liens = suivre_liens(&coeur, flux.0.clone(), relie)?;
     let _ = pret.send(Ok(()));
     boucle.run();
     Ok(())
+}
+
+/// Tient `relie` à jour : vrai quand un appareil alimente ce flux.
+///
+/// Sans appareil, un flux du groupe avance quand même et ne livre que du silence.
+fn suivre_liens(
+    coeur: &pw::core::CoreRc,
+    flux: StreamRc,
+    relie: Arc<AtomicBool>,
+) -> Result<(pw::registry::Listener, pw::registry::RegistryRc)> {
+    let registre = coeur.get_registry_rc()?;
+    let liens = Rc::new(RefCell::new(HashSet::new()));
+    let ecoute = registre
+        .add_listener_local()
+        .global({
+            let (liens, relie) = (liens.clone(), relie.clone());
+            move |objet| {
+                let Some(proprietes) = &objet.props else { return };
+                let entree = proprietes.get("link.input.node").and_then(|id| id.parse().ok());
+                if objet.type_ == ObjectType::Link && entree == Some(flux.node_id()) {
+                    liens.borrow_mut().insert(objet.id);
+                    relie.store(true, Relaxed);
+                }
+            }
+        })
+        .global_remove(move |id| {
+            if liens.borrow_mut().remove(&id) && liens.borrow().is_empty() {
+                relie.store(false, Relaxed);
+            }
+        })
+        .register();
+    Ok((ecoute, registre))
 }
 
 fn ouvrir_flux(
     coeur: &pw::core::CoreRc,
     role: Role,
     cible: Option<String>,
+    relie: Arc<AtomicBool>,
 ) -> Result<(StreamRc, StreamListener<Role>)> {
     let (nom, canaux) = (role.nom(), role.canaux());
     let sens = match role {
@@ -251,7 +288,9 @@ fn ouvrir_flux(
             match role {
                 Role::Micro(recevoir) | Role::Reference(recevoir) => {
                     let (debut, fin) = (debut / 4, (debut + taille) / 4);
-                    if let Some(recues) = trames.get(debut..fin) {
+                    if let Some(recues) = trames.get(debut..fin)
+                        && relie.load(Relaxed)
+                    {
                         recevoir(recues, ns);
                     }
                 }

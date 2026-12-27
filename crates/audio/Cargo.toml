@@ -41,3 +41,6 @@ windows = { workspace = true, features = [
 cc = "1"
 # Doit rester la version utilisée par webrtc-sys : elle désigne la même libwebrtc.
 webrtc-sys-build = "=0.3.22"
+
+[dev-dependencies]
+livekit-token = "0.6.3"

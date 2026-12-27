@@ -13,6 +13,8 @@ mod apm;
 mod appareils;
 mod chaine;
 #[cfg(test)]
+mod essai_appel;
+#[cfg(test)]
 mod essais;
 mod mixage;
 mod natif;
