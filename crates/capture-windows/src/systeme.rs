@@ -2,12 +2,16 @@
 
 use media_api::ErreurMedia;
 use std::sync::{Once, OnceLock};
-use windows::Win32::{
-    Foundation::E_ACCESSDENIED,
-    Media::MediaFoundation::{MF_VERSION, MFSTARTUP_FULL, MFStartup},
-    System::{
-        Com::CoIncrementMTAUsage,
-        Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
+use windows::{
+    Wdk::System::SystemServices::RtlGetVersion,
+    Win32::{
+        Foundation::E_ACCESSDENIED,
+        Media::MediaFoundation::{MF_VERSION, MFSTARTUP_FULL, MFStartup},
+        System::{
+            Com::CoIncrementMTAUsage,
+            Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
+            SystemInformation::OSVERSIONINFOW,
+        },
     },
 };
 
@@ -24,6 +28,17 @@ pub fn preparer_mf() -> windows::core::Result<()> {
     preparer_com();
     // SAFETY: version de la crate. MFShutdown n'est jamais appelé.
     ETAT.get_or_init(|| unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL) }).clone()
+}
+
+/// Windows 11 commence au build 22000.
+pub fn build_windows() -> u32 {
+    let mut v = OSVERSIONINFOW {
+        dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: la structure est locale et sa taille est remplie.
+    let _ = unsafe { RtlGetVersion(&mut v) };
+    v.dwBuildNumber
 }
 
 /// Temps de QueryPerformanceCounter en centaines de ns : l'horloge des images capturées.

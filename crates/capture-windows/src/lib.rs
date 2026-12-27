@@ -11,13 +11,19 @@ mod ecran;
 mod encodeur;
 mod gpu;
 mod h264;
+mod son;
 mod systeme;
 
-use media_api::{CaptureEcran, Encodeur, Resultat};
+use media_api::{CaptureEcran, CaptureSonSysteme, Encodeur, Resultat};
 
 /// Écrans et fenêtres, par Windows Graphics Capture.
 pub fn capture_ecran() -> Box<dyn CaptureEcran> {
     Box::<ecran::Capture>::default()
+}
+
+/// Son du PC sans celui d'OndCord, ou d'une seule application, par WASAPI.
+pub fn capture_son() -> Box<dyn CaptureSonSysteme> {
+    Box::<son::CaptureSon>::default()
 }
 
 /// Encodeur H.264 de la carte graphique, par Media Foundation. À créer et utiliser sur un seul fil.
