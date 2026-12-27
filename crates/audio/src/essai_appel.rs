@@ -267,7 +267,7 @@ fn appel_a_deux() {
     b.regler(reglages("b")).unwrap();
     dormir(1.0);
 
-    println!("8. coupure du réseau de 40 s");
+    println!("8. réseau coupé, puis rendu 5 s après l'alerte");
     drop(parole);
     let livekit = std::env::var("ONDCORD_LIVEKIT").unwrap();
     commande("docker", &["pause", &livekit]);
@@ -426,7 +426,7 @@ fn cout() {
     }
 }
 
-/// Mémoire propre du processus, en Mio.
+/// Mémoire résidente du processus, en Mio.
 fn memoire() -> u64 {
     let etat = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap();
     let champ = |nom| etat.lines().find(|l| l.starts_with(nom)).unwrap().split_whitespace().nth(1);
