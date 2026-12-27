@@ -6,7 +6,7 @@ use gpui_kit::{
 };
 use protocole::{IdServeur, IdUtilisateur, Presence};
 
-use super::{exemple, relations::relations};
+use super::exemple;
 use crate::{
     branchement::agir,
     composants::*,
@@ -136,11 +136,8 @@ pub(super) fn ecrire_a(etat: &Entity<Etat>, qui: IdUtilisateur, cx: &mut App) {
 }
 
 pub(super) fn appeler(etat: &Entity<Etat>, qui: IdUtilisateur, cx: &mut App) {
-    relations(etat, cx).update(cx, |r, cx| {
-        r.appel = Some(qui);
-        cx.notify();
-    });
     ecrire_a(etat, qui, cx);
+    etat.update(cx, |e, cx| e.appeler_ami(qui, cx));
 }
 
 #[derive(Clone, Copy, PartialEq)]

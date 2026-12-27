@@ -34,8 +34,6 @@ pub(super) struct Relations {
     pub envoyees: Vec<(Option<IdUtilisateur>, SharedString)>,
     pub bloques: Vec<IdUtilisateur>,
     pub conversations: Vec<Conversation>,
-    /// Appel privé en cours.
-    pub appel: Option<IdUtilisateur>,
     /// Profil montré à droite.
     pub profil_masque: bool,
 }
@@ -231,9 +229,6 @@ pub(super) fn retirer(etat: &Entity<Etat>, qui: IdUtilisateur, bloquer: bool, cx
             if !r.bloques.contains(&qui) {
                 r.bloques.push(qui);
             }
-        }
-        if r.appel == Some(qui) {
-            r.appel = None;
         }
         cx.notify();
     });

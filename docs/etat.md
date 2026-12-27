@@ -26,7 +26,6 @@ Mis à jour le 27 décembre 2026. L'historique des sessions précédentes est da
   - Les sons déjà ajoutés à une soundboard gardent leur ancienne compression : les ajouter de nouveau. Conversion à 320 kb/s stéréo, mais l'application les joue encore en mono (`Sons` dans `crates/audio/src/mixage.rs`).
   - Un menu commun (`composants/menu.rs`) ouvert depuis une fenêtre modale passe dessous : à corriger.
   - Le limiteur de sortie baisse tout le mélange quand un son dépasse.
-  - Appeler depuis la page Amis et le profil : bouton pas encore branché ; l'appel part de la conversation privée.
 - **Pas encore disponible** dans l'application : voir la liste des écarts V6.
 
 ## L'application

@@ -369,7 +369,6 @@ impl Amis {
             )
             .child(
                 BoutonIcone::new(("appeler", id), "phone", format!("Appeler {nom}"))
-                    .indisponible(self.etat.read(cx).client.is_some())
                     .on_click(move |_, _, cx| appeler(&appel, qui, cx)),
             )
     }

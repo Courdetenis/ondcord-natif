@@ -151,7 +151,8 @@ pub(super) fn panneau(
     let pseudo = protocole::limites::cle_pseudo(&nom);
     let texte = description(lu, qui);
     let ami = lu.amis.contains(&qui).then(|| amis_depuis(lu, qui));
-    let reel = lu.client.is_some();
+    // Le serveur n'accepte un appel privé qu'entre amis.
+    let appelable = lu.amis.contains(&qui);
     let vocal = lu
         .presents
         .iter()
@@ -212,9 +213,9 @@ pub(super) fn panneau(
                         .child(
                             bouton("appeler", "Appeler", Ton::Neutre, jetons::CONTROLE_GRAND, c)
                                 .w(jetons::CONTROLE_GRAND + e(0.5))
-                                .tooltip(infobulle(if reel { INDISPONIBLE } else { "Appeler" }))
-                                .disabled(reel)
-                                .when(reel, |b| b.opacity(0.45))
+                                .tooltip(infobulle("Appeler"))
+                                .disabled(!appelable)
+                                .when(!appelable, |b| b.opacity(0.45))
                                 .child(icone("phone", c.texte))
                                 .on_click(move |_, _, cx| appeler(&appel, qui, cx)),
                         )
