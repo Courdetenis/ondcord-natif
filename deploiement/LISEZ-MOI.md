@@ -239,28 +239,26 @@ sudo tar xzf ~/ondcord-sauvegarde.tar.gz -C donnees sauvegardes && sudo chown -R
 
 Facultative. Sans clé, tout le reste marche : on envoie toujours ses propres GIF comme des fichiers.
 
-**À lire avant.** Les GIF viennent de KLIPY, gratuit, 100 demandes par heure. Ses règles (docs.klipy.com, « Integration Requirements ») interdisent, sans **accord écrit**, de passer par un serveur et de garder une copie des GIF. OndCord fait les deux : c'est ce qui cache à KLIPY qui cherche quoi. Demande donc l'accord avant de mettre la clé.
+**À savoir avant.** Les GIF viennent de KLIPY. Ses règles interdisent de passer par un serveur : chaque OndCord lui parle directement, et ton NAS ne fait que confier la clé.
 
-1. Écris à developers@klipy.com, par exemple :
+- KLIPY voit l'adresse IP de chaque ami qui cherche ou affiche un GIF, et le texte cherché. Il ne reçoit ni pseudo ni message.
+- Les membres de ton serveur peuvent lire la clé. N'utilise pas une clé qui sert ailleurs.
+- La clé de test est prévue pour les essais : 100 demandes par heure, pour tout le monde ensemble. La clé de production se demande dans le « Partner Panel » de KLIPY. Je n'ai pas vérifié si elle est gratuite : regarde avant d'accepter quoi que ce soit.
 
-```text
-Hello, I run a private, non-commercial chat app for about 10 friends. May my own server call
-your GIF API on behalf of the users (no user data is sent), cache search results for one hour,
-and store a copy of a GIF when a user posts it in a chat? Search shows "Rechercher sur KLIPY".
-```
-
-2. Accord reçu : ouvre klipy.com/developers, crée un compte, puis va dans « Partner Panel », « API Keys », et crée une plateforme. Copie la clé (« app key »). Une clé d'essai suffit.
-3. **NAS** : relance l'installation et colle la clé quand il la demande. Elle ne s'affiche pas.
+1. Ouvre klipy.com/developers, crée un compte, puis va dans « Partner Panel », « API Keys », et crée une plateforme. Copie la clé (« app key »).
+2. **NAS** : relance l'installation et colle la clé quand il la demande. Elle ne s'affiche pas.
 
 ```bash
 sudo bash ~/ondcord-nas/installer.sh
 ```
 
-**Vérification :** dans OndCord, la recherche de GIF affiche des résultats. Sinon, `sudo docker compose logs --tail 50 ondcord` dit pourquoi : « KLIPY refuse la clé » veut dire qu'elle est fausse.
+**Vérification :** dans OndCord, la recherche de GIF affiche des résultats. Sinon, le message affiché dit pourquoi :
 
-Les mises à jour gardent la clé. Pour la retirer ou en changer : dans `/opt/ondcord/.env`, vide la ligne `KLIPY_CLE=`, puis relance `installer.sh`.
+- « La recherche de GIF n'est pas activée sur ce serveur » : la clé manque dans `.env`.
+- « KLIPY refuse la clé de ce serveur » : la clé est fausse ou retirée.
+- « Trop de recherches de GIF pour l'instant » : les 100 demandes de l'heure sont passées.
 
-OndCord s'arrête à 95 recherches neuves par heure pour tout le monde, et 40 par personne. Une recherche déjà faite dans l'heure ne compte pas. KLIPY voit le texte cherché et l'adresse du NAS, jamais les pseudos ni les adresses des amis.
+Les mises à jour gardent la clé. Pour la retirer ou en changer : dans `/opt/ondcord/.env`, vide la ligne `KLIPY_CLE=`, puis relance `installer.sh`. Un OndCord déjà ouvert garde l'ancienne clé jusqu'à sa fermeture ; pour qu'elle ne serve plus à personne, supprime-la aussi chez KLIPY.
 
 ## Limites
 

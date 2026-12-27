@@ -99,7 +99,9 @@ echo "Serveur : https://$api"
 klipy=$(lire_env KLIPY_CLE)
 if [[ -z $klipy ]]; then
   dire "Recherche de GIF (facultatif)"
-  echo "Il faut une clé gratuite et l'accord de KLIPY : voir « Recherche de GIF » dans LISEZ-MOI.md."
+  echo "Il faut une clé KLIPY, lisible par les membres de ton serveur."
+  echo "KLIPY verra l'adresse IP de chaque ami qui cherche ou affiche un GIF."
+  echo "Détails : « Recherche de GIF » dans LISEZ-MOI.md."
   demander klipy "Clé KLIPY (elle ne s'affiche pas), ou Entrée pour passer" '([A-Za-z0-9_-]{10,200})?' cache ||
     true # Sans personne pour répondre, la mise à jour continue.
 fi
