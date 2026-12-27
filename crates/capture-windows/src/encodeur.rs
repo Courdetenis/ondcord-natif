@@ -802,15 +802,22 @@ mod tests {
             let image = if self.retient { self.retenue.replace(neuve) } else { Some(neuve) };
             let delai = Duration::from_millis(self.delais.pop_front().unwrap_or(0));
             let (envoi, sorties) = (self.envoi.clone(), self.sorties.0.clone());
-            thread::spawn(move || {
-                thread::sleep(delai);
+            let livrer = move || {
                 // Le test est peut-être déjà fini.
                 if let Some(image) = image {
                     let _ = sorties.send(image);
                     let _ = envoi.send(Evenement::Sortie);
                 }
                 let _ = envoi.send(Evenement::Besoin);
-            });
+            };
+            if delai.is_zero() {
+                livrer();
+            } else {
+                thread::spawn(move || {
+                    thread::sleep(delai);
+                    livrer();
+                });
+            }
             Ok(true)
         }
 
@@ -847,16 +854,10 @@ mod tests {
         let mut file = file(true, &[]);
         assert_eq!(encoder(&mut file, 1..=2), [None, None]);
         assert!(file.retient);
-        // Plus d'attente : chaque appel rend l'image d'avant.
-        let debut = Instant::now();
-        let mut rendues = vec![];
-        for t in 3..=8 {
-            thread::sleep(Duration::from_millis(20));
-            rendues.extend(encoder(&mut file, t..=t));
-        }
-        assert!(debut.elapsed() < Duration::from_millis(400), "{:?}", debut.elapsed());
-        assert!(rendues.windows(2).all(|r| r[0] < r[1]), "{rendues:?}");
-        assert!(rendues[5] >= Some(6), "{rendues:?}");
+        // La sortie précédente est déjà en file au prochain appel.
+        // À l’appel 3, la sortie de 1 est prête, 2 est encore retenue.
+        assert_eq!(encoder(&mut file, 3..=8), (1..=6).map(Some).collect::<Vec<_>>());
+        assert_eq!(file.en_cours, [7, 8]);
     }
 
     #[test]
