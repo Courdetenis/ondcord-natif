@@ -70,6 +70,22 @@ Pendant ce temps, `serveur` termine l'API et `video` ajoute la webcam.
 
 `relecteur` et `qa-perf` en parallèle, puis corrections.
 
+### Vague D : retours du premier essai à deux (27 décembre 2026)
+
+L'essai a validé la connexion, la voix, le partage et le second écran. Il reste à essayer avec l'ami sur enceintes. Contrat commun : `crates/protocole` version 2 ; menu commun : `crates/interface/src/composants/menu.rs`. Cinq agents au plus, chacun dans ses fichiers.
+
+| Lot | Contenu | Images |
+|---|---|---|
+| D1 serveur | inscription par pseudo, mot de passe et e-mail confirmé, sans code de serveur ; catégories, salons privés, places ; appels privés ; discussion dans les salons vocaux ; notifications par serveur et par salon ; bannir, donner la propriété ; `@tous` et `@ici` ; volume et qualité des sons ajoutés | 38, 39, 40 |
+| D2 serveurs et salons | menu du serveur, menu d'un salon, catégories repliables et « + » pour créer un salon, infobulle du rail, inviter, membres et rôles | 21, 36 à 40 |
+| D3 discussion | « @ » qui propose les membres, menu et barre d'un message, émojis, stickers fournis, types de messages, qui a réagi, filtres de recherche, discussion du salon vocal | 22 à 26, 33, 45, 46, 48 |
+| D4 vocal | icône de casque quand on se rend sourd, rejoindre un partage depuis la vue Salon, regarder tous les partages avec un volume chacun, menus du micro et du casque, clic droit sur une personne, appels privés, volume d'un son avant son envoi | 29, 30, 31 |
+| D5 son et compte | voix abîmée pendant un partage avec le son du système, sons de l'application, écrans d'inscription avec confirmation et reprise à la même étape, taille du texte, contraste, statut, carte de profil | 11, 27, 28 |
+
+### Vague E : fin des détails P1
+
+Aller à (35), notifications et zone de notification (41), coupure du réseau (43), planche des états (44), notes de la carte de profil, brouillons par salon, glisser-déposer des salons et des serveurs.
+
 ### Porte 2
 
 Alexis utilise l'application avec un ami pendant une soirée. Il valide aussi les écrans qui n'avaient pas de maquette.
@@ -81,7 +97,8 @@ Alexis utilise l'application avec un ami pendant une soirée. Il valide aussi le
 - Paquets : AppImage et Flatpak pour Linux, installeur et version portable pour Windows
 - Mise à jour intégrée, signature des archives
 - Installation, sauvegarde et restauration du serveur sur Debian 13
-- Animations des décors, sons d'interface, états vides et erreurs
+- Détails P2 et P3 de `08-details.md` : sondages, messages vocaux, boîte de réception (34), qualité de la connexion (32), raccourcis (42), réponse directe dans une notification, dossiers de serveurs (47)
+- Mémoire en regardant un partage : 711 Mio pour un objectif de 350
 
 ### Porte 3
 

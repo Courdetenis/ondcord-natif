@@ -18,6 +18,7 @@ Mis à jour le 27 décembre 2026. L'historique des sessions précédentes est da
   - Reste de la phase 3 : performances (mémoire au-dessus de l'objectif en regardant un partage), accessibilité et clavier, mise à jour intégrée, Flatpak.
   - Voix, onde, webcams, partages et GIF continuent quand la fenêtre est visible sans être active, par exemple sur un second écran pendant un jeu. Ils s'arrêtent fenêtre réduite. Windows ne dit pas quand une fenêtre est entièrement recouverte : elle compte alors comme visible.
   - À trancher par Alexis : l'icône de l'application (onde sur fond rose), et F8 au lieu de « Verr. maj » pour la touche pour parler, que Windows ne sait pas réserver.
+- **Premier essai à deux réussi le 27 décembre 2026** : connexion, voix, partage et second écran validés par Alexis. Reste l'ami sur enceintes. Défaut relevé : la voix s'abîme un peu pendant un partage avec le son du système. Ses demandes et les maquettes 21 à 48 sont réparties dans les vagues D et E de [06-plan.md](06-plan.md). **Vague D en cours.** Le protocole passe en version 2 : serveur du NAS et applications se mettent à jour ensemble.
 - **Pas encore disponible** dans l'application : décors d'Apparence, appels privés, discussion du salon vocal.
 
 ## L'application

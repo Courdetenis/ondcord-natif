@@ -33,3 +33,6 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 | 27/12/2026 | Vidéo affichée par image recopiée, sans correctif de GPUI | 2,75 % de CPU au banc, sous le budget de 8 % ; le correctif attend l'essai sur Windows 11 |
 | 27/12/2026 | Exclure un membre supprime tous les codes d'invitation du serveur | sinon il revient avec celui d'un autre |
 | 27/12/2026 | Voix, vidéos et animations continuent tant que la fenêtre est visible, même inactive ; elles s'arrêtent réduite ou entièrement cachée | demande d'Alexis : OndCord sur un second écran pendant un jeu |
+| 27/12/2026 | Inscription par pseudo, mot de passe et e-mail confirmé, sans code de serveur ; le code sert à rejoindre un serveur | demande d'Alexis. Sans service de courriel réglé sur le NAS, le code reste obligatoire : c'est alors la seule barrière |
+| 27/12/2026 | GIF : KLIPY reste, malgré le « pas de service externe » de `08-details.md` | choix d'Alexis du même jour, plus précis |
+| 27/12/2026 | `02-design.md` reçoit les ajouts des images 21 à 48, pas les quatre passages plus anciens de l'archive | nos textes sur la nuit, les accessoires et la fenêtre visible sont plus récents |

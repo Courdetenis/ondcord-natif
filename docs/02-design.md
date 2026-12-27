@@ -61,6 +61,8 @@ Phosphor, version `regular`, 18 px. Version `fill` pour l'élément sélectionn�
 
 Rail et pastille de serveur, ligne de salon, membre en vocal, avatar avec anneau d'onde, message, réaction, champ d'écriture, carte de salon vocal, barre d'appel flottante, étiquette de nom, pad, curseur, interrupteur, sélecteur segmenté, courbe audio, carte d'option du créateur, étapes du parcours, fenêtre modale.
 
+Ajoutés avec les images 21 à 48 : menu, sous-menu, infobulle, bulle d'information, case, bouton radio, liste déroulante, sélecteur d'émojis, carte de profil, sondage, squelette de chargement, bandeau de connexion. Tous leurs états sont sur l'image 44.
+
 Partir de `gpui-base` pour le comportement et appliquer notre style. Ne pas garder l'apparence par défaut de `gpui-component`.
 
 ## L'onde
@@ -128,8 +130,38 @@ La couleur d'un accessoire (image 14) n'est pas rendue à part : `crates/salon` 
 | 18 | Campement, mode sombre |
 | 19 | Salon, mode clair |
 | 20 | Réglages, apparence |
+| 21 | Menu du serveur et notifications |
+| 22 | Barre et menu d'un message |
+| 23 | Sélecteur d'émojis |
+| 24 | Stickers |
+| 25 | Écrire : réponse, pièces jointes, mentions |
+| 26 | Types de messages |
+| 27 | Carte de profil |
+| 28 | Mon statut |
+| 29 | Menu du micro |
+| 30 | Clic droit sur une personne en vocal |
+| 31 | Vue Grille |
+| 32 | Qualité de la connexion |
+| 33 | Résultats de recherche |
+| 34 | Boîte de réception |
+| 35 | Aller à |
+| 36 | Menu d'un salon |
+| 37 | Infobulle d'un serveur |
+| 38 | Inviter |
+| 39 | Membres et rôles |
+| 40 | Créer un salon |
+| 41 | Notifications du bureau |
+| 42 | Raccourcis |
+| 43 | Coupure réseau |
+| 44 | Planche des états |
+| 45 | Menu d'un message, mode clair |
+| 46 | Qui a réagi |
+| 47 | Menu d'un dossier de serveurs |
+| 48 | Filtres de recherche |
 
-Pas de maquette pour : la vue Grille, une conversation privée ouverte, les réglages de serveur, les états vides, les erreurs et la connexion. Les construire avec les mêmes composants, puis les montrer à Alexis à la porte 2.
+Comportement des images 21 à 48 : `docs/08-details.md`.
+
+Pas de maquette pour : une conversation privée ouverte, les autres pages des réglages et la connexion à un compte existant. Les construire avec les mêmes composants, puis les montrer à Alexis à la porte 2.
 
 Les pseudos, messages et jeux visibles sont fictifs. Ne pas les mettre dans l'application.
 
