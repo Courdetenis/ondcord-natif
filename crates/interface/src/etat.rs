@@ -7,7 +7,7 @@ use std::time::Duration;
 use client_reseau::{Client, Liaison};
 use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Task, Window};
 use protocole::{
-    ConversationPrivee, Decor, EtatRelation, GenreSalon, Horodatage, IdSalon, IdServeur,
+    Bonhomme, ConversationPrivee, Decor, EtatRelation, GenreSalon, Horodatage, IdSalon, IdServeur,
     IdUtilisateur, ImageServeur, Membre, ModificationProfil, Presence, Relation, Role, Salon,
     Serveur, Utilisateur,
 };
@@ -284,12 +284,14 @@ impl Etat {
                 client.modifier_profil(ModificationProfil { bonhomme, ..Default::default() })
             });
             let Ok(demande) = demande else { return };
-            if let Err(echec) = demande.await {
-                let _ = etat.update(cx, |etat, cx| {
+            let reponse = demande.await;
+            let _ = etat.update(cx, |etat, cx| {
+                etat.bonhomme_en_route = None;
+                if let Err(echec) = reponse {
                     etat.avis = Some(echec.message.into());
                     cx.notify();
-                });
-            }
+                }
+            });
         }));
     }
 
@@ -342,8 +344,19 @@ impl Etat {
         window: &Window,
     ) -> Option<ImageSource> {
         let bonhomme = self.utilisateur(id)?.bonhomme;
+        self.avatar_de(&bonhomme, taille, parle, window)
+    }
+
+    /// Le même, pour quelqu'un que le serveur n'a pas encore présenté.
+    pub(crate) fn avatar_de(
+        &mut self,
+        bonhomme: &Bonhomme,
+        taille: Pixels,
+        parle: bool,
+        window: &Window,
+    ) -> Option<ImageSource> {
         let pixels = (f32::from(taille) * window.scale_factor()).ceil() as u32;
-        self.avatars.obtenir(&bonhomme, parle, pixels).map(ImageSource::Render)
+        self.avatars.obtenir(bonhomme, parle, pixels).map(ImageSource::Render)
     }
 }
 

@@ -1,4 +1,5 @@
-//! Micro et casque (maquette 15), webcam (maquette 16). Le son et l'image sont simulés.
+//! Micro et casque (maquette 15), webcam (maquette 16). Avec un serveur, seuls les appareils et
+//! l'écoute se choisissent : l'essai et la webcam ne servent qu'aux photos.
 
 use std::time::Duration;
 
@@ -13,11 +14,15 @@ use gpui_kit::{
 use protocole::{Accessoire, Bonhomme};
 
 use super::{Bienvenue, Choix, Situation, choisir, choix, commun::*, exemple};
+use media_api::Peripheriques;
+
 use crate::{
+    appel::{garde, lister, options},
     composants::*,
     ecrans::createur::calques,
     etat::{Etape, Etat},
     jetons::{self, e},
+    preferences::{modifier, preferences},
     theme::{contour, couleurs, filet_interieur},
 };
 
@@ -72,6 +77,7 @@ pub(super) struct Appareils {
     micro: Entity<ListeDeroulante>,
     sortie: Entity<ListeDeroulante>,
     camera: Entity<ListeDeroulante>,
+    peripheriques: Peripheriques,
     essai: Essai,
     son_d_essai: bool,
     apercu: bool,
@@ -80,7 +86,14 @@ pub(super) struct Appareils {
 }
 
 impl Appareils {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<Bienvenue>) -> Self {
+    pub(super) fn new(
+        etat: &Entity<Etat>,
+        window: &mut Window,
+        cx: &mut Context<Bienvenue>,
+    ) -> Self {
+        if etat.read(cx).client.is_some() {
+            return Self::reels(window, cx);
+        }
         let choix = choix(cx);
         let present =
             !matches!(choix.situation, Situation::Aucun | Situation::Refuse | Situation::Recherche);
@@ -129,16 +142,66 @@ impl Appareils {
                 }
             }),
         ];
+        Self::avec(micro, sortie, camera, _abonnements)
+    }
+
+    fn avec(
+        micro: Entity<ListeDeroulante>,
+        sortie: Entity<ListeDeroulante>,
+        camera: Entity<ListeDeroulante>,
+        _abonnements: Vec<Subscription>,
+    ) -> Self {
         Self {
             micro,
             sortie,
             camera,
+            peripheriques: Peripheriques::default(),
             essai: Essai::Pret,
             son_d_essai: false,
             apercu: false,
             minuterie: None,
             _abonnements,
         }
+    }
+
+    /// Les appareils de cet ordinateur. Le choix se garde tout de suite.
+    fn reels(window: &mut Window, cx: &mut Context<Bienvenue>) -> Self {
+        let mut liste = |nom: &'static str, dessin, indication: &'static str| {
+            cx.new(|cx| {
+                ListeDeroulante::new(nom, Vec::new(), None, window, cx)
+                    .icone(dessin)
+                    .indication(indication)
+            })
+        };
+        let micro = liste("Micro", "microphone", "Aucun micro détecté");
+        let sortie = liste("Sortie", "speaker-high", "Aucune sortie détectée");
+        let camera = liste("Caméra", "video-camera", INDISPONIBLE);
+        lister(cx, |vue, trouves, cx| {
+            let gardees = preferences(cx);
+            for (liste, appareils, garde) in [
+                (&vue.appareils.micro, &trouves.micros, gardees.micro),
+                (&vue.appareils.sortie, &trouves.sorties, gardees.sortie),
+            ] {
+                let (noms, rang) = options(appareils, garde.as_deref());
+                liste.update(cx, |l, cx| l.definir(noms, rang, cx));
+            }
+            vue.appareils.peripheriques = trouves;
+        });
+        let abonnements = vec![
+            cx.subscribe(&micro, |vue, _, ev: &EvenementListe, cx| {
+                if let EvenementListe::Choix(rang) = *ev {
+                    let choisi = garde(&vue.appareils.peripheriques.micros, rang);
+                    modifier(cx, |p| p.micro = choisi);
+                }
+            }),
+            cx.subscribe(&sortie, |vue, _, ev: &EvenementListe, cx| {
+                if let EvenementListe::Choix(rang) = *ev {
+                    let choisie = garde(&vue.appareils.peripheriques.sorties, rang);
+                    modifier(cx, |p| p.sortie = choisie);
+                }
+            }),
+        ];
+        Self::avec(micro, sortie, camera, abonnements)
     }
 
     /// Coupe l'essai et l'aperçu en quittant l'étape.
@@ -236,7 +299,7 @@ impl Bienvenue {
             .flex()
             .flex_col()
             .flex_none()
-            .child(self.etapes(courante))
+            .child(self.avancement(courante))
             .child(titre(question))
             .child(div().mt(e(1.5)).mb(e(6.)).text_color(couleurs(cx).secondaire).child(precision))
     }
@@ -282,7 +345,7 @@ impl Bienvenue {
                     .child(Bouton::new("reessayer", "Réessayer").on_click(cx.listener(
                         |v, _, w, cx| {
                             choisir(cx, |c| c.situation = Situation::Normale);
-                            v.appareils = Appareils::new(w, cx);
+                            v.appareils = Appareils::new(&v.etat.clone(), w, cx);
                             cx.notify();
                         },
                     )))
@@ -361,13 +424,15 @@ impl Bienvenue {
     ) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         let choix = choix(cx);
+        let reel = self.reel;
+        let enceintes = if reel { preferences(cx).enceintes } else { choix.enceintes };
         let bloque = self.empechement("au micro", cx);
         let contenu = bloque.unwrap_or_else(|| {
             div()
                 .flex()
                 .flex_col()
-                .child(self.prise(window, cx))
-                .child(etiquette("Micro").mt(e(6.)))
+                .when(!reel, |d| d.child(self.prise(window, cx)))
+                .child(etiquette("Micro").when(!reel, |d| d.mt(e(6.))))
                 // Les listes communes font 44 px, la maquette 48 : la marge garde l'alignement.
                 .child(div().pb(e(1.)).child(self.appareils.micro.clone()))
                 .child(etiquette("Sortie").mt(e(5.)))
@@ -390,7 +455,10 @@ impl Bienvenue {
             .child(self.entete_etape(
                 1,
                 "On t'entend bien ?",
-                "Dis quelque chose, ton bonhomme met son casque et répète.",
+                match reel {
+                    true => "Choisis tes appareils. Le test du micro est dans les réglages.",
+                    false => "Dis quelque chose, ton bonhomme met son casque et répète.",
+                },
                 cx,
             ))
             .child(contenu)
@@ -398,9 +466,15 @@ impl Bienvenue {
             .child(deux_choix(
                 "ecoute",
                 ["Un casque", "Des enceintes"],
-                choix.enceintes,
+                enceintes,
                 c.b1,
-                |c, v| c.enceintes = v,
+                move |v, cx| match reel {
+                    true => {
+                        modifier(cx, |p| p.enceintes = v);
+                        cx.refresh_windows();
+                    }
+                    false => choisir(cx, |c| c.enceintes = v),
+                },
                 cx,
             ))
             .child(
@@ -412,11 +486,11 @@ impl Bienvenue {
             )
             .child(self.pied_etape(
                 Etape::Accessoires,
-                Etape::Webcam,
+                if reel { Etape::Pret } else { Etape::Webcam },
                 |c| (c.micro, c.sortie, c.enceintes) = (0, 0, false),
                 cx,
             ));
-        let parle = choix.situation == Situation::Normale;
+        let parle = !reel && choix.situation == Situation::Normale;
         let nom = self.nom_sur_image(parle, cx);
         // Le bonhomme met son casque et répète.
         let b = Bonhomme {

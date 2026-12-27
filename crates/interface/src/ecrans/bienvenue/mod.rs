@@ -65,9 +65,18 @@ fn choisir(cx: &mut App, changer: impl FnOnce(&mut Choix)) {
     cx.refresh_windows();
 }
 
+/// L'avancement du parcours. L'étape de la webcam attend que la vidéo soit branchée.
+pub(super) fn etapes(courante: usize, reel: bool) -> Etapes {
+    if reel {
+        return Etapes::new(["Bonhomme", "Micro", "Prêt"], courante.min(2));
+    }
+    Etapes::new(["Bonhomme", "Micro", "Webcam", "Prêt"], courante)
+}
+
 /// L'étape d'avant, ou rien à la création du compte.
-fn precedente(etape: Etape) -> Option<Etape> {
+fn precedente(etape: Etape, reel: bool) -> Option<Etape> {
     match etape {
+        Etape::Pret if reel => Some(Etape::Micro),
         Etape::Compte => None,
         Etape::Couleur => Some(Etape::Compte),
         Etape::Visage => Some(Etape::Couleur),
@@ -80,6 +89,8 @@ fn precedente(etape: Etape) -> Option<Etape> {
 
 pub struct Bienvenue {
     etat: Entity<Etat>,
+    /// Faux : données d'exemple.
+    reel: bool,
     focus: FocusHandle,
     compte: compte::Compte,
     appareils: appareils::Appareils,
@@ -89,7 +100,7 @@ impl Bienvenue {
     pub fn new(etat: Entity<Etat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         let compte = compte::Compte::new(&etat, window, cx);
-        let appareils = appareils::Appareils::new(window, cx);
+        let appareils = appareils::Appareils::new(&etat, window, cx);
         // Rien n'est sélectionné après un changement d'étape : reprendre le clavier.
         cx.observe_in(&etat, window, |vue, _, window, cx| {
             if window.focused(cx).is_none() {
@@ -97,7 +108,7 @@ impl Bienvenue {
             }
         })
         .detach();
-        let mut vue = Self { etat, focus, compte, appareils };
+        let mut vue = Self { reel: etat.read(cx).client.is_some(), etat, focus, compte, appareils };
         // L'écran précédent tient peut-être encore le clavier : le prendre dans tous les cas.
         vue.prendre_focus(window, cx);
         vue
@@ -116,11 +127,8 @@ impl Bienvenue {
         self.etat.update(cx, |etat, cx| etat.aller(Ecran::Bienvenue(etape), cx));
     }
 
-    fn etapes(&self, courante: usize) -> impl IntoElement {
-        div()
-            .flex_none()
-            .mb(e(10.))
-            .child(Etapes::new(["Bonhomme", "Micro", "Webcam", "Prêt"], courante))
+    fn avancement(&self, courante: usize) -> impl IntoElement {
+        div().flex_none().mb(e(10.)).child(etapes(courante, self.reel))
     }
 }
 
@@ -143,7 +151,7 @@ impl Render for Bienvenue {
             .bg(couleurs(cx).b0)
             .on_key_down(cx.listener(move |vue, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape"
-                    && let Some(avant) = precedente(etape)
+                    && let Some(avant) = precedente(etape, vue.reel)
                 {
                     vue.aller(avant, window, cx);
                 }
@@ -242,9 +250,10 @@ mod tests {
     fn retour_remonte_jusqu_au_compte() {
         let mut etape = Etape::Pret;
         for _ in 0..6 {
-            etape = precedente(etape).unwrap();
+            etape = precedente(etape, false).unwrap();
         }
         assert_eq!(etape, Etape::Compte);
-        assert_eq!(precedente(etape), None);
+        assert_eq!(precedente(etape, false), None);
+        assert_eq!(precedente(Etape::Pret, true), Some(Etape::Micro));
     }
 }

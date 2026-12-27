@@ -2,19 +2,25 @@
 
 use std::time::Duration;
 
+use client_reseau::Client;
 use gpui_kit::{
-    AppContext as _, Context, Entity, Focusable as _, FontWeight, Subscription, Task, Window,
+    AppContext as _, Context, Entity, Focusable as _, FontWeight, SharedString, Subscription, Task,
+    Window,
     base::input::{InputEvent, InputState},
     div, img,
     prelude::*,
 };
-use protocole::limites::{MOT_DE_PASSE_MIN, cle_pseudo, mot_de_passe_valide, pseudo_valide};
+use protocole::{
+    ApercuInvitation, CodeErreur, Inscription, Secret,
+    limites::{MOT_DE_PASSE_MIN, cle_pseudo, mot_de_passe_valide, pseudo_valide},
+};
 
 use super::{Bienvenue, Situation, choix, commun::*, exemple};
 use crate::{
     composants::{Avatar, BoutonIcone, Typo, icone_pleine},
-    etat::{Ecran, Etape, Etat},
+    etat::{Ecran, Etape, Etat, image_serveur},
     jetons::{self, e},
+    preferences::{modifier, preferences},
     theme::couleurs,
 };
 
@@ -25,9 +31,17 @@ enum Pseudo {
     Libre,
     Pris,
     Invalide,
+    /// Rien à redire ici, et le serveur n'a pas répondu.
+    Inconnu,
 }
 
 pub(super) struct Compte {
+    /// Adresse du serveur et code d'invitation, demandés seulement avec un vrai serveur.
+    adresse: Entity<InputState>,
+    code: Entity<InputState>,
+    apercu: Option<Result<ApercuInvitation, SharedString>>,
+    recherche: Option<Task<()>>,
+    erreur: Option<SharedString>,
     pseudo: Entity<InputState>,
     email: Entity<InputState>,
     mot_de_passe: Entity<InputState>,
@@ -38,6 +52,8 @@ pub(super) struct Compte {
     envoi: bool,
     verification: Option<Task<()>>,
     attente: Option<Task<()>>,
+    /// Champ qui prend le clavier en arrivant.
+    premier: Entity<InputState>,
     _abonnements: Vec<Subscription>,
 }
 
@@ -48,31 +64,39 @@ impl Compte {
         cx: &mut Context<Bienvenue>,
     ) -> Self {
         let situation = choix(cx).situation;
+        let reel = etat.read(cx).client.is_some();
         let (pseudo, email, secret) = match situation {
+            _ if reel => ("", "", ""),
             Situation::Vide => ("", "", ""),
             Situation::PseudoPris => ("Zelie", exemple::EMAIL, "court"),
             _ => (exemple::PSEUDO, exemple::EMAIL, exemple::MOT_DE_PASSE),
         };
-        let mut champ = |indication: &'static str,
-                         valeur: &'static str,
-                         masque: bool,
-                         cx: &mut Context<Bienvenue>| {
-            cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(indication)
-                    .default_value(valeur)
-                    .masked(masque)
-            })
-        };
+        let mut champ =
+            |indication: &'static str, valeur: &str, masque: bool, cx: &mut Context<Bienvenue>| {
+                cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder(indication)
+                        .default_value(valeur.to_string())
+                        .masked(masque)
+                })
+            };
+        let connue = preferences(cx).adresse;
+        let adresse = champ("Donnée par ton ami", &connue, false, cx);
+        let code = champ("Donné par ton ami", "", false, cx);
         let pseudo = champ("Ton pseudo", pseudo, false, cx);
         let email = champ("Facultatif", email, false, cx);
         let mot_de_passe = champ("10 caractères au moins", secret, true, cx);
-        let _abonnements = [&pseudo, &email, &mot_de_passe]
+        let _abonnements = [&adresse, &code, &pseudo, &email, &mot_de_passe]
             .into_iter()
             .map(|champ| {
                 cx.subscribe_in(champ, window, |vue, champ, ev: &InputEvent, window, cx| match ev {
                     InputEvent::PressEnter { .. } => vue.creer(window, cx),
                     InputEvent::Change if *champ == vue.compte.pseudo => vue.verifier(cx),
+                    InputEvent::Change
+                        if *champ == vue.compte.adresse || *champ == vue.compte.code =>
+                    {
+                        vue.chercher_invitation(cx);
+                    }
                     _ => cx.notify(),
                 })
             })
@@ -80,6 +104,16 @@ impl Compte {
         let etat_pseudo = juger(&pseudo.read(cx).value(), etat.read(cx));
         let essaye = situation == Situation::PseudoPris;
         Self {
+            premier: match (reel, connue.is_empty()) {
+                (false, _) => pseudo.clone(),
+                (true, true) => adresse.clone(),
+                (true, false) => code.clone(),
+            },
+            adresse,
+            code,
+            apercu: None,
+            recherche: None,
+            erreur: None,
             pseudo,
             email,
             mot_de_passe,
@@ -94,7 +128,7 @@ impl Compte {
     }
 
     pub(super) fn prendre_focus(&self, window: &mut Window, cx: &mut Context<Bienvenue>) {
-        window.focus(&self.pseudo.focus_handle(cx), cx);
+        window.focus(&self.premier.focus_handle(cx), cx);
     }
 }
 
@@ -115,14 +149,138 @@ fn juger(pseudo: &str, etat: &Etat) -> Pseudo {
     }
 }
 
+/// « 8 membres, 4 en vocal en ce moment ».
+fn foule(membres: u32, en_vocal: u32) -> String {
+    let membres = format!("{membres} membre{}", if membres > 1 { "s" } else { "" });
+    match en_vocal {
+        0 => membres,
+        n => format!("{membres}, {n} en vocal en ce moment"),
+    }
+}
+
 /// Vide, ou quelque chose de part et d'autre d'un `@`.
 fn email_accepte(email: &str) -> bool {
     email.is_empty() || email.split_once('@').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
 }
 
 impl Bienvenue {
+    /// Montre qui invite dès que l'adresse et le code sont là.
+    fn chercher_invitation(&mut self, cx: &mut Context<Self>) {
+        (self.compte.apercu, self.compte.erreur) = (None, None);
+        cx.notify();
+        let Some(client) = self.etat.read(cx).client.clone() else { return };
+        let (adresse, code) = self.invitation(cx);
+        if adresse.is_empty() || code.is_empty() {
+            self.compte.recherche = None;
+            return;
+        }
+        // Remplacer la tâche abandonne la recherche précédente.
+        self.compte.recherche = Some(cx.spawn(async move |vue, cx| {
+            cx.background_executor().timer(Duration::from_millis(400)).await;
+            let reponse = client.apercu_invitation(&adresse, &code).await;
+            let _ = vue.update(cx, |vue, cx| {
+                vue.compte.apercu = Some(reponse.map_err(|echec| echec.message.into()));
+                if !vue.compte.pseudo.read(cx).value().is_empty() {
+                    vue.verifier(cx);
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn invitation(&self, cx: &Context<Self>) -> (String, String) {
+        let lu = |champ: &Entity<InputState>| champ.read(cx).value().trim().to_string();
+        (lu(&self.compte.adresse), lu(&self.compte.code))
+    }
+
+    /// Demande au serveur si le pseudo est pris. Sans invitation valable, il ne répond pas.
+    fn verifier_au_serveur(&mut self, client: Client, cx: &mut Context<Self>) {
+        let pseudo = self.compte.pseudo.read(cx).value().to_string();
+        let (adresse, code) = self.invitation(cx);
+        self.compte.etat_pseudo = match juger(&pseudo, self.etat.read(cx)) {
+            Pseudo::Libre if matches!(self.compte.apercu, Some(Ok(_))) => Pseudo::Verification,
+            Pseudo::Libre => Pseudo::Inconnu,
+            autre => autre,
+        };
+        cx.notify();
+        self.compte.verification = (self.compte.etat_pseudo == Pseudo::Verification).then(|| {
+            cx.spawn(async move |vue, cx| {
+                cx.background_executor().timer(Duration::from_millis(300)).await;
+                let reponse = client.pseudo_libre(&adresse, &pseudo, &code).await;
+                let _ = vue.update(cx, |vue, cx| {
+                    vue.compte.etat_pseudo = match reponse {
+                        Ok(r) if r.libre => Pseudo::Libre,
+                        Ok(_) => Pseudo::Pris,
+                        Err(_) => Pseudo::Inconnu,
+                    };
+                    cx.notify();
+                });
+            })
+        });
+    }
+
+    fn inscrire(&mut self, client: Client, window: &mut Window, cx: &mut Context<Self>) {
+        let pseudo = self.compte.pseudo.read(cx).value().to_string();
+        let juge = juger(&pseudo, self.etat.read(cx));
+        if juge != Pseudo::Libre {
+            self.compte.etat_pseudo = juge;
+        }
+        cx.notify();
+        let secret = self.compte.mot_de_passe.read(cx).value().to_string();
+        let email = self.compte.email.read(cx).value().trim().to_string();
+        let (adresse, code) = self.invitation(cx);
+        if juge != Pseudo::Libre || !mot_de_passe_valide(&secret) || !email_accepte(&email) {
+            return;
+        }
+        if adresse.is_empty() || code.is_empty() {
+            self.compte.erreur =
+                Some("Remplis l'adresse et le code que ton ami t'a donnés.".into());
+            return;
+        }
+        (self.compte.envoi, self.compte.erreur) = (true, None);
+        self.etat.update(cx, |etat, _| etat.avis = None);
+        let demande = Inscription {
+            invitation: code,
+            pseudo,
+            mot_de_passe: Secret(secret),
+            email: (!email.is_empty()).then_some(email),
+        };
+        let reponse = client.inscription(&adresse, demande);
+        cx.spawn_in(window, async move |vue, cx| {
+            let reponse = reponse.await;
+            if reponse.is_ok() {
+                let _ = cx.update(|_, cx| modifier(cx, |p| p.adresse = adresse));
+            }
+            // La vue a disparu si l'état est arrivé avant la réponse.
+            let _ = vue.update_in(cx, |vue, window, cx| {
+                match reponse {
+                    // Reste occupé : l'état du serveur mène au bonhomme.
+                    Ok(()) => vue
+                        .compte
+                        .mot_de_passe
+                        .update(cx, |champ, cx| champ.set_value("", window, cx)),
+                    Err(echec) => {
+                        vue.compte.envoi = false;
+                        match echec.code {
+                            Some(CodeErreur::PseudoPris) => vue.compte.etat_pseudo = Pseudo::Pris,
+                            Some(CodeErreur::InvitationInvalide) => {
+                                vue.compte.apercu = Some(Err(echec.message.into()));
+                            }
+                            _ => vue.compte.erreur = Some(echec.message.into()),
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Attend une courte pause dans la frappe, comme le fera la demande au serveur.
     fn verifier(&mut self, cx: &mut Context<Self>) {
+        if let Some(client) = self.etat.read(cx).client.clone() {
+            return self.verifier_au_serveur(client, cx);
+        }
         self.compte.etat_pseudo = Pseudo::Verification;
         self.compte.verification = Some(cx.spawn(async move |vue, cx| {
             cx.background_executor().timer(Duration::from_millis(300)).await;
@@ -136,11 +294,14 @@ impl Bienvenue {
         cx.notify();
     }
 
-    fn creer(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn creer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.compte.envoi {
             return;
         }
         self.compte.essaye = true;
+        if let Some(client) = self.etat.read(cx).client.clone() {
+            return self.inscrire(client, window, cx);
+        }
         let pseudo = self.compte.pseudo.read(cx).value().to_string();
         self.compte.etat_pseudo = juger(&pseudo, self.etat.read(cx));
         cx.notify();
@@ -173,9 +334,29 @@ impl Bienvenue {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let c = couleurs(cx);
-        let avatar = self
-            .etat
-            .update(cx, |etat, _| etat.avatar(crate::exemple::ZELIE, e(11.), false, window));
+        let reel = self.reel;
+        let hote = match &self.compte.apercu {
+            _ if !reel => Some((
+                self.etat.update(cx, |etat, _| {
+                    etat.avatar(crate::exemple::ZELIE, e(11.), false, window)
+                }),
+                SharedString::from(exemple::INVITATION.0),
+                SharedString::from(exemple::INVITATION.1),
+                image!("serveurs/canape.png"),
+            )),
+            Some(Ok(a)) => {
+                let bonhomme = a.bonhomme;
+                Some((
+                    self.etat
+                        .update(cx, |etat, _| etat.avatar_de(&bonhomme, e(11.), false, window)),
+                    format!("{} t'invite dans {}", a.par, a.serveur).into(),
+                    foule(a.membres, a.en_vocal).into(),
+                    image_serveur(&a.image, cx),
+                ))
+            }
+            _ => None,
+        };
+        let refusee = self.compte.apercu.as_ref().and_then(|a| a.as_ref().err()).cloned();
         let etat_pseudo = self.compte.etat_pseudo;
         let discret = |texte: &'static str| {
             div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.discret).child(texte)
@@ -192,7 +373,7 @@ impl Bienvenue {
                 .into_any_element()
         };
         let suffixe = match etat_pseudo {
-            Pseudo::Vide => None,
+            Pseudo::Vide | Pseudo::Inconnu => None,
             Pseudo::Verification => Some(discret("Vérification…").into_any_element()),
             Pseudo::Libre => Some(verdict("check-circle", c.succes, "Libre")),
             Pseudo::Pris => Some(verdict("warning-circle", c.danger, "Déjà pris")),
@@ -227,31 +408,54 @@ impl Bienvenue {
             });
         });
 
-        let invitation = div()
-            .flex()
-            .items_center()
-            .gap(e(3.5))
-            .px(e(4.))
-            .py(e(3.5))
-            .mb(e(6.))
-            .rounded(jetons::RAYON_IMAGE)
-            .bg(c.b2)
-            .child(Avatar::new(e(11.), avatar))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(exemple::INVITATION.0))
-                    .child(
-                        div()
-                            .taille(jetons::TEXTE_SECONDAIRE)
-                            .text_color(c.secondaire)
-                            .child(exemple::INVITATION.1),
-                    ),
-            )
-            .child(img(image!("serveurs/canape.png")).size(e(11.)).rounded(jetons::RAYON_CONTROLE));
+        let invitation = hote.map(|(avatar, qui, detail, image)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(e(3.5))
+                .px(e(4.))
+                .py(e(3.5))
+                .mb(e(6.))
+                .rounded(jetons::RAYON_IMAGE)
+                .bg(c.b2)
+                .child(Avatar::new(e(11.), avatar))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(qui))
+                        .child(
+                            div()
+                                .taille(jetons::TEXTE_SECONDAIRE)
+                                .text_color(c.secondaire)
+                                .child(detail),
+                        ),
+                )
+                .child(img(image).size(e(11.)).rounded(jetons::RAYON_CONTROLE))
+        });
+        let acces = reel.then(|| {
+            let faux = refusee.is_some();
+            div()
+                .flex()
+                .gap(e(4.))
+                .mb(e(5.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(etiquette("Adresse du serveur"))
+                        .child(champ_etat(&self.compte.adresse, None, faux, window, cx)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(etiquette("Code d'invitation"))
+                        .child(champ_etat(&self.compte.code, None, faux, window, cx)),
+                )
+        });
 
-        let sous = |message: Option<gpui_kit::SharedString>, cx: &Context<Self>| {
+        let sous = |message: Option<SharedString>, cx: &Context<Self>| {
             message.map(|m| div().mt(e(1.5)).taille(jetons::TEXTE_SECONDAIRE).child(alerte(m, cx)))
         };
         let formulaire = div()
@@ -266,7 +470,9 @@ impl Bienvenue {
                     .text_color(c.secondaire)
                     .child("Crée ton compte, puis fabrique ton bonhomme."),
             )
-            .child(invitation)
+            .children(acces)
+            .children(refusee.map(|m| div().mb(e(5.)).child(alerte(m, cx))))
+            .children(invitation)
             .child(etiquette("Pseudo"))
             .child(champ_etat(&self.compte.pseudo, suffixe, erreur_pseudo.is_some(), window, cx))
             .children(sous(erreur_pseudo.map(Into::into), cx))
@@ -288,6 +494,7 @@ impl Bienvenue {
                     cx,
                 )))
             })
+            .children(self.compte.erreur.clone().map(|m| div().mt(e(4.)).child(alerte(m, cx))))
             .child(
                 grand_bouton(
                     "creer",

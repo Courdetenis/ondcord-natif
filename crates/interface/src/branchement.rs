@@ -318,7 +318,14 @@ impl Etat {
         }
     }
 
-    pub(crate) fn recevoir_utilisateur(&mut self, utilisateur: Utilisateur) {
+    pub(crate) fn recevoir_utilisateur(&mut self, mut utilisateur: Utilisateur) {
+        // Un bonhomme choisi entre-temps et pas encore envoyé reste à l'écran.
+        if utilisateur.id == self.moi
+            && self.bonhomme_en_route.is_some()
+            && let Some(moi) = self.utilisateur(self.moi)
+        {
+            utilisateur.bonhomme = moi.bonhomme;
+        }
         poser(&mut self.utilisateurs, utilisateur, |u| u.id);
     }
 

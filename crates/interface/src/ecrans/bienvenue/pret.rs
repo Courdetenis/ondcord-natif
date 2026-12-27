@@ -2,7 +2,7 @@
 
 use gpui_kit::{Context, FontWeight, SharedString, Window, div, img, prelude::*, px};
 
-use super::{Bienvenue, choix, commun::*};
+use super::{Bienvenue, choisir, choix, commun::*};
 use crate::{
     composants::{Typo, icone_pleine},
     etat::Ecran,
@@ -30,6 +30,7 @@ impl Bienvenue {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let c = couleurs(cx);
+        let reel = self.reel;
         let etat = self.etat.read(cx);
         let salon = etat.salons_de(etat.serveur, true).next();
         let id = salon.map(|s| s.id);
@@ -63,32 +64,46 @@ impl Bienvenue {
         let salut = div()
             .w(px(520.))
             .flex_none()
-            .child(self.etapes(3))
+            .child(self.avancement(3))
             .child(div().mt(-e(3.)).titre(TITRE_34).child(titre))
             .child(div().mt(e(1.5)).taille(TEXTE_17).text_color(c.secondaire).child(phrase));
-        let micro =
-            div().flex_1().min_w(px(320.)).child(etiquette("Ton micro s'ouvre")).child(deux_choix(
+        let micro = div()
+            .flex_1()
+            .min_w(px(320.))
+            .child(etiquette("Ton micro s'ouvre"))
+            .child(deux_choix(
                 "ouverture",
                 ["Quand tu parles", "Avec une touche"],
                 choix(cx).touche,
                 c.b2,
-                |c, v| c.touche = v,
+                // La touche pour parler attend les raccourcis globaux.
+                move |v, cx| choisir(cx, |c| c.touche = v && !reel),
                 cx,
-            ));
+            ))
+            .when(reel, |d| {
+                d.child(
+                    div()
+                        .mt(e(2.))
+                        .taille(jetons::TEXTE_SECONDAIRE)
+                        .text_color(c.secondaire)
+                        .child("Avec une touche : pas encore disponible"),
+                )
+            });
         let etat = self.etat.clone();
-        let entrer =
-            grand_bouton("rejoindre", "Rejoindre le salon", Genre::Principal, BOUTON_HAUT, cx)
-                .taille(TEXTE_17)
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(icone_pleine("couch", c.sur_accent))
-                .child("Rejoindre le salon")
-                .on_click(move |_, window, cx| {
-                    window.blur(cx);
-                    etat.update(cx, |etat, cx| match id {
-                        Some(id) => etat.rejoindre(id, cx),
-                        None => etat.aller(Ecran::Amis, cx),
-                    });
+        let texte = if reel && id.is_none() { "Entrer" } else { "Rejoindre le salon" };
+        let entrer = grand_bouton("rejoindre", texte, Genre::Principal, BOUTON_HAUT, cx)
+            .taille(TEXTE_17)
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(icone_pleine("couch", c.sur_accent))
+            .child(texte)
+            .on_click(move |_, window, cx| {
+                window.blur(cx);
+                etat.update(cx, |etat, cx| match id {
+                    Some(id) => etat.rejoindre(id, cx),
+                    None if reel => etat.aller(etat.accueil(), cx),
+                    None => etat.aller(Ecran::Amis, cx),
                 });
+            });
 
         div().relative().size_full().overflow_hidden().child(image).child(
             div()
