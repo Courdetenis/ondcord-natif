@@ -1,34 +1,90 @@
 //! Le vocal : micro, anti-écho, réduction de bruit, mixage et soundboard locale.
+//!
+//! Chaîne maison et non `PlatformAudio` : le SDK LiveKit 0.15.0 n'y donne ni volume par personne, ni
+//! niveaux, ni moyen d'ajouter la soundboard à ce qu'il joue.
+//!
+//! Fils : l'interface écrit dans [`Commun`], `ondcord-appel` tient le salon LiveKit,
+//! `ondcord-appareils` ouvre et surveille les périphériques, `ondcord-traitement` nettoie le micro.
+//! Les rappels du système ne font que remplir ou vider des files sans verrou.
 
-use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+#![allow(unsafe_code, reason = "liaisons avec WebRTC, PipeWire et WASAPI")]
+
+mod apm;
+mod appareils;
+mod chaine;
+#[cfg(test)]
+mod essai_appel;
+#[cfg(test)]
+mod essais;
+mod mixage;
+mod natif;
+mod salon;
+mod traitement;
+
+use apm::ReglagesApm;
+use appareils::Cibles;
+use futures_channel::mpsc::{UnboundedReceiver, unbounded};
 use media_api::*;
+use mixage::Sons;
 use protocole::AccesVocal;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use tokio::sync::oneshot;
 
 /// Un appel en cours. Le lâcher raccroche et rend les appareils.
 pub struct Appel {
-    _signaux: UnboundedSender<Signal>,
+    commun: Arc<Commun>,
+    apm: mpsc::Sender<ReglagesApm>,
+    cibles: mpsc::Sender<Cibles>,
+    sons: Sons,
+    /// Le lâcher raccroche.
+    _fin: oneshot::Sender<()>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Signal {
+    /// Envoyé aussi au retour du réseau ou d'un micro.
     Connecte,
     Reconnexion,
-    /// Avec la raison en français.
+    /// Avec la raison en français. Rien ne suit : les appareils sont rendus.
     Coupe(String),
-    /// Aucun micro ou micro refusé : on reste dans le salon en écoute.
+    /// Aucun micro ou micro refusé : on reste dans le salon en écoute. Toujours après `Connecte`.
     SansMicro(String),
 }
 
 impl Appel {
     /// Rend la main tout de suite ; la suite arrive par les signaux.
+    ///
+    /// Le canal se ferme quand le salon est quitté et les appareils rendus. Fermer l'application
+    /// avant laisse la personne affichée dans le salon jusqu'à ce que le serveur s'en aperçoive.
     pub fn rejoindre(
-        _acces: AccesVocal,
-        _reglages: ReglagesAudio,
+        acces: AccesVocal,
+        reglages: ReglagesAudio,
     ) -> (Appel, UnboundedReceiver<Signal>) {
         let (signaux, recus) = unbounded();
-        let _ = signaux.unbounded_send(Signal::Coupe("Le vocal n'est pas encore branché.".into()));
-        (Appel { _signaux: signaux }, recus)
+        let commun = Arc::new(Commun::default());
+        commun.regler(&reglages);
+        let (apm, ordres_apm) = mpsc::channel();
+        let (cibles, ordres_cibles) = mpsc::channel();
+        let (sons, lecture) = mixage::sons();
+        let (fin, fini) = oneshot::channel();
+        let depart = salon::Depart {
+            acces,
+            apm: (&reglages).into(),
+            cibles: (&reglages).into(),
+            ordres_apm,
+            ordres_cibles,
+            lecture,
+            commun: commun.clone(),
+            signaux: signaux.clone(),
+            fini,
+        };
+        let fil = std::thread::Builder::new().name("ondcord-appel".into());
+        if fil.spawn(move || salon::tenir(depart)).is_err() {
+            let _ = signaux.unbounded_send(Signal::Coupe("Le vocal ne démarre pas.".into()));
+        }
+        (Appel { commun, apm, cibles, sons, _fin: fin }, recus)
     }
 }
 
@@ -37,29 +93,142 @@ impl MoteurAudio for Appel {
         peripheriques()
     }
 
-    fn regler(&mut self, _reglages: ReglagesAudio) -> Resultat<()> {
+    /// Un appareil débranché est remplacé par celui par défaut, sans erreur.
+    fn regler(&mut self, reglages: ReglagesAudio) -> Resultat<()> {
+        self.commun.regler(&reglages);
+        // Appel déjà coupé : plus rien à régler.
+        let _ = self.apm.send((&reglages).into());
+        let _ = self.cibles.send((&reglages).into());
         Ok(())
     }
 
-    fn couper_micro(&mut self, _coupe: bool) {}
+    fn couper_micro(&mut self, coupe: bool) {
+        self.commun.micro_coupe.store(coupe, Relaxed);
+    }
 
-    fn sourdine(&mut self, _active: bool) {}
+    /// N'agit que sur ce qu'on entend, soundboard comprise : le micro reste ouvert.
+    fn sourdine(&mut self, active: bool) {
+        self.commun.sourdine.store(active, Relaxed);
+    }
 
-    fn touche_parler(&mut self, _appuyee: bool) {}
+    fn touche_parler(&mut self, appuyee: bool) {
+        self.commun.touche_appuyee.store(appuyee, Relaxed);
+    }
 
-    fn volume(&mut self, _canal: Canal, _volume: f32) {}
+    fn volume(&mut self, canal: Canal, volume: f32) {
+        let volume = volume.clamp(0.0, 2.0);
+        match canal {
+            Canal::Voix => self.commun.volume_voix.ecrire(volume),
+            Canal::Soundboard => self.commun.volume_sons.ecrire(volume),
+            Canal::Personne(id) => self.commun.personne(id).volume.ecrire(volume),
+            // shortcut: le son des partages n'est pas reçu, à brancher avec le partage d'écran
+            Canal::Partages => {}
+        }
+    }
 
     fn niveaux_micro(&self) -> NiveauxMicro {
-        NiveauxMicro::default()
+        NiveauxMicro {
+            capte: self.commun.capte.vider(),
+            envoye: self.commun.envoye.vider(),
+            parle: self.commun.parle.load(Relaxed),
+        }
     }
 
-    fn niveau_personne(&self, _utilisateur: i64) -> f32 {
-        0.0
+    fn niveau_personne(&self, utilisateur: i64) -> f32 {
+        self.commun.personnes().get(&utilisateur).map_or(0.0, |p| p.niveau.lire())
     }
 
-    fn jouer_son(&mut self, _echantillons: Arc<[f32]>) {}
+    fn jouer_son(&mut self, echantillons: Arc<[f32]>) {
+        self.sons.jouer(echantillons);
+    }
 }
 
+/// Peut prendre quelques dizaines de millisecondes.
 pub fn peripheriques() -> Resultat<Peripheriques> {
-    Ok(Peripheriques::default())
+    natif::lister().map_err(|erreur| ErreurMedia::Systeme(format!("{erreur:#}")))
+}
+
+/// Un `f32` partagé sans verrou.
+struct Reel(AtomicU32);
+
+impl Reel {
+    fn new(x: f32) -> Self {
+        Self(AtomicU32::new(x.to_bits()))
+    }
+    fn lire(&self) -> f32 {
+        f32::from_bits(self.0.load(Relaxed))
+    }
+    fn ecrire(&self, x: f32) {
+        self.0.store(x.to_bits(), Relaxed);
+    }
+    /// Garde la plus grande valeur. Un seul fil écrit ; l'interface remet à zéro.
+    fn monter(&self, x: f32) {
+        if x > self.lire() {
+            self.ecrire(x);
+        }
+    }
+    fn vider(&self) -> f32 {
+        f32::from_bits(self.0.swap(0, Relaxed))
+    }
+}
+
+struct Personne {
+    volume: Reel,
+    niveau: Reel,
+}
+
+/// Ce que l'interface règle et lit pendant que le son tourne.
+struct Commun {
+    micro_coupe: AtomicBool,
+    sourdine: AtomicBool,
+    par_touche: AtomicBool,
+    touche_appuyee: AtomicBool,
+    niveau_micro: Reel,
+    volume_voix: Reel,
+    volume_sons: Reel,
+    capte: Reel,
+    envoye: Reel,
+    parle: AtomicBool,
+    /// Dernier instant où le micro a livré du son.
+    dernier_micro: AtomicI64,
+    /// L'appel s'est terminé tout seul : les autres fils s'arrêtent.
+    termine: AtomicBool,
+    /// Jamais pris par le fil audio.
+    personnes: Mutex<HashMap<i64, Arc<Personne>>>,
+}
+
+impl Default for Commun {
+    fn default() -> Self {
+        Self {
+            micro_coupe: AtomicBool::new(false),
+            sourdine: AtomicBool::new(false),
+            par_touche: AtomicBool::new(false),
+            touche_appuyee: AtomicBool::new(false),
+            niveau_micro: Reel::new(1.0),
+            volume_voix: Reel::new(1.0),
+            volume_sons: Reel::new(1.0),
+            capte: Reel::new(0.0),
+            envoye: Reel::new(0.0),
+            parle: AtomicBool::new(false),
+            dernier_micro: AtomicI64::new(i64::MIN / 2),
+            termine: AtomicBool::new(false),
+            personnes: Mutex::default(),
+        }
+    }
+}
+
+impl Commun {
+    fn regler(&self, reglages: &ReglagesAudio) {
+        self.niveau_micro.ecrire(reglages.niveau_micro.clamp(0.0, 2.0));
+        self.par_touche.store(reglages.ouverture == OuvertureMicro::Touche, Relaxed);
+    }
+
+    fn personnes(&self) -> MutexGuard<'_, HashMap<i64, Arc<Personne>>> {
+        self.personnes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn personne(&self, id: i64) -> Arc<Personne> {
+        let neuve = || Arc::new(Personne { volume: Reel::new(1.0), niveau: Reel::new(0.0) });
+        self.personnes().entry(id).or_insert_with(neuve).clone()
+    }
 }
