@@ -45,7 +45,7 @@ ip -n ami route add default via 10.0.0.1
 dans() { ip netns exec "$@"; }
 # Les ponts de Docker existent aussi sur le vrai NAS, et LiveKit les voit en réseau « host ».
 for pont in docker0:172.17.0.1/16 br-compose:172.18.0.1/16; do
-  ip -n nas link add "${pont%%:*}" type dummy
+  ip -n nas link add "${pont%%:*}" type bridge
   ip -n nas addr add "${pont#*:}" dev "${pont%%:*}"
   ip -n nas link set "${pont%%:*}" up
 done
