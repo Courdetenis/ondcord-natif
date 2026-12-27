@@ -266,7 +266,13 @@ impl Discussion {
         // Remplacer la tâche abandonne la recherche précédente.
         self.cherche = Some(cx.spawn(async move |vue, cx| {
             cx.background_executor().timer(RECHERCHE).await;
-            let page = client.rechercher(&mot, None, Some(salon), None).await;
+            let page = client
+                .rechercher(protocole::Recherche {
+                    texte: mot,
+                    salon: Some(salon),
+                    ..Default::default()
+                })
+                .await;
             let _ = vue.update(cx, |vue, cx| {
                 vue.cherche = None;
                 match page {

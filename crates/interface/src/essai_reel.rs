@@ -170,7 +170,13 @@ fn parcours(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
         let Ecran::Texte(salon) = e.ecran else { unreachable!() };
         (e.serveur, salon)
     });
-    let demande = protocole::CreationSalon { nom: "clips".into(), genre: GenreSalon::Texte };
+    let demande = protocole::CreationSalon {
+        nom: "clips".into(),
+        genre: GenreSalon::Texte,
+        categorie: None,
+        reserve_a: None,
+        places: None,
+    };
     drop(client.creer_salon(id, demande));
     attendre("salon", &a, cx, |e| e.salons_de(id, false).count() == 2);
     // Un ami arrive avec un code.

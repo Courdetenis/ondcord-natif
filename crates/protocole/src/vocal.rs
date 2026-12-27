@@ -61,4 +61,12 @@ pub struct AjoutSon {
     pub couleur: CouleurPad,
     pub debut_ms: u32,
     pub fin_ms: u32,
+    /// De 0 à [`SON_VOLUME_MAX`](crate::limites::SON_VOLUME_MAX), appliqué après la mise au volume
+    /// commun, sous le même plafond. 1 : volume commun.
+    #[serde(default = "volume_commun")]
+    pub volume: f32,
+}
+
+fn volume_commun() -> f32 {
+    1.
 }

@@ -24,6 +24,10 @@ pub enum MessageClient {
     Activite {
         activite: Option<String>,
     },
+    /// Dans une conversation privée où quelqu'un appelle.
+    RefuserAppel {
+        salon: IdSalon,
+    },
 }
 
 /// Ce que le serveur envoie par le WebSocket.
@@ -102,6 +106,18 @@ pub enum ContenuEvenement {
     SalonChange {
         salon: Salon,
     },
+    CategorieChange {
+        categorie: Categorie,
+    },
+    /// Ses salons remontent au-dessus des catégories.
+    CategorieSupprimee {
+        serveur: IdServeur,
+        categorie: IdCategorie,
+    },
+    /// Le sien seulement. Tout vide : revenu au réglage de départ.
+    ReglageChange {
+        reglage: ReglageNotification,
+    },
     SalonSupprime {
         serveur: IdServeur,
         salon: IdSalon,
@@ -148,6 +164,15 @@ pub enum Ephemere {
         son: IdSon,
         par: IdUtilisateur,
     },
+    /// Sonne tant que `par` est seul en vocal dans cette conversation privée.
+    AppelEntrant {
+        salon: IdSalon,
+        par: IdUtilisateur,
+    },
+    AppelRefuse {
+        salon: IdSalon,
+        par: IdUtilisateur,
+    },
 }
 
 /// Tout ce qu'il faut pour afficher l'application, messages exceptés.
@@ -160,6 +185,7 @@ pub struct EtatComplet {
     pub relations: Vec<Relation>,
     pub serveurs: Vec<Serveur>,
     pub membres: Vec<Membre>,
+    pub categories: Vec<Categorie>,
     pub salons: Vec<Salon>,
     pub conversations: Vec<ConversationPrivee>,
     pub lectures: Vec<Lecture>,
@@ -167,6 +193,7 @@ pub struct EtatComplet {
     #[serde(default)]
     pub autocollants: Vec<Autocollant>,
     pub vocaux: Vec<PresenceVocale>,
+    pub reglages: Vec<ReglageNotification>,
 }
 
 #[cfg(test)]
@@ -184,6 +211,9 @@ mod tests {
                     nom: "Le Canapé".into(),
                     genre: GenreSalon::Vocal { decor: Decor::Salon },
                     position: 0,
+                    categorie: Some(IdCategorie(2)),
+                    reserve_a: None,
+                    places: Some(4),
                 },
             },
         });
@@ -206,5 +236,17 @@ mod tests {
         let erreur: Erreur =
             serde_json::from_str(r#"{"code":"nouveau_code","message":"x"}"#).unwrap();
         assert_eq!(erreur.code, CodeErreur::Interne);
+    }
+
+    #[test]
+    fn rouvrir_un_salon_n_est_pas_ne_rien_changer() {
+        let lire = |json| serde_json::from_str::<ModificationSalon>(json).unwrap();
+        assert_eq!(lire("{}").reserve_a, None);
+        assert_eq!(lire(r#"{"reserve_a":null}"#).reserve_a, Some(None));
+        let demande = ModificationSalon { reserve_a: Some(None), ..Default::default() };
+        let json = serde_json::to_string(&demande).unwrap();
+        assert_eq!(lire(&json).reserve_a, Some(None));
+        let json = serde_json::to_string(&ModificationSalon::default()).unwrap();
+        assert_eq!(lire(&json).reserve_a, None);
     }
 }

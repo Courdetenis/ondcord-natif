@@ -24,4 +24,22 @@ pub use serveur::*;
 pub use vocal::*;
 
 /// À augmenter à chaque changement incompatible. Le serveur refuse un client d'une autre version.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
+
+/// Distingue un champ absent d'un champ `null` : `None` ne change rien, `Some(None)` vide.
+mod double_option {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<T: Serialize, S: Serializer>(
+        valeur: &Option<Option<T>>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        valeur.as_ref().and_then(Option::as_ref).serialize(s)
+    }
+
+    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<Option<T>>, D::Error> {
+        Option::deserialize(d).map(Some)
+    }
+}

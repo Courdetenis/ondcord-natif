@@ -81,6 +81,7 @@ fn utilisateur(id: i64) -> Utilisateur {
         photo: None,
         presence: Presence::EnLigne,
         activite: Some("Essaie OndCord".into()),
+        statut: None,
         vu_le: None,
     }
 }
@@ -160,12 +161,17 @@ async fn etat(State(faux): Etat, entetes: HeaderMap) -> Result<Json<EtatComplet>
         relations: vec![],
         serveurs: vec![],
         membres: vec![],
+        categories: vec![],
+        reglages: vec![],
         salons: vec![Salon {
             id: SALON,
             serveur,
             nom: "général".into(),
             genre: GenreSalon::Texte,
             position: 0,
+            categorie: None,
+            reserve_a: None,
+            places: None,
         }],
         conversations: vec![],
         lectures: vec![],
@@ -602,7 +608,13 @@ async fn les_futurs_marchent_sans_tokio() {
             assert!(!client.session_gardee());
             let sans_session = client.creer_salon(
                 IdServeur(1),
-                CreationSalon { nom: "x".into(), genre: GenreSalon::Texte },
+                CreationSalon {
+                    nom: "x".into(),
+                    genre: GenreSalon::Texte,
+                    categorie: None,
+                    reserve_a: None,
+                    places: None,
+                },
             );
             assert_eq!(sans_session.await.unwrap_err().code, Some(CodeErreur::NonConnecte));
 
@@ -778,6 +790,9 @@ async fn ouverture_hors_ligne_puis_deconnexion() {
         nom: "créé après".into(),
         genre: GenreSalon::Texte,
         position: 1,
+        categorie: None,
+        reserve_a: None,
+        places: None,
     };
     let change = ContenuEvenement::SalonChange { salon: salon.clone() };
     banc.faux.publier(&mut banc.faux.donnees.lock().unwrap(), change);

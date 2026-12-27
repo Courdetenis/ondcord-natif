@@ -1,4 +1,4 @@
-use crate::{Horodatage, IdFichier, IdSalon, IdServeur, IdUtilisateur};
+use crate::{Horodatage, IdCategorie, IdFichier, IdSalon, IdServeur, IdUtilisateur};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -43,6 +43,17 @@ pub struct Membre {
     pub serveur: IdServeur,
     pub utilisateur: IdUtilisateur,
     pub role: Role,
+    #[serde(default)]
+    pub arrive_le: Horodatage,
+}
+
+/// Groupe de salons, repliable. L'état replié reste sur chaque ordinateur.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Categorie {
+    pub id: IdCategorie,
+    pub serveur: IdServeur,
+    pub nom: String,
+    pub position: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -67,6 +78,12 @@ pub struct Salon {
     pub nom: String,
     pub genre: GenreSalon,
     pub position: u32,
+    /// `None` : au-dessus des catégories.
+    pub categorie: Option<IdCategorie>,
+    /// Les seules personnes qui le voient, avec les administrateurs. `None` : tout le serveur.
+    pub reserve_a: Option<Vec<IdUtilisateur>>,
+    /// Places d'un salon vocal, de 1 à [`PERSONNES_EN_VOCAL`](crate::limites::PERSONNES_EN_VOCAL).
+    pub places: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,6 +107,17 @@ pub struct ModificationServeur {
 pub struct CreationSalon {
     pub nom: String,
     pub genre: GenreSalon,
+    #[serde(default)]
+    pub categorie: Option<IdCategorie>,
+    #[serde(default)]
+    pub reserve_a: Option<Vec<IdUtilisateur>>,
+    #[serde(default)]
+    pub places: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NomCategorie {
+    pub nom: String,
 }
 
 /// Les champs absents ne changent pas.
@@ -98,12 +126,56 @@ pub struct ModificationSalon {
     pub nom: Option<String>,
     /// Refusé pour un salon texte.
     pub decor: Option<Decor>,
+    pub places: Option<u32>,
+    /// Remplace [`Salon::reserve_a`] ; `Some(None)` rouvre le salon à tout le serveur.
+    #[serde(default, with = "crate::double_option", skip_serializing_if = "Option::is_none")]
+    pub reserve_a: Option<Option<Vec<IdUtilisateur>>>,
 }
 
-/// Tous les salons du serveur, dans le nouvel ordre.
+/// Toutes les catégories et tous les salons du serveur, dans le nouvel ordre.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OrdreSalons {
+    pub groupes: Vec<GroupeSalons>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupeSalons {
+    /// `None` seulement pour le premier groupe.
+    pub categorie: Option<IdCategorie>,
     pub salons: Vec<IdSalon>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NouveauProprietaire {
+    pub utilisateur: IdUtilisateur,
+}
+
+/// Quand prévenir. Au plus précis : le salon passe avant le serveur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NiveauNotification {
+    #[default]
+    Tout,
+    Mentions,
+    Rien,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type", content = "id", rename_all = "snake_case")]
+pub enum Cible {
+    Serveur(IdServeur),
+    Salon(IdSalon),
+}
+
+/// Réglage de notification d'une personne, suivi d'un ordinateur à l'autre.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReglageNotification {
+    pub cible: Cible,
+    /// `None` : comme le serveur pour un salon, tout pour un serveur.
+    pub niveau: Option<NiveauNotification>,
+    /// Silence jusqu'à cette heure. `i64::MAX` : sans fin.
+    pub silence_jusqu_a: Option<Horodatage>,
+    pub ignorer_tous: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

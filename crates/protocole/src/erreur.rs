@@ -13,6 +13,9 @@ pub enum CodeErreur {
     /// Aussi renvoyé quand la personne n'a pas le droit de savoir que la chose existe.
     Introuvable,
     PseudoPris,
+    EmailPris,
+    /// Code de confirmation faux ou périmé.
+    ConfirmationRefusee,
     InvitationInvalide,
     TropGros,
     FormatRefuse,
@@ -30,11 +33,11 @@ pub enum CodeErreur {
 impl CodeErreur {
     pub const fn statut_http(self) -> u16 {
         match self {
-            Self::Invalide => 422,
+            Self::Invalide | Self::ConfirmationRefusee => 422,
             Self::IdentifiantsRefuses | Self::NonConnecte => 401,
             Self::Interdit => 403,
             Self::Introuvable | Self::InvitationInvalide => 404,
-            Self::PseudoPris | Self::SoundboardPleine | Self::SalonPlein => 409,
+            Self::PseudoPris | Self::EmailPris | Self::SoundboardPleine | Self::SalonPlein => 409,
             Self::TropGros => 413,
             Self::FormatRefuse => 415,
             Self::VersionIncompatible => 426,

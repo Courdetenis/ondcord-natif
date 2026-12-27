@@ -138,6 +138,7 @@ impl CreerServeur {
                 serveur,
                 utilisateur: *id,
                 role: Role::Membre,
+                arrive_le: 0,
             }));
             salon
         });

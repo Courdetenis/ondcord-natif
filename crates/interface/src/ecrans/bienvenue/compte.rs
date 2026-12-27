@@ -206,7 +206,7 @@ impl Bienvenue {
         self.compte.verification = (self.compte.etat_pseudo == Pseudo::Verification).then(|| {
             cx.spawn(async move |vue, cx| {
                 cx.background_executor().timer(Duration::from_millis(300)).await;
-                let reponse = client.pseudo_libre(&adresse, &pseudo, &code).await;
+                let reponse = client.pseudo_libre(&adresse, &pseudo, Some(&code)).await;
                 let _ = vue.update(cx, |vue, cx| {
                     vue.compte.etat_pseudo = match reponse {
                         Ok(r) if r.libre => Pseudo::Libre,
@@ -240,7 +240,7 @@ impl Bienvenue {
         (self.compte.envoi, self.compte.erreur) = (true, None);
         self.etat.update(cx, |etat, _| etat.avis = None);
         let demande = Inscription {
-            invitation: code,
+            invitation: Some(code),
             pseudo,
             mot_de_passe: Secret(secret),
             email: (!email.is_empty()).then_some(email),
@@ -255,7 +255,9 @@ impl Bienvenue {
             let _ = vue.update_in(cx, |vue, window, cx| {
                 match reponse {
                     // Reste occupé : l'état du serveur mène au bonhomme.
-                    Ok(()) => vue
+                    // Le serveur demande de confirmer l'adresse : écran à venir.
+                    Ok(Some(_)) => {}
+                    Ok(None) => vue
                         .compte
                         .mot_de_passe
                         .update(cx, |champ, cx| champ.set_value("", window, cx)),

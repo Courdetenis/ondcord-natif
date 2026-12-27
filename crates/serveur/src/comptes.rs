@@ -16,7 +16,7 @@ use axum::{
 };
 use protocole::{
     ChangementMotDePasse, CodeErreur, Connexion, DisponibilitePseudo, EtatComplet, IdUtilisateur,
-    Inscription, ModificationProfil, Presence, Secret, Session, Utilisateur,
+    Inscription, ModificationProfil, Presence, ReponseInscription, Secret, Session, Utilisateur,
     limites::{
         DESCRIPTION_MAX, MOT_DE_PASSE_MAX, MOT_DE_PASSE_MIN, PSEUDO_MAX, PSEUDO_MIN, cle_pseudo,
         mot_de_passe_valide, pseudo_valide,
@@ -228,9 +228,10 @@ pub async fn inscription(
     State(etat): App,
     Ip(ip): Ip,
     Json(demande): Json<Inscription>,
-) -> Resultat<Json<Session>> {
+) -> Resultat<Json<ReponseInscription>> {
     etat.limites.compter(format!("inscription {ip}"), 20, CINQ_MINUTES)?;
-    let code = serveurs::code_valide(&etat, &etat.limites, &ip, &demande.invitation).await?;
+    let invitation = demande.invitation.unwrap_or_default();
+    let code = serveurs::code_valide(&etat, &etat.limites, &ip, &invitation).await?;
     exiger_identifiants(&demande.pseudo, &demande.mot_de_passe)?;
     let email = demande.email.as_deref().map(str::trim).filter(|e| !e.is_empty());
     if email.is_some_and(|e| e.len() > 254 || !e.contains('@') || e.contains(char::is_whitespace)) {
@@ -242,7 +243,7 @@ pub async fn inscription(
     serveurs::utiliser_code(&mut a, &code, id).await?;
     let session = ouvrir_session(&mut a, id).await?;
     a.valider().await?;
-    Ok(Json(session))
+    Ok(Json(ReponseInscription::Session(session)))
 }
 
 /// Le code d'invitation est exigé : sans lui, n'importe qui listerait les comptes.
@@ -411,6 +412,8 @@ pub async fn etat_complet(State(etat): App, moi: Moi) -> Resultat<Json<EtatCompl
     }
     Ok(Json(EtatComplet {
         moi: IdUtilisateur(moi),
+        categories: Vec::new(),
+        reglages: Vec::new(),
         utilisateurs: lire!("SELECT json FROM vus WHERE moi = ?"),
         relations: lire!("SELECT json FROM relations_json WHERE utilisateur = ?"),
         serveurs: lire!(

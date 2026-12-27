@@ -35,15 +35,55 @@ pub struct Utilisateur {
     pub photo: Option<IdFichier>,
     pub presence: Presence,
     pub activite: Option<String>,
+    /// Écrit par la personne, avec un émoji. Vide : pas de statut.
+    pub statut: Option<String>,
     pub vu_le: Option<Horodatage>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Inscription {
-    pub invitation: String,
+    /// Rejoint ce serveur en arrivant. Obligatoire seulement quand [`OptionsInscription::courriel`]
+    /// est faux : sans courriel à confirmer, le code reste la seule barrière.
+    #[serde(default)]
+    pub invitation: Option<String>,
     pub pseudo: String,
     pub mot_de_passe: Secret,
+    /// Obligatoire quand [`OptionsInscription::courriel`] est vrai.
     pub email: Option<String>,
+}
+
+/// Ce que ce serveur demande pour s'inscrire. Public.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct OptionsInscription {
+    /// Le serveur sait envoyer du courriel : adresse à confirmer, invitation facultative.
+    pub courriel: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReponseInscription {
+    /// Compte créé tout de suite.
+    Session(Session),
+    /// Un code à six chiffres est parti par courriel.
+    Confirmation(ConfirmationAttendue),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfirmationAttendue {
+    /// Identifie l'inscription en attente. À garder pour reprendre après une fermeture.
+    pub jeton: Secret,
+    pub expire_le: Horodatage,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfirmationCourriel {
+    pub jeton: Secret,
+    pub code: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenvoiCourriel {
+    pub jeton: Secret,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,6 +111,10 @@ pub struct ModificationProfil {
     pub description: Option<String>,
     pub bonhomme: Option<Bonhomme>,
     pub presence: Option<Presence>,
+    /// Avec `presence` : revient à « en ligne » à cette heure. Absent : jusqu'au prochain choix.
+    pub presence_jusqu_a: Option<Horodatage>,
+    /// Chaîne vide : efface le statut.
+    pub statut: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -106,4 +150,11 @@ pub struct Profil {
     pub utilisateur: Utilisateur,
     pub serveurs_en_commun: Vec<IdServeur>,
     pub amis_depuis: Option<Horodatage>,
+    /// Note privée de qui demande. Jamais envoyée à une autre personne.
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModificationNote {
+    pub note: String,
 }

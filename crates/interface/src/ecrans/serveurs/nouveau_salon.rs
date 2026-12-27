@@ -87,7 +87,10 @@ impl CreerSalon {
                 return;
             }
             self.erreur = None;
-            let demande = client.creer_salon(serveur, CreationSalon { nom, genre });
+            let demande = client.creer_salon(
+                serveur,
+                CreationSalon { nom, genre, categorie: None, reserve_a: None, places: None },
+            );
             return attendre(demande, cx, |vue, reponse, cx| match reponse {
                 Ok(salon) => vue.etat.update(cx, |etat, cx| {
                     let (id, texte) = (salon.id, salon.genre == GenreSalon::Texte);

@@ -507,6 +507,7 @@ impl AjoutSon {
                 debut_ms,
                 // L'arrondi ne doit pas dépasser les dix secondes.
                 fin_ms: ms(f.decoupe.1).min(debut_ms + SON_DUREE_MAX_MS),
+                volume: 1.,
             };
             let octets = lu.octets.to_vec();
             let demande = client.ajouter_son(etat.serveur_des_sons(), infos, octets);

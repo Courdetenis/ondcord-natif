@@ -301,6 +301,8 @@ async fn traiter(etat: &Etat, moi: Moi, message: MessageClient) -> Resultat<()> 
         MessageClient::EtatVocal { etat: nouveau } => {
             vocal::changer_etat(etat, moi.id, nouveau).await
         }
+        // Remplacé par la vraie réponse avec les appels privés.
+        MessageClient::RefuserAppel { .. } => Err(illisible()),
         MessageClient::JouerSon { son } => sons::jouer(etat, moi, son).await,
         MessageClient::Activite { activite } => {
             let activite = activite.map(|a| a.trim().to_owned()).filter(|a| !a.is_empty());

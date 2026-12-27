@@ -171,11 +171,41 @@ impl Client {
         ))
     }
 
-    pub fn inscription(&self, adresse: &str, demande: Inscription) -> Reponse<()> {
+    pub fn options_inscription(&self, adresse: &str) -> Reponse<OptionsInscription> {
+        let appel = Appel::new(Method::GET, &[&"inscription", &"options"]);
+        self.lancer(self.interieur.clone().appeler_public(adresse.into(), appel))
+    }
+
+    /// `None` : le compte est créé et la session ouverte. Sinon, un code est parti par courriel ;
+    /// finir avec [`Self::confirmer_inscription`].
+    pub fn inscription(
+        &self,
+        adresse: &str,
+        demande: Inscription,
+    ) -> Reponse<Option<ConfirmationAttendue>> {
+        self.lancer(
+            self.interieur.clone().inscrire(
+                adresse.into(),
+                Appel::new(Method::POST, &[&"inscription"]).json(&demande),
+            ),
+        )
+    }
+
+    pub fn confirmer_inscription(
+        &self,
+        adresse: &str,
+        demande: ConfirmationCourriel,
+    ) -> Reponse<()> {
         self.lancer(self.interieur.clone().ouvrir_session(
             adresse.into(),
-            Appel::new(Method::POST, &[&"inscription"]).json(&demande),
+            Appel::new(Method::POST, &[&"inscription", &"confirmation"]).json(&demande),
         ))
+    }
+
+    pub fn renvoyer_courriel(&self, adresse: &str, jeton: Secret) -> Reponse<()> {
+        let appel =
+            Appel::new(Method::POST, &[&"inscription", &"renvoi"]).json(&RenvoiCourriel { jeton });
+        self.lancer(self.interieur.clone().appeler_public(adresse.into(), appel))
     }
 
     /// Efface la session et le cache de cet ordinateur, même sans réseau.
@@ -188,14 +218,14 @@ impl Client {
         self.lancer(self.interieur.clone().appeler_public(adresse.into(), appel))
     }
 
+    /// `code` : obligatoire si le serveur n'envoie pas de courriel.
     pub fn pseudo_libre(
         &self,
         adresse: &str,
         pseudo: &str,
-        code: &str,
+        code: Option<&str>,
     ) -> Reponse<DisponibilitePseudo> {
-        let appel =
-            Appel::new(Method::GET, &[&"pseudos", &pseudo]).parametre("invitation", Some(code));
+        let appel = Appel::new(Method::GET, &[&"pseudos", &pseudo]).parametre("invitation", code);
         self.lancer(self.interieur.clone().appeler_public(adresse.into(), appel))
     }
 
@@ -223,11 +253,60 @@ impl Client {
         self.appeler(Appel::new(Method::DELETE, &[&"salons", &id.0]))
     }
 
-    /// Tous les salons du serveur, dans le nouvel ordre.
-    pub fn ordonner_salons(&self, serveur: IdServeur, salons: Vec<IdSalon>) -> Reponse<()> {
+    pub fn creer_categorie(&self, serveur: IdServeur, nom: String) -> Reponse<Categorie> {
+        self.appeler(
+            Appel::new(Method::POST, &[&"serveurs", &serveur.0, &"categories"])
+                .json(&NomCategorie { nom }),
+        )
+    }
+
+    pub fn renommer_categorie(&self, id: IdCategorie, nom: String) -> Reponse<()> {
+        self.appeler(Appel::new(Method::PATCH, &[&"categories", &id.0]).json(&NomCategorie { nom }))
+    }
+
+    /// Ses salons remontent au-dessus des catégories.
+    pub fn supprimer_categorie(&self, id: IdCategorie) -> Reponse<()> {
+        self.appeler(Appel::new(Method::DELETE, &[&"categories", &id.0]))
+    }
+
+    pub fn regler_notifications(&self, reglage: ReglageNotification) -> Reponse<()> {
+        self.appeler(Appel::new(Method::PUT, &[&"reglages"]).json(&reglage))
+    }
+
+    pub fn donner_propriete(&self, serveur: IdServeur, utilisateur: IdUtilisateur) -> Reponse<()> {
+        self.appeler(
+            Appel::new(Method::PUT, &[&"serveurs", &serveur.0, &"proprietaire"])
+                .json(&NouveauProprietaire { utilisateur }),
+        )
+    }
+
+    pub fn bannis(&self, serveur: IdServeur) -> Reponse<Vec<Utilisateur>> {
+        self.appeler(Appel::new(Method::GET, &[&"serveurs", &serveur.0, &"bannis"]))
+    }
+
+    /// Bannir exclut aussi. `banni` faux : la personne peut revenir avec un code.
+    pub fn bannir(
+        &self,
+        serveur: IdServeur,
+        utilisateur: IdUtilisateur,
+        banni: bool,
+    ) -> Reponse<()> {
+        let methode = if banni { Method::PUT } else { Method::DELETE };
+        self.appeler(Appel::new(methode, &[&"serveurs", &serveur.0, &"bannis", &utilisateur.0]))
+    }
+
+    pub fn noter(&self, id: IdUtilisateur, note: String) -> Reponse<()> {
+        self.appeler(
+            Appel::new(Method::PUT, &[&"utilisateurs", &id.0, &"note"])
+                .json(&ModificationNote { note }),
+        )
+    }
+
+    /// Toutes les catégories et tous les salons du serveur, dans le nouvel ordre.
+    pub fn ordonner_salons(&self, serveur: IdServeur, groupes: Vec<GroupeSalons>) -> Reponse<()> {
         self.appeler(
             Appel::new(Method::PUT, &[&"serveurs", &serveur.0, &"salons", &"ordre"])
-                .json(&OrdreSalons { salons }),
+                .json(&OrdreSalons { groupes }),
         )
     }
 
@@ -320,19 +399,25 @@ impl Client {
         self.appeler(Appel::new(Method::PUT, &[&"salons", &salon.0, &"lecture", &message.0]))
     }
 
-    pub fn rechercher(
-        &self,
-        texte: &str,
-        serveur: Option<IdServeur>,
-        salon: Option<IdSalon>,
-        avant: Option<IdMessage>,
-    ) -> Reponse<PageMessages> {
+    pub fn rechercher(&self, r: Recherche) -> Reponse<PageMessages> {
+        let contient = r.contient.map(|genre| match genre {
+            GenreContenu::Image => "image",
+            GenreContenu::Video => "video",
+            GenreContenu::Lien => "lien",
+            GenreContenu::Fichier => "fichier",
+        });
         self.appeler(
             Appel::new(Method::GET, &[&"recherche"])
-                .parametre("texte", Some(texte))
-                .parametre("serveur", serveur.map(|s| s.0))
-                .parametre("salon", salon.map(|s| s.0))
-                .parametre("avant", avant.map(|m| m.0)),
+                .parametre("texte", Some(r.texte))
+                .parametre("serveur", r.serveur.map(|s| s.0))
+                .parametre("salon", r.salon.map(|s| s.0))
+                .parametre("avant", r.avant.map(|m| m.0))
+                .parametre("auteur", r.auteur.map(|u| u.0))
+                .parametre("mentionne", r.mentionne.map(|u| u.0))
+                .parametre("contient", contient)
+                .parametre("depuis", r.depuis)
+                .parametre("jusqu_a", r.jusqu_a)
+                .parametre("epingle", r.epingle),
         )
     }
 

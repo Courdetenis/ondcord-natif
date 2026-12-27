@@ -18,6 +18,7 @@ identifiant!(
     IdMessage,
     IdSon,
     IdAutocollant,
+    IdCategorie,
 );
 
 /// Empreinte SHA-256 du contenu, en hexadécimal. Sert aussi de nom de fichier sur le serveur.

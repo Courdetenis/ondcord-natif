@@ -132,7 +132,7 @@ impl Inviter {
         let Some(client) = etat.client.clone() else {
             let (serveur, role) = (self.serveur, Role::Membre);
             return self.etat.update(cx, |etat, cx| {
-                etat.membres.push(Membre { serveur, utilisateur: id, role });
+                etat.membres.push(Membre { serveur, utilisateur: id, role, arrive_le: 0 });
                 cx.notify();
             });
         };

@@ -597,6 +597,7 @@ impl Render for Application {
                 div().absolute().right(e(5.)).bottom(e(22.)).child(p)
             }))
             .children(superposee)
+            .child(menu::Menu::de(window, cx))
             .children(bords(window))
     }
 }

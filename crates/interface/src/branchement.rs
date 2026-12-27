@@ -101,6 +101,7 @@ pub(crate) fn recevoir(etat: &Entity<Etat>, nouvelle: Nouvelle, cx: &mut App) {
         Nouvelle::Ephemere(Ephemere::SonJoue { salon, son, par }) => {
             etat.update(cx, |etat, cx| etat.son_joue(salon, son, par, cx));
         }
+        Nouvelle::Ephemere(Ephemere::AppelEntrant { .. } | Ephemere::AppelRefuse { .. }) => {}
         Nouvelle::Liaison(liaison) => etat.update(cx, |etat, cx| {
             if etat.liaison != Some(liaison) {
                 etat.liaison = Some(liaison);
@@ -287,6 +288,8 @@ impl Etat {
         self.serveurs = complet.serveurs;
         self.membres = complet.membres;
         self.salons = complet.salons;
+        self.categories = complet.categories;
+        self.reglages = complet.reglages;
         self.sons = complet.sons;
         self.autocollants = complet.autocollants;
         self.conversations = complet.conversations;
@@ -354,6 +357,21 @@ impl Etat {
                 self.presents.retain(|p| p.id != utilisateur || !ici.contains(&p.salon));
             }
             C::SalonChange { salon } => self.ajouter_salon(salon),
+            C::CategorieChange { categorie } => {
+                self.categories.retain(|c| c.id != categorie.id);
+                self.categories.push(categorie);
+                self.categories.sort_by_key(|c| c.position);
+            }
+            C::CategorieSupprimee { categorie, .. } => {
+                self.categories.retain(|c| c.id != categorie);
+                for salon in self.salons.iter_mut().filter(|s| s.categorie == Some(categorie)) {
+                    salon.categorie = None;
+                }
+            }
+            C::ReglageChange { reglage } => {
+                self.reglages.retain(|r| r.cible != reglage.cible);
+                self.reglages.push(reglage);
+            }
             C::SalonSupprime { salon, .. } => self.salons.retain(|s| s.id != salon),
             C::VocalRejoint { presence } | C::VocalChange { presence } => self.asseoir(presence),
             C::VocalQuitte { salon, utilisateur } => {
@@ -529,6 +547,7 @@ mod tests {
             photo: None,
             presence: Presence::EnLigne,
             activite: None,
+            statut: None,
             vu_le: None,
         }
     }
@@ -538,7 +557,16 @@ mod tests {
     }
 
     fn salon(id: IdSalon, serveur: IdServeur, position: u32, genre: GenreSalon) -> Salon {
-        Salon { id, serveur, nom: format!("s{}", id.0), genre, position }
+        Salon {
+            id,
+            serveur,
+            nom: format!("s{}", id.0),
+            genre,
+            position,
+            categorie: None,
+            reserve_a: None,
+            places: None,
+        }
     }
 
     fn message(id: i64, salon: IdSalon, auteur: IdUtilisateur, texte: &str) -> Message {
@@ -572,6 +600,8 @@ mod tests {
             relations: Vec::new(),
             serveurs: Vec::new(),
             membres: Vec::new(),
+            categories: Vec::new(),
+            reglages: Vec::new(),
             salons: Vec::new(),
             conversations: Vec::new(),
             lectures: Vec::new(),
@@ -583,7 +613,8 @@ mod tests {
 
     fn complet() -> EtatComplet {
         let vocal = GenreSalon::Vocal { decor: Decor::Salon };
-        let membre = |serveur, utilisateur, role| Membre { serveur, utilisateur, role };
+        let membre =
+            |serveur, utilisateur, role| Membre { serveur, utilisateur, role, arrive_le: 0 };
         EtatComplet {
             utilisateurs: vec![personne(MOI, "Moi"), personne(ZOE, "Zoé")],
             relations: vec![Relation { avec: ZOE, etat: EtatRelation::Ami, depuis: 1 }],
@@ -694,7 +725,8 @@ mod tests {
     #[gpui_kit::test]
     fn membres_roles_et_presences(cx: &mut TestAppContext) {
         let etat = rempli(complet(), cx);
-        let membre = Membre { serveur: S, utilisateur: ZOE, role: Role::Administrateur };
+        let membre =
+            Membre { serveur: S, utilisateur: ZOE, role: Role::Administrateur, arrive_le: 0 };
         suivre(&etat, ContenuEvenement::MembreChange { membre }, cx);
         assert_eq!(etat.read_with(cx, |e, _| e.role(S, ZOE)), Some(Role::Administrateur));
 

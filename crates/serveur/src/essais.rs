@@ -383,7 +383,11 @@ async fn droits_de_chaque_route() {
         ("PATCH", format!("/serveurs/{serveur}/membres/{b}"), json!({"role": "administrateur"})),
         ("DELETE", format!("/serveurs/{serveur}/membres/{b}"), Value::Null),
         ("POST", format!("/serveurs/{serveur}/salons"), salon),
-        ("PUT", format!("/serveurs/{serveur}/salons/ordre"), json!({"salons": [vocal, texte]})),
+        (
+            "PUT",
+            format!("/serveurs/{serveur}/salons/ordre"),
+            json!({"groupes": [{"categorie": null, "salons": [vocal, texte]}]}),
+        ),
         ("PATCH", format!("/salons/{texte}"), json!({"nom": "x"})),
         ("DELETE", format!("/salons/{vocal}"), Value::Null),
         ("GET", format!("/salons/{texte}/messages"), Value::Null),
@@ -513,7 +517,7 @@ async fn evenements_reserves_aux_membres() {
             json!({"nom": "clips", "genre": {"type": "texte"}}),
         )
         .await);
-    let ordre = json!({"salons": [vocal, salon.id, texte]});
+    let ordre = json!({"groupes": [{"categorie": null, "salons": [vocal, salon.id, texte]}]});
     reussi(e.faire(&alice, "PUT", &format!("/serveurs/{serveur}/salons/ordre"), ordre).await);
     reussi(e.faire(&alice, "DELETE", &format!("/salons/{}", salon.id.0), Value::Null).await);
     reussi(
@@ -780,8 +784,9 @@ async fn connexion_et_inscription() {
     ] {
         refuse(e.jeton("POST", "/inscription", "", demande).await, refus);
     }
-    let session: Session =
+    let reponse =
         lu(e.jeton("POST", "/inscription", "", inscription("nono", &mot_de_passe, &code)).await);
+    let ReponseInscription::Session(session) = reponse else { panic!("{reponse:?}") };
     let nono = Personne { id: session.utilisateur.id.0, jeton: session.jeton.0 };
     let etat = e.etat_de(&nono).await;
     assert_eq!((etat.serveurs.len(), etat.membres.len(), etat.utilisateurs.len()), (1, 2, 2));
@@ -879,7 +884,11 @@ async fn roles() {
         ),
         ("PATCH", format!("/salons/{texte}"), json!({"nom": "x"})),
         ("DELETE", format!("/salons/{vocal}"), Value::Null),
-        ("PUT", format!("/serveurs/{serveur}/salons/ordre"), json!({"salons": [vocal, texte]})),
+        (
+            "PUT",
+            format!("/serveurs/{serveur}/salons/ordre"),
+            json!({"groupes": [{"categorie": null, "salons": [vocal, texte]}]}),
+        ),
     ] {
         let reponse = e.faire(&membre, methode, &chemin, corps).await;
         refuse(reponse, CodeErreur::Interdit);
@@ -998,10 +1007,25 @@ async fn salons_et_messages() {
 
     let ordre = format!("/serveurs/{serveur}/salons/ordre");
     for mauvais in [json!([texte]), json!([texte, texte]), json!([texte, vocal, 99])] {
-        let reponse = e.faire(&alice, "PUT", &ordre, json!({"salons": mauvais})).await;
+        let reponse = e
+            .faire(
+                &alice,
+                "PUT",
+                &ordre,
+                json!({"groupes": [{"categorie": null, "salons": mauvais}]}),
+            )
+            .await;
         refuse(reponse, CodeErreur::Invalide);
     }
-    reussi(e.faire(&alice, "PUT", &ordre, json!({"salons": [vocal, texte]})).await);
+    reussi(
+        e.faire(
+            &alice,
+            "PUT",
+            &ordre,
+            json!({"groupes": [{"categorie": null, "salons": [vocal, texte]}]}),
+        )
+        .await,
+    );
     let salons = e.etat_de(&bob).await.salons;
     assert_eq!(salons.iter().map(|s| s.id.0).collect::<Vec<_>>(), [vocal, texte]);
     let decor = json!({"decor": "campement"});
@@ -2108,7 +2132,13 @@ async fn de_bout_en_bout_avec_le_vrai_client() {
         inviter: vec![],
     };
     let ici = alice.client.creer_serveur(demande).await.unwrap();
-    let demande = |nom: &str, genre| CreationSalon { nom: nom.into(), genre };
+    let demande = |nom: &str, genre| CreationSalon {
+        nom: nom.into(),
+        genre,
+        categorie: None,
+        reserve_a: None,
+        places: None,
+    };
     let texte = alice.client.creer_salon(ici.id, demande("clips", GenreSalon::Texte));
     let texte = texte.await.unwrap().id;
     let genre = GenreSalon::Vocal { decor: Decor::Campement };
@@ -2120,10 +2150,10 @@ async fn de_bout_en_bout_avec_le_vrai_client() {
     let mut bob = Poste::ouvrir(e.donnees.join("bob"), Arc::default());
     let code = &invitation.code;
     assert_eq!(bob.client.apercu_invitation(adresse, code).await.unwrap().serveur, "Raclette");
-    assert!(!bob.client.pseudo_libre(adresse, "Alice", code).await.unwrap().libre);
-    assert!(bob.client.pseudo_libre(adresse, "bob", code).await.unwrap().libre);
+    assert!(!bob.client.pseudo_libre(adresse, "Alice", Some(code)).await.unwrap().libre);
+    assert!(bob.client.pseudo_libre(adresse, "bob", Some(code)).await.unwrap().libre);
     let demande = Inscription {
-        invitation: code.clone(),
+        invitation: Some(code.clone()),
         pseudo: "bob".into(),
         mot_de_passe: mdp.clone(),
         email: None,
@@ -2159,7 +2189,15 @@ async fn de_bout_en_bout_avec_le_vrai_client() {
     alice.attendre(|n| matches!(n, Nouvelle::Ephemere(_)).then_some(())).await;
     let acces = bob.client.acces_vocal(vocal).await.unwrap();
     assert_eq!(acces.url, "wss://voix.exemple.fr");
-    let trouve = bob.client.rechercher("COUCOU", Some(ici.id), None, None).await.unwrap();
+    let trouve = bob
+        .client
+        .rechercher(Recherche {
+            texte: "COUCOU".into(),
+            serveur: Some(ici.id),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
     assert_eq!(trouve.messages.len(), 1);
     let photo = image(image::ImageFormat::Png);
     let piece = alice.client.envoyer_fichier("photo d'été.png", photo).await.unwrap();

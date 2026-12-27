@@ -11,9 +11,10 @@ use client_reseau::{Client, Liaison};
 use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Task, WeakEntity, Window};
 use media_api::InfosEncodeur;
 use protocole::{
-    Autocollant, Bonhomme, ConversationPrivee, Decor, EtatRelation, GenreSalon, Horodatage,
-    IdFichier, IdSalon, IdServeur, IdUtilisateur, ImageServeur, Membre, ModificationProfil,
-    Presence, Relation, Role, Salon, Serveur, Son, Utilisateur,
+    Autocollant, Bonhomme, Categorie, ConversationPrivee, Decor, EtatRelation, GenreSalon,
+    GroupeSalons, Horodatage, IdFichier, IdSalon, IdServeur, IdUtilisateur, ImageServeur, Membre,
+    ModificationProfil, Presence, ReglageNotification, Relation, Role, Salon, Serveur, Son,
+    Utilisateur,
 };
 
 use crate::{
@@ -126,6 +127,9 @@ pub struct Etat {
     /// Serveur montré dans la colonne.
     pub serveur: IdServeur,
     pub salons: Vec<Salon>,
+    /// Rangées par position, tous serveurs mêlés.
+    pub(crate) categories: Vec<Categorie>,
+    pub(crate) reglages: Vec<ReglageNotification>,
     /// Messages non lus, par salon.
     pub non_lus: Vec<(IdSalon, u32)>,
     pub presents: Vec<Present>,
@@ -175,6 +179,8 @@ impl Etat {
             membres: Vec::new(),
             serveur,
             salons: Vec::new(),
+            categories: Vec::new(),
+            reglages: Vec::new(),
             non_lus: Vec::new(),
             presents: Vec::new(),
             vocal: None,
@@ -363,6 +369,22 @@ impl Etat {
         self.salons.iter().filter(move |s| {
             s.serveur == serveur && matches!(s.genre, GenreSalon::Vocal { .. }) == vocaux
         })
+    }
+
+    /// `salons` rangés par catégorie, dans leur ordre : ce qu'attend `ordonner_salons`.
+    pub(crate) fn groupes(&self, serveur: IdServeur, salons: &[Salon]) -> Vec<GroupeSalons> {
+        let categories = self.categories.iter().filter(|c| c.serveur == serveur).map(|c| c.id);
+        std::iter::once(None)
+            .chain(categories.map(Some))
+            .map(|categorie| GroupeSalons {
+                categorie,
+                salons: salons
+                    .iter()
+                    .filter(|s| s.serveur == serveur && s.categorie == categorie)
+                    .map(|s| s.id)
+                    .collect(),
+            })
+            .collect()
     }
 
     /// Le serveur dont on montre la soundboard : celui du salon vocal, ou de la page ouverte.

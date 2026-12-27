@@ -141,7 +141,8 @@ async fn ajouter_membre(a: &mut Action, serveur: i64, id: i64, role: Role) -> Re
     for contenu in &contenus {
         a.publier(Cible::Membre(serveur, id), contenu).await?;
     }
-    let membre = Membre { serveur: IdServeur(serveur), utilisateur: IdUtilisateur(id), role };
+    let membre =
+        Membre { serveur: IdServeur(serveur), utilisateur: IdUtilisateur(id), role, arrive_le: 0 };
     a.publier(Cible::Serveur(serveur), &C::MembreChange { membre }).await
 }
 
@@ -265,8 +266,12 @@ pub async fn changer_role(
             .bind(utilisateur)
             .execute(&mut *a)
             .await?;
-        let membre =
-            Membre { serveur: IdServeur(serveur), utilisateur: IdUtilisateur(utilisateur), role };
+        let membre = Membre {
+            serveur: IdServeur(serveur),
+            utilisateur: IdUtilisateur(utilisateur),
+            role,
+            arrive_le: 0,
+        };
         a.publier(Cible::Serveur(serveur), &ContenuEvenement::MembreChange { membre }).await?;
     }
     a.valider().await?;
@@ -622,12 +627,13 @@ pub async fn ordonner_salons(
     exiger(&mut a, serveur, moi, Role::Administrateur).await?;
     let sql = "SELECT json FROM salons_json WHERE serveur = ?";
     let salons: Vec<Salon> = liste(&mut a, sql, &[serveur]).await?;
-    let recus: BTreeSet<_> = demande.salons.iter().copied().collect();
-    if demande.salons.len() != salons.len() || !salons.iter().all(|s| recus.contains(&s.id)) {
+    let ordre: Vec<_> = demande.groupes.into_iter().flat_map(|g| g.salons).collect();
+    let recus: BTreeSet<_> = ordre.iter().copied().collect();
+    if ordre.len() != salons.len() || !salons.iter().all(|s| recus.contains(&s.id)) {
         return refus(CodeErreur::Invalide, "La liste des salons a changé. Réessaie.");
     }
     for mut salon in salons {
-        let place = demande.salons.iter().position(|s| *s == salon.id).unwrap_or_default();
+        let place = ordre.iter().position(|s| *s == salon.id).unwrap_or_default();
         let place = u32::try_from(place)?;
         if salon.position != place {
             sqlx::query("UPDATE salons SET position = ? WHERE id = ?")

@@ -240,5 +240,6 @@ pub async fn profil(State(etat): App, moi: Moi, Path(id): Path<i64>) -> Resultat
         utilisateur,
         serveurs_en_commun: liste(&mut cx, communs, &[moi.id, id]).await?,
         amis_depuis: relation.filter(|r| r.etat == EtatRelation::Ami).map(|r| r.depuis),
+        note: String::new(),
     }))
 }

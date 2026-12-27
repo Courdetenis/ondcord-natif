@@ -41,7 +41,16 @@ pub(super) fn ajouter_salon(
 ) -> IdSalon {
     let id = IdSalon(etat.salons.iter().map(|s| s.id.0).max().unwrap_or(0) + 1);
     let position = etat.salons.iter().filter(|s| s.serveur == serveur).count() as u32;
-    etat.salons.push(Salon { id, serveur, nom, genre, position });
+    etat.salons.push(Salon {
+        id,
+        serveur,
+        nom,
+        genre,
+        position,
+        categorie: None,
+        reserve_a: None,
+        places: None,
+    });
     id
 }
 
@@ -55,7 +64,7 @@ pub(super) fn ajouter_serveur(
 ) -> (IdServeur, IdSalon) {
     let id = IdServeur(etat.serveurs.iter().map(|s| s.id.0).max().unwrap_or(0) + 1);
     etat.serveurs.push(Serveur { id, nom, image, ambiance });
-    etat.membres.push(Membre { serveur: id, utilisateur: etat.moi, role });
+    etat.membres.push(Membre { serveur: id, utilisateur: etat.moi, role, arrive_le: 0 });
     let texte = ajouter_salon(etat, id, "général".into(), GenreSalon::Texte);
     ajouter_salon(etat, id, "Le salon".into(), GenreSalon::Vocal { decor: Decor::Salon });
     (id, texte)

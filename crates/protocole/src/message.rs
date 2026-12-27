@@ -28,8 +28,10 @@ pub struct Message {
     pub id: IdMessage,
     pub salon: IdSalon,
     pub auteur: IdUtilisateur,
-    /// Markdown simple. Une mention s'écrit `<@identifiant>`.
+    /// Markdown simple. Une mention s'écrit `<@identifiant>` ; `<@tous>` et `<@ici>` appellent tous
+    /// les membres, ou ceux qui sont connectés.
     pub texte: String,
+    /// Les personnes appelées, `<@tous>` et `<@ici>` déjà traduits.
     pub mentions: Vec<IdUtilisateur>,
     pub reponse_a: Option<IdMessage>,
     pub pieces_jointes: Vec<PieceJointe>,
@@ -118,6 +120,41 @@ pub struct PageGifs {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CleGifs {
     pub cle: Secret,
+}
+
+/// Ce que contient un message cherché.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GenreContenu {
+    Image,
+    Video,
+    Lien,
+    Fichier,
+}
+
+/// Paramètres de `GET /recherche`. Le texte peut être vide si un filtre est posé.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Recherche {
+    pub texte: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub serveur: Option<IdServeur>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub salon: Option<IdSalon>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avant: Option<IdMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auteur: Option<IdUtilisateur>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mentionne: Option<IdUtilisateur>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contient: Option<GenreContenu>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub depuis: Option<Horodatage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jusqu_a: Option<Horodatage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub epingle: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

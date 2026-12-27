@@ -199,7 +199,30 @@ impl Interieur {
         let base = adresse(&lieu)?;
         let _une_seule = self.connexion.lock().await;
         let ouverte: protocole::Session = self.http.appeler(&base, None, appel).await?;
+        self.garder_session(base, ouverte).await
+    }
 
+    pub async fn inscrire(
+        self: Arc<Self>,
+        lieu: String,
+        appel: Appel,
+    ) -> Result<Option<ConfirmationAttendue>, Echec> {
+        let base = adresse(&lieu)?;
+        let _une_seule = self.connexion.lock().await;
+        match self.http.appeler(&base, None, appel).await? {
+            ReponseInscription::Session(ouverte) => {
+                self.garder_session(base, ouverte).await.map(|()| None)
+            }
+            ReponseInscription::Confirmation(attendue) => Ok(Some(attendue)),
+        }
+    }
+
+    /// À appeler avec le verrou `connexion`.
+    async fn garder_session(
+        self: &Arc<Self>,
+        base: Url,
+        ouverte: protocole::Session,
+    ) -> Result<(), Echec> {
         let nom = format!("{PREFIXE_COMPTE}{:016x}", hasard());
         let (session, signaux) = Session::new(&self.racine, nom.clone(), base.clone());
         creer_dossier(&session.dossier.join("fichiers")).map_err(|e| {
@@ -699,7 +722,9 @@ fn retenir(
         MessageClient::Bonjour { .. } => return None,
         MessageClient::EtatVocal { .. } => *vocal = Some(signal),
         MessageClient::Activite { .. } => *activite = Some(signal),
-        MessageClient::EntrainDEcrire { .. } | MessageClient::JouerSon { .. } => {}
+        MessageClient::EntrainDEcrire { .. }
+        | MessageClient::JouerSon { .. }
+        | MessageClient::RefuserAppel { .. } => {}
     }
     Some(envoi)
 }
@@ -746,6 +771,14 @@ fn appliquer(etat: &mut EtatComplet, contenu: &ContenuEvenement) -> bool {
         }
         SalonChange { salon } => mettre(&mut etat.salons, salon, |s| s.id),
         SalonSupprime { salon, .. } => etat.salons.retain(|s| s.id != *salon),
+        CategorieChange { categorie } => mettre(&mut etat.categories, categorie, |c| c.id),
+        CategorieSupprimee { categorie, .. } => {
+            etat.categories.retain(|c| c.id != *categorie);
+            for salon in etat.salons.iter_mut().filter(|s| s.categorie == Some(*categorie)) {
+                salon.categorie = None;
+            }
+        }
+        ReglageChange { reglage } => mettre(&mut etat.reglages, reglage, |r| r.cible),
         SonChange { son } => mettre(&mut etat.sons, son, |s| s.id),
         SonSupprime { son, .. } => etat.sons.retain(|s| s.id != *son),
         AutocollantChange { autocollant } => mettre(&mut etat.autocollants, autocollant, |a| a.id),

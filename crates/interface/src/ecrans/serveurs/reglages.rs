@@ -270,7 +270,16 @@ impl ReglagesServeur {
                 if let Some(client) = self.client(cx) {
                     self.erreur = None;
                     let saisi = self.nouveau_salon.read(cx).value();
-                    let demande = client.creer_salon(serveur, CreationSalon { nom, genre });
+                    let demande = client.creer_salon(
+                        serveur,
+                        CreationSalon {
+                            nom,
+                            genre,
+                            categorie: None,
+                            reserve_a: None,
+                            places: None,
+                        },
+                    );
                     return attendre_dans(demande, window, cx, move |v, reponse, window, cx| {
                         match reponse {
                             Ok(salon) => {
@@ -303,7 +312,7 @@ impl ReglagesServeur {
         match nom_valide(&self.renommage.read(cx).value()) {
             Ok(nom) if self.client(cx).is_some() => {
                 let Some(client) = self.client(cx) else { return };
-                let demande = ModificationSalon { nom: Some(nom), decor: None };
+                let demande = ModificationSalon { nom: Some(nom), ..Default::default() };
                 self.demander(client.modifier_salon(id, demande), cx, move |v, (), _| {
                     if v.renomme == Some(id) {
                         v.renomme = None;
@@ -395,8 +404,8 @@ impl ReglagesServeur {
         let mut salons = self.etat.read(cx).salons.clone();
         deplacer_salon(&mut salons, id, cible);
         salons.retain(|s| s.serveur == self.serveur);
-        let ordre = salons.iter().map(|s| s.id).collect();
-        self.demander(client.ordonner_salons(self.serveur, ordre), cx, |_, (), _| {});
+        let groupes = self.etat.read(cx).groupes(self.serveur, &salons);
+        self.demander(client.ordonner_salons(self.serveur, groupes), cx, |_, (), _| {});
     }
 
     fn retirer_salon(&mut self, id: IdSalon, cx: &mut Context<Self>) {

@@ -8,6 +8,7 @@ mod commandes;
 mod conteneurs;
 mod image;
 mod liste;
+pub mod menu;
 mod message;
 mod modale;
 pub(crate) mod mouvement;

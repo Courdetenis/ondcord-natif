@@ -37,6 +37,7 @@ pub(crate) fn etat() -> Etat {
                 photo: None,
                 presence,
                 activite: Some(activite.into()),
+                statut: None,
                 vu_le: None,
             }
         };
@@ -125,6 +126,9 @@ pub(crate) fn etat() -> Etat {
                 nom: (*nom).into(),
                 genre: *genre,
                 position: position as u32,
+                categorie: None,
+                reserve_a: None,
+                places: None,
             });
         }
     };
@@ -171,7 +175,7 @@ pub(crate) fn etat() -> Etat {
             (FEU, ALEXIS, Role::Proprietaire),
             (CINE, ALEXIS, Role::Proprietaire),
         ]
-        .map(|(serveur, utilisateur, role)| Membre { serveur, utilisateur, role })
+        .map(|(serveur, utilisateur, role)| Membre { serveur, utilisateur, role, arrive_le: 0 })
         .to_vec(),
         salons,
         non_lus: vec![(IdSalon(2), 3), (IdSalon(8), 5)],

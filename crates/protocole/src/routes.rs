@@ -10,8 +10,11 @@
 //! | `POST /webhooks/livekit` (hors préfixe, signé) | | `200` |
 //! | `GET /ws` | | WebSocket, [`MessageClient`](crate::MessageClient) et [`MessageServeur`](crate::MessageServeur) |
 //! | `GET /invitations/{code}` (public) | | [`ApercuInvitation`](crate::ApercuInvitation) |
-//! | `GET /pseudos/{pseudo}?invitation={code}` (public) | | [`DisponibilitePseudo`](crate::DisponibilitePseudo) |
-//! | `POST /inscription` (public) | [`Inscription`](crate::Inscription) | [`Session`](crate::Session) |
+//! | `GET /pseudos/{pseudo}?invitation={code}` (public ; code facultatif si le serveur envoie du courriel) | | [`DisponibilitePseudo`](crate::DisponibilitePseudo) |
+//! | `GET /inscription/options` (public) | | [`OptionsInscription`](crate::OptionsInscription) |
+//! | `POST /inscription` (public) | [`Inscription`](crate::Inscription) | [`ReponseInscription`](crate::ReponseInscription) |
+//! | `POST /inscription/confirmation` (public) | [`ConfirmationCourriel`](crate::ConfirmationCourriel) | [`Session`](crate::Session) |
+//! | `POST /inscription/renvoi` (public) | [`RenvoiCourriel`](crate::RenvoiCourriel) | |
 //! | `POST /connexion` (public) | [`Connexion`](crate::Connexion) | [`Session`](crate::Session) |
 //! | `DELETE /session` | | |
 //! | `GET /etat` | | [`EtatComplet`](crate::EtatComplet) |
@@ -19,6 +22,7 @@
 //! | `PUT /moi/mot-de-passe` | [`ChangementMotDePasse`](crate::ChangementMotDePasse) | |
 //! | `PUT /moi/photo`, `DELETE /moi/photo` | octets de l'image | [`Utilisateur`](crate::Utilisateur) |
 //! | `GET /utilisateurs/{id}` | | [`Profil`](crate::Profil) |
+//! | `PUT /utilisateurs/{id}/note` | [`ModificationNote`](crate::ModificationNote) | |
 //! | `POST /amis` | [`DemandeAmi`](crate::DemandeAmi) | [`Relation`](crate::Relation) |
 //! | `PUT /amis/{id}` (accepter), `DELETE /amis/{id}` (refuser, retirer) | | |
 //! | `PUT /blocages/{id}`, `DELETE /blocages/{id}` | | |
@@ -30,6 +34,12 @@
 //! | `POST /invitations/{code}` (rejoindre) | | [`Serveur`](crate::Serveur) |
 //! | `PATCH /serveurs/{id}/membres/{utilisateur}` | [`ChangementRole`](crate::ChangementRole) | |
 //! | `DELETE /serveurs/{id}/membres/{utilisateur}` (exclure, quitter) | | |
+//! | `PUT /serveurs/{id}/proprietaire` | [`NouveauProprietaire`](crate::NouveauProprietaire) | |
+//! | `GET /serveurs/{id}/bannis` | | `Vec<Utilisateur>` |
+//! | `PUT /serveurs/{id}/bannis/{utilisateur}`, `DELETE` idem | | |
+//! | `PUT /reglages` | [`ReglageNotification`](crate::ReglageNotification) | |
+//! | `POST /serveurs/{id}/categories` | [`NomCategorie`](crate::NomCategorie) | [`Categorie`](crate::Categorie) |
+//! | `PATCH /categories/{id}`, `DELETE /categories/{id}` | [`NomCategorie`](crate::NomCategorie) | |
 //! | `POST /serveurs/{id}/salons` | [`CreationSalon`](crate::CreationSalon) | [`Salon`](crate::Salon) |
 //! | `PUT /serveurs/{id}/salons/ordre` | [`OrdreSalons`](crate::OrdreSalons) | |
 //! | `PATCH /salons/{id}`, `DELETE /salons/{id}` | [`ModificationSalon`](crate::ModificationSalon) | |
@@ -40,11 +50,11 @@
 //! | `PUT /messages/{id}/reactions/{symbole}`, `DELETE` idem | | |
 //! | `PUT` ou `DELETE /messages/{id}/epingle` | | |
 //! | `PUT /salons/{id}/lecture/{message}` | | |
-//! | `GET /recherche?texte={t}&serveur={id}&salon={id}&avant={message}` | | [`PageMessages`](crate::PageMessages) |
+//! | `GET /recherche?…` ([`Recherche`](crate::Recherche) en paramètres) | | [`PageMessages`](crate::PageMessages) |
 //! | `POST /fichiers?nom={nom}` | octets du fichier | [`PieceJointe`](crate::PieceJointe) |
 //! | `GET /fichiers/{empreinte}` | | octets du fichier |
 //! | `GET /gifs/cle` (l'application interroge ensuite KLIPY elle-même) | | [`CleGifs`](crate::CleGifs) |
-//! | `POST /salons/{id}/vocal` | | [`AccesVocal`](crate::AccesVocal) |
+//! | `POST /salons/{id}/vocal` (dans une conversation privée : appelle l'autre personne) | | [`AccesVocal`](crate::AccesVocal) |
 //! | `POST /serveurs/{id}/sons` | `multipart` : `infos` ([`AjoutSon`](crate::AjoutSon)), `fichier` | [`Son`](crate::Son) |
 //! | `DELETE /sons/{id}` | | |
 //! | `POST /serveurs/{id}/autocollants?nom={nom}` | octets de l'image | [`Autocollant`](crate::Autocollant) |
