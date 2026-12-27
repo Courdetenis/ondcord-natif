@@ -270,6 +270,7 @@ async fn livrer(etat: &Etat, prise: &mut WebSocket, moi: Moi, dernier: &mut i64)
                  WHERE numero > ?1 AND (utilisateur IS NULL OR utilisateur = ?2)
                     AND (serveur IS NULL OR EXISTS (SELECT 1 FROM membres m
                         WHERE m.serveur = e.serveur AND m.utilisateur = ?2 AND e.numero > m.depuis))
+                    AND (salon IS NULL OR salon IN (SELECT salon FROM acces WHERE utilisateur = ?2))
                  ORDER BY numero LIMIT ?3",
             )
             .bind(*dernier)
@@ -301,8 +302,7 @@ async fn traiter(etat: &Etat, moi: Moi, message: MessageClient) -> Resultat<()> 
         MessageClient::EtatVocal { etat: nouveau } => {
             vocal::changer_etat(etat, moi.id, nouveau).await
         }
-        // Remplacé par la vraie réponse avec les appels privés.
-        MessageClient::RefuserAppel { .. } => Err(illisible()),
+        MessageClient::RefuserAppel { salon } => vocal::refuser_appel(etat, moi, salon).await,
         MessageClient::JouerSon { son } => sons::jouer(etat, moi, son).await,
         MessageClient::Activite { activite } => {
             let activite = activite.map(|a| a.trim().to_owned()).filter(|a| !a.is_empty());
@@ -328,10 +328,13 @@ async fn ecrit(etat: &Etat, moi: Moi, salon: IdSalon) -> Resultat<()> {
         messages::exiger_ecriture(&mut cx, salon.0, moi.id).await?;
         messages::lecteurs(&mut cx, salon.0).await?
     };
-    let contenu = Ephemere::Ecrit { salon, utilisateur: IdUtilisateur(moi.id) };
-    let texte = serde_json::to_string(&MessageServeur::Ephemere { contenu })?;
     let pour = pour.into_iter().filter(|id| *id != moi.id).collect();
+    diffuser(etat, pour, Ephemere::Ecrit { salon, utilisateur: IdUtilisateur(moi.id) })
+}
+
+pub fn diffuser(etat: &Etat, pour: Vec<i64>, contenu: Ephemere) -> Resultat<()> {
+    let message = serde_json::to_string(&MessageServeur::Ephemere { contenu })?;
     // Personne à l'écoute : rien à faire.
-    let _ = etat.ephemeres.send(Arc::new((pour, texte)));
+    let _ = etat.ephemeres.send(Arc::new((pour, message)));
     Ok(())
 }

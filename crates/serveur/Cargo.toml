@@ -20,6 +20,8 @@ gif = "0.14"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # Bibliothèque officielle de LiveKit, sans WebRTC ni TLS : jetons, webhooks, et API des salons en local.
 livekit-api = { version = "=0.12.3", default-features = false, features = ["services", "webhooks"] }
+# Courriel d'inscription. Les certificats racines sont dans le binaire : l'image finale n'en a pas.
+lettre = { version = "=0.11.27", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
 livekit-protocol = "=0.13.0"
 ogg = "0.9.2"
 # libopus, compilé avec le serveur : il choisit ses calculs selon le processeur au démarrage.

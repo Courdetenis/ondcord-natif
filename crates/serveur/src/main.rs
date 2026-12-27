@@ -6,21 +6,26 @@ mod autocollants;
 mod base;
 mod comptes;
 mod conversion;
+mod courriel;
 mod direct;
 mod echec;
 #[cfg(test)]
 mod essais;
 mod fichiers;
+mod inscription;
 mod limites;
 mod messages;
+mod notifications;
 mod reglages;
 mod relations;
+mod salons;
 mod serveurs;
 mod sons;
 mod vocal;
 
 use crate::{
     base::{Base, maintenant},
+    courriel::Courriel,
     echec::Resultat,
     limites::{Hacheur, Limites},
     reglages::Reglages,
@@ -69,6 +74,7 @@ pub struct Etat {
     /// Adresses où une personne a déjà prouvé qui elle est, depuis le démarrage.
     adresses_connues: Mutex<HashSet<(i64, String)>>,
     hacheur: Hacheur,
+    courriel: Option<Courriel>,
     /// Une image à la fois : le réencodage prend un cœur entier.
     images: Arc<Semaphore>,
     /// Adresses des WebSockets qui n'ont pas encore dit bonjour.
@@ -91,6 +97,7 @@ impl Etat {
             limites_membres: Limites::default(),
             adresses_connues: Mutex::default(),
             hacheur: Hacheur::new()?,
+            courriel: reglages.smtp.as_ref().map(Courriel::new).transpose()?,
             images: Arc::new(Semaphore::new(1)),
             attentes: Mutex::default(),
             connectes: Mutex::default(),
@@ -148,8 +155,11 @@ fn application(etat: Arc<Etat>) -> anyhow::Result<Router> {
             "/invitations/{code}",
             get(serveurs::apercu).post(serveurs::rejoindre).delete(serveurs::supprimer_invitation),
         )
-        .route("/pseudos/{pseudo}", get(comptes::disponibilite))
-        .route("/inscription", post(comptes::inscription))
+        .route("/pseudos/{pseudo}", get(inscription::disponibilite))
+        .route("/inscription", post(inscription::inscrire))
+        .route("/inscription/options", get(inscription::options))
+        .route("/inscription/confirmation", post(inscription::confirmer))
+        .route("/inscription/renvoi", post(inscription::renvoyer))
         .route("/connexion", post(comptes::connexion))
         .route("/session", delete(comptes::deconnexion))
         .route("/etat", get(comptes::etat_complet))
@@ -157,6 +167,8 @@ fn application(etat: Arc<Etat>) -> anyhow::Result<Router> {
         .route("/moi/mot-de-passe", put(comptes::changer_mot_de_passe))
         .route("/moi/photo", put(comptes::changer_photo).delete(comptes::retirer_photo))
         .route("/utilisateurs/{id}", get(relations::profil))
+        .route("/utilisateurs/{id}/note", put(relations::noter))
+        .route("/reglages", put(notifications::regler))
         .route("/amis", post(relations::demander))
         .route("/amis/{id}", put(relations::accepter).delete(relations::retirer))
         .route("/blocages/{id}", put(relations::bloquer).delete(relations::debloquer))
@@ -174,8 +186,19 @@ fn application(etat: Arc<Etat>) -> anyhow::Result<Router> {
             "/serveurs/{id}/membres/{utilisateur}",
             patch(serveurs::changer_role).delete(serveurs::retirer_membre),
         )
-        .route("/serveurs/{id}/salons", post(serveurs::creer_salon))
-        .route("/serveurs/{id}/salons/ordre", put(serveurs::ordonner_salons))
+        .route("/serveurs/{id}/proprietaire", put(serveurs::donner_propriete))
+        .route("/serveurs/{id}/bannis", get(serveurs::bannis))
+        .route(
+            "/serveurs/{id}/bannis/{utilisateur}",
+            put(serveurs::bannir).delete(serveurs::debannir),
+        )
+        .route("/serveurs/{id}/categories", post(salons::creer_categorie))
+        .route(
+            "/categories/{id}",
+            patch(salons::renommer_categorie).delete(salons::supprimer_categorie),
+        )
+        .route("/serveurs/{id}/salons", post(salons::creer_salon))
+        .route("/serveurs/{id}/salons/ordre", put(salons::ordonner_salons))
         .route(
             "/serveurs/{id}/sons",
             post(sons::ajouter).layer(DefaultBodyLimit::max(SON_CORPS_MAX)),
@@ -183,7 +206,7 @@ fn application(etat: Arc<Etat>) -> anyhow::Result<Router> {
         .route("/sons/{id}", delete(sons::supprimer))
         .route("/serveurs/{id}/autocollants", post(autocollants::ajouter))
         .route("/autocollants/{id}", delete(autocollants::supprimer))
-        .route("/salons/{id}", patch(serveurs::modifier_salon).delete(serveurs::supprimer_salon))
+        .route("/salons/{id}", patch(salons::modifier_salon).delete(salons::supprimer_salon))
         .route("/salons/{id}/messages", get(messages::messages).post(messages::envoyer))
         .route("/salons/{id}/lecture/{message}", put(messages::lire))
         .route("/salons/{id}/vocal", post(vocal::demander_acces))
@@ -220,6 +243,10 @@ async fn nettoyer(etat: &Etat) -> Resultat<()> {
         .execute(&mut *a)
         .await?;
     sqlx::query("DELETE FROM sessions WHERE expire_le < ?").bind(instant).execute(&mut *a).await?;
+    sqlx::query("DELETE FROM inscriptions WHERE expire_le < ?")
+        .bind(instant)
+        .execute(&mut *a)
+        .await?;
     sqlx::query("DELETE FROM invitations WHERE code NOT IN (SELECT code FROM invitations_json)")
         .execute(&mut *a)
         .await?;
@@ -243,11 +270,21 @@ async fn servir(adresse: SocketAddr) -> anyhow::Result<()> {
             let mut demi_minute = tokio::time::interval(Duration::from_secs(30));
             for tour in (0..120).cycle() {
                 demi_minute.tick().await;
+                let _ = comptes::terminer_presences(&etat).await;
                 vocal::reconcilier(&etat).await;
                 if tour == 0 {
                     // L'échec est déjà dans le journal.
                     let _ = nettoyer(&etat).await;
                 }
+            }
+        }
+    });
+    tokio::spawn({
+        let etat = etat.clone();
+        async move {
+            match &etat.courriel {
+                Some(courriel) => courriel.essayer().await,
+                None => tracing::info!("courriel non réglé : inscription avec une invitation"),
             }
         }
     });

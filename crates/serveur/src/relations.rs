@@ -5,13 +5,17 @@ use crate::{
     base::{Action, Cible, existe, liste, maintenant, texte, un},
     comptes::{Moi, vu_par},
     echec::{Resultat, introuvable, refus},
+    vocal,
 };
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
 };
-use protocole::{limites::cle_pseudo, *};
+use protocole::{
+    limites::{NOTE_MAX, cle_pseudo},
+    *,
+};
 use sqlx::SqliteConnection;
 use std::time::Duration;
 
@@ -145,6 +149,8 @@ pub async fn retirer(State(etat): App, moi: Moi, Path(id): Path<i64>) -> Resulta
     oter(&mut a, id, moi.id, &SANS_BLOCAGE).await?;
     a.publier_vues(&avant).await?;
     a.valider().await?;
+    // Leur appel s'arrête s'ils n'ont plus de serveur en commun.
+    vocal::reconcilier(&etat).await;
     Ok(VIDE)
 }
 
@@ -165,6 +171,7 @@ pub async fn bloquer(State(etat): App, moi: Moi, Path(id): Path<i64>) -> Resulta
     oter(&mut a, id, moi.id, &SANS_BLOCAGE).await?;
     annoncer(&mut a, &avant, &[(moi.id, id)]).await?;
     a.valider().await?;
+    vocal::reconcilier(&etat).await;
     Ok(VIDE)
 }
 
@@ -233,13 +240,49 @@ pub async fn conversation(
 pub async fn profil(State(etat): App, moi: Moi, Path(id): Path<i64>) -> Resultat<Json<Profil>> {
     let mut cx = etat.base.lire().await?;
     let Some(utilisateur) = vu_par(&mut cx, moi.id, id).await? else { return introuvable() };
-    let communs = "SELECT x.serveur FROM membres x JOIN membres y ON y.serveur = x.serveur
+    let communs =
+        "SELECT CAST(x.serveur AS TEXT) FROM membres x JOIN membres y ON y.serveur = x.serveur
          WHERE x.utilisateur = ? AND y.utilisateur = ? ORDER BY x.serveur";
     let relation = relation(&mut cx, moi.id, id).await?;
+    let note: Option<String> =
+        sqlx::query_scalar("SELECT note FROM notes WHERE utilisateur = ? AND autre = ?")
+            .bind(moi.id)
+            .bind(id)
+            .fetch_optional(&mut *cx)
+            .await?;
     Ok(Json(Profil {
         utilisateur,
         serveurs_en_commun: liste(&mut cx, communs, &[moi.id, id]).await?,
         amis_depuis: relation.filter(|r| r.etat == EtatRelation::Ami).map(|r| r.depuis),
-        note: String::new(),
+        note: note.unwrap_or_default(),
     }))
+}
+
+/// Pour soi seul : personne d'autre n'en apprend rien, pas même qu'elle existe.
+pub async fn noter(
+    State(etat): App,
+    moi: Moi,
+    Path(id): Path<i64>,
+    Json(demande): Json<ModificationNote>,
+) -> Resultat<StatusCode> {
+    let note = demande.note.trim();
+    if note.chars().count() > NOTE_MAX {
+        return refus(CodeErreur::Invalide, format!("Une note a {NOTE_MAX} caractères au plus."));
+    }
+    let mut a = etat.base.ecrire().await?;
+    if vu_par(&mut a, moi.id, id).await?.is_none() {
+        return introuvable();
+    }
+    let sql = if note.is_empty() {
+        "DELETE FROM notes WHERE utilisateur = ? AND autre = ?"
+    } else {
+        "INSERT OR REPLACE INTO notes (utilisateur, autre, note) VALUES (?, ?, ?)"
+    };
+    let mut requete = sqlx::query(sql).bind(moi.id).bind(id);
+    if !note.is_empty() {
+        requete = requete.bind(note);
+    }
+    requete.execute(&mut *a).await?;
+    a.valider().await?;
+    Ok(VIDE)
 }

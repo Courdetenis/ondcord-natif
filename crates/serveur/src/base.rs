@@ -168,6 +168,7 @@ impl Action {
         Ok(())
     }
 
+    /// Un événement qui porte un salon n'est livré qu'à ceux qui voient ce salon à ce moment-là.
     pub async fn publier(&mut self, cible: Cible, contenu: &ContenuEvenement) -> Resultat<()> {
         use ContenuEvenement as C;
         let (salon, message) = match contenu {
@@ -180,6 +181,12 @@ impl Action {
             C::VocalRejoint { presence } | C::VocalChange { presence } => {
                 (Some(presence.salon), None)
             }
+            C::ReglageChange { reglage } => match reglage.cible {
+                protocole::Cible::Salon(salon) => (Some(salon), None),
+                protocole::Cible::Serveur(_) => (None, None),
+            },
+            C::VocalQuitte { salon, .. } => (Some(*salon), None),
+            // `SalonSupprime` n'en a pas : il s'adresse à qui ne voit plus le salon.
             _ => (None, None),
         };
         let (utilisateur, serveur) = match cible {

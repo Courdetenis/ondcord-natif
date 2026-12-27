@@ -5,10 +5,12 @@
 
 use crate::{
     App, Etat,
-    base::{Action, Cible, existe, texte, un},
+    base::{existe, texte, un},
     comptes::{Moi, porteur},
+    direct::diffuser,
     echec::{Resultat, introuvable, refus},
     limites::Ip,
+    messages::{lecteurs, publier},
 };
 use axum::{
     Json,
@@ -22,6 +24,7 @@ use livekit_api::{
 };
 use livekit_protocol::ParticipantInfo;
 use protocole::{limites::PERSONNES_EN_VOCAL, *};
+use sqlx::SqliteConnection;
 use std::{collections::HashSet, sync::atomic::Ordering, time::Duration};
 use subtle::ConstantTimeEq;
 
@@ -72,24 +75,38 @@ pub async fn demander_acces(
     if !moi.encore_valide(&mut a).await? {
         return refus(CodeErreur::NonConnecte, SESSION_EXPIREE);
     }
-    let sql = "SELECT s.genre AS json FROM salons s JOIN acces a ON a.salon = s.id
-         WHERE s.id = ? AND a.utilisateur = ?";
-    match un(&mut a, sql, &[salon, moi.id]).await? {
-        Some(GenreSalon::Vocal { .. }) => {}
-        Some(GenreSalon::Texte) => {
+    let trouve: Option<(sqlx::types::Json<GenreSalon>, Option<i64>)> = sqlx::query_as(
+        "SELECT s.genre, s.serveur FROM salons s JOIN acces a ON a.salon = s.id
+         WHERE s.id = ? AND a.utilisateur = ?",
+    )
+    .bind(salon)
+    .bind(moi.id)
+    .fetch_optional(&mut *a)
+    .await?;
+    match trouve.map(|(genre, serveur)| (genre.0, serveur)) {
+        None => return introuvable(),
+        Some((GenreSalon::Vocal { .. }, _)) => {}
+        Some((GenreSalon::Texte, Some(_))) => {
             return refus(CodeErreur::Invalide, "Ce n'est pas un salon vocal.");
         }
-        None => return introuvable(),
+        Some((GenreSalon::Texte, None)) => {
+            if !existe(&mut a, "SELECT 1 FROM appels_permis WHERE salon = ?", &[salon]).await? {
+                return refus(CodeErreur::Interdit, "Tu ne peux pas appeler cette personne.");
+            }
+            // Chaque arrivée fait sonner l'autre.
+            etat.limites_membres.compter(
+                format!("appel {}", moi.id),
+                10,
+                Duration::from_secs(60),
+            )?;
+        }
     }
-    let presents: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM vocaux WHERE salon = ? AND utilisateur <> ?")
-            .bind(salon)
-            .bind(moi.id)
-            .fetch_one(&mut *a)
-            .await?;
-    // LiveKit impose la même limite, pour deux arrivées simultanées.
-    if presents >= i64::try_from(PERSONNES_EN_VOCAL)? {
-        return refus(CodeErreur::SalonPlein, "Ce salon est plein : 10 personnes au plus.");
+    if let Some(places) = plein(&mut a, salon, moi.id).await? {
+        let s = if places > 1 { "s" } else { "" };
+        return refus(
+            CodeErreur::SalonPlein,
+            format!("Ce salon est plein : {places} personne{s} au plus."),
+        );
     }
     sqlx::query("UPDATE utilisateurs SET vocal_session = ? WHERE id = ?")
         .bind(moi.session)
@@ -100,12 +117,17 @@ pub async fn demander_acces(
     acces(&etat, format!("{VRAI}{salon}"), moi.id)
 }
 
-async fn publier(a: &mut Action, salon: i64, contenu: &ContenuEvenement) -> Resultat<()> {
-    let serveur: i64 = sqlx::query_scalar("SELECT serveur FROM salons WHERE id = ?")
-        .bind(salon)
-        .fetch_one(&mut **a)
-        .await?;
-    a.publier(Cible::Serveur(serveur), contenu).await
+/// Le nombre de places, si d'autres les occupent déjà toutes.
+async fn plein(cx: &mut SqliteConnection, salon: i64, sauf: i64) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT coalesce(places, ?3) FROM salons WHERE id = ?1 AND coalesce(places, ?3) <=
+         (SELECT count(*) FROM vocaux WHERE salon = ?1 AND utilisateur <> ?2)",
+    )
+    .bind(salon)
+    .bind(sauf)
+    .bind(PERSONNES_EN_VOCAL as i64)
+    .fetch_optional(cx)
+    .await
 }
 
 const PRESENCE: &str = "SELECT json FROM vocaux_json WHERE utilisateur = ?";
@@ -124,6 +146,13 @@ async fn arrivee(etat: &Etat, arrivee: &Arrivee) -> Resultat<()> {
     let mut a = etat.base.ecrire().await?;
     let droit = "SELECT 1 FROM droits_vocaux WHERE utilisateur = ? AND salon = ?";
     if !existe(&mut a, droit, &[utilisateur, salon]).await? {
+        drop(a);
+        return expulser(etat, salon, utilisateur, true).await;
+    }
+    let deja_la = "SELECT 1 FROM vocaux WHERE utilisateur = ? AND salon = ?";
+    let deja_la = existe(&mut a, deja_la, &[utilisateur, salon]).await?;
+    // Deux jetons ont pu partir pour la dernière place.
+    if !deja_la && plein(&mut a, salon, utilisateur).await?.is_some() {
         drop(a);
         return expulser(etat, salon, utilisateur, true).await;
     }
@@ -163,11 +192,48 @@ async fn arrivee(etat: &Etat, arrivee: &Arrivee) -> Resultat<()> {
     if let Some(presence) = un(&mut a, PRESENCE, &[utilisateur]).await? {
         publier(&mut a, salon, &ContenuEvenement::VocalRejoint { presence }).await?;
     }
+    // Une reconnexion ne refait pas sonner.
+    let a_appeler = if deja_la { None } else { appele(&mut a, salon, utilisateur).await? };
     a.valider().await?;
+    if let Some(autre) = a_appeler {
+        let contenu =
+            Ephemere::AppelEntrant { salon: IdSalon(salon), par: IdUtilisateur(utilisateur) };
+        diffuser(etat, vec![autre], contenu)?;
+    }
     match a_quitter {
         Some(ancien) => expulser(etat, ancien, utilisateur, false).await,
         None => Ok(()),
     }
+}
+
+/// L'autre personne d'une conversation privée, si elle n'est pas déjà dans l'appel.
+async fn appele(cx: &mut SqliteConnection, salon: i64, par: i64) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT iif(a = ?2, b, a) AS autre FROM conversations WHERE salon = ?1
+         AND autre NOT IN (SELECT utilisateur FROM vocaux WHERE salon = ?1)",
+    )
+    .bind(salon)
+    .bind(par)
+    .fetch_optional(cx)
+    .await
+}
+
+/// Prévient l'appelant, et les autres appareils de la personne : ils cessent de sonner.
+pub async fn refuser_appel(etat: &Etat, moi: Moi, salon: IdSalon) -> Resultat<()> {
+    let pour = {
+        let mut cx = etat.base.lire().await?;
+        let conversation = "SELECT 1 FROM conversations WHERE salon = ?1 AND ?2 IN (a, b)";
+        if !existe(&mut cx, conversation, &[salon.0, moi.id]).await? {
+            return introuvable();
+        }
+        let appel = "SELECT 1 FROM vocaux WHERE salon = ? AND utilisateur <> ?";
+        if !existe(&mut cx, appel, &[salon.0, moi.id]).await? {
+            // L'autre a déjà raccroché.
+            return Ok(());
+        }
+        lecteurs(&mut cx, salon.0).await?
+    };
+    diffuser(etat, pour, Ephemere::AppelRefuse { salon, par: IdUtilisateur(moi.id) })
 }
 
 async fn depart(etat: &Etat, utilisateur: i64, sid: &str) -> Resultat<()> {

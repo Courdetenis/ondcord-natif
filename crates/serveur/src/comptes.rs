@@ -5,26 +5,27 @@ use crate::{
     base::{self, Action, Vues, dernier_numero, existe, liste, maintenant, texte, un},
     echec::{Echec, Resultat, introuvable, refus},
     fichiers,
+    inscription::cle_email,
     limites::{Ip, alea, hexa},
-    serveurs, vocal,
+    vocal,
 };
 use axum::{
     Json,
     body::Body,
-    extract::{FromRequestParts, Path, Query, State},
+    extract::{FromRequestParts, State},
     http::{HeaderMap, StatusCode, header, request::Parts},
 };
 use protocole::{
-    ChangementMotDePasse, CodeErreur, Connexion, DisponibilitePseudo, EtatComplet, IdUtilisateur,
-    Inscription, ModificationProfil, Presence, ReponseInscription, Secret, Session, Utilisateur,
+    ChangementMotDePasse, CodeErreur, Connexion, EtatComplet, IdUtilisateur, ModificationProfil,
+    Presence, Secret, Session, Utilisateur,
     limites::{
-        DESCRIPTION_MAX, MOT_DE_PASSE_MAX, MOT_DE_PASSE_MIN, PSEUDO_MAX, PSEUDO_MIN, cle_pseudo,
-        mot_de_passe_valide, pseudo_valide,
+        DESCRIPTION_MAX, MOT_DE_PASSE_MAX, MOT_DE_PASSE_MIN, PSEUDO_MAX, PSEUDO_MIN, STATUT_MAX,
+        cle_pseudo, mot_de_passe_valide, pseudo_valide,
     },
 };
 use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 const JOUR_MS: i64 = 24 * 3600 * 1000;
 /// Repoussée à chaque ouverture de l'application.
@@ -41,7 +42,7 @@ pub struct Moi {
     pub session: i64,
 }
 
-fn empreinte(jeton: &str) -> Vec<u8> {
+pub fn empreinte(jeton: &str) -> Vec<u8> {
     Sha256::digest(jeton).to_vec()
 }
 
@@ -163,7 +164,7 @@ pub async fn connexion(
     Ok(Json(session))
 }
 
-fn exiger_pseudo(pseudo: &str) -> Resultat<()> {
+pub fn exiger_pseudo(pseudo: &str) -> Resultat<()> {
     if pseudo_valide(pseudo) {
         return Ok(());
     }
@@ -187,6 +188,15 @@ fn exiger_mot_de_passe(mot_de_passe: &Secret) -> Resultat<()> {
     )
 }
 
+pub async fn exiger_place(cx: &mut SqliteConnection) -> Resultat<()> {
+    let comptes: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM utilisateurs").fetch_one(cx).await?;
+    if comptes >= COMPTES_MAX {
+        return refus(CodeErreur::Interdit, "Ce serveur a déjà ses 50 comptes, le maximum.");
+    }
+    Ok(())
+}
+
 /// Crée le compte. Sert aussi à `admin creer`.
 pub async fn creer(
     a: &mut Action,
@@ -194,19 +204,27 @@ pub async fn creer(
     mot_de_passe_hache: &str,
     email: Option<&str>,
 ) -> Resultat<i64> {
-    let comptes: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM utilisateurs").fetch_one(&mut **a).await?;
-    if comptes >= COMPTES_MAX {
-        return refus(CodeErreur::Interdit, "Ce serveur a déjà ses 50 comptes, le maximum.");
+    exiger_place(a).await?;
+    let email_cle = email.map(cle_email);
+    let deja: Option<i64> = sqlx::query_scalar("SELECT id FROM utilisateurs WHERE email_cle = ?")
+        .bind(&email_cle)
+        .fetch_optional(&mut **a)
+        .await?;
+    if deja.is_some() {
+        return refus(
+            CodeErreur::EmailPris,
+            "Cette adresse e-mail a déjà un compte. Connecte-toi.",
+        );
     }
     let creation = sqlx::query_scalar(
-        "INSERT INTO utilisateurs (pseudo, cle, mot_de_passe, email, bonhomme, etat_vocal, cree_le)
-         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (cle) DO NOTHING RETURNING id",
+        "INSERT INTO utilisateurs (pseudo, cle, mot_de_passe, email, email_cle, bonhomme, etat_vocal, cree_le)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (cle) DO NOTHING RETURNING id",
     )
     .bind(pseudo)
     .bind(cle_pseudo(pseudo))
     .bind(mot_de_passe_hache)
     .bind(email)
+    .bind(email_cle)
     .bind(texte(&protocole::Bonhomme::default())?)
     .bind(texte(&protocole::EtatVocal::default())?)
     .bind(maintenant())
@@ -222,50 +240,6 @@ pub async fn creer(
 pub fn exiger_identifiants(pseudo: &str, mot_de_passe: &Secret) -> Resultat<()> {
     exiger_pseudo(pseudo)?;
     exiger_mot_de_passe(mot_de_passe)
-}
-
-pub async fn inscription(
-    State(etat): App,
-    Ip(ip): Ip,
-    Json(demande): Json<Inscription>,
-) -> Resultat<Json<ReponseInscription>> {
-    etat.limites.compter(format!("inscription {ip}"), 20, CINQ_MINUTES)?;
-    let invitation = demande.invitation.unwrap_or_default();
-    let code = serveurs::code_valide(&etat, &etat.limites, &ip, &invitation).await?;
-    exiger_identifiants(&demande.pseudo, &demande.mot_de_passe)?;
-    let email = demande.email.as_deref().map(str::trim).filter(|e| !e.is_empty());
-    if email.is_some_and(|e| e.len() > 254 || !e.contains('@') || e.contains(char::is_whitespace)) {
-        return refus(CodeErreur::Invalide, "Cette adresse e-mail n'est pas valable.");
-    }
-    let hache = etat.hacheur.hacher(demande.mot_de_passe).await?;
-    let mut a = etat.base.ecrire().await?;
-    let id = creer(&mut a, &demande.pseudo, &hache, email).await?;
-    serveurs::utiliser_code(&mut a, &code, id).await?;
-    let session = ouvrir_session(&mut a, id).await?;
-    a.valider().await?;
-    Ok(Json(ReponseInscription::Session(session)))
-}
-
-/// Le code d'invitation est exigé : sans lui, n'importe qui listerait les comptes.
-pub async fn disponibilite(
-    State(etat): App,
-    Ip(ip): Ip,
-    Path(pseudo): Path<String>,
-    Query(q): Query<HashMap<String, String>>,
-) -> Resultat<Json<DisponibilitePseudo>> {
-    serveurs::code_valide(
-        &etat,
-        &etat.limites,
-        &ip,
-        q.get("invitation").map_or("", String::as_str),
-    )
-    .await?;
-    exiger_pseudo(&pseudo)?;
-    let pris: Option<i64> = sqlx::query_scalar("SELECT id FROM utilisateurs WHERE cle = ?")
-        .bind(cle_pseudo(&pseudo))
-        .fetch_optional(&mut *etat.base.lire().await?)
-        .await?;
-    Ok(Json(DisponibilitePseudo { libre: pris.is_none() }))
 }
 
 pub async fn deconnexion(State(etat): App, moi: Moi) -> Resultat<StatusCode> {
@@ -335,6 +309,16 @@ pub async fn modifier_profil(
             format!("La description a {DESCRIPTION_MAX} caractères au plus."),
         );
     }
+    if demande
+        .statut
+        .as_ref()
+        .is_some_and(|s| s.trim().chars().count() > STATUT_MAX || s.contains(char::is_control))
+    {
+        return refus(
+            CodeErreur::Invalide,
+            format!("Un statut a {STATUT_MAX} caractères au plus."),
+        );
+    }
     if demande.presence == Some(Presence::HorsLigne) {
         return refus(CodeErreur::Invalide, "Choisis « Invisible » pour paraître hors ligne.");
     }
@@ -346,7 +330,9 @@ pub async fn modifier_profil(
         "UPDATE utilisateurs SET pseudo = coalesce(?1, pseudo), cle = coalesce(?2, cle),
          description = coalesce(?3, description), bonhomme = coalesce(?4, bonhomme),
          vu_le = CASE WHEN ?5 = 'invisible' AND presence <> ?5 THEN ?6 ELSE vu_le END,
-         presence = coalesce(?5, presence) WHERE id = ?7",
+         presence = coalesce(?5, presence),
+         presence_jusqu_a = iif(?5 IS NULL, presence_jusqu_a, ?8),
+         statut = iif(?9 IS NULL, statut, nullif(?9, '')) WHERE id = ?7",
     )
     .bind(&demande.pseudo)
     .bind(demande.pseudo.as_deref().map(cle_pseudo))
@@ -355,6 +341,8 @@ pub async fn modifier_profil(
     .bind(presence)
     .bind(maintenant())
     .bind(moi.id)
+    .bind(demande.presence_jusqu_a)
+    .bind(demande.statut.as_deref().map(str::trim))
     .execute(&mut *a)
     .await;
     if let Err(sqlx::Error::Database(e)) = &resultat
@@ -412,8 +400,14 @@ pub async fn etat_complet(State(etat): App, moi: Moi) -> Resultat<Json<EtatCompl
     }
     Ok(Json(EtatComplet {
         moi: IdUtilisateur(moi),
-        categories: Vec::new(),
-        reglages: Vec::new(),
+        categories: lire!(
+            "SELECT json FROM categories_json
+             WHERE serveur IN (SELECT serveur FROM membres WHERE utilisateur = ?)
+             ORDER BY serveur, position, id"
+        ),
+        reglages: lire!(
+            "SELECT json FROM reglages_json WHERE utilisateur = ? ORDER BY serveur, salon"
+        ),
         utilisateurs: lire!("SELECT json FROM vus WHERE moi = ?"),
         relations: lire!("SELECT json FROM relations_json WHERE utilisateur = ?"),
         serveurs: lire!(
@@ -426,7 +420,7 @@ pub async fn etat_complet(State(etat): App, moi: Moi) -> Resultat<Json<EtatCompl
         ),
         salons: lire!(
             "SELECT json FROM salons_json
-             WHERE serveur IN (SELECT serveur FROM membres WHERE utilisateur = ?)
+             WHERE id IN (SELECT salon FROM acces WHERE utilisateur = ?)
              ORDER BY serveur, position, id"
         ),
         conversations: lire!("SELECT json FROM conversations_json WHERE moi = ?"),
@@ -443,7 +437,7 @@ pub async fn etat_complet(State(etat): App, moi: Moi) -> Resultat<Json<EtatCompl
         ),
         vocaux: lire!(
             "SELECT json FROM vocaux_json
-             WHERE serveur IN (SELECT serveur FROM membres WHERE utilisateur = ?)"
+             WHERE salon IN (SELECT salon FROM acces WHERE utilisateur = ?)"
         ),
         dernier_evenement: base::dernier_numero(&mut cx).await?.try_into()?,
     }))
@@ -462,6 +456,25 @@ pub async fn annoncer_connexion(etat: &Etat, id: i64, connecte: bool) -> Resulta
     .bind(connecte)
     .bind(maintenant())
     .bind(id)
+    .execute(&mut *a)
+    .await?;
+    a.publier_vues(&avant).await?;
+    Ok(a.valider().await?)
+}
+
+/// Rend « en ligne » ceux dont la présence choisie est arrivée à son heure.
+pub async fn terminer_presences(etat: &Etat) -> Resultat<()> {
+    let echues = "SELECT 1 FROM utilisateurs WHERE presence_jusqu_a <= ?";
+    if !existe(&mut *etat.base.lire().await?, echues, &[maintenant()]).await? {
+        return Ok(());
+    }
+    let mut a = etat.base.ecrire().await?;
+    let avant = a.vues().await?;
+    sqlx::query(
+        "UPDATE utilisateurs SET presence = 'en_ligne', presence_jusqu_a = NULL
+         WHERE presence_jusqu_a <= ?",
+    )
+    .bind(maintenant())
     .execute(&mut *a)
     .await?;
     a.publier_vues(&avant).await?;

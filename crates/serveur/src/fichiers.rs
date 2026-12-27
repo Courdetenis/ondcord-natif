@@ -4,7 +4,7 @@ use crate::{
     App, Etat,
     base::{Action, maintenant},
     comptes::Moi,
-    conversion::convertir_a_part,
+    conversion::{Decoupe, convertir_a_part},
     echec::{Resultat, introuvable, refus},
     limites::{alea, hexa},
 };
@@ -86,7 +86,7 @@ fn type_reel(debut: &[u8]) -> &'static str {
 }
 
 /// Ce que devient un fichier reçu.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Usage {
     PieceJointe,
     /// Une image fixe, recoupée en carré.
@@ -94,10 +94,7 @@ pub enum Usage {
     /// Une petite image, animée si c'est un GIF.
     Autocollant,
     /// Un son découpé, ramené au volume commun et réécrit en Opus.
-    Son {
-        debut_ms: u32,
-        fin_ms: u32,
-    },
+    Son(Decoupe),
 }
 
 pub struct Controle {
@@ -121,11 +118,11 @@ fn controler(chemin: &Chemin, usage: Usage) -> anyhow::Result<Result<Controle, &
     {
         return Ok(Err("Un autocollant est un PNG, un WebP ou un GIF."));
     }
-    if let Usage::Son { debut_ms, fin_ms } = usage {
+    if let Usage::Son(decoupe) = usage {
         let connu = ["audio/mpeg", "audio/wav", "audio/ogg", "audio/flac"].contains(&type_mime);
         let sortie = Temporaire(chemin.with_extension("son"));
         let resultat = if connu {
-            convertir_a_part(chemin, &sortie.0, debut_ms, fin_ms)
+            convertir_a_part(chemin, &sortie.0, decoupe)
         } else {
             Err(anyhow::anyhow!("type {type_mime}"))
         };

@@ -32,6 +32,12 @@ services:
       ONDCORD_CODE_ACCES: ${ONDCORD_CODE_ACCES:-}
       # Recherche de GIF. Vide : elle n'existe pas.
       KLIPY_CLE: ${KLIPY_CLE:-}
+      # Codes d'inscription par courriel. Vide : une invitation reste obligatoire pour s'inscrire.
+      SMTP_HOTE: ${SMTP_HOTE:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_UTILISATEUR: ${SMTP_UTILISATEUR:-}
+      SMTP_MOT_DE_PASSE: ${SMTP_MOT_DE_PASSE:-}
+      SMTP_EXPEDITEUR: ${SMTP_EXPEDITEUR:-}
     volumes:
       # Le dossier doit exister et appartenir a 10001 : Docker le creerait pour root.
       - type: bind

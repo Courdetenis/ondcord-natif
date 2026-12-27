@@ -32,6 +32,11 @@ use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::Message as Trame;
 use tower::ServiceExt;
 
+mod inscription;
+mod migration;
+mod personnes;
+mod salons;
+
 const CODE: &str = "code-de-test-0123456789";
 const SECRET: &str = "secret-de-test-0123456789-0123456789";
 
@@ -75,6 +80,11 @@ fn infos_son() -> Value {
     json!({"nom": "Fanfare", "icone": "music-note", "couleur": "ciel", "debut_ms": 0, "fin_ms": 500})
 }
 
+fn reglage(genre: &str, id: i64) -> Value {
+    json!({"cible": {"type": genre, "id": id}, "niveau": "mentions", "silence_jusqu_a": null,
+        "ignorer_tous": false})
+}
+
 fn lu<T: DeserializeOwned>(reponse: Reponse) -> T {
     assert!(reponse.0.is_success(), "{reponse:?}");
     serde_json::from_value(reponse.1).unwrap()
@@ -91,6 +101,10 @@ fn reussi(reponse: Reponse) {
 
 impl Essai {
     async fn nouveau() -> Self {
+        Self::avec(variable).await
+    }
+
+    async fn avec(variable: impl Fn(&str) -> Option<String>) -> Self {
         // Montre le journal du serveur quand un essai échoue.
         let _ = tracing_subscriber::fmt().with_test_writer().try_init();
         let alea = crate::limites::hexa(&crate::limites::alea::<8>().unwrap());
@@ -327,6 +341,8 @@ fn refuse_de_demarrer_sans_reglages_surs() {
         ("LIVEKIT_URL_PUBLIQUE", Some("wss://a@b")),
         ("LIVEKIT_URL_PUBLIQUE", Some("wss://a; script-src *")),
         ("LIVEKIT_URL_PUBLIQUE", Some("wss://a?access_token=test")),
+        ("SMTP_HOTE", Some("smtp.exemple.fr")),
+        ("SMTP_MOT_DE_PASSE", Some("seul")),
     ] {
         let lu = Reglages::lire(|n| if n == nom { valeur.map(str::to_owned) } else { variable(n) });
         assert!(lu.is_err(), "{nom} = {valeur:?}");
@@ -369,6 +385,10 @@ async fn droits_de_chaque_route() {
     let envoi = json!({"cle": "x", "texte": "x", "reponse_a": null, "pieces_jointes": []});
     let salon = json!({"nom": "x", "genre": {"type": "texte"}});
     let invit = json!({"utilisations": null, "duree_s": null});
+    let categorie: Categorie = lu(e
+        .faire(&alice, "POST", &format!("/serveurs/{serveur}/categories"), json!({"nom": "Jeux"}))
+        .await);
+    let categorie = categorie.id.0;
     let interdites = [
         ("GET", format!("/utilisateurs/{a}"), Value::Null),
         ("PUT", format!("/amis/{a}"), Value::Null),
@@ -389,6 +409,18 @@ async fn droits_de_chaque_route() {
             json!({"groupes": [{"categorie": null, "salons": [vocal, texte]}]}),
         ),
         ("PATCH", format!("/salons/{texte}"), json!({"nom": "x"})),
+        ("POST", format!("/serveurs/{serveur}/categories"), json!({"nom": "x"})),
+        ("PATCH", format!("/categories/{categorie}"), json!({"nom": "x"})),
+        ("DELETE", format!("/categories/{categorie}"), Value::Null),
+        ("PUT", format!("/serveurs/{serveur}/proprietaire"), json!({"utilisateur": b})),
+        ("GET", format!("/serveurs/{serveur}/bannis"), Value::Null),
+        ("PUT", format!("/serveurs/{serveur}/bannis/{b}"), Value::Null),
+        ("DELETE", format!("/serveurs/{serveur}/bannis/{b}"), Value::Null),
+        ("PUT", format!("/utilisateurs/{a}/note"), json!({"note": "x"})),
+        ("PUT", "/reglages".into(), reglage("serveur", serveur)),
+        ("PUT", "/reglages".into(), reglage("salon", texte)),
+        ("PUT", "/reglages".into(), reglage("salon", p)),
+        ("POST", format!("/salons/{p}/vocal"), Value::Null),
         ("DELETE", format!("/salons/{vocal}"), Value::Null),
         ("GET", format!("/salons/{texte}/messages"), Value::Null),
         ("GET", format!("/salons/{p}/messages"), Value::Null),
@@ -952,7 +984,6 @@ async fn salons_et_messages() {
     {
         refuse(e.ecrire(&bob, texte, "x", &texte_).await, code);
     }
-    refuse(e.ecrire(&bob, vocal, "x", "x").await, CodeErreur::Introuvable);
     for i in 0..5 {
         reussi(e.ecrire(&bob, texte, &format!("b{i}"), &format!("n° {i}")).await);
     }
@@ -1100,9 +1131,7 @@ async fn amis_blocages_et_prives() {
     assert_eq!(e.etat_de(&alice).await.lectures[0].non_lus, 1);
     let profil: Profil = e.lire(&alice, &format!("/utilisateurs/{}", bob.id)).await;
     assert!(profil.amis_depuis.is_some());
-    // Une conversation n'a pas de vocal, ni de réglages de serveur.
-    let vocal = format!("/salons/{salon}/vocal");
-    refuse(e.faire(&alice, "POST", &vocal, Value::Null).await, CodeErreur::Invalide);
+    // Une conversation n'a pas de réglages de serveur.
     let chemin = format!("/salons/{salon}");
     refuse(e.faire(&alice, "DELETE", &chemin, Value::Null).await, CodeErreur::Introuvable);
     let chemin = format!("/messages/{}", message.id.0);
@@ -1481,6 +1510,12 @@ async fn soundboard() {
     ] {
         let mut infos = infos_son();
         infos[champ] = valeur;
+        let reponse = e.ajouter_son(&bob, serveur, infos, SON.into()).await;
+        refuse(reponse, CodeErreur::Invalide);
+    }
+    for volume in [-0.1, 1.6] {
+        let mut infos = infos_son();
+        infos["volume"] = json!(volume);
         let reponse = e.ajouter_son(&bob, serveur, infos, SON.into()).await;
         refuse(reponse, CodeErreur::Invalide);
     }

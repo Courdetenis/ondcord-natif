@@ -4,7 +4,8 @@ use crate::{
     App, Etat,
     base::{Cible, existe, texte, un},
     comptes::Moi,
-    conversion::FIN_MAX_MS,
+    conversion::{Decoupe, FIN_MAX_MS},
+    direct::diffuser,
     echec::{Echec, Resultat, echec, introuvable, refus},
     fichiers::{self, Usage},
     serveurs::{exiger, nom_valide},
@@ -15,11 +16,11 @@ use axum::{
     http::StatusCode,
 };
 use protocole::{
-    limites::{SON_DUREE_MAX_MS, SON_INTERVALLE_MS, SONS_PAR_SERVEUR},
+    limites::{SON_DUREE_MAX_MS, SON_INTERVALLE_MS, SON_VOLUME_MAX, SONS_PAR_SERVEUR},
     *,
 };
 use sqlx::SqliteConnection;
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 use tokio::time::timeout;
 
 const INFOS_DELAI: Duration = Duration::from_secs(5);
@@ -69,6 +70,9 @@ async fn lire_infos(envoi: &mut Multipart) -> Resultat<AjoutSon> {
     if infos.fin_ms <= infos.debut_ms || infos.fin_ms - infos.debut_ms > SON_DUREE_MAX_MS {
         return refus(CodeErreur::Invalide, "Un son dure 10 secondes au plus.");
     }
+    if !(0.0..=SON_VOLUME_MAX).contains(&infos.volume) {
+        return refus(CodeErreur::Invalide, "Le volume d'un son va de 0 à 150 %.");
+    }
     Ok(infos)
 }
 
@@ -95,7 +99,11 @@ pub async fn ajouter(
     let Some(partie) = partie.filter(|p| p.name() == Some("fichier")) else {
         return Err(envoi_illisible(()));
     };
-    let usage = Usage::Son { debut_ms: infos.debut_ms, fin_ms: infos.fin_ms };
+    let usage = Usage::Son(Decoupe {
+        debut_ms: infos.debut_ms,
+        fin_ms: infos.fin_ms,
+        volume: infos.volume,
+    });
     let (recu, controle) = fichiers::recevoir(&etat, moi, partie, usage).await?;
 
     let mut a = etat.base.ecrire().await?;
@@ -177,9 +185,5 @@ pub async fn jouer(etat: &Etat, moi: Moi, son: IdSon) -> Resultat<()> {
         return refus(CodeErreur::TropRapide, "Un son par seconde au plus.");
     }
     let par = IdUtilisateur(moi.id);
-    let contenu = Ephemere::SonJoue { salon: IdSalon(salon), son, par };
-    let message = serde_json::to_string(&MessageServeur::Ephemere { contenu })?;
-    // Personne à l'écoute : rien à faire.
-    let _ = etat.ephemeres.send(Arc::new((presents, message)));
-    Ok(())
+    diffuser(etat, presents, Ephemere::SonJoue { salon: IdSalon(salon), son, par })
 }

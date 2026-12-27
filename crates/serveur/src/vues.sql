@@ -5,6 +5,9 @@
 CREATE TEMP VIEW acces AS
 SELECT m.utilisateur, s.id AS salon, s.serveur
 FROM salons s JOIN membres m ON m.serveur = s.serveur
+WHERE NOT s.prive OR m.role <> 'membre' OR EXISTS (
+    SELECT 1 FROM salons_reserves r WHERE r.salon = s.id AND r.utilisateur = m.utilisateur
+)
 UNION ALL SELECT a, salon, NULL FROM conversations
 UNION ALL SELECT b, salon, NULL FROM conversations;
 
@@ -21,6 +24,9 @@ UNION SELECT id, id FROM utilisateurs
 UNION SELECT utilisateur, autre FROM relations
 UNION SELECT a, b FROM conversations
 UNION SELECT b, a FROM conversations
+-- La liste des bannis, pour ceux qui peuvent les débannir.
+UNION SELECT m.utilisateur, b.utilisateur FROM bannis b
+    JOIN membres m ON m.serveur = b.serveur AND m.role <> 'membre'
 UNION SELECT x.utilisateur, u.id FROM acces x JOIN utilisateurs u
 WHERE EXISTS (SELECT 1 FROM messages m WHERE m.salon = x.salon AND m.auteur = u.id);
 
@@ -30,6 +36,8 @@ SELECT moi, id, json_object(
     'photo', photo,
     'presence', CASE WHEN moi = id OR visible THEN presence ELSE 'hors_ligne' END,
     'activite', CASE WHEN moi = id OR visible THEN activite END,
+    -- Hors ligne aussi, il trahirait une personne invisible qui le change.
+    'statut', CASE WHEN moi = id OR visible THEN statut END,
     'vu_le', CASE WHEN moi = id OR proche THEN vu_le END
 ) AS json
 FROM (
@@ -48,14 +56,25 @@ FROM serveurs;
 
 CREATE TEMP VIEW membres_json AS
 SELECT serveur, utilisateur,
-    json_object('serveur', serveur, 'utilisateur', utilisateur, 'role', role) AS json
+    json_object(
+        'serveur', serveur, 'utilisateur', utilisateur, 'role', role, 'arrive_le', arrive_le
+    ) AS json
 FROM membres;
 
 CREATE TEMP VIEW salons_json AS
 SELECT id, serveur, position, json_object(
-    'id', id, 'serveur', serveur, 'nom', nom, 'genre', json(genre), 'position', position
+    'id', id, 'serveur', serveur, 'nom', nom, 'genre', json(genre), 'position', position,
+    'categorie', categorie, 'places', places,
+    'reserve_a', json(CASE WHEN prive THEN (
+        SELECT json_group_array(utilisateur) FROM salons_reserves WHERE salon = salons.id
+    ) END)
 ) AS json
 FROM salons WHERE serveur IS NOT NULL;
+
+CREATE TEMP VIEW categories_json AS
+SELECT id, serveur, position,
+    json_object('id', id, 'serveur', serveur, 'nom', nom, 'position', position) AS json
+FROM categories;
 
 CREATE TEMP VIEW invitations_json AS
 SELECT code, serveur, json_object(
@@ -118,8 +137,16 @@ SELECT a.utilisateur, a.salon, a.serveur, json_object(
     )
 ) AS json
 FROM acces a
-JOIN salons s ON s.id = a.salon AND json_extract(s.genre, '$.type') = 'texte'
 LEFT JOIN lectures l ON l.salon = a.salon AND l.utilisateur = a.utilisateur;
+
+CREATE TEMP VIEW reglages_json AS
+SELECT utilisateur, serveur, salon, json_object(
+    'cible', iif(serveur IS NULL,
+        json_object('type', 'salon', 'id', salon), json_object('type', 'serveur', 'id', serveur)),
+    'niveau', niveau, 'silence_jusqu_a', silence_jusqu_a,
+    'ignorer_tous', json(iif(ignorer_tous, 'true', 'false'))
+) AS json
+FROM reglages;
 
 CREATE TEMP VIEW sons_json AS
 SELECT id, serveur, position, json_object(
@@ -141,9 +168,19 @@ SELECT v.utilisateur, v.salon, s.serveur, json_object(
 ) AS json
 FROM vocaux v JOIN salons s ON s.id = v.salon JOIN utilisateurs u ON u.id = v.utilisateur;
 
--- Qui a encore le droit d'être dans un salon vocal.
+-- Conversations privées où l'on peut s'appeler : amis ou serveur en commun, sans blocage.
+CREATE TEMP VIEW appels_permis AS
+SELECT c.salon FROM conversations c
+WHERE EXISTS (SELECT 1 FROM proches p WHERE p.moi = c.a AND p.autre = c.b)
+    AND NOT EXISTS (
+        SELECT 1 FROM relations r
+        WHERE r.etat = 'bloque' AND (r.utilisateur, r.autre) IN ((c.a, c.b), (c.b, c.a))
+    );
+
+-- Qui a encore le droit d'être en vocal dans un salon ou une conversation.
 CREATE TEMP VIEW droits_vocaux AS
 SELECT a.utilisateur, a.salon
 FROM acces a
-JOIN salons s ON s.id = a.salon AND json_extract(s.genre, '$.type') = 'vocal'
-JOIN utilisateurs u ON u.id = a.utilisateur AND u.vocal_session IS NOT NULL;
+JOIN salons s ON s.id = a.salon
+JOIN utilisateurs u ON u.id = a.utilisateur AND u.vocal_session IS NOT NULL
+WHERE json_extract(s.genre, '$.type') = 'vocal' OR s.id IN (SELECT salon FROM appels_permis);
