@@ -18,17 +18,25 @@ Mis à jour le 27 décembre 2026. L'historique des sessions précédentes est da
   - Reste de la phase 3 : performances (mémoire au-dessus de l'objectif en regardant un partage), accessibilité et clavier, mise à jour intégrée, Flatpak.
   - Voix, onde, webcams, partages et GIF continuent quand la fenêtre est visible sans être active, par exemple sur un second écran pendant un jeu. Ils s'arrêtent fenêtre réduite. Windows ne dit pas quand une fenêtre est entièrement recouverte : elle compte alors comme visible.
   - À trancher par Alexis : l'icône de l'application (onde sur fond rose), et F8 au lieu de « Verr. maj » pour la touche pour parler, que Windows ne sait pas réserver.
-- **Premier essai à deux réussi le 27 décembre 2026** : connexion, voix, partage et second écran validés par Alexis. Reste l'ami sur enceintes. Défaut relevé : la voix s'abîme un peu pendant un partage avec le son du système. Ses demandes et les maquettes 21 à 48 sont réparties dans les vagues D et E de [06-plan.md](06-plan.md). **Vague D en cours.** Le protocole passe en version 2 : serveur du NAS et applications se mettent à jour ensemble.
-- **Pas encore disponible** dans l'application : décors d'Apparence, appels privés, discussion du salon vocal.
+- **Premier essai à deux réussi le 27 décembre 2026** : connexion, voix, partage et second écran validés par Alexis. Reste l'ami sur enceintes. Défaut relevé : la voix s'abîme un peu pendant un partage avec le son du système. Ses demandes et les maquettes 21 à 48 sont réparties dans les vagues D et E de [06-plan.md](06-plan.md). **Vague D finie, fusionnée.** Le protocole passe en version 2 : serveur du NAS et applications se mettent à jour ensemble.
+- **Maquettes V6** appliquées : thème Réglisse par défaut, cinq ambiances. Ce qui manque écran par écran : [maquettes-v6.md](maquettes-v6.md).
+- **Vague D, à savoir** :
+  - Voix hachée pendant un partage : en « Casque », l'anti-écho écoutait tout le son du PC. Il n'écoute plus que ce qu'OndCord joue. Appel local avec musique : 33 % de voix perdue avant, 0 % après.
+  - Notifications d'un salon ou d'un serveur sans réglage : les mentions seulement. En silence : ni son ni bulle, la pastille garde les mentions. Une seule règle, `Etat::previent`.
+  - Les sons déjà ajoutés à une soundboard gardent leur ancienne compression : les ajouter de nouveau. Conversion à 320 kb/s stéréo, mais l'application les joue encore en mono (`Sons` dans `crates/audio/src/mixage.rs`).
+  - Un menu commun (`composants/menu.rs`) ouvert depuis une fenêtre modale passe dessous : à corriger.
+  - Le limiteur de sortie baisse tout le mélange quand un son dépasse.
+  - Appeler depuis la page Amis et le profil : bouton pas encore branché ; l'appel part de la conversation privée.
+- **Pas encore disponible** dans l'application : voir la liste des écarts V6.
 
 ## L'application
 
-- Lancer : `./outils/compiler.sh run --release -p ondcord`. Elle demande l'adresse du serveur, un pseudo et un mot de passe ; « J'ai une invitation » crée un compte avec un code.
+- Lancer : `./outils/compiler.sh run --release -p ondcord`. Elle demande l'adresse du serveur, un pseudo et un mot de passe ; « Créer un compte » demande pseudo, e-mail et mot de passe.
 - Parcours complet en local, sans fenêtre ni son : `crates/interface/essai-reel.sh <binaire ondcord-serveur>`. Vocal seul : `crates/audio/essai-appel.sh <essai>`.
 - Construire un écran, le photographier et le comparer : [ecrans.md](ecrans.md).
 - Données d'exemple : pour les photos et les tests seulement. L'application lancée ne les montre jamais.
 - État commun : `src/etat.rs`, rempli par `client-reseau`.
-- Réglages locaux gardés dans le dossier de configuration du système. Taille du texte, contraste et options de décor : à vérifier.
+- Réglages locaux gardés dans le dossier de configuration du système. Taille du texte et contraste agissent.
 
 ## Niveaux de preuve
 
