@@ -325,3 +325,133 @@ fn reglages_du_courriel() {
     let erreur = lire(&[("SMTP_HOTE", "localhost"), ("SMTP_EXPEDITEUR", "secret arobase x")]);
     assert!(!format!("{:#}", erreur.err().unwrap()).contains("secret"));
 }
+
+/// Ce que la vague D ajoute, demandé par la vraie application : chemins, corps et réponses.
+#[tokio::test(flavor = "multi_thread")]
+async fn la_vraie_application_suit_le_contrat() {
+    let (e, mut courriels) = essai().await;
+    let ws = e.adresse().await;
+    let relais =
+        Relais::vers(ws.trim_start_matches("ws://").split('/').next().unwrap().into()).await;
+    let adresse = relais.adresse.as_str();
+    let mut postes = Vec::new();
+    for pseudo in ["alice", "bob"] {
+        let mut poste = Poste::ouvrir(e.donnees.join(pseudo), Arc::default());
+        assert!(poste.client.options_inscription(adresse).await.unwrap().courriel);
+        assert!(poste.client.pseudo_libre(adresse, pseudo, None).await.unwrap().libre);
+        let demande = Inscription {
+            invitation: None,
+            pseudo: pseudo.into(),
+            mot_de_passe: Secret(MDP.into()),
+            email: Some(format!("{pseudo}@exemple.fr")),
+        };
+        let attendue = poste.client.inscription(adresse, demande).await.unwrap().unwrap();
+        let code = courriels.recv().await.unwrap().code();
+        let confirmation = ConfirmationCourriel { jeton: attendue.jeton, code };
+        poste.client.confirmer_inscription(adresse, confirmation).await.unwrap();
+        let moi = poste.etat().await.moi;
+        postes.push((poste, moi));
+    }
+    let [(alice, a), (mut bob, b)] = <[_; 2]>::try_from(postes).ok().unwrap();
+    let alice = &alice.client;
+    let demande = CreationServeur {
+        nom: "Raclette".into(),
+        image: ImageServeur::Fromage,
+        ambiance: Ambiance::Cassis,
+        inviter: vec![],
+    };
+    let ici = alice.creer_serveur(demande).await.unwrap().id;
+    let code = CreationInvitation { utilisations: None, duree_s: None };
+    let code = alice.creer_invitation(ici, code).await.unwrap().code;
+    bob.client.rejoindre(&code).await.unwrap();
+
+    let jeux = alice.creer_categorie(ici, "Jeux".into()).await.unwrap().id;
+    alice.renommer_categorie(jeux, "Jeux de société".into()).await.unwrap();
+    let demande = CreationSalon {
+        nom: "secret".into(),
+        genre: GenreSalon::Vocal { decor: Decor::Salon },
+        categorie: Some(jeux),
+        reserve_a: Some(vec![b]),
+        places: Some(2),
+    };
+    let salon = alice.creer_salon(ici, demande).await.unwrap();
+    assert_eq!((salon.places, salon.reserve_a), (Some(2), Some(vec![b])));
+    let salon = salon.id;
+    let mut a_lire = e.etat.base.lire().await.unwrap();
+    let autres: Vec<i64> = sqlx::query_scalar("SELECT id FROM salons WHERE id <> ? ORDER BY id")
+        .bind(salon.0)
+        .fetch_all(&mut *a_lire)
+        .await
+        .unwrap();
+    drop(a_lire);
+    let groupes = vec![
+        GroupeSalons { categorie: None, salons: vec![salon] },
+        GroupeSalons { categorie: Some(jeux), salons: autres.into_iter().map(IdSalon).collect() },
+    ];
+    alice.ordonner_salons(ici, groupes).await.unwrap();
+    alice.supprimer_categorie(jeux).await.unwrap();
+
+    let envoi = EnvoiMessage {
+        cle: "1".into(),
+        texte: "<@tous> https://exemple.fr".into(),
+        reponse_a: None,
+        pieces_jointes: vec![],
+        autocollant: None,
+        gif: None,
+    };
+    let message = alice.envoyer_message(salon, envoi).await.unwrap();
+    assert_eq!(message.mentions, [b]);
+    let recherche = Recherche {
+        auteur: Some(a),
+        mentionne: Some(b),
+        contient: Some(GenreContenu::Lien),
+        depuis: Some(message.envoye_le),
+        jusqu_a: Some(message.envoye_le),
+        epingle: Some(false),
+        salon: Some(salon),
+        ..Default::default()
+    };
+    assert_eq!(bob.client.rechercher(recherche).await.unwrap().messages, [message]);
+    let reglage = ReglageNotification {
+        cible: Cible::Salon(salon),
+        niveau: None,
+        silence_jusqu_a: Some(i64::MAX),
+        ignorer_tous: true,
+    };
+    bob.client.regler_notifications(reglage.clone()).await.unwrap();
+    bob.attendre(|n| match n {
+        Nouvelle::Evenement(ContenuEvenement::ReglageChange { reglage: r }) => {
+            (r == reglage).then_some(())
+        }
+        _ => None,
+    })
+    .await;
+    alice.noter(b, "fromager".into()).await.unwrap();
+    assert_eq!(alice.profil(b).await.unwrap().note, "fromager");
+    let demande = ModificationProfil { statut: Some("en partie".into()), ..Default::default() };
+    assert_eq!(alice.modifier_profil(demande).await.unwrap().statut.as_deref(), Some("en partie"));
+
+    // Un appel privé, puis la porte se ferme.
+    let prive = alice.conversation(b).await.unwrap().salon;
+    alice.acces_vocal(prive).await.unwrap();
+    e.webhook("participant_joined", &format!("salon-{}", prive.0), a.0, "PA_1", 1000).await;
+    let appel = |n| match n {
+        Nouvelle::Ephemere(Ephemere::AppelEntrant { salon, par }) => Some((salon, par)),
+        _ => None,
+    };
+    assert_eq!(bob.attendre(appel).await, (prive, a));
+    let demande = ModificationSalon { reserve_a: Some(Some(vec![])), ..Default::default() };
+    alice.modifier_salon(salon, demande).await.unwrap();
+    bob.attendre(|n| match n {
+        Nouvelle::Evenement(ContenuEvenement::SalonSupprime { salon: s, .. }) => {
+            (s == salon).then_some(())
+        }
+        _ => None,
+    })
+    .await;
+    alice.donner_propriete(ici, b).await.unwrap();
+    bob.client.bannir(ici, a, true).await.unwrap();
+    assert_eq!(bob.client.bannis(ici).await.unwrap()[0].id, a);
+    bob.client.bannir(ici, a, false).await.unwrap();
+    assert!(bob.client.bannis(ici).await.unwrap().is_empty());
+}

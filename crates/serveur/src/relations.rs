@@ -240,7 +240,8 @@ pub async fn conversation(
 pub async fn profil(State(etat): App, moi: Moi, Path(id): Path<i64>) -> Resultat<Json<Profil>> {
     let mut cx = etat.base.lire().await?;
     let Some(utilisateur) = vu_par(&mut cx, moi.id, id).await? else { return introuvable() };
-    let communs = "SELECT x.serveur FROM membres x JOIN membres y ON y.serveur = x.serveur
+    let communs =
+        "SELECT CAST(x.serveur AS TEXT) FROM membres x JOIN membres y ON y.serveur = x.serveur
          WHERE x.utilisateur = ? AND y.utilisateur = ? ORDER BY x.serveur";
     let relation = relation(&mut cx, moi.id, id).await?;
     let note: Option<String> =
