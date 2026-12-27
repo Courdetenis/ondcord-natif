@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -56,18 +56,28 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
 
+      # Le banc de rendu a son espace Cargo à part, absent de --workspace : lui seul applique le
+      # correctif de GPUI.
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy --manifest-path prototypes/rendu-video/Cargo.toml --all-targets --locked -- -D warnings
+
+      # rust-cache ne garde rien après un échec, et tout se recompile à l'exécution suivante. Une fois
+      # tout compilé, un test raté ne doit plus faire perdre ce travail. Pas plus tôt : un cache
+      # incomplet resterait jusqu'au prochain changement de Cargo.lock.
+      - name: Compilation des tests
+        run: |
+          cargo test --no-run --workspace --locked ${{ runner.os == 'Windows' && '--exclude ondcord-serveur' || '' }}
+          cargo test --no-run --manifest-path prototypes/rendu-video/Cargo.toml --locked
+          echo CACHE_ON_FAILURE=true >> "$GITHUB_ENV"
 
       - name: Tests
         # Le serveur ne tourne que sous Linux, dans Docker.
         run: cargo test --workspace --locked ${{ runner.os == 'Windows' && '--exclude ondcord-serveur' || '' }}
 
-      # Espace Cargo à part, absent de --workspace : lui seul applique le correctif de GPUI.
       - name: Banc de rendu
-        run: |
-          cargo clippy --manifest-path prototypes/rendu-video/Cargo.toml --all-targets --locked -- -D warnings
-          cargo test --manifest-path prototypes/rendu-video/Cargo.toml --locked
+        run: cargo test --manifest-path prototypes/rendu-video/Cargo.toml --locked
 
   executables:
     name: Exécutables Windows
@@ -99,6 +109,7 @@ jobs:
           cp target/release/proto-{capture-windows,audio}.exe essais/
           cp prototypes/rendu-video/target/release/proto-rendu-video.exe essais/OndCord-Essais.exe
           (cd essais && sha256sum *.exe > SHA256SUMS)
+          echo CACHE_ON_FAILURE=true >> "$GITHUB_ENV" # voir « Compilation des tests »
 
       # Le seul vrai Windows à disposition : la fenêtre s'ouvre-t-elle, la liste se lit-elle ?
       - name: Ouverture du logiciel
@@ -156,6 +167,7 @@ jobs:
           grep -qaE 'stereo[/\\]livekit[/\\]src' target/release/ondcord.exe
           mkdir application
           cp target/release/ondcord.exe application/OndCord.exe
+          echo CACHE_ON_FAILURE=true >> "$GITHUB_ENV" # voir « Compilation des tests »
 
       - name: Installeur
         shell: powershell
