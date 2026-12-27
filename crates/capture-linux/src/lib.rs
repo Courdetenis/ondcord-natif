@@ -19,9 +19,11 @@ mod raccourcis;
 mod son;
 mod va_sys;
 mod vaapi;
+mod webcam;
 
 use media_api::{
-    CaptureEcran, CaptureSonSysteme, Encodeur, ErreurMedia, RaccourcisGlobaux, Resultat,
+    CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, ErreurMedia, RaccourcisGlobaux,
+    Resultat,
 };
 
 pub fn capture_ecran() -> Box<dyn CaptureEcran> {
@@ -42,6 +44,10 @@ pub fn encodeur() -> Resultat<Box<dyn Encodeur>> {
         Ok(e) => Ok(Box::new(e)),
         Err(e) => Err(ErreurMedia::NonPrisEnCharge(format!("NVENC : {nvidia:#} ; VAAPI : {e:#}"))),
     }
+}
+
+pub fn webcam() -> Box<dyn CaptureWebcam> {
+    Box::new(webcam::Cameras::default())
 }
 
 pub fn raccourcis() -> Box<dyn RaccourcisGlobaux> {

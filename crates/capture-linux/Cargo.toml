@@ -24,3 +24,4 @@ livekit.workspace = true
 media-api.workspace = true
 pipewire = { workspace = true, features = ["v0_3_65"] }
 tracing.workspace = true
+zune-jpeg = "0.5"

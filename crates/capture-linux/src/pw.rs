@@ -41,6 +41,13 @@ pub enum Ordre {
     Apercu(mpsc::Sender<ImageVideo>),
 }
 
+/// Pourquoi une capture d'images s'arrête.
+pub enum Fin {
+    Demandee,
+    /// Fenêtre fermée, appareil débranché, partage arrêté par le bureau.
+    Subie(Option<anyhow::Error>),
+}
+
 /// Un fil qui fait tourner une boucle PipeWire. Le lâcher l'arrête et l'attend.
 pub struct Fil {
     ordres: pw::channel::Sender<Ordre>,
@@ -84,6 +91,14 @@ impl Drop for Fil {
 
 pub fn id(valeur: u32) -> Value {
     Value::Id(Id(valeur))
+}
+
+/// Le premier est préféré.
+pub fn un_parmi<const N: usize>(tous: [u32; N]) -> Value {
+    Value::Choice(ChoiceValue::Id(Choice(
+        ChoiceFlags::empty(),
+        ChoiceEnum::Enum { default: Id(tous[0]), alternatives: tous.map(Id).to_vec() },
+    )))
 }
 
 pub fn propriete(cle: FormatProperties, valeur: Value) -> Property {

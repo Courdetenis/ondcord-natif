@@ -39,7 +39,7 @@ use crate::{
     gpu::{Gpu, Import, Toile},
     portail::Session,
     pw::{
-        Fil, Ordre, cadences, entete, horodatage_us, id, modificateurs, objet, pod, propriete,
+        Fil, Fin, Ordre, cadences, entete, horodatage_us, id, modificateurs, objet, pod, propriete,
         rectangles, tampons,
     },
 };
@@ -155,12 +155,6 @@ struct Etat {
     /// écran qui s'immobilise resterait affiché avec une image de retard.
     attente: Option<*mut pw::sys::pw_buffer>,
     fin: Option<Fin>,
-}
-
-enum Fin {
-    Demandee,
-    /// Fenêtre fermée, écran débranché, partage arrêté par le bureau.
-    Subie(Option<anyhow::Error>),
 }
 
 /// `acces` et `noeud` viennent du portail, qui limite l'un à l'autre.

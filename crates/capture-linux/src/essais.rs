@@ -12,7 +12,7 @@ use std::{
 
 use anyhow::{Result, ensure};
 use media_api::{
-    CaptureEcran, CaptureSonSysteme, ContenuImage, DmaBuf, ErreurMedia, EtatTouche,
+    CaptureEcran, CaptureSonSysteme, CaptureWebcam, ContenuImage, DmaBuf, ErreurMedia, EtatTouche,
     EvenementCapture, GenreSource, ImageVideo, ModeSon, Nv12, Raccourci, RaccourcisGlobaux,
     ReglagesCapture, ReglagesEncodage,
 };
@@ -754,4 +754,271 @@ fn raccourcis_par_le_portail() {
 
     // Une liste vide retire tout, sans rien demander au bureau.
     raccourcis.enregistrer(vec![], Box::new(|_, _| {})).unwrap();
+}
+
+/// Ce qu'une fausse webcam propose : JPEG ou nom de format de ffmpeg, taille, cadence.
+#[derive(Clone, Copy)]
+struct Mode(&'static str, (u32, u32), u32);
+
+/// Une fausse webcam dans PipeWire. `marche` : elle filme, donc son voyant serait allumé.
+struct FausseWebcam {
+    marche: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    _fil: Fil,
+}
+
+/// Huit images converties par ffmpeg, avec les mêmes repères que la mire.
+fn images_de_webcam(Mode(format, (l, h), _): Mode) -> Vec<Vec<u8>> {
+    let dossier = format!("{}/webcam", std::env::var("XDG_RUNTIME_DIR").unwrap());
+    std::fs::create_dir_all(&dossier).unwrap();
+    let mut rvb = Vec::new();
+    for n in 0..8 {
+        rvb.extend((0..l * h).flat_map(|i| {
+            let (x, y) = (i % l, i / l);
+            if y < h / 18 && x < l / 2 {
+                [if n >> (x * 32 / l) & 1 == 1 { 255 } else { 0 }; 3]
+            } else if x >= l * 3 / 4 && y >= h * 3 / 4 {
+                [255, 0, 0]
+            } else {
+                [(x * 100 / l) as u8, (y * 100 / h) as u8, 60]
+            }
+        }));
+    }
+    std::fs::write(format!("{dossier}/rvb"), rvb).unwrap();
+    let commande = if format == "jpeg" {
+        "-pix_fmt yuvj422p -q:v 2 -start_number 0 -f image2 image%d".into()
+    } else {
+        format!("-pix_fmt {format} -f rawvideo brut")
+    };
+    let etat = std::process::Command::new("bash")
+        .current_dir(&dossier)
+        .args([
+            "-c",
+            &format!("ffmpeg -v error -y -f rawvideo -pix_fmt rgb24 -s {l}x{h} -i rvb {commande}"),
+        ])
+        .status()
+        .unwrap();
+    assert!(etat.success());
+    if format == "jpeg" {
+        return (0..8).map(|n| std::fs::read(format!("{dossier}/image{n}")).unwrap()).collect();
+    }
+    let brut = std::fs::read(format!("{dossier}/brut")).unwrap();
+    brut.chunks_exact(brut.len() / 8).map(<[u8]>::to_vec).collect()
+}
+
+fn fausse_webcam(nom: &'static str, modes: &[Mode]) -> FausseWebcam {
+    let marche = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
+    let images: Vec<_> = modes.iter().map(|m| (*m, images_de_webcam(*m))).collect();
+    let etat = marche.clone();
+    let fil = Fil::lancer("fausse-webcam", pw::channel::channel(), move |ordres, pret| {
+        filmer(nom, images, etat, ordres, pret)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    FausseWebcam { marche, _fil: fil.unwrap() }
+}
+
+fn filmer(
+    nom: &str,
+    images: Vec<(Mode, Vec<Vec<u8>>)>,
+    marche: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ordres: pw::channel::Receiver<Ordre>,
+    pret: &dyn Fn(),
+) -> Result<()> {
+    use std::sync::atomic::Ordering::SeqCst;
+    let genre = |m: &Mode| match m.0 {
+        "jpeg" => (MediaSubtype::Mjpg, VideoFormat::Unknown),
+        "nv12" => (MediaSubtype::Raw, VideoFormat::NV12),
+        "yuv420p" => (MediaSubtype::Raw, VideoFormat::I420),
+        _ => (MediaSubtype::Raw, VideoFormat::YUY2),
+    };
+    let boucle = pw::main_loop::MainLoopRc::new(None)?;
+    let coeur = pw::context::ContextRc::new(&boucle, None)?.connect_rc(None)?;
+    let _ordres = ordres.attach(boucle.loop_(), {
+        let boucle = boucle.clone();
+        move |_| boucle.quit()
+    });
+    let flux = pw::stream::StreamRc::new(
+        coeur,
+        nom,
+        properties! {
+            *pw::keys::MEDIA_CLASS => "Video/Source",
+            *pw::keys::MEDIA_ROLE => "Camera",
+            *pw::keys::NODE_NAME => nom,
+            *pw::keys::NODE_DESCRIPTION => format!("Webcam {nom}"),
+            // Comme WirePlumber pour les vraies : sans lecteur, la caméra continue de filmer.
+            "node.pause-on-idle" => "false",
+        },
+    )?;
+    let offres = images
+        .iter()
+        .map(|(m, _)| {
+            let (sous, format) = genre(m);
+            let mut p = vec![
+                propriete(FormatProperties::MediaType, id(MediaType::Video.as_raw())),
+                propriete(FormatProperties::MediaSubtype, id(sous.as_raw())),
+            ];
+            if sous == MediaSubtype::Raw {
+                p.push(propriete(FormatProperties::VideoFormat, id(format.as_raw())));
+            }
+            let taille = Rectangle { width: m.1.0, height: m.1.1 };
+            p.push(propriete(FormatProperties::VideoSize, Value::Rectangle(taille)));
+            let cadence = Fraction { num: m.2, denom: 1 };
+            p.push(propriete(FormatProperties::VideoFramerate, Value::Fraction(cadence)));
+            objet(SpaTypes::ObjectParamFormat, ParamType::EnumFormat, p)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let choisi = Rc::new(Cell::new(None));
+    let images = Rc::new(images);
+    let _ecoute = flux
+        .add_local_listener_with_user_data(())
+        .state_changed(move |_, (), _, etat| marche.store(etat == StreamState::Streaming, SeqCst))
+        .param_changed({
+            let (choisi, images) = (choisi.clone(), images.clone());
+            move |flux, (), quoi, param| {
+                let (Some(param), true) = (param, quoi == ParamType::Format.as_raw()) else {
+                    return;
+                };
+                let sous = spa::param::format_utils::parse_format(param).unwrap().1;
+                let mut infos = spa::param::video::VideoInfoRaw::default();
+                infos.parse(param).unwrap();
+                let n = images
+                    .iter()
+                    .position(|(m, _)| {
+                        genre(m).0 == sous
+                            && m.1 == (infos.size().width, infos.size().height)
+                            && (sous == MediaSubtype::Mjpg || genre(m).1 == infos.format())
+                    })
+                    .unwrap();
+                choisi.set(Some(n));
+                let taille = images[n].1.iter().map(Vec::len).max().unwrap() as i32;
+                let p = |cle, v| Property::new(cle, Value::Int(v));
+                let tampons = objet(
+                    SpaTypes::ObjectParamBuffers,
+                    ParamType::Buffers,
+                    vec![
+                        p(spa::sys::SPA_PARAM_BUFFERS_size, taille),
+                        p(spa::sys::SPA_PARAM_BUFFERS_stride, 0),
+                    ],
+                );
+                flux.update_params(&mut [pod(&tampons.unwrap()).unwrap()]).unwrap();
+            }
+        })
+        .register()?;
+    let mut refs = offres.iter().map(|o| pod(o)).collect::<Result<Vec<_>>>()?;
+    flux.connect(
+        Direction::Output,
+        None,
+        StreamFlags::DRIVER | StreamFlags::MAP_BUFFERS,
+        &mut refs,
+    )?;
+    pret();
+    let (numero, prochaine) = (Cell::new(0), Cell::new(Instant::now()));
+    let minuterie = boucle.loop_().add_timer({
+        let flux = flux.clone();
+        move |_| {
+            let Some(n) = choisi.get() else { return };
+            if flux.state() != StreamState::Streaming || Instant::now() < prochaine.get() {
+                return;
+            }
+            let (mode, images) = &images[n];
+            prochaine.set(
+                prochaine.get().max(Instant::now() - Duration::from_millis(50))
+                    + Duration::from_secs(1) / mode.2,
+            );
+            if let Some(mut tampon) = flux.dequeue_buffer() {
+                let image = &images[numero.get() % 8];
+                numero.set(numero.get() + 1);
+                let donnee = &mut tampon.datas_mut()[0];
+                donnee.data().unwrap()[..image.len()].copy_from_slice(image);
+                let morceau = donnee.chunk_mut();
+                *morceau.offset_mut() = 0;
+                *morceau.stride_mut() = 0;
+                *morceau.size_mut() = image.len() as u32;
+            }
+            let _ = flux.trigger_process();
+        }
+    });
+    let pas = Some(Duration::from_millis(5));
+    minuterie.update_timer(pas, pas).into_result()?;
+    boucle.run();
+    flux.disconnect()?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "à lancer avec essai.sh"]
+fn webcam_choisie_puis_eteinte() {
+    use std::sync::atomic::Ordering::SeqCst;
+    verifier_bac();
+    let mut webcam = crate::webcam::Cameras::default();
+    let demarrer = |w: &mut crate::webcam::Cameras, id: Option<&str>| {
+        let (tx, recu) = mpsc::channel();
+        w.demarrer(id.map(Into::into), Box::new(move |e| drop(tx.send(e)))).map(|()| recu)
+    };
+    assert_eq!(webcam.lister().unwrap(), []);
+    assert!(matches!(demarrer(&mut webcam, None).unwrap_err(), ErreurMedia::Introuvable));
+
+    // Une caméra USB 2 : du 720p brut trop lent, fluide en JPEG seulement.
+    let usb = fausse_webcam(
+        "usb",
+        &[
+            Mode("yuyv422", (640, 480), 30),
+            Mode("yuyv422", (1280, 720), 10),
+            Mode("jpeg", (1280, 720), 30),
+        ],
+    );
+    let telephone = fausse_webcam("telephone", &[Mode("yuv420p", (640, 480), 30)]);
+    let bureau = fausse_webcam("bureau", &[Mode("nv12", (1280, 720), 30)]);
+    let brute = fausse_webcam("brute", &[Mode("yuyv422", (640, 360), 15)]);
+    let mut noms: Vec<_> = webcam.lister().unwrap().into_iter().map(|w| (w.id, w.nom)).collect();
+    noms.sort();
+    let attendus =
+        ["brute", "bureau", "telephone", "usb"].map(|n| (n.to_owned(), format!("Webcam {n}")));
+    assert_eq!(noms, attendus);
+    assert!(matches!(demarrer(&mut webcam, Some("partie")).unwrap_err(), ErreurMedia::Introuvable));
+
+    for (id, camera, taille, ips) in [
+        ("usb", &usb, (1280, 720), 30.0),
+        ("telephone", &telephone, (640, 480), 30.0),
+        ("bureau", &bureau, (1280, 720), 30.0),
+        ("brute", &brute, (640, 360), 15.0),
+    ] {
+        let recu = demarrer(&mut webcam, Some(id)).unwrap();
+        assert!(camera.marche.load(SeqCst));
+        let premiere = image(&recu);
+        assert_eq!((premiere.largeur, premiere.hauteur), taille, "{id}");
+        let mut precedent = numero_a_pres(&premiere, 3);
+        let (depart, charge) = (Instant::now(), cpu("ondcord-webcam"));
+        let mut images = 0;
+        while depart.elapsed() < Duration::from_secs(2) {
+            let suivante = numero_a_pres(&image(&recu), 3);
+            assert_eq!(suivante, (precedent + 1) % 8, "{id} : image perdue");
+            (precedent, images) = (suivante, images + 1);
+        }
+        let duree = depart.elapsed().as_secs_f64();
+        let charge = (cpu("ondcord-webcam") - charge) / duree * 100.0;
+        eprintln!("webcam {id} : {:.1} i/s, {charge:.1} % d'un cœur", f64::from(images) / duree);
+        assert!((f64::from(images) / duree - ips).abs() < 1.5);
+        let depart = Instant::now();
+        webcam.arreter();
+        let rendu = depart.elapsed();
+        // L'ordre est déjà parti : reste le temps que la fausse caméra, sur un autre fil, le lise.
+        while camera.marche.load(SeqCst) {
+            assert!(depart.elapsed() < Duration::from_millis(100), "{id} : voyant encore allumé");
+            std::thread::yield_now();
+        }
+        eprintln!("rendu en {rendu:.1?}, éteinte en {:.1?}", depart.elapsed());
+        while let Ok(evenement) = recu.try_recv() {
+            assert!(matches!(evenement, EvenementCapture::Image(_)));
+        }
+        assert_eq!(recu.try_recv().unwrap_err(), mpsc::TryRecvError::Disconnected);
+    }
+
+    // Débranchée pendant qu'elle filme.
+    let recu = demarrer(&mut webcam, Some("usb")).unwrap();
+    image(&recu);
+    drop(usb);
+    let fin = Instant::now() + Duration::from_secs(5);
+    while matches!(recu.recv_timeout(Duration::from_secs(2)).unwrap(), EvenementCapture::Image(_)) {
+        assert!(Instant::now() < fin);
+    }
 }
