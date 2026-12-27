@@ -3,7 +3,7 @@
 #![cfg(target_os = "linux")]
 
 use crate::chaine::{CADENCE, LecteurVoix, file, maintenant};
-use crate::essais::{dbfs, voix};
+use crate::essais::{dbfs, ecrire_wav, voix};
 use crate::natif::{self, Flux, Role};
 use crate::*;
 use livekit::options::{AudioEncoding, TrackPublishOptions};
@@ -111,18 +111,7 @@ impl Oreille {
     }
 
     fn ecrire(&self, nom: &str) {
-        let Ok(dossier) = std::env::var("ONDCORD_WAV") else { return };
-        let recu = self.recu.lock().unwrap();
-        let taille = 2 * recu.1.len() as u32;
-        let mut octets = Vec::from(*b"RIFF");
-        octets.extend((36 + taille).to_le_bytes());
-        octets.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-        octets.extend((CADENCE as u32).to_le_bytes());
-        octets.extend((2 * CADENCE as u32).to_le_bytes());
-        octets.extend(b"\x02\0\x10\0data");
-        octets.extend(taille.to_le_bytes());
-        octets.extend(recu.1.iter().flat_map(|x| chaine::vers_i16(*x).to_le_bytes()));
-        std::fs::write(format!("{dossier}/{nom}.wav"), octets).unwrap();
+        ecrire_wav(nom, &self.recu.lock().unwrap().1);
     }
 }
 
