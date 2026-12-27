@@ -508,7 +508,9 @@ impl Reglages {
             });
         page("Raccourcis")
             .children(lignes)
-            .child(explication("Échap annule l'enregistrement", cx).mt(e(3.)))
+            .when(en_cours.is_some(), |d| {
+                d.child(explication("Échap annule l'enregistrement", cx).mt(e(3.)))
+            })
             .children(avis(&self.conflit.clone().map(Err), cx))
             .children(self.reel.then(|| self.aide_raccourcis(cx)))
             .into_any_element()
