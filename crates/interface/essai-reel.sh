@@ -11,7 +11,7 @@ fils=()
 nettoyer() {
   for fil in "${fils[@]}"; do kill "$fil" 2>/dev/null || true; done
   wait 2>/dev/null || true
-  docker rm --force ondcord-essai-interface >/dev/null 2>&1 || true
+  docker rm --force ondcord-test-interface >/dev/null 2>&1 || true
   rm -rf "$bac"
 }
 trap nettoyer EXIT
@@ -32,7 +32,7 @@ webhook: { api_key: $LIVEKIT_CLE, urls: ["$ONDCORD_ESSAI/webhooks/livekit"] }
 logging: { level: warn }
 YAML
 # Réseau de la machine : LiveKit doit joindre le serveur pour annoncer les arrivées.
-docker run --detach --name ondcord-essai-interface --network host \
+docker run --detach --name ondcord-test-interface --network host \
   --volume "$bac/livekit.yaml:/livekit.yaml:ro" \
   livekit/livekit-server:v1.14.1 --config /livekit.yaml >/dev/null
 
