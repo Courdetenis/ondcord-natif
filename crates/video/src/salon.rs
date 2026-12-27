@@ -1,4 +1,4 @@
-//! Le fil `ondcord-video` : suit le salon, s'abonne à ce qui est regardé, mesure.
+//! Sur le fil `ondcord-video` : suit le salon, s'abonne à ce qui est regardé, mesure.
 
 use crate::boite::{Boite, Fin};
 use crate::images::Cle;
@@ -45,8 +45,9 @@ pub async fn tenir(
     };
     let mut seconde = interval(Duration::from_secs(1));
     seconde.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut revenu = false;
     let fin: Fin = loop {
-        suivi.accorder();
+        suivi.accorder(std::mem::take(&mut revenu));
         if commun.salon.connection_state() == ConnectionState::Disconnected {
             break Some(PERDU.into());
         }
@@ -57,6 +58,7 @@ pub async fn tenir(
             },
             evenement = evenements.recv() => match evenement {
                 None | Some(RoomEvent::Disconnected { .. }) => break Some(PERDU.into()),
+                Some(RoomEvent::Reconnected) => revenu = true,
                 // Tout le reste se lit dans l'état du salon, au tour suivant.
                 Some(_) => {}
             },
@@ -86,8 +88,9 @@ struct Suivi {
 
 impl Suivi {
     /// Compare l'état du salon à ce que l'interface regarde. Survit ainsi aux reconnexions, où les
-    /// publications et les abonnements sont tous à refaire.
-    fn accorder(&mut self) {
+    /// publications et les abonnements sont tous à refaire. `revenu` : le SDK perd les abonnements
+    /// demandés avant la fin de la reconnexion, il faut les redemander.
+    fn accorder(&mut self, revenu: bool) {
         let mut presentes = HashSet::new();
         for participant in self.commun.salon.remote_participants().values() {
             let Ok(utilisateur) = participant.identity().as_str().parse::<i64>() else { continue };
@@ -100,7 +103,8 @@ impl Suivi {
                 let cle = (utilisateur, genre);
                 presentes.insert(cle);
                 let regardee = self.commun.images.regardee(cle);
-                if publication.is_desired() != regardee {
+                let perdue = revenu && regardee && !publication.is_subscribed();
+                if perdue || publication.is_desired() != regardee {
                     publication.set_subscribed(regardee);
                 }
                 match publication.track() {
@@ -116,12 +120,16 @@ impl Suivi {
         }
         self.receptions.retain(|cle, _| presentes.contains(cle));
         for &(utilisateur, genre) in self.publiees.difference(&presentes) {
+            self.commun.images.vider((utilisateur, genre));
             self.commun.signaler(SignalVideo::Retiree { utilisateur, genre });
         }
         for &(utilisateur, genre) in presentes.difference(&self.publiees) {
             self.commun.signaler(SignalVideo::Publiee { utilisateur, genre });
         }
         self.publiees = presentes;
+        if !self.actif() {
+            *verrou(&self.commun.mesures) = MesuresVideo::default();
+        }
     }
 
     fn obeir(&mut self, ordre: Ordre) {

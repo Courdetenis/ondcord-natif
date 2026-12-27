@@ -21,5 +21,5 @@ docker run --detach --name "$nom" --volume "$bac/livekit.yaml:/livekit.yaml:ro" 
   --publish 127.0.0.1:27880:27880 --publish 127.0.0.1:27881:27881 \
   --publish 127.0.0.1:27882:27882/udp livekit/livekit-server:v1.14.1 --config /livekit.yaml >/dev/null
 until curl --silent --fail --max-time 1 http://127.0.0.1:27880 >/dev/null; do sleep 0.2; done
-./outils/compiler.sh test --release -p video "${1:-appel_filme}" -- \
+./outils/compiler.sh test --release -p video "essais::${1:-}" -- \
   --ignored --nocapture --test-threads 1

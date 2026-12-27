@@ -46,6 +46,11 @@ impl Images {
         self.reveiller();
     }
 
+    /// Une vidéo finie ne laisse pas sa dernière image à la suivante.
+    pub fn vider(&self, cle: Cle) {
+        let _ancienne = verrou(&self.places).get_mut(&cle).and_then(|p| p.image.take());
+    }
+
     pub fn prendre(&self, cle: Cle) -> Option<ImageVideo> {
         // Avant de lire : une image déposée ensuite réveille de nouveau.
         self.appele.store(false, SeqCst);

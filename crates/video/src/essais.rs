@@ -92,6 +92,23 @@ impl Personne {
         lues as f32 / secondes as f32
     }
 
+    /// Partage, attend que `chez` le voie bouger, puis arrête.
+    fn partager_un_tour(&mut self, chez: &mut Personne) {
+        self.videos().partager(demande(30));
+        self.attendre(|s| matches!(s, SignalVideo::PartageDemarre { .. }));
+        chez.attendre(publiee(1, GenreVideo::Partage));
+        let delai = chez.premiere(1, GenreVideo::Partage).0;
+        println!("    image après {} ms", delai.as_millis());
+        self.videos().arreter_partage();
+        self.attendre(|s| *s == SignalVideo::PartageArrete(None));
+        chez.attendre(retiree(1, GenreVideo::Partage));
+    }
+
+    fn reconnecter(&self) {
+        let scenario = livekit::SimulateScenario::FullReconnect;
+        self.moteur.block_on(self.salon.simulate_scenario(scenario)).unwrap();
+    }
+
     fn sortir(self) {
         let _ = self.moteur.block_on(self.salon.close());
     }
@@ -161,11 +178,9 @@ fn appel_filme() {
     println!("    image d'un nouveau venu après {} ms", c.premiere(1, Partage).0.as_millis());
     IMMOBILE.store(false, Relaxed);
 
-    println!("4. webcam des deux côtés");
-    for personne in [&mut a, &mut b] {
-        personne.videos().webcam(Some(None));
-        personne.attendre(|s| *s == SignalVideo::WebcamDemarree);
-    }
+    println!("4. webcam");
+    a.videos().webcam(Some(None));
+    a.attendre(|s| *s == SignalVideo::WebcamDemarree);
     b.attendre(publiee(1, Webcam));
     b.videos().regarder(1, Webcam, true);
     println!("    première image après {} ms", b.premiere(1, Webcam).0.as_millis());
@@ -174,6 +189,9 @@ fn appel_filme() {
     a.videos().webcam(Some(Some("absente".into())));
     a.attendre(|s| matches!(s, SignalVideo::WebcamArretee(Some(_))));
     b.attendre(retiree(1, Webcam));
+    // Une seule caméra par programme : B l'a une fois que A l'a rendue.
+    b.videos().webcam(Some(None));
+    b.attendre(|s| *s == SignalVideo::WebcamDemarree);
 
     println!("5. la fenêtre partagée se ferme");
     LARGEUR.store(0, Relaxed);
@@ -204,4 +222,50 @@ fn appel_filme() {
     assert_eq!(OUVERTES.load(Relaxed), 0);
     a.sortir();
     c.sortir();
+}
+
+/// Le SDK bloque tous les partages suivants si une négociation est abandonnée en route.
+#[test]
+#[ignore = "demande essai-video.sh"]
+fn partager_encore_et_encore() {
+    let (mut a, mut b) = (Personne::entrer(1), Personne::entrer(2));
+    b.videos().regarder(1, GenreVideo::Partage, true);
+    for tour in 0..12 {
+        println!("tour {tour}");
+        a.partager_un_tour(&mut b);
+        if tour % 2 == 1 {
+            // Lâché en plein partage, puis recréé dans le même salon.
+            a.videos().partager(demande(30));
+            a.attendre(|s| matches!(s, SignalVideo::PartageDemarre { .. }));
+            drop(a.videos.take());
+            let (videos, signaux) = Videos::new(a.salon.clone());
+            (a.videos, a.signaux) = (Some(videos), signaux);
+        }
+    }
+    a.sortir();
+    b.sortir();
+}
+
+#[test]
+#[ignore = "demande essai-video.sh"]
+fn reconnexion_complete() {
+    let (mut a, mut b) = (Personne::entrer(1), Personne::entrer(2));
+    b.videos().regarder(1, GenreVideo::Partage, true);
+    a.videos().partager(demande(30));
+    a.attendre(|s| matches!(s, SignalVideo::PartageDemarre { .. }));
+    b.premiere(1, GenreVideo::Partage);
+    for tour in 0..6 {
+        let qui = if tour % 2 == 0 { &a } else { &b };
+        qui.reconnecter();
+        // Le temps que l'ancienne connexion soit remplacée.
+        b.lire(1, GenreVideo::Partage, 2);
+        let recues = b.lire(1, GenreVideo::Partage, 2);
+        println!("tour {tour} : {recues} i/s");
+        assert!(recues > 25.0);
+    }
+    drop(a.videos.take());
+    a.attendre(|s| *s == SignalVideo::PartageArrete(None));
+    b.attendre(retiree(1, GenreVideo::Partage));
+    a.sortir();
+    b.sortir();
 }

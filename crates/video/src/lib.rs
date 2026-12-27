@@ -25,7 +25,7 @@ use media_api::*;
 use salon::Ordre;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
-use tokio::runtime::Handle;
+use tokio::runtime::{Handle, Runtime};
 use tokio::sync::mpsc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -140,13 +140,10 @@ impl Videos {
             mesures: Mutex::default(),
             signaux,
         });
-        let depart = commun.clone();
-        // Fil ou exécuteur impossible à créer : le canal se ferme aussitôt.
-        let _ = std::thread::Builder::new().name("ondcord-video".into()).spawn(move || {
-            if let Ok(moteur) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
-                moteur.block_on(salon::tenir(depart, suite, evenements));
-            }
-        });
+        // Sans moteur, le canal se ferme aussitôt.
+        if let Some(moteur) = &*MOTEUR {
+            moteur.spawn(salon::tenir(commun.clone(), suite, evenements));
+        }
         (Videos { commun, ordres }, recus)
     }
 
@@ -194,6 +191,13 @@ impl Videos {
     }
 }
 
+/// Gardé jusqu'à la fin du programme : le SDK y termine ses négociations après un retrait de piste.
+/// Les perdre bloquerait tous les partages suivants du même appel.
+static MOTEUR: LazyLock<Option<Runtime>> = LazyLock::new(|| {
+    let mut moteur = tokio::runtime::Builder::new_multi_thread();
+    moteur.worker_threads(1).thread_name("ondcord-video").enable_all().build().ok()
+});
+
 /// Ce que partagent les fils d'un appel.
 struct Commun {
     salon: Arc<Room>,
@@ -217,7 +221,23 @@ impl Commun {
         options: TrackPublishOptions,
     ) -> Result<(), ()> {
         let participant = self.salon.local_participant();
-        runtime.block_on(participant.publish_track(piste, options)).map(drop).map_err(drop)
+        // Le SDK attendrait dix secondes la réponse d'un salon qu'on vient de quitter.
+        let mut evenements = self.salon.subscribe();
+        let quitte = async {
+            while self.salon.connection_state() != ConnectionState::Disconnected {
+                if evenements.recv().await.is_none() {
+                    break;
+                }
+            }
+        };
+        runtime.block_on(async {
+            tokio::select! {
+                publiee = participant.publish_track(piste, options) => {
+                    publiee.map(drop).map_err(drop)
+                }
+                () = quitte => Err(()),
+            }
+        })
     }
 
     /// Cherche les pistes par leur source : une reconnexion change leurs identifiants.
