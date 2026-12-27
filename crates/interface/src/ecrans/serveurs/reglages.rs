@@ -343,8 +343,15 @@ impl ReglagesServeur {
         self.a_confirmer = None;
         let serveur = self.serveur;
         if let Some(client) = self.client(cx) {
-            return self.demander(client.retirer_membre(serveur, id), cx, |_, (), _| {});
+            return self.demander(client.retirer_membre(serveur, id), cx, |vue, (), cx| {
+                // Le serveur supprime alors tous ses codes d'invitation.
+                vue.invitations = None;
+                if vue.page == Page::Invitations {
+                    vue.lire_invitations(cx);
+                }
+            });
         }
+        donnees(serveur, cx).invitations.clear();
         self.etat.update(cx, |etat, cx| {
             etat.membres.retain(|m| m.serveur != serveur || m.utilisateur != id);
             let ici: Vec<_> =
@@ -652,12 +659,23 @@ impl ReglagesServeur {
                 .etat
                 .update(cx, |etat, _| (etat.nom(id), etat.avatar(id, e(8.), false, window)));
             let cle = id.0 as usize;
-            let mut ligne = rangee(cx)
-                .child(Avatar::new(e(8.), avatar))
-                .child(div().flex_1().min_w_0().truncate().child(nom));
             // Le propriétaire gère les rôles ; on n'exclut que moins puissant que soi.
             let gerable = id != moi && role > son_role && role >= Role::Administrateur;
-            if gerable && self.a_confirmer == Some(AConfirmer::Membre(id)) {
+            let a_confirmer = gerable && self.a_confirmer == Some(AConfirmer::Membre(id));
+            let mut ligne = rangee(cx).child(Avatar::new(e(8.), avatar)).child(
+                div().flex_1().min_w_0().child(div().truncate().child(nom)).when(
+                    a_confirmer,
+                    |d| {
+                        d.child(
+                            div()
+                                .taille(jetons::TEXTE_SECONDAIRE)
+                                .text_color(c.secondaire)
+                                .child("Tous les codes d'invitation du serveur seront supprimés."),
+                        )
+                    },
+                ),
+            );
+            if a_confirmer {
                 ligne = ligne
                     .child(Bouton::new(("garder", cle), "Garder").on_click(cx.listener(
                         |v, _, _, cx| {

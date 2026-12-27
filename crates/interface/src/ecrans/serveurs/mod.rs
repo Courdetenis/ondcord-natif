@@ -61,6 +61,7 @@ pub fn scenes() -> Vec<Scene> {
         scene("08-serveur-ensemble-clair", true, reglages, &[]),
         scene("08-serveur-salons", false, reglages, &[(124., 147.)]),
         scene("08-serveur-membres", false, reglages, &[(124., 187.)]),
+        scene("08-serveur-exclure", false, reglages, &[(124., 187.), (961., 266.)]),
         scene("08-serveur-invitations", false, reglages, &[(124., 227.)]),
         scene("08-serveur-soundboard", false, reglages, &[(124., 267.)]),
         scene("08-serveur-autocollants", false, reglages, &[(124., 307.)]),
