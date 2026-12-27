@@ -50,8 +50,7 @@ rates=()
 for partie in "${@:-${toutes[@]}}"; do
   [[ " ${toutes[*]} " == *" $partie "* ]] || { echo "Partie inconnue : $partie" >&2; exit 2; }
   debut=$SECONDS
-  export ONDCORD_DONNEES="$reel/$partie"
-  mkdir "$ONDCORD_DONNEES"
+  export ONDCORD_DONNEES=$(mktemp -d -p "$reel")
   echo "$ONDCORD_ESSAI_SECRET" | "$ONDCORD_SERVEUR" admin creer Premier
   docker rm --force "$nom" >/dev/null 2>&1 || true
   # Réseau de la machine : LiveKit doit joindre le serveur pour annoncer les arrivées.

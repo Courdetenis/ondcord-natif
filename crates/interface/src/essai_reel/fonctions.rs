@@ -212,6 +212,15 @@ impl<'a> Banc<'a> {
         self.jusqu_a("présences", 10, |banc| banc.b.lire(|e| e.presents_dans(salon).count() == 2));
     }
 
+    /// Quitte comme l'application : le décodeur NVIDIA plante si le programme finit avant lui.
+    fn finir(mut self) {
+        for p in [&mut self.a, &mut self.b] {
+            let etat = p.etat.clone();
+            p.cx.update(|_, cx| raccrocher_et_attendre(&etat, cx)).detach();
+        }
+        self.pendant(1000);
+    }
+
     /// Fait vivre les deux applications un instant.
     fn tourner(&mut self) {
         self.a.cx.run_until_parked();
@@ -397,6 +406,7 @@ fn soundboard(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     banc.doit_entendre("le son chez B", true);
     banc.pendant(4000);
     banc.doit_entendre("silence après", false);
+    banc.finir();
 }
 
 fn partager(banc: &mut Banc) {
@@ -462,6 +472,7 @@ fn partage(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     banc.b.cliquer("retour-fin");
     assert_eq!(banc.b.lire(|e| e.ecran), Ecran::Vocal(salon));
     drop(musique);
+    banc.finir();
 }
 
 #[gpui_kit::test]
@@ -509,6 +520,7 @@ fn webcam(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     banc.a.appel(ActionAppel::Raccrocher);
     banc.jusqu_a("A parti", 5, |banc| banc.b.lire(|e| e.presents_dans(salon).count() == 1));
     banc.jusqu_a("caméra rendue en partant", 5, |_| liens("webcam") == 0);
+    banc.finir();
 }
 
 #[gpui_kit::test]
@@ -543,6 +555,7 @@ fn touche(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     banc.bureau("Deactivated parler");
     banc.bureau("Activated parler");
     banc.doit_entendre("la touche marche encore", true);
+    banc.finir();
 }
 
 #[gpui_kit::test]
