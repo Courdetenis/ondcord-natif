@@ -148,6 +148,11 @@ fn tenir(
             son: None,
         };
         let arret = envoi.tourner();
+        if envoi.encodeur.is_none()
+            && let Some(source) = &envoi.source
+        {
+            alleger(source);
+        }
         drop(envoi);
         capture.arreter();
         commun.retirer(runtime, &[TrackSource::Screenshare, TrackSource::ScreenshareAudio]);
@@ -463,6 +468,20 @@ pub fn date(horodatage_us: i64) -> FrameMetadata {
 
 pub fn heure_us() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64)
+}
+
+/// À appeler avant de retirer une piste encodée par le SDK. Il garde l'encodeur d'une piste retirée
+/// jusqu'à la fin de l'appel : une dernière image minuscule le fait passer de 45 à 11 Mo en 1080p.
+fn alleger(source: &NativeVideoSource) {
+    let mut buffer = NV12Buffer::new(64, 64);
+    let (y, uv) = buffer.data_mut();
+    y.fill(16);
+    uv.fill(128);
+    let timestamp_us = maintenant_us();
+    let rotation = VideoRotation::VideoRotation0;
+    source.capture_frame(&VideoFrame { rotation, timestamp_us, frame_metadata: None, buffer });
+    // Le temps de l'encoder.
+    std::thread::sleep(Duration::from_millis(50));
 }
 
 /// Recopie l'image pour WebRTC.
