@@ -272,6 +272,12 @@ impl Menu {
     /// Celui de cette fenêtre. Seule l'application le dessine.
     pub(crate) fn de(window: &Window, cx: &mut App) -> Entity<Menu> {
         let fenetre = window.window_handle().window_id();
+        if !cx.has_global::<Menus>() {
+            cx.on_window_closed(|cx, id| {
+                cx.default_global::<Menus>().0.remove(&id);
+            })
+            .detach();
+        }
         if let Some(menu) = cx.default_global::<Menus>().0.get(&fenetre) {
             return menu.clone();
         }
@@ -654,6 +660,27 @@ mod tests {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             div().size_full().child(Menu::de(window, cx))
         }
+    }
+
+    #[gpui_kit::test]
+    fn cent_fenetres_ne_gardent_aucun_menu(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).unwrap());
+        for _ in 0..100 {
+            let (_, vue) = cx.add_window_view(|_, _| Page);
+            vue.update(|window, cx| {
+                ouvrir(
+                    gpui_kit::point(px(20.), px(20.)),
+                    vec![Entree::action("Test", |_, _| {})],
+                    window,
+                    cx,
+                );
+            });
+            vue.run_until_parked();
+            vue.simulate_keystrokes("escape");
+            vue.update(|window, _| window.remove_window());
+            cx.run_until_parked();
+        }
+        assert_eq!(cx.update(|cx| cx.default_global::<Menus>().0.len()), 0);
     }
 
     #[gpui_kit::test]
