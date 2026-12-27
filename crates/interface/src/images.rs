@@ -692,6 +692,7 @@ pub(crate) mod essais {
             0.
         }
         fn jouer_son(&mut self, _: Arc<[f32]>) {}
+        fn jouer_son_stereo(&mut self, _: Arc<[f32]>) {}
     }
 
     impl Moteur for Media {

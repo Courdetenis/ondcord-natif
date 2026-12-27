@@ -471,7 +471,11 @@ impl Etat {
                 Err(echec) => Err(echec.message),
             };
             let _ = etat.update(cx, |etat, cx| match lu {
-                Ok(echantillons) if etat.vocal == Some(salon) => etat.jouer_ici(echantillons),
+                Ok(echantillons) if etat.vocal == Some(salon) => {
+                    if let Some(moteur) = etat.ligne.as_mut().and_then(|l| l.moteur.as_mut()) {
+                        moteur.jouer_son_stereo(echantillons);
+                    }
+                }
                 Ok(_) => {}
                 Err(raison) => {
                     etat.avis = Some(format!("Ce son n'a pas pu être joué. {raison}").into());
@@ -649,6 +653,7 @@ mod tests {
             self.0.lock().unwrap().voix_de_zoe
         }
         fn jouer_son(&mut self, _: Arc<[f32]>) {}
+        fn jouer_son_stereo(&mut self, _: Arc<[f32]>) {}
     }
 
     impl Moteur for Essai {}

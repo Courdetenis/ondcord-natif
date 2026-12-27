@@ -38,3 +38,7 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 | 27/12/2026 | `02-design.md` reçoit les ajouts des images 21 à 48, pas les quatre passages plus anciens de l'archive | nos textes sur la nuit, les accessoires et la fenêtre visible sont plus récents |
 | 27/12/2026 | Maquettes V6 : mode sombre « Réglisse » par défaut, Cassis au choix, cinq ambiances ; elles remplacent toutes les précédentes | demande d'Alexis |
 | 27/12/2026 | Quatre passages des textes V6 restent les nôtres : teinte de nuit, couleur des accessoires, envois de fichiers et GIF, animations qui continuent sur un second écran (« Pause en jeu » éteint au départ) | décisions d'Alexis plus récentes que ces textes |
+
+### 27 décembre 2026 — Lecture des sons du serveur
+
+`audio::lire_opus` rend deux voies à 48 kHz entrelacées, gauche puis droite. Le moteur les reçoit par `MoteurAudio::jouer_son_stereo`. Les aperçus locaux gardent `jouer_son` en mono. Le mixage applique le même gain aux deux voies avant le limiteur et la copie pour l’anti-écho. Aucun changement de protocole.

@@ -14,6 +14,7 @@ const SONS_MAX: usize = 16;
 /// Un son à jouer. `application` : le volume d'un son de l'application, que ni la sourdine ni le
 /// volume de la soundboard ne changent.
 struct Demande {
+    stereo: bool,
     son: Arc<[f32]>,
     application: Option<f32>,
 }
@@ -43,11 +44,15 @@ pub fn sons() -> (Sons, Lecture) {
 
 impl Sons {
     pub fn jouer(&mut self, son: Arc<[f32]>) {
-        self.demander(Demande { son, application: None });
+        self.demander(Demande { son, stereo: false, application: None });
+    }
+
+    pub fn jouer_stereo(&mut self, son: Arc<[f32]>) {
+        self.demander(Demande { son, stereo: true, application: None });
     }
 
     pub fn jouer_application(&mut self, son: Arc<[f32]>, volume: f32) {
-        self.demander(Demande { son, application: Some(volume.clamp(0.0, 2.0)) });
+        self.demander(Demande { son, stereo: false, application: Some(volume.clamp(0.0, 2.0)) });
     }
 
     fn demander(&mut self, demande: Demande) {
@@ -73,12 +78,15 @@ impl Lecture {
 
     fn ajouter(&mut self, melange: &mut [f32], gain: Rampe) {
         for place in &mut self.en_cours {
-            let Some((Demande { son, application }, lu)) = place else { continue };
+            let Some((Demande { son, stereo, application }, lu)) = place else { continue };
             let gain = application.map_or_else(|| gain.clone(), Rampe::fixe);
-            for ((y, x), g) in melange.iter_mut().zip(&son[*lu..]).zip(gain) {
-                *y += g * x;
+            let voies = if *stereo { 2 } else { 1 };
+            let source = son[*lu..].chunks_exact(voies);
+            for ((y, x), g) in melange.as_chunks_mut::<2>().0.iter_mut().zip(source).zip(gain) {
+                y[0] += g * x[0];
+                y[1] += g * x[voies - 1];
             }
-            *lu += melange.len();
+            *lu += melange.len() / 2 * voies;
             if *lu >= son.len()
                 && let Some((fini, _)) = place.take()
             {
@@ -188,10 +196,10 @@ impl Mixage {
                 }
             }
             let gain = ouvert * self.commun.volume_sons.lire();
-            self.sons.ajouter(melange, Rampe::vers(&mut self.gain_sons, gain, trames));
             for (trame, x) in morceau.as_chunks_mut::<2>().0.iter_mut().zip(&*melange) {
                 trame.fill(*x);
             }
+            self.sons.ajouter(morceau, Rampe::vers(&mut self.gain_sons, gain, trames));
             let gain = ouvert * self.commun.volume_partages.lire();
             let gain = Rampe::vers(&mut self.gain_partages, gain, trames);
             let partage = &mut self.tampon[..2 * trames];

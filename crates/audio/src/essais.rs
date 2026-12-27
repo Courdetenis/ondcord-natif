@@ -590,3 +590,26 @@ fn une_personne_garde_son_volume_avant_d_arriver() {
     let personne: Arc<Personne> = commun.personne(7);
     assert_eq!((personne.volume.lire(), commun.personne(8).volume.lire()), (0.5, 1.0));
 }
+
+#[test]
+fn soundboard_seule_a_gauche() {
+    // 250 ms de sinus à 440 Hz à gauche, silence à droite.
+    let son = crate::lire_opus(include_bytes!("../essais/gauche.ogg")).unwrap();
+    assert_eq!(son.len(), CADENCE / 4 * 2);
+    let (mut sons, lecture) = mixage::sons();
+    let mut mixage = Mixage::new(vec![], vec![], lecture, Arc::new(Commun::default()));
+    sons.jouer_stereo(son);
+    let mut sortie = vec![0.0; CADENCE];
+    mixage.remplir(&mut sortie, 0);
+    let crete = |c| {
+        sortie[CADENCE / 4..CADENCE / 2]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|t| f32::abs(t[c]))
+            .fold(0.0, f32::max)
+    };
+    assert!(crete(0) > 0.1);
+    assert!(crete(1) < 0.01);
+    assert!(sortie[CADENCE / 2..].iter().all(|x| *x == 0.0));
+}

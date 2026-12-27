@@ -329,6 +329,9 @@ mod tests {
         fn jouer_son(&mut self, echantillons: Arc<[f32]>) {
             self.0.lock().unwrap().0.push(echantillons.len());
         }
+        fn jouer_son_stereo(&mut self, echantillons: Arc<[f32]>) {
+            self.0.lock().unwrap().0.push(echantillons.len());
+        }
     }
 
     impl crate::images::Moteur for Moteur {}

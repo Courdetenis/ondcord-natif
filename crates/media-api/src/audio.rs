@@ -104,4 +104,6 @@ pub trait MoteurAudio: Send {
     fn niveau_personne(&self, utilisateur: i64) -> f32;
     /// 48 kHz mono. Passe par le même mixage que les voix : l'anti-écho le connaît.
     fn jouer_son(&mut self, echantillons: Arc<[f32]>);
+    /// 48 kHz stéréo entrelacée, gauche puis droite. Même volume et sourdine.
+    fn jouer_son_stereo(&mut self, echantillons: Arc<[f32]>);
 }

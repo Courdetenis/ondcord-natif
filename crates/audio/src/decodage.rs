@@ -20,26 +20,26 @@ const FICHIER_MAX_S: usize = 600;
 /// Les encodeurs courants restent sous 1 Mo.
 const TABLES_MAX: u64 = 64 << 20;
 
-/// Fichier Opus du serveur vers 48 kHz mono, pour `MoteurAudio::jouer_son`.
+/// Fichier Opus du serveur vers 48 kHz stéréo entrelacée, pour `MoteurAudio::jouer_son_stereo`.
 pub fn lire_opus(octets: &[u8]) -> Resultat<Arc<[f32]>> {
     // Une seconde de marge : la conversion arrondit au bloc Opus.
-    lire(octets, SON_DUREE_MAX_MS as usize / 1000 + 1)
+    lire(octets, SON_DUREE_MAX_MS as usize / 1000 + 1, 2)
 }
 
 /// Fichier choisi par la personne, pour l'aperçu et la découpe : MP3, WAV, OGG, FLAC.
 pub fn lire_fichier(octets: &[u8]) -> Resultat<Arc<[f32]>> {
-    lire(octets, FICHIER_MAX_S)
+    lire(octets, FICHIER_MAX_S, 1)
 }
 
-fn lire(octets: &[u8], secondes: usize) -> Resultat<Arc<[f32]>> {
+fn lire(octets: &[u8], secondes: usize, voies: usize) -> Resultat<Arc<[f32]>> {
     // Un filet : aucune panique connue, mais ces décodeurs lisent des fichiers abîmés.
-    let decode = std::panic::catch_unwind(|| decoder(octets, secondes)).ok().flatten();
+    let decode = std::panic::catch_unwind(|| decoder(octets, secondes, voies)).ok().flatten();
     let Some((signal, cadence)) = decode else {
         let raison = "Ce fichier n'est pas un son lisible. Formats acceptés : MP3, WAV, OGG et \
                       FLAC.";
         return Err(ErreurMedia::Systeme(raison.into()));
     };
-    if signal.len() > secondes * cadence as usize {
+    if signal.len() > secondes * voies * cadence as usize {
         let duree = if secondes < 60 {
             format!("{secondes} secondes")
         } else {
@@ -55,9 +55,9 @@ enum Decodeur {
     Autre(Box<dyn AudioDecoder>),
 }
 
-/// Le son en mono et sa cadence. S'arrête au paquet qui dépasse `secondes`. Un fichier coupé rend ce
+/// Le signal entrelacé et sa cadence. S'arrête au paquet qui dépasse `secondes`. Un fichier coupé rend ce
 /// qui précède la coupure.
-fn decoder(octets: &[u8], secondes: usize) -> Option<(Vec<f32>, u32)> {
+fn decoder(octets: &[u8], secondes: usize, voies: usize) -> Option<(Vec<f32>, u32)> {
     let source = MediaSourceStream::new(Box::new(Cursor::new(octets)), Default::default());
     let mut format = symphonia::default::get_probe()
         .probe(&Hint::new(), source, Default::default(), Default::default())
@@ -66,9 +66,12 @@ fn decoder(octets: &[u8], secondes: usize) -> Option<(Vec<f32>, u32)> {
     let id = piste.id;
     let Some(CodecParameters::Audio(parametres)) = &piste.codec_params else { return None };
     let (mut decodeur, mut cadence, mut a_sauter) = if parametres.codec == CODEC_ID_OPUS {
-        let opus = Opus::new(parametres.extra_data.as_deref()?)?;
+        let opus = Opus::new(parametres.extra_data.as_deref()?, voies)?;
         (Decodeur::Opus(opus), Some(CADENCE as u32), piste.delay.unwrap_or(0) as usize)
     } else {
+        if voies != 1 {
+            return None;
+        }
         if parametres.codec == CODEC_ID_VORBIS
             && tables_vorbis(parametres.extra_data.as_deref()?) > TABLES_MAX
         {
@@ -78,7 +81,7 @@ fn decoder(octets: &[u8], secondes: usize) -> Option<(Vec<f32>, u32)> {
         let decodeur = codecs.make_audio_decoder(parametres, &Default::default()).ok()?;
         (Decodeur::Autre(decodeur), None, 0)
     };
-    let (mut mono, mut bloc) = (Vec::new(), Vec::new());
+    let (mut signal, mut bloc) = (Vec::new(), Vec::new());
     while let Ok(Some(paquet)) = format.next_packet() {
         if paquet.track_id != id {
             continue;
@@ -86,10 +89,10 @@ fn decoder(octets: &[u8], secondes: usize) -> Option<(Vec<f32>, u32)> {
         match &mut decodeur {
             Decodeur::Opus(opus) => {
                 let trames = opus.decoder(&paquet.data);
-                let fin = trames.len().saturating_sub(paquet.trim_end.get() as usize);
+                let fin = (trames.len() / voies).saturating_sub(paquet.trim_end.get() as usize);
                 let debut = a_sauter.min(fin);
                 a_sauter -= debut;
-                mono.extend(trames[debut..fin].iter().map(|x| borner(*x)));
+                signal.extend(trames[debut * voies..fin * voies].iter().map(|x| borner(*x)));
             }
             Decodeur::Autre(decodeur) => {
                 let Ok(tampon) = decodeur.decode(&paquet) else { continue };
@@ -103,14 +106,14 @@ fn decoder(octets: &[u8], secondes: usize) -> Option<(Vec<f32>, u32)> {
                 let canaux = tampon.num_planes().max(1);
                 tampon.copy_to_vec_interleaved::<f32>(&mut bloc);
                 let trames = bloc.chunks_exact(canaux);
-                mono.extend(trames.map(|t| borner(t.iter().sum::<f32>() / canaux as f32)));
+                signal.extend(trames.map(|t| borner(t.iter().sum::<f32>() / canaux as f32)));
             }
         }
-        if mono.len() > secondes * cadence? as usize {
+        if signal.len() > secondes * voies * cadence? as usize {
             break;
         }
     }
-    cadence.filter(|_| !mono.is_empty()).map(|cadence| (mono, cadence))
+    cadence.filter(|_| !signal.is_empty()).map(|cadence| (signal, cadence))
 }
 
 /// Mémoire que Symphonia prendrait pour les tables de ce Vorbis, en octets, à la louche. Un fichier
@@ -203,8 +206,9 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-/// Décodeur Opus, en 48 kHz mono quel que soit le fichier.
+/// Décodeur Opus, en 48 kHz, une ou deux voies en sortie.
 struct Opus {
+    voies: usize,
     brut: NonNull<Brut>,
     gain: f32,
     /// Le plus long paquet permis : 120 ms.
@@ -220,20 +224,21 @@ impl Drop for Opus {
 
 impl Opus {
     /// `entete` : le paquet « OpusHead ». `None` au-delà de deux canaux.
-    fn new(entete: &[u8]) -> Option<Self> {
+    fn new(entete: &[u8], voies: usize) -> Option<Self> {
         let (canaux, famille) = (*entete.get(9)?, *entete.get(18)?);
-        if canaux > 2 || famille != 0 {
+        if !(1..=2).contains(&canaux) || famille != 0 || !(1..=2).contains(&voies) {
             return None;
         }
         // Gain voulu par le fichier, en 256e de dB.
         let gain = i16::from_le_bytes([entete[16], entete[17]]) as f32 / 256.0;
         let mut erreur = 0;
         // SAFETY: arguments simples ; rend un objet à nous, ou nul.
-        let brut = unsafe { opus_decoder_create(CADENCE as i32, 1, &mut erreur) };
+        let brut = unsafe { opus_decoder_create(CADENCE as i32, voies as i32, &mut erreur) };
         Some(Self {
+            voies,
             brut: NonNull::new(brut)?,
             gain: 10f32.powf(gain / 20.0),
-            sortie: vec![0.0; CADENCE / 1000 * 120],
+            sortie: vec![0.0; CADENCE / 1000 * 120 * voies],
         })
     }
 
@@ -242,18 +247,18 @@ impl Opus {
         if paquet.is_empty() {
             return &[];
         }
-        // SAFETY: `paquet` et `sortie` sont valides pour les tailles données.
+        // SAFETY: `paquet` est lisible et chaque trame de sortie dispose de `voies` flottants.
         let trames = unsafe {
             opus_decode_float(
                 self.brut.as_ptr(),
                 paquet.as_ptr(),
                 paquet.len() as i32,
                 self.sortie.as_mut_ptr(),
-                self.sortie.len() as i32,
+                (self.sortie.len() / self.voies) as i32,
                 0,
             )
         };
-        let trames = &mut self.sortie[..trames.max(0) as usize];
+        let trames = &mut self.sortie[..trames.max(0) as usize * self.voies];
         trames.iter_mut().for_each(|x| *x *= self.gain);
         trames
     }
@@ -336,7 +341,7 @@ mod tests {
             // Ni silence d'encodeur au début, ni son coupé à la fin.
             assert!(dbfs(&son[..240]) > -20.0 && dbfs(&son[son.len() - 480..]) > -20.0, "{nom}");
         }
-        assert_eq!(lire_opus(SONS[0].1).unwrap().len(), 24_000);
+        assert_eq!(lire_opus(SONS[0].1).unwrap().len(), 48_000);
     }
 
     #[test]
@@ -352,7 +357,7 @@ mod tests {
         let long = wav(8_000, (0..8_000 * 601).map(|_| [0.1; 2]));
         let erreur = lire_fichier(&long).unwrap_err().to_string();
         assert_eq!(erreur, "Ce son dure plus de 10 minutes.");
-        let erreur = lire_opus(&wav(8_000, (0..8_000 * 12).map(|_| [0.1; 2]))).unwrap_err();
+        let erreur = lire(&wav(8_000, (0..8_000 * 12).map(|_| [0.1; 2])), 11, 1).unwrap_err();
         assert_eq!(erreur.to_string(), "Ce son dure plus de 11 secondes.");
         let fou = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -1e30];
         let son = lire_fichier(&wav(48_000, (0..4_800).map(|n| [fou[n % 5]; 2]))).unwrap();
@@ -389,7 +394,7 @@ mod tests {
                     abime.truncate(hasard(octets.len()));
                 }
                 let depart = Instant::now();
-                match decoder(&abime, 11) {
+                match decoder(&abime, 11, 1) {
                     Some((son, cadence)) => {
                         lus += 1;
                         // Un paquet de plus que la limite au maximum.

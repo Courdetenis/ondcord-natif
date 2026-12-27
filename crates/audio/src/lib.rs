@@ -164,6 +164,9 @@ impl MoteurAudio for Appel {
     fn jouer_son(&mut self, echantillons: Arc<[f32]>) {
         self.sons.jouer(echantillons);
     }
+    fn jouer_son_stereo(&mut self, echantillons: Arc<[f32]>) {
+        self.sons.jouer_stereo(echantillons);
+    }
 }
 
 /// Peut prendre quelques dizaines de millisecondes.

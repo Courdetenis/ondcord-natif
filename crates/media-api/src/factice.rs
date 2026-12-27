@@ -270,6 +270,7 @@ impl MoteurAudio for MoteurAudioFactice {
     }
 
     fn jouer_son(&mut self, _echantillons: Arc<[f32]>) {}
+    fn jouer_son_stereo(&mut self, _echantillons: Arc<[f32]>) {}
 }
 
 /// Accepte tout, ne déclenche rien.

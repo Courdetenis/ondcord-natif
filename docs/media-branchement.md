@@ -38,7 +38,7 @@ impl Appel {
     /// Écoute ou non le son du partage de cette personne, au volume de `Canal::Partages`.
     pub fn ecouter_partage(&self, utilisateur: i64, actif: bool);
 }
-/// Fichier Opus du serveur vers 48 kHz mono, pour `MoteurAudio::jouer_son`.
+/// Fichier Opus du serveur vers 48 kHz stéréo entrelacée, pour `MoteurAudio::jouer_son_stereo`.
 pub fn lire_opus(octets: &[u8]) -> Resultat<Arc<[f32]>>;
 /// Fichier choisi par la personne, pour l'aperçu et la découpe : MP3, WAV, OGG, FLAC.
 pub fn lire_fichier(octets: &[u8]) -> Resultat<Arc<[f32]>>;
