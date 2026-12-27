@@ -172,6 +172,12 @@ impl Depot {
         }
     }
 
+    /// Vrai une fois décodé et animé.
+    #[cfg(test)]
+    pub fn gif_affiche(&mut self, adresse: &str, cx: &mut Context<Self>) -> bool {
+        matches!(self.gif(adresse, 1, cx), Place::Image(i) if i.frame_count() > 1)
+    }
+
     #[cfg(test)]
     pub fn gifs_en_memoire(&self) -> usize {
         self.klipy.cases.len()

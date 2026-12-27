@@ -3,6 +3,8 @@
 //! Se lance par `crates/interface/essai-reel.sh`, qui prépare le serveur, LiveKit et un PipeWire
 //! sans matériel : aucun micro n'est ouvert et rien ne s'entend.
 
+mod fonctions;
+
 use std::{
     env,
     path::Path,
@@ -14,6 +16,8 @@ use std::{
 use client_reseau::{Client, Liaison};
 use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, base::Root};
 use protocole::{EtatRelation, GenreSalon, Role};
+
+pub(crate) use fonctions::bac;
 
 use crate::{
     appel::{Phase, raccrocher_et_attendre},

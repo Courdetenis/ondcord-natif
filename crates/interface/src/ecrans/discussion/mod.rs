@@ -44,6 +44,8 @@ use crate::{
     exemple::GENERAL,
     theme::couleurs,
 };
+#[cfg(test)]
+pub(crate) use klipy::FauxKlipy;
 
 /// Délais qui imitent le serveur.
 const ENVOI: Duration = Duration::from_millis(600);

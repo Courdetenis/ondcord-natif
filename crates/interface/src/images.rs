@@ -43,11 +43,18 @@ pub(crate) mod systeme {
         ChoixSource, GenreSource, ImageVideo, Resultat, SourceEcran, Webcam, factice::image_test,
     };
 
+    // Dans le bac à sable, le vrai chemin mène à un faux bureau.
     pub fn choix_source() -> ChoixSource {
+        if crate::essai_reel::bac() {
+            return video::choix_source();
+        }
         ChoixSource::Application
     }
 
     pub fn sources() -> Resultat<Vec<SourceEcran>> {
+        if crate::essai_reel::bac() {
+            return video::sources();
+        }
         let source = |i: usize| SourceEcran {
             id: i.to_string(),
             nom: format!("Fenêtre {i}"),
@@ -371,6 +378,9 @@ pub(crate) struct VueVideo {
     cle: Cle,
     ecran: Ecran,
     recue: bool,
+    /// Empreintes des images présentées, pour savoir qu'elles changent.
+    #[cfg(test)]
+    pub vues: std::collections::HashSet<u64>,
 }
 
 /// La vue de cette vidéo, la même pour tous ceux qui la montrent : une image ne se lit qu'une fois.
@@ -387,6 +397,8 @@ pub(crate) fn regarder(
         cx.subscribe_in(etat, window, |vue: &mut VueVideo, etat, _: &ImagePrete, window, cx| {
             let (qui, genre) = vue.cle;
             if let Some(image) = etat.read(cx).flux().and_then(|f| f.image(qui.0, genre)) {
+                #[cfg(test)]
+                vue.vues.insert(empreinte(&image));
                 vue.ecran.presenter(image, window, cx);
                 MONTREE.store(true, Relaxed);
                 vue.recue = true;
@@ -406,13 +418,30 @@ pub(crate) fn regarder(
             });
         })
         .detach();
-        VueVideo { etat: etat.clone(), cle, ecran: Ecran::default(), recue: false }
+        VueVideo {
+            etat: etat.clone(),
+            cle,
+            ecran: Ecran::default(),
+            recue: false,
+            #[cfg(test)]
+            vues: Default::default(),
+        }
     });
     etat.update(cx, |etat, _| {
         etat.regards.insert(cle, vue.downgrade());
         etat.accorder_video(cle, true);
     });
     vue
+}
+
+#[cfg(test)]
+fn empreinte(image: &ImageVideo) -> u64 {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    let mut empreinte = DefaultHasher::new();
+    if let media_api::ContenuImage::Nv12(nv12) = &image.contenu {
+        nv12.y.hash(&mut empreinte);
+    }
+    empreinte.finish()
 }
 
 impl VueVideo {

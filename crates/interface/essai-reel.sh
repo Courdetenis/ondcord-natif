@@ -1,29 +1,43 @@
 #!/usr/bin/env bash
-# Parcours complet de l'application contre un vrai serveur et un vrai LiveKit, sans fenêtre, sans micro
-# et sans aucun son : PipeWire privé sans matériel. usage : ./crates/interface/essai-reel.sh <ondcord-serveur>
+# Deux applications contre un vrai serveur et un vrai LiveKit, sans rien prendre ni montrer sur la
+# machine : le bac à sable de `capture-linux/essai.sh` fournit PipeWire, D-Bus, portail et faux bureau.
+# usage : ./crates/interface/essai-reel.sh <ondcord-serveur> [partie...]
+# Chaque partie repart de zéro et dure une minute au plus. Sans argument, toutes y passent.
 set -euo pipefail
-export ONDCORD_SERVEUR=$(realpath "${1:?chemin du binaire ondcord-serveur}")
-cd "$(dirname "$0")/../.."
-./outils/compiler.sh test -p interface --no-run
+toutes=(parcours photo soundboard partage webcam touche notifications gif)
 
-bac=$(mktemp -d --suffix=-ondcord-reel)
-fils=()
+if [[ "${1:-}" == --dans-le-bac ]]; then
+  # Cargo passe le programme d'essai de `capture-linux` : c'est lui qui montre la mire.
+  [[ "$XDG_RUNTIME_DIR" == *-ondcord-bac ]]
+  export ONDCORD_MIRE=$2
+  # Figée, la partie rate au lieu de tout retenir, et son serveur s'arrête avec elle.
+  timeout --kill-after=5 120 "$ONDCORD_ESSAIS" "$ONDCORD_PARTIE" --exact --ignored --nocapture
+  exit
+fi
+if [[ -n "${ONDCORD_ESSAIS:-}" ]]; then exec "$0" --dans-le-bac "$1"; fi
+
+export ONDCORD_SERVEUR=$(realpath "${1:?chemin du binaire ondcord-serveur}")
+shift
+moi=$(realpath "$0")
+cd "$(dirname "$moi")/../.."
+# Sans optimisation, l'affichage prend plus de temps que n'en laisse une image.
+essais=$(./outils/compiler.sh test --release -p interface --lib --no-run --message-format=json |
+  sed -n 's/.*"executable":"\([^"]*\/interface-[^"]*\)".*/\1/p' | tail -1)
+[[ -x "$essais" ]]
+
+nom=ondcord-test-interface
+reel=$(mktemp -d --suffix=-ondcord-reel)
 nettoyer() {
-  for fil in "${fils[@]}"; do kill "$fil" 2>/dev/null || true; done
-  wait 2>/dev/null || true
-  docker rm --force ondcord-test-interface >/dev/null 2>&1 || true
-  rm -rf "$bac"
+  docker rm --force "$nom" >/dev/null 2>&1 || true
+  rm -rf "$reel"
 }
 trap nettoyer EXIT
-
+unset KLIPY_CLE
 export LIVEKIT_CLE=essai LIVEKIT_SECRET=secret-d-essai-sans-valeur-0123456789
 export LIVEKIT_URL_PUBLIQUE=ws://127.0.0.1:18880 LIVEKIT_URL_INTERNE=http://127.0.0.1:18880
-export ONDCORD_DONNEES="$bac/donnees" ONDCORD_ECOUTE=127.0.0.1:18080
-export ONDCORD_ESSAI=http://127.0.0.1:18080 ONDCORD_ESSAI_SECRET="essai-sans-valeur-$RANDOM"
-mkdir "$ONDCORD_DONNEES"
-echo "$ONDCORD_ESSAI_SECRET" | "$ONDCORD_SERVEUR" admin creer Premier
-
-cat >"$bac/livekit.yaml" <<YAML
+export ONDCORD_ECOUTE=127.0.0.1:18080 ONDCORD_ESSAI=http://127.0.0.1:18080
+export ONDCORD_ESSAI_SECRET="essai-sans-valeur-$RANDOM"
+cat >"$reel/livekit.yaml" <<YAML
 port: 18880
 bind_addresses: ["127.0.0.1"]
 rtc: { udp_port: 18882, tcp_port: 18881, use_external_ip: false, node_ip: 127.0.0.1 }
@@ -31,16 +45,23 @@ keys: { $LIVEKIT_CLE: $LIVEKIT_SECRET }
 webhook: { api_key: $LIVEKIT_CLE, urls: ["$ONDCORD_ESSAI/webhooks/livekit"] }
 logging: { level: warn }
 YAML
-# Réseau de la machine : LiveKit doit joindre le serveur pour annoncer les arrivées.
-docker run --detach --name ondcord-test-interface --network host \
-  --volume "$bac/livekit.yaml:/livekit.yaml:ro" \
-  livekit/livekit-server:v1.14.1 --config /livekit.yaml >/dev/null
 
-# Le profil « policy » de WirePlumber n'ouvre aucun matériel.
-isole=(env -u DBUS_SESSION_BUS_ADDRESS -u PIPEWIRE_REMOTE -u PULSE_SERVER XDG_RUNTIME_DIR="$bac"
-  XDG_CONFIG_HOME="$bac/config" XDG_STATE_HOME="$bac/etat")
-"${isole[@]}" pipewire >"$bac/pipewire.log" 2>&1 & fils+=($!)
-until [[ -S "$bac/pipewire-0" ]]; do sleep 0.1; done
-"${isole[@]}" wireplumber --profile policy >"$bac/wireplumber.log" 2>&1 & fils+=($!)
-until curl --silent --fail --max-time 1 http://127.0.0.1:18880 >/dev/null; do sleep 0.2; done
-"${isole[@]}" ./outils/compiler.sh test -p interface parcours -- --ignored --nocapture
+rates=()
+for partie in "${@:-${toutes[@]}}"; do
+  [[ " ${toutes[*]} " == *" $partie "* ]] || { echo "Partie inconnue : $partie" >&2; exit 2; }
+  debut=$SECONDS
+  export ONDCORD_DONNEES="$reel/$partie"
+  mkdir "$ONDCORD_DONNEES"
+  echo "$ONDCORD_ESSAI_SECRET" | "$ONDCORD_SERVEUR" admin creer Premier
+  docker rm --force "$nom" >/dev/null 2>&1 || true
+  # Réseau de la machine : LiveKit doit joindre le serveur pour annoncer les arrivées.
+  docker run --detach --name "$nom" --network host --volume "$reel/livekit.yaml:/livekit.yaml:ro" \
+    livekit/livekit-server:v1.14.1 --config /livekit.yaml >/dev/null
+  until curl --silent --fail --max-time 1 http://127.0.0.1:18880 >/dev/null; do sleep 0.2; done
+  chemin="essai_reel::fonctions::$partie"
+  [[ "$partie" == parcours ]] && chemin=essai_reel::parcours
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="$moi" ONDCORD_ESSAIS="$essais" ONDCORD_PARTIE="$chemin" \
+    ./crates/capture-linux/essai.sh bureau_a_part || rates+=("$partie")
+  echo "== $partie : $((SECONDS - debut)) s"
+done
+((${#rates[@]} == 0)) || { echo "Parties ratées : ${rates[*]}" >&2; exit 1; }

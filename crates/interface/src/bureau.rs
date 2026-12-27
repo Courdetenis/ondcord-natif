@@ -499,11 +499,20 @@ pub(crate) mod essais {
         }
     }
 
+    // Dans le bac à sable, le vrai chemin mène à un faux bureau.
     pub fn notifications() -> Box<dyn Notifications> {
+        #[cfg(target_os = "linux")]
+        if crate::essai_reel::bac() {
+            return capture_linux::notifications();
+        }
         Box::new(Faux)
     }
 
     pub fn raccourcis() -> Box<dyn RaccourcisGlobaux> {
+        #[cfg(target_os = "linux")]
+        if crate::essai_reel::bac() {
+            return capture_linux::raccourcis();
+        }
         Box::new(Faux)
     }
 
