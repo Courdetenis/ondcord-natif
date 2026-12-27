@@ -11,7 +11,7 @@ use gpui_kit::{
     base::{ReduceMotionPreference, set_reduce_motion_preference},
 };
 use media_api::{OuvertureMicro, ProfilEcoute, ReductionBruit, ReglagesAudio};
-use protocole::Ambiance;
+use protocole::{Ambiance, Gif};
 use serde::{Deserialize, Serialize};
 
 use crate::theme::{self, Mode};
@@ -47,6 +47,7 @@ pub(crate) struct Preferences {
     pub partage_haut: bool,
     pub partage_fluide: bool,
     pub partage_son: bool,
+    pub gifs_recents: Vec<Gif>,
 }
 
 impl Default for Preferences {
@@ -70,6 +71,7 @@ impl Default for Preferences {
             partage_haut: true,
             partage_fluide: true,
             partage_son: true,
+            gifs_recents: Vec::new(),
         }
     }
 }

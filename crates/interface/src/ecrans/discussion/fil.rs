@@ -14,22 +14,26 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, EntityId, Global, Image, ImageSource, SharedString, Task,
 };
 use protocole::{
-    EnvoiMessage, Horodatage, IdFichier, IdMessage, IdSalon, IdUtilisateur, PieceJointe,
+    EnvoiMessage, Gif, Horodatage, IdFichier, IdMessage, IdSalon, IdUtilisateur, PieceJointe,
     limites::PIECE_JOINTE_MAX_OCTETS,
 };
 
+use super::klipy::Klipy;
 pub use crate::composants::Envoi;
 use crate::{
     dates,
     ecrans::serveurs::format_image,
     etat::Etat,
     markdown::{Bloc, analyser},
+    preferences::modifier,
 };
 
 /// Identifiants des messages écrits ici, au-delà de ceux des exemples.
 const PREMIER_ENVOI: i64 = 1000;
 /// Messages demandés à la fois.
 const PAGE: u32 = 50;
+/// Une rangée du panneau.
+pub(super) const GIFS_RECENTS: usize = 4;
 /// Sans nouvelle frappe, on considère que la personne n'écrit plus.
 const ECRITURE: Duration = Duration::from_secs(6);
 
@@ -151,6 +155,7 @@ pub struct Message {
     pub blocs: Option<Rc<[Bloc]>>,
     pub reponse_a: Option<i64>,
     pub pieces: Vec<Piece>,
+    pub gif: Option<Gif>,
     /// Icône, nombre, la mienne.
     pub reactions: Vec<(SharedString, u32, bool)>,
     pub envoi: Envoi,
@@ -179,6 +184,7 @@ impl Message {
             blocs: None,
             reponse_a: None,
             pieces: Vec::new(),
+            gif: None,
             reactions: Vec::new(),
             envoi: Envoi::Recu,
             refus: None,
@@ -199,6 +205,7 @@ impl Message {
         m.cle = message.cle;
         m.reponse_a = message.reponse_a.map(|r| r.0);
         m.pieces = message.pieces_jointes.into_iter().map(Piece::recue).collect();
+        m.gif = message.gif;
         m.reactions = message
             .reactions
             .into_iter()
@@ -250,7 +257,11 @@ impl Message {
                 .replace('\n', " "),
             (true, Some(p)) if p.genre == Genre::Autocollant => format!("Autocollant {}", p.nom),
             (true, Some(p)) => p.nom.to_string(),
-            (true, None) => String::new(),
+            (true, None) => match &self.gif {
+                Some(gif) if !gif.description.is_empty() => format!("GIF, {}", gif.description),
+                Some(_) => "GIF".into(),
+                None => String::new(),
+            },
         }
     }
 
@@ -259,6 +270,7 @@ impl Message {
         let mot = mot.to_lowercase();
         self.texte.to_lowercase().contains(&mot)
             || self.pieces.iter().any(|p| p.nom.to_lowercase().contains(&mot))
+            || self.gif.iter().any(|g| g.description.to_lowercase().contains(&mot))
     }
 }
 
@@ -270,6 +282,14 @@ pub enum Charge {
     Absent,
     EnCours,
     Echec,
+}
+
+/// Ce qui part avec le texte.
+#[derive(Default)]
+pub struct Joint {
+    pub reponse_a: Option<i64>,
+    pub pieces: Vec<Piece>,
+    pub gif: Option<Gif>,
 }
 
 /// Un salon : ses messages et ce que j'y préparais.
@@ -301,7 +321,8 @@ pub struct Depot {
     pub autocollants: Vec<Piece>,
     suivant: i64,
     /// Absent : données d'exemple.
-    client: Option<Client>,
+    pub(super) client: Option<Client>,
+    pub(super) klipy: Klipy,
     /// Images reçues ; vide pendant le téléchargement ou après un échec.
     images: HashMap<IdFichier, Option<Arc<Image>>>,
 }
@@ -328,6 +349,7 @@ impl Depot {
             autocollants: if exemple { super::exemple::autocollants() } else { Vec::new() },
             suivant: PREMIER_ENVOI,
             client,
+            klipy: Klipy::default(),
             images: HashMap::new(),
         });
         cx.set_global(Courant(etat.entity_id(), depot.clone()));
@@ -366,8 +388,7 @@ impl Depot {
         salon: IdSalon,
         moi: IdUtilisateur,
         texte: &str,
-        reponse_a: Option<i64>,
-        pieces: Vec<Piece>,
+        Joint { reponse_a, pieces, gif }: Joint,
         cx: &mut Context<Self>,
     ) -> i64 {
         self.suivant += 1;
@@ -375,6 +396,14 @@ impl Depot {
         for piece in pieces.iter().filter(|p| p.nom.to_lowercase().ends_with(".gif")) {
             self.gifs.retain(|g| g.nom != piece.nom);
             self.gifs.insert(0, piece.clone());
+        }
+        if let Some(gif) = &gif {
+            // Seulement l'adresse : les règles de KLIPY interdisent de garder l'image.
+            modifier(cx, |p| {
+                p.gifs_recents.retain(|g| g.adresse != gif.adresse);
+                p.gifs_recents.insert(0, gif.clone());
+                p.gifs_recents.truncate(GIFS_RECENTS);
+            });
         }
         let reel = self.client.is_some();
         let id = if reel { -self.suivant } else { self.suivant };
@@ -385,6 +414,7 @@ impl Depot {
             message.cle = cle();
         }
         (message.reponse_a, message.pieces, message.envoi) = (reponse_a, pieces, Envoi::EnCours);
+        message.gif = gif;
         self.fil(salon).messages.push(message);
         self.expedier(salon, id, moi, cx);
         cx.notify();
@@ -438,7 +468,7 @@ impl Depot {
                     texte: message.texte.clone(),
                     reponse_a: message.reponse_a.map(IdMessage),
                     pieces_jointes,
-                    gif: None,
+                    gif: message.gif.clone(),
                 };
                 client.envoyer_message(salon, demande).await
             };
@@ -558,6 +588,8 @@ impl Depot {
         let m = self.fils.get(&salon)?.messages.last()?;
         let texte = match (m.texte.lines().next(), m.pieces.first()) {
             (Some(ligne), _) if !ligne.is_empty() => ligne.to_string().into(),
+            _ if m.gif.is_some() && m.auteur == moi => "Tu as envoyé un GIF".into(),
+            _ if m.gif.is_some() => "GIF reçu".into(),
             (_, Some(_)) if m.auteur == moi => "Tu as envoyé un fichier".into(),
             _ => "Fichier reçu".into(),
         };

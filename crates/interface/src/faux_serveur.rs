@@ -47,8 +47,6 @@ type Reponses = dyn Fn(&str, &[u8]) -> (u16, Vec<u8>) + Send + Sync;
 
 pub(crate) struct FauxServeur {
     pub client: Client,
-    /// « GET /gifs?page=1 », dans l'ordre d'arrivée.
-    pub demandes: Arc<Mutex<Vec<String>>>,
     dossier: PathBuf,
 }
 
@@ -61,14 +59,12 @@ impl FauxServeur {
         static NUMERO: AtomicUsize = AtomicUsize::new(0);
         let ecoute = TcpListener::bind("127.0.0.1:0").unwrap();
         let adresse = ecoute.local_addr().unwrap().to_string();
-        let demandes = Arc::<Mutex<Vec<String>>>::default();
         let session = Session { jeton: Secret("essai".into()), utilisateur: moi };
         let session = serde_json::to_vec(&session).unwrap();
-        let (notees, reponses): (_, Arc<Reponses>) = (demandes.clone(), Arc::new(reponses));
+        let reponses: Arc<Reponses> = Arc::new(reponses);
         std::thread::spawn(move || {
             for flux in ecoute.incoming().map_while(Result::ok) {
-                let (session, notees, reponses) =
-                    (session.clone(), notees.clone(), reponses.clone());
+                let (session, reponses) = (session.clone(), reponses.clone());
                 std::thread::spawn(move || {
                     let mut lecteur = BufReader::new(flux);
                     let mut ligne = String::new();
@@ -97,10 +93,7 @@ impl FauxServeur {
                         "POST /connexion" => (200, session),
                         // Sans état ni liaison, le client réessaie en silence.
                         "GET /etat" | "GET /ws" => (503, Vec::new()),
-                        _ => {
-                            notees.lock().unwrap().push(demande.clone());
-                            reponses(&demande, &corps)
-                        }
+                        _ => reponses(&demande, &corps),
                     };
                     let mut flux = lecteur.into_inner();
                     let entete = format!(
@@ -118,11 +111,7 @@ impl FauxServeur {
         let (client, _) = Client::demarrer_avec(dossier.clone(), trousseau).unwrap();
         let demande = Connexion { pseudo: "essai".into(), mot_de_passe: Secret("essai".into()) };
         futures::executor::block_on(client.connexion(&adresse, demande)).unwrap();
-        Self { client, demandes, dossier }
-    }
-
-    pub fn recues(&self) -> Vec<String> {
-        self.demandes.lock().unwrap().clone()
+        Self { client, dossier }
     }
 }
 

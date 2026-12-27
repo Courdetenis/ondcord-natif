@@ -3,6 +3,7 @@
 mod exemple;
 mod fil;
 mod gifs;
+mod klipy;
 mod panneaux;
 mod rangee;
 
@@ -28,7 +29,7 @@ use protocole::{
 };
 
 use self::{
-    fil::{Charge, Envoi, Genre, Piece},
+    fil::{Charge, Envoi, Genre, Joint, Piece},
     panneaux::{Droite, Fenetre, Panneau},
 };
 pub(crate) use self::{
@@ -124,6 +125,7 @@ impl Discussion {
         cx: &mut Context<Self>,
     ) -> Self {
         let depot = Depot::de(&etat, cx);
+        depot.update(cx, |d, _| d.fil_ouvert());
         let reel = etat.read(cx).client.is_some();
         let saisie = cx.new(|cx| Saisie::new(indication, window, cx));
         let brouillon = depot.update(cx, |d, _| d.fil(salon).brouillon.clone());
@@ -160,8 +162,8 @@ impl Discussion {
         cx.on_release(|vue, cx| {
             let texte = vue.saisie.read(cx).texte(cx).to_string();
             let (salon, edition) = (vue.salon, vue.edition);
-            vue.gifs.vider(cx);
-            vue.depot.update(cx, |d, _| {
+            vue.depot.update(cx, |d, cx| {
+                d.fil_ferme(cx);
                 if edition.is_none() {
                     d.fil(salon).brouillon = texte;
                 }
@@ -370,10 +372,14 @@ impl Discussion {
     }
 
     fn envoyer(&mut self, texte: &str, pieces: Vec<Piece>, cx: &mut Context<Self>) {
+        self.envoyer_avec(texte, Joint { pieces, ..Joint::default() }, cx);
+    }
+
+    fn envoyer_avec(&mut self, texte: &str, mut joint: Joint, cx: &mut Context<Self>) {
         let salon = self.salon;
         let moi = self.etat.read(cx).moi;
-        let reponse = self.reponse.take();
-        let id = self.depot.update(cx, |d, cx| d.envoyer(salon, moi, texte, reponse, pieces, cx));
+        joint.reponse_a = self.reponse.take();
+        let id = self.depot.update(cx, |d, cx| d.envoyer(salon, moi, texte, joint, cx));
         self.accorder_liste(cx);
         self.liste.scroll_to(ListOffset { item_ix: self.ids.len(), offset_in_item: px(0.) });
         self.surligne = None;
@@ -481,7 +487,7 @@ impl Discussion {
 
     /// Vrai s'il y en avait un.
     fn fermer_panneau(&mut self, cx: &mut Context<Self>) -> bool {
-        self.gifs.vider(cx);
+        self.gifs.vider();
         cx.notify();
         self.panneau.take().is_some()
     }
@@ -718,6 +724,7 @@ impl Discussion {
 
 impl Render for Discussion {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.depot.update(cx, |d, cx| d.oublier_gifs_caches(cx));
         let c = couleurs(cx);
         let vue = cx.entity();
         let fermer_panneau = cx.listener(|vue, _: &gpui_kit::MouseDownEvent, _, cx| {
@@ -758,7 +765,7 @@ impl Render for Discussion {
                 }
             }))
             .child(self.saisie.clone())
-            .children(self.panneau.map(|p| self.panneau_saisie(p, cx)));
+            .children(self.panneau.map(|p| self.panneau_saisie(p, window, cx)));
 
         let centre = div()
             .group("centre")

@@ -70,13 +70,17 @@ pub(crate) fn texture(image: RgbaImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![Frame::new(bgra(image))]))
 }
 
-/// Images gardées par seconde d'un aperçu animé, et en tout.
+/// Images gardées par seconde d'un GIF, et en tout.
 const CADENCE: f32 = 12.;
 const IMAGES: usize = 40;
 
-/// Un GIF ou un WebP animé, réduit pour une vignette carrée de ce côté. Une page d'aperçus entiers
-/// prendrait plus de cent mégaoctets.
-pub(crate) fn vignette_animee(octets: &[u8], cote: u32) -> Option<Arc<RenderImage>> {
+/// Un GIF ou un WebP animé, le petit côté réduit à cette taille, sans dépasser cette mémoire. Trop
+/// long, il garde toute sa durée avec moins d'images par seconde.
+pub(crate) fn vignette_animee(
+    octets: &[u8],
+    cote: u32,
+    memoire: usize,
+) -> Option<Arc<RenderImage>> {
     let lecteur = Cursor::new(octets);
     let images = match image::guess_format(octets).ok()? {
         ImageFormat::Gif => GifDecoder::new(lecteur).ok()?.into_frames(),
@@ -91,17 +95,27 @@ pub(crate) fn vignette_animee(octets: &[u8], cote: u32) -> Option<Arc<RenderImag
     };
     // Une image de trop se fond dans la précédente, qui dure d'autant plus longtemps.
     let mut gardees: Vec<(RgbaImage, f32)> = Vec::new();
+    let mut pas = 1000. / CADENCE;
+    let mut max = IMAGES;
     for image in images.map_while(Result::ok) {
         let (numerateur, denominateur) = image.delay().numer_denom_ms();
         let duree = numerateur as f32 / denominateur.max(1) as f32;
         if let Some((_, avant)) = gardees.last_mut()
-            && *avant < 1000. / CADENCE
+            && *avant < pas
         {
             *avant += duree;
-        } else if gardees.len() < IMAGES {
-            gardees.push((bgra(reduire(image.buffer(), cote)), duree));
-        } else {
-            break;
+            continue;
+        }
+        gardees.push((bgra(reduire(image.buffer(), cote)), duree));
+        max = max.min(memoire / gardees[0].0.len()).max(1);
+        if gardees.len() > max {
+            // Une sur deux s'en va, la suivante lui donne sa durée.
+            pas *= 2.;
+            let mut anciennes = std::mem::take(&mut gardees).into_iter();
+            while let Some((image, duree)) = anciennes.next() {
+                let suivante = anciennes.next().map_or(0., |(_, duree)| duree);
+                gardees.push((image, duree + suivante));
+            }
         }
     }
     let images = gardees.into_iter().map(|(image, duree)| {
@@ -161,6 +175,8 @@ impl Photo {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -185,10 +201,19 @@ mod tests {
         assert!(Arc::ptr_eq(&photo.obtenir(64), &photo.obtenir(64)));
         assert_eq!(photo.obtenir(64).size(0).width.0, 64);
         let gif = include_bytes!("../../../assets/discussion/gif-danse.gif");
-        let animee = vignette_animee(gif, 32).unwrap();
+        let animee = vignette_animee(gif, 32, usize::MAX).unwrap();
         assert!((2..=IMAGES).contains(&animee.frame_count()));
         assert_eq!(animee.size(0).width.0.min(animee.size(0).height.0), 32);
-        assert!(vignette_animee(b"GIF89a", 32).is_none());
+        assert!(vignette_animee(b"GIF89a", 32, usize::MAX).is_none());
+        // À l'étroit : moins d'images, la même durée.
+        let duree = |image: &RenderImage| -> Duration {
+            (0..image.frame_count()).map(|i| Duration::from(image.delay(i))).sum()
+        };
+        let etroite = vignette_animee(gif, 32, 5 * 32 * 32 * 4).unwrap();
+        assert!((2..=5).contains(&etroite.frame_count()), "{}", etroite.frame_count());
+        let ecart = duree(&animee).abs_diff(duree(&etroite));
+        assert!(ecart < Duration::from_millis(50), "{ecart:?}");
+        assert_eq!(vignette_animee(gif, 32, 0).unwrap().frame_count(), 1);
 
         assert!(lire(b"GIF89a").is_none() && Photo::lire(b"rien").is_none());
     }
