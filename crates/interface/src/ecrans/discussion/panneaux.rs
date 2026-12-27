@@ -136,7 +136,7 @@ pub fn depose(salon: &SharedString, cx: &App) -> impl IntoElement + use<> {
 }
 
 /// Aperçu d'une pièce : son image, ou une icône de fichier.
-fn apercu(piece: &Piece, cote: f32, cx: &App) -> AnyElement {
+fn apercu(source: Option<ImageSource>, cote: f32, cx: &App) -> AnyElement {
     let c = couleurs(cx);
     let neutre = move || {
         div()
@@ -149,7 +149,7 @@ fn apercu(piece: &Piece, cote: f32, cx: &App) -> AnyElement {
             .child(icone("file", c.texte).size(e(6.)))
             .into_any_element()
     };
-    match piece.source.clone() {
+    match source {
         Some(source) => img(source)
             .size(e(cote))
             .rounded(jetons::RAYON_LIGNE)
@@ -204,7 +204,7 @@ impl Discussion {
     }
 
     /// Réponse, modification, erreur et pièces en attente, au-dessus du champ.
-    pub(super) fn bandeaux(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn bandeaux(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let c = couleurs(cx);
         let salon = self.salon;
         let bandeau = || {
@@ -271,7 +271,11 @@ impl Discussion {
         let pieces = self.depot.read(cx).fils.get(&salon).map(|f| f.pieces.clone());
         if let Some(pieces) = pieces.filter(|p| !p.is_empty()) {
             let vue = cx.entity();
-            let cartes = pieces.iter().enumerate().map(|(i, piece)| {
+            let cote = f32::from(e(12.)) * window.scale_factor();
+            let sources: Vec<_> = self
+                .depot
+                .update(cx, |d, cx| pieces.iter().map(|p| d.joint(p, cote as u32, cx)).collect());
+            let cartes = pieces.iter().zip(sources).enumerate().map(|(i, (piece, source))| {
                 let vue = vue.clone();
                 div()
                     .flex()
@@ -280,7 +284,7 @@ impl Discussion {
                     .p(e(1.5))
                     .rounded(jetons::RAYON_CONTROLE)
                     .bg(c.b3)
-                    .child(apercu(piece, 12., cx))
+                    .child(apercu(source, 12., cx))
                     .child(
                         div()
                             .max_w(e(36.))
@@ -603,10 +607,8 @@ impl Discussion {
             .take(GIFS_RECENTS.saturating_sub(recents.len()))
             .enumerate()
             .map(|(i, gif)| {
-                let source = gif.source.clone().or_else(|| {
-                    let fichier = gif.fichier.clone()?;
-                    self.depot.update(cx, |d, cx| d.image(&fichier, cx))
-                });
+                let cote = f32::from(e(20.)) * window.scale_factor();
+                let source = self.depot.update(cx, |d, cx| d.joint(&gif, cote as u32, cx));
                 let vue = cx.entity();
                 vignette(("gif", i), gif.nom.clone(), source, cx).on_click(move |_, _, cx| {
                     vue.update(cx, |vue, cx| {

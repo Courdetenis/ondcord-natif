@@ -11,7 +11,8 @@ use std::{
 
 use client_reseau::{Client, Echec};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EntityId, Global, Image, ImageSource, SharedString, Task,
+    App, AppContext as _, Context, Entity, EntityId, Global, Image, ImageFormat, ImageSource,
+    SharedString, Task,
 };
 use protocole::{
     EnvoiMessage, Gif, Horodatage, IdFichier, IdMessage, IdSalon, IdUtilisateur, PieceJointe,
@@ -25,6 +26,7 @@ use crate::{
     ecrans::serveurs::format_image,
     etat::Etat,
     markdown::{Bloc, analyser},
+    photos,
     preferences::modifier,
 };
 
@@ -50,6 +52,8 @@ pub enum Genre {
 pub struct Piece {
     pub nom: SharedString,
     pub genre: Genre,
+    /// GIF ou WebP : [`Depot::joint`] la décode, pas GPUI.
+    pub animee: bool,
     pub source: Option<ImageSource>,
     /// Fichier choisi sur ce PC.
     pub chemin: Option<PathBuf>,
@@ -74,6 +78,11 @@ pub fn genre(nom: &str) -> Genre {
     }
 }
 
+fn animable(nom: &str) -> bool {
+    let nom = nom.to_ascii_lowercase();
+    nom.ends_with(".gif") || nom.ends_with(".webp")
+}
+
 impl Piece {
     /// Lit la taille du fichier. L'erreur dit ce qui s'est passé.
     pub fn depuis(chemin: PathBuf) -> Result<Self, SharedString> {
@@ -90,6 +99,7 @@ impl Piece {
         Ok(Self {
             source: matches!(genre, Genre::Image | Genre::Video)
                 .then(|| ImageSource::from(chemin.clone())),
+            animee: animable(&nom),
             nom: nom.into(),
             genre,
             chemin: Some(chemin),
@@ -110,6 +120,7 @@ impl Piece {
                 "image/png" | "image/jpeg" | "image/gif" | "image/webp" => Genre::Image,
                 _ => Genre::Fichier,
             },
+            animee: matches!(piece.type_mime.as_str(), "image/gif" | "image/webp"),
             source: None,
             chemin: None,
             image: None,
@@ -334,7 +345,7 @@ pub struct Depot {
     pub(super) client: Option<Client>,
     pub(super) klipy: Klipy,
     /// Images reçues ; vide pendant le téléchargement ou après un échec.
-    images: HashMap<IdFichier, Option<Arc<Image>>>,
+    images: HashMap<IdFichier, Option<ImageSource>>,
 }
 
 struct Courant(EntityId, Entity<Depot>);
@@ -671,7 +682,7 @@ impl Depot {
     /// Une image du serveur, demandée au premier appel. Rien tant qu'elle n'est pas là.
     pub fn image(&mut self, id: &IdFichier, cx: &mut Context<Self>) -> Option<ImageSource> {
         if let Some(image) = self.images.get(id) {
-            return image.clone().map(ImageSource::Image);
+            return image.clone();
         }
         let demande = self.client.as_ref()?.fichier(id);
         // shortcut: images gardées toute la session ; à borner si la mémoire dépasse l'objectif.
@@ -681,7 +692,15 @@ impl Depot {
             // En cas d'échec la place reste grise ; redemandée après une resynchronisation.
             let Ok(octets) = demande.await else { return };
             let Some(format) = format_image(&octets) else { return };
-            let image = Arc::new(Image::from_bytes(format, octets.to_vec()));
+            let image = match format {
+                // Celle d'un serveur, montrée en petit : GPUI garderait toutes ses images entières.
+                ImageFormat::Gif | ImageFormat::Webp => {
+                    let lire = async move { photos::vignette_animee(&octets, 160, 8 << 20) };
+                    let Some(lue) = cx.background_executor().spawn(lire).await else { return };
+                    ImageSource::Render(lue)
+                }
+                _ => ImageSource::Image(Arc::new(Image::from_bytes(format, octets.to_vec()))),
+            };
             let _ = depot.update(cx, |d, cx| {
                 d.images.insert(id, Some(image));
                 // Le rail et les réglages montrent aussi ces images.
@@ -692,7 +711,7 @@ impl Depot {
         None
     }
 
-    pub fn image_prete(id: &IdFichier, cx: &App) -> Option<Arc<Image>> {
+    pub fn image_prete(id: &IdFichier, cx: &App) -> Option<ImageSource> {
         cx.try_global::<Courant>()?.1.read(cx).images.get(id)?.clone()
     }
 }
@@ -704,7 +723,7 @@ pub(crate) fn cle() -> String {
 }
 
 /// À exécuter hors du fil d'affichage.
-fn lire(piece: &Piece) -> impl Future<Output = Result<Vec<u8>, Echec>> + Send + use<> {
+pub(super) fn lire(piece: &Piece) -> impl Future<Output = Result<Vec<u8>, Echec>> + Send + use<> {
     let (nom, image, chemin) = (piece.nom.clone(), piece.image.clone(), piece.chemin.clone());
     async move {
         let lu = match (image, chemin) {

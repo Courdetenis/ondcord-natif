@@ -75,7 +75,7 @@ const CADENCE: f32 = 12.;
 const IMAGES: usize = 40;
 
 /// Un GIF ou un WebP animé, le petit côté réduit à cette taille, sans dépasser cette mémoire. Trop
-/// long, il garde toute sa durée avec moins d'images par seconde.
+/// long, il garde toute sa durée avec moins d'images par seconde. Une image fixe reste nette.
 pub(crate) fn vignette_animee(
     octets: &[u8],
     cote: u32,
@@ -87,11 +87,11 @@ pub(crate) fn vignette_animee(
         ImageFormat::WebP => {
             let decodeur = WebPDecoder::new(lecteur).ok()?;
             if !decodeur.has_animation() {
-                return Some(texture(reduire(&lire(octets)?, cote)));
+                return Some(texture(lire(octets)?));
             }
             decodeur.into_frames()
         }
-        _ => return Some(texture(reduire(&lire(octets)?, cote))),
+        _ => return Some(texture(lire(octets)?)),
     };
     // Une image de trop se fond dans la précédente, qui dure d'autant plus longtemps.
     let mut gardees: Vec<(RgbaImage, f32)> = Vec::new();

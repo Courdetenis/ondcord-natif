@@ -98,11 +98,10 @@ impl Discussion {
         let mut fichiers = Vec::new();
         for (i, piece) in message.pieces.iter().enumerate() {
             let mut piece = piece.clone();
-            if piece.source.is_none() && piece.genre == Genre::Image {
-                let recue = piece
-                    .fichier
-                    .as_ref()
-                    .and_then(|id| self.depot.update(cx, |d, cx| d.image(id, cx)));
+            let (largeur, hauteur) = fil::ajuster(piece.largeur, piece.hauteur, place);
+            if piece.genre == Genre::Image {
+                let cote = largeur.min(hauteur) as f32 * window.scale_factor();
+                let recue = self.depot.update(cx, |d, cx| d.joint(&piece, cote as u32, cx));
                 // Pas encore là : la place reste grise.
                 piece.source =
                     Some(recue.unwrap_or_else(|| ImageSource::Custom(Arc::new(|_, _| None))));
@@ -111,7 +110,6 @@ impl Discussion {
                 fichiers.push((i, piece));
                 continue;
             };
-            let (largeur, hauteur) = fil::ajuster(piece.largeur, piece.hauteur, place);
             visuels.push(piece.clone());
             ligne = ligne.piece(if piece.genre == Genre::Video {
                 composants::Piece::Video {

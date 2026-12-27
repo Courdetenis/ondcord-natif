@@ -579,6 +579,10 @@ impl Discussion {
                     let image = std::sync::Arc::new(image);
                     let piece = Piece {
                         octets: image.bytes.len() as u64,
+                        animee: matches!(
+                            image.format,
+                            gpui_kit::ImageFormat::Gif | gpui_kit::ImageFormat::Webp
+                        ),
                         source: Some(image.clone().into()),
                         image: Some(image),
                         ..exemple::image(
@@ -745,7 +749,7 @@ impl Render for Discussion {
             .flex()
             .flex_col()
             .flex_none()
-            .children(self.bandeaux(cx))
+            .children(self.bandeaux(window, cx))
             // Entrée envoie aussi des pièces sans texte, que le champ garderait pour lui.
             .capture_action(cx.listener(|vue, entree: &Enter, window, cx| {
                 let vide = vue.saisie.read(cx).texte(cx).trim().is_empty();

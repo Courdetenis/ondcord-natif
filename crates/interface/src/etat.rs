@@ -477,7 +477,7 @@ pub fn image_serveur(image: &ImageServeur, cx: &App) -> ImageSource {
     if let ImageServeur::Envoyee(id) = image
         && let Some(recue) = crate::ecrans::discussion::Depot::image_prete(id, cx)
     {
-        return ImageSource::Image(recue);
+        return recue;
     }
     match image {
         ImageServeur::Fromage => png!("serveurs/fromage.png"),
