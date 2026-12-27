@@ -8,7 +8,7 @@ Chaque fonction liste ses critères d'acceptation. « Maquette » renvoie au num
 
 Parcours en quatre étapes après la création du compte : Bonhomme, Micro, Webcam, Prêt. « Retour » est toujours possible. Les étapes Micro et Webcam proposent « Plus tard ».
 
-**Compte.** Inscription uniquement avec une invitation. Pseudo unique vérifié pendant la frappe, mot de passe de 10 caractères minimum. L'e-mail est facultatif : aucun serveur de mail n'est prévu, il ne sert à rien d'autre qu'à l'affichage dans les réglages.
+**Compte.** Pseudo unique vérifié pendant la frappe, mot de passe de 10 caractères minimum, e-mail confirmé par un code à 6 chiffres. Si le serveur n'a pas de courriel réglé, l'inscription demande une invitation.
 
 **Bonhomme.** Couleur du corps (8), couleur des joues (6), regard (4), accessoire (9 ou aucun), couleur de certains accessoires, bouton « Au hasard ». L'aperçu change immédiatement.
 
