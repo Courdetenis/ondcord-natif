@@ -12,8 +12,8 @@ use std::{
 
 use anyhow::{Result, ensure};
 use media_api::{
-    CaptureEcran, ContenuImage, DmaBuf, ErreurMedia, EvenementCapture, GenreSource, ImageVideo,
-    Nv12, ReglagesCapture, ReglagesEncodage,
+    CaptureEcran, CaptureSonSysteme, ContenuImage, DmaBuf, ErreurMedia, EvenementCapture,
+    GenreSource, ImageVideo, ModeSon, Nv12, ReglagesCapture, ReglagesEncodage,
 };
 use pipewire::{
     self as pw,
@@ -589,4 +589,103 @@ fn vaapi_se_retire_ou_se_configure() {
             (e.infos(), e.configurer(r))
         }),
     }
+}
+
+/// Niveau d'une fréquence dans la voie gauche, en dB par rapport au maximum (Goertzel).
+fn niveau(son: &[f32], frequence: f64) -> f64 {
+    let k = 2.0 * (std::f64::consts::TAU * frequence / 48_000.0).cos();
+    let (mut a, mut b, mut n) = (0.0f64, 0.0f64, 0.0);
+    for x in son.iter().step_by(2) {
+        (a, b) = (f64::from(*x) + k * a - b, a);
+        n += 1.0;
+    }
+    let puissance = (a * a + b * b - k * a * b).max(0.0);
+    20.0 * (2.0 * puissance.sqrt() / n).max(1e-6).log10()
+}
+
+/// Un programme qui joue une note de 60 s à -20 dB, dans un sous-processus. Le lâcher le tue.
+struct Joueur(std::process::Child);
+
+impl Joueur {
+    fn nouveau(frequence: u32, proprietes: &str) -> Self {
+        let chemin = format!("{}/{frequence}.wav", std::env::var("XDG_RUNTIME_DIR").unwrap());
+        let mut wav = Vec::from(*b"RIFF\0\0\0\x7fWAVEfmt \x10\0\0\0\x03\0\x02\0");
+        wav.extend([48_000u32, 384_000].map(u32::to_le_bytes).concat());
+        wav.extend(*b"\x08\0\x20\0data");
+        wav.extend((60u32 * 384_000).to_le_bytes());
+        for i in 0..60 * 48_000 {
+            let phase = f64::from(i) * f64::from(frequence) / 48_000.0;
+            let v = (0.1 * (phase * std::f64::consts::TAU).sin()) as f32;
+            wav.extend([v; 2].map(f32::to_le_bytes).concat());
+        }
+        std::fs::write(&chemin, wav).unwrap();
+        // Par un interpréteur : le son vient d'un enfant du processus choisi, comme dans un jeu
+        // ouvert par son lanceur.
+        let commande =
+            format!("pw-play -P '{{ {proprietes} }}' {chemin} & trap 'kill $!' TERM; wait $!");
+        Self(std::process::Command::new("bash").args(["-c", &commande]).spawn().unwrap())
+    }
+}
+
+impl Drop for Joueur {
+    fn drop(&mut self) {
+        // SAFETY: signal à un enfant que nous n'avons pas encore attendu.
+        unsafe { libc::kill(self.0.id() as i32, libc::SIGTERM) };
+        self.0.wait().unwrap();
+    }
+}
+
+/// Écoute une demi-seconde, après avoir jeté ce qui date d'avant.
+fn ecouter(recu: &Receiver<Vec<f32>>) -> Vec<f32> {
+    std::thread::sleep(Duration::from_millis(800));
+    recu.try_iter().for_each(drop);
+    let blocs: Vec<_> =
+        std::iter::from_fn(|| recu.recv_timeout(Duration::from_secs(1)).ok()).take(50).collect();
+    assert_eq!(blocs.len(), 50, "aucun son");
+    assert!(blocs.iter().all(|b| b.len() == 960));
+    blocs.concat()
+}
+
+fn verifier_notes(recu: &Receiver<Vec<f32>>, attendues: &[u32]) {
+    let son = ecouter(recu);
+    let niveaux = [440, 880, 1320].map(|f| (f, niveau(&son, f.into())));
+    eprintln!("son : {niveaux:.1?}");
+    for (f, n) in niveaux {
+        if attendues.contains(&f) {
+            assert!((n + 20.0).abs() < 0.5, "{f} Hz à {n:.1} dB au lieu de -20");
+        } else {
+            assert!(n < -70.0, "{f} Hz s'entend : {n:.1} dB");
+        }
+    }
+}
+
+#[test]
+#[ignore = "à lancer avec essai.sh"]
+fn son_sans_les_voix() {
+    verifier_bac();
+    let (tx, recu) = mpsc::channel();
+    let recepteur =
+        move |tx: mpsc::Sender<Vec<f32>>| Box::new(move |b: &[f32]| drop(tx.send(b.to_vec())));
+    let mut son = crate::son::Son::default();
+    let jeu = Joueur::nouveau(440, "");
+    // Même programme et même nom que les autres : seule la marque distingue nos voix.
+    let _voix = Joueur::nouveau(880, "ondcord.flux = voix");
+    son.demarrer(ModeSon::ToutSaufOndCord, recepteur(tx.clone())).unwrap();
+    verifier_notes(&recu, &[440]);
+    // Un programme ouvert pendant le partage, puis un autre fermé.
+    let musique = Joueur::nouveau(1320, "");
+    verifier_notes(&recu, &[440, 1320]);
+    drop(jeu);
+    verifier_notes(&recu, &[1320]);
+    // Une seule application, reconnue par son processus parent.
+    let _jeu = Joueur::nouveau(440, "");
+    son.demarrer(ModeSon::Application { processus: musique.0.id() }, recepteur(tx)).unwrap();
+    verifier_notes(&recu, &[1320]);
+    let depart = cpu("ondcord-son");
+    std::thread::sleep(Duration::from_secs(3));
+    eprintln!("son : {:.1} % d'un cœur hors fil temps réel", (cpu("ondcord-son") - depart) / 0.03);
+    son.arreter();
+    recu.try_iter().for_each(drop);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(recu.try_recv().unwrap_err(), mpsc::TryRecvError::Disconnected);
 }

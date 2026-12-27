@@ -15,13 +15,18 @@ mod nvenc;
 mod nvenc_sys;
 mod portail;
 mod pw;
+mod son;
 mod va_sys;
 mod vaapi;
 
-use media_api::{CaptureEcran, Encodeur, ErreurMedia, Resultat};
+use media_api::{CaptureEcran, CaptureSonSysteme, Encodeur, ErreurMedia, Resultat};
 
 pub fn capture_ecran() -> Box<dyn CaptureEcran> {
     Box::new(ecran::Ecran::default())
+}
+
+pub fn capture_son() -> Box<dyn CaptureSonSysteme> {
+    Box::new(son::Son::default())
 }
 
 /// Matériel seulement. À créer et à utiliser sur un seul fil.

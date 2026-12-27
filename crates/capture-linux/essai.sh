@@ -41,6 +41,10 @@ env -u PIPEWIRE_REMOTE -u PULSE_SERVER -u WAYLAND_DISPLAY -u DISPLAY -u SESSION_
   until [[ -S "$XDG_RUNTIME_DIR/pipewire-0" ]]; do sleep 0.1; done
   # Le profil « policy » de WirePlumber n ouvre aucun matériel.
   lancer wireplumber wireplumber --profile policy
+  # Une sortie sans appareil : elle fait avancer le son sans rien jouer.
+  sleep 0.5
+  pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=ondcord-essai-sortie
+    media.class=Audio/Sink object.linger=true audio.position=[FL FR] }" >/dev/null
   lancer permissions "$PERMISSIONS_ESSAI"
   lancer bureau python3 crates/capture-linux/essai.py
   sleep 0.5
