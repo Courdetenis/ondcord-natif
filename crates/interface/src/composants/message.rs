@@ -4,12 +4,12 @@ use std::{ops::Range, rc::Rc};
 
 use gpui_kit::{
     AnyElement, App, ElementId, FontStyle, FontWeight, HighlightStyle, Hsla, ImageSource,
-    InteractiveElement as _, InteractiveText, ObjectFit, Pixels, SharedString, StyledText,
-    UnderlineStyle, Window, base::Button, div, img, prelude::*, px,
+    InteractiveElement as _, InteractiveText, ObjectFit, Pixels, Role, SharedString, StyledText,
+    UnderlineStyle, Window, base::Button, div, prelude::*, px,
 };
 use protocole::IdUtilisateur;
 
-use super::{Avatar, Bouton, Changement, Reaction, Typo, icone_pleine, infobulle};
+use super::{Avatar, Bouton, Changement, ImageAnimee, Reaction, Typo, icone_pleine, infobulle};
 use crate::{
     jetons::{self, e},
     markdown::{Bloc, Texte, lien_sur},
@@ -58,8 +58,24 @@ pub struct Auteur {
 
 /// Pièce jointe. `largeur` et `hauteur` sont celles de `protocole::PieceJointe`, 0 si inconnues.
 pub enum Piece {
-    Image { source: ImageSource, nom: SharedString, largeur: u32, hauteur: u32 },
-    Video { vignette: ImageSource, largeur: u32, hauteur: u32, duree_ms: u32 },
+    Image {
+        source: ImageSource,
+        nom: SharedString,
+        largeur: u32,
+        hauteur: u32,
+    },
+    Video {
+        vignette: ImageSource,
+        largeur: u32,
+        hauteur: u32,
+        duree_ms: u32,
+    },
+    /// GIF de KLIPY : il ne s'ouvre pas et ne se télécharge pas.
+    Gif {
+        image: Result<Option<ImageSource>, SharedString>,
+        nom: SharedString,
+        taille: (u32, u32),
+    },
 }
 
 /// Où en est un message que l'on vient d'écrire.
@@ -181,6 +197,43 @@ impl LigneMessage {
     }
 }
 
+/// Sa place est réservée d'avance : rien ne bouge quand l'image arrive, ou n'arrive pas.
+fn gif(
+    rang: usize,
+    image: Result<Option<ImageSource>, SharedString>,
+    nom: SharedString,
+    (largeur, hauteur): (Pixels, Pixels),
+    cx: &App,
+) -> impl IntoElement {
+    let c = couleurs(cx);
+    div()
+        .id(("gif", rang))
+        .role(Role::Image)
+        .aria_label(nom)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .mt(e(2.5))
+        .w(largeur)
+        .h(hauteur)
+        .rounded(jetons::RAYON_CONTROLE)
+        .bg(c.b3)
+        .overflow_hidden()
+        .map(|d| match image {
+            Ok(None) => d,
+            Ok(Some(image)) => {
+                d.child(ImageAnimee::new(image, jetons::RAYON_CONTROLE, ObjectFit::Cover))
+            }
+            Err(raison) => d
+                .p(e(3.))
+                .text_center()
+                .taille(jetons::TEXTE_SECONDAIRE)
+                .text_color(c.secondaire)
+                .child(raison),
+        })
+}
+
 impl RenderOnce for LigneMessage {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
@@ -249,6 +302,10 @@ impl RenderOnce for LigneMessage {
             .collect::<Vec<_>>();
 
         let pieces = self.pieces.into_iter().enumerate().map(|(i, piece)| {
+            if let Piece::Gif { image, nom, taille } = piece {
+                let (largeur, hauteur) = cadre(taille.0, taille.1);
+                return gif(i, image, nom, (largeur, hauteur), cx).into_any_element();
+            }
             let (source, nom, (largeur, hauteur), duree_ms) = match piece {
                 Piece::Image { source, nom, largeur, hauteur } => {
                     (source, format!("Ouvrir l'image {nom}"), cadre(largeur, hauteur), None)
@@ -259,9 +316,7 @@ impl RenderOnce for LigneMessage {
                     cadre(largeur, hauteur),
                     Some(duree_ms),
                 ),
-            };
-            let attente = move || {
-                div().size_full().rounded(jetons::RAYON_CONTROLE).bg(c.b3).into_any_element()
+                Piece::Gif { .. } => return div().into_any_element(),
             };
             Button::new(("piece", i))
                 .accessibility_label(nom)
@@ -273,14 +328,7 @@ impl RenderOnce for LigneMessage {
                 .rounded(jetons::RAYON_CONTROLE)
                 .cursor_pointer()
                 .focus_visible(|s| s.shadow(halo.clone()))
-                .child(
-                    img(source)
-                        .size_full()
-                        .rounded(jetons::RAYON_CONTROLE)
-                        .object_fit(ObjectFit::Cover)
-                        .with_loading(attente)
-                        .with_fallback(attente),
-                )
+                .child(ImageAnimee::new(source, jetons::RAYON_CONTROLE, ObjectFit::Cover))
                 .when_some(duree_ms, |b, ms| {
                     b.child(
                         div()
@@ -302,6 +350,7 @@ impl RenderOnce for LigneMessage {
                     )
                 })
                 .on_click(demander(ActionMessage::Piece(i)))
+                .into_any_element()
         });
         let pieces = pieces.collect::<Vec<_>>();
 
@@ -312,7 +361,7 @@ impl RenderOnce for LigneMessage {
                 .gap(e(2.))
                 .mt(e(2.))
                 .taille(jetons::TEXTE_SECONDAIRE)
-                .text_color(c.danger)
+                .text_color(c.erreur)
                 .child(self.refus.unwrap_or_else(|| {
                     "Message non envoyé. Vérifie ta connexion, puis réessaie.".into()
                 }))

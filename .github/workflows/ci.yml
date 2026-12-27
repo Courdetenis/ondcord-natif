@@ -258,3 +258,46 @@ jobs:
           name: ondcord-windows-installeur
           path: installeur/
           if-no-files-found: error
+
+  # La glibc de ce Linux est plus ancienne que celle du PC d'Alexis : l'AppImage s'ouvre chez plus d'amis.
+  application-linux:
+    name: OndCord pour Linux
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Bibliothèques système
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake nasm pkg-config libasound2-dev libclang-dev libdbus-1-dev \
+            libdrm-dev libfontconfig-dev libfreetype-dev libgbm-dev libglib2.0-dev \
+            libpipewire-0.3-dev libssl-dev libva-dev libwayland-dev libx11-xcb-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev
+
+      - name: Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Construction
+        run: |
+          ./outils/application-linux.sh
+          objdump -T essais/OndCord-Linux/OndCord | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+
+      # Une archive : un artefact perdrait le droit d'exécution.
+      - name: Archive
+        run: tar -czf OndCord-Linux.tar.gz -C essais OndCord-Linux
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ondcord-linux
+          path: OndCord-Linux.tar.gz
+          if-no-files-found: error

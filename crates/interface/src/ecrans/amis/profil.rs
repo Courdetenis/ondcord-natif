@@ -78,7 +78,7 @@ impl Render for Menu {
                 .px(e(3.))
                 .rounded(jetons::RAYON_LIGNE)
                 .cursor_pointer()
-                .text_color(c.danger)
+                .text_color(c.erreur)
                 .when(confirme, |b| b.bg(c.danger).text_color(c.sur_danger))
                 .when(!confirme, |b| b.hover(|s| s.bg(c.b3)))
                 .focus_visible(|s| s.shadow(halo))

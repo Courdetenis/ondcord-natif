@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     App, BoxShadow, ElementId, Entity, FontWeight, Hsla, ImageSource, Pixels, SharedString, Window,
-    base::Button, div, prelude::*, px,
+    base::Button, prelude::*, px,
 };
 use protocole::{IdServeur, IdUtilisateur, Presence};
 
@@ -13,7 +13,7 @@ use crate::{
     dates,
     etat::{Ecran, Etat, statut},
     jetons::{self, e},
-    theme::{Couleurs, couleurs, filet_interieur},
+    theme::{Couleurs, filet_interieur},
 };
 
 /// Avatar avec son point de statut détouré sur `fond`.
@@ -35,7 +35,7 @@ pub(super) fn avatar(
     }
 }
 
-/// Le bonhomme de la personne sur son fond, en grand.
+/// La photo de la personne, sinon son bonhomme sur son fond, en grand.
 pub(super) fn portrait(
     etat: &Entity<Etat>,
     qui: IdUtilisateur,
@@ -43,6 +43,9 @@ pub(super) fn portrait(
     window: &Window,
     cx: &mut App,
 ) -> Option<ImageSource> {
+    if let Some(photo) = etat.update(cx, |e, _| e.photo(qui, taille, window)) {
+        return Some(photo);
+    }
     let b = etat.read(cx).utilisateur(qui)?.bonhomme;
     let pixels = (f32::from(taille) * window.scale_factor()).ceil() as u32;
     crate::ecrans::createur::calques::profil(&b, pixels, cx).map(ImageSource::Render)
@@ -173,17 +176,4 @@ pub(super) fn bouton(
         .cursor_pointer()
         .hover(|s| s.opacity(0.92))
         .focus_visible(|s| s.shadow(halo))
-}
-
-/// Texte centré d'une liste vide.
-pub(super) fn vide(titre: &'static str, aide: &'static str, cx: &App) -> impl IntoElement + use<> {
-    let c = couleurs(cx);
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(e(1.))
-        .py(e(10.))
-        .child(div().titre(jetons::TITRE_16).child(titre))
-        .child(div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.discret).child(aide))
 }

@@ -103,7 +103,7 @@ impl Render for CarteProfil {
             }))
             .child(div().mt(e(3.)).titre((jetons::TITRE_28.0, e(8.))).child(nom.clone()))
             .child(div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.secondaire).child(presence))
-            .when(activite.as_ref() != presence, |d| d.child(div().child(activite)))
+            .when(activite.as_ref() != presence, |d| d.child(div().mt(e(2.)).child(activite)))
             .when(!texte.is_empty(), |d| d.child(div().mt(e(3.)).text_center().child(texte)))
             .when(!communs.is_empty() && !moi, |d| {
                 d.child(

@@ -14,22 +14,26 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, EntityId, Global, Image, ImageSource, SharedString, Task,
 };
 use protocole::{
-    EnvoiMessage, Horodatage, IdFichier, IdMessage, IdSalon, IdUtilisateur, PieceJointe,
+    EnvoiMessage, Gif, Horodatage, IdFichier, IdMessage, IdSalon, IdUtilisateur, PieceJointe,
     limites::PIECE_JOINTE_MAX_OCTETS,
 };
 
+use super::klipy::Klipy;
 pub use crate::composants::Envoi;
 use crate::{
     dates,
-    ecrans::serveurs::format_image,
     etat::Etat,
     markdown::{Bloc, analyser},
+    photos,
+    preferences::modifier,
 };
 
 /// Identifiants des messages écrits ici, au-delà de ceux des exemples.
 const PREMIER_ENVOI: i64 = 1000;
 /// Messages demandés à la fois.
 const PAGE: u32 = 50;
+/// Une rangée du panneau.
+pub(super) const GIFS_RECENTS: usize = 4;
 /// Sans nouvelle frappe, on considère que la personne n'écrit plus.
 const ECRITURE: Duration = Duration::from_secs(6);
 
@@ -84,8 +88,7 @@ impl Piece {
         }
         let genre = genre(&nom);
         Ok(Self {
-            source: matches!(genre, Genre::Image | Genre::Video)
-                .then(|| ImageSource::from(chemin.clone())),
+            source: None,
             nom: nom.into(),
             genre,
             chemin: Some(chemin),
@@ -98,7 +101,7 @@ impl Piece {
         })
     }
 
-    fn recue(piece: PieceJointe) -> Self {
+    pub(super) fn recue(piece: PieceJointe) -> Self {
         Self {
             nom: piece.nom.into(),
             // Une vidéo se télécharge : elle n'a pas encore de vignette.
@@ -116,6 +119,16 @@ impl Piece {
             duree_ms: piece.duree_ms.unwrap_or(0),
         }
     }
+}
+
+/// Ce que dit un message, en une ligne, pour une notification.
+pub(crate) fn extrait(
+    message: &protocole::Message,
+    moi: IdUtilisateur,
+    nom: impl Fn(IdUtilisateur) -> Option<String>,
+) -> String {
+    // Les espaces fines posent la mention dans un fil ; un bureau les montrerait en trop.
+    Message::recu(message.clone(), moi).extrait(nom).replace('\u{2009}', "")
 }
 
 /// « 18 Ko », « 2,3 Mo ».
@@ -151,6 +164,7 @@ pub struct Message {
     pub blocs: Option<Rc<[Bloc]>>,
     pub reponse_a: Option<i64>,
     pub pieces: Vec<Piece>,
+    pub gif: Option<Gif>,
     /// Icône, nombre, la mienne.
     pub reactions: Vec<(SharedString, u32, bool)>,
     pub envoi: Envoi,
@@ -179,6 +193,7 @@ impl Message {
             blocs: None,
             reponse_a: None,
             pieces: Vec::new(),
+            gif: None,
             reactions: Vec::new(),
             envoi: Envoi::Recu,
             refus: None,
@@ -199,6 +214,7 @@ impl Message {
         m.cle = message.cle;
         m.reponse_a = message.reponse_a.map(|r| r.0);
         m.pieces = message.pieces_jointes.into_iter().map(Piece::recue).collect();
+        m.gif = message.gif;
         m.reactions = message
             .reactions
             .into_iter()
@@ -250,7 +266,11 @@ impl Message {
                 .replace('\n', " "),
             (true, Some(p)) if p.genre == Genre::Autocollant => format!("Autocollant {}", p.nom),
             (true, Some(p)) => p.nom.to_string(),
-            (true, None) => String::new(),
+            (true, None) => match &self.gif {
+                Some(gif) if !gif.description.is_empty() => format!("GIF, {}", gif.description),
+                Some(_) => "GIF".into(),
+                None => String::new(),
+            },
         }
     }
 
@@ -259,6 +279,7 @@ impl Message {
         let mot = mot.to_lowercase();
         self.texte.to_lowercase().contains(&mot)
             || self.pieces.iter().any(|p| p.nom.to_lowercase().contains(&mot))
+            || self.gif.iter().any(|g| g.description.to_lowercase().contains(&mot))
     }
 }
 
@@ -270,6 +291,14 @@ pub enum Charge {
     Absent,
     EnCours,
     Echec,
+}
+
+/// Ce qui part avec le texte.
+#[derive(Default)]
+pub struct Joint {
+    pub reponse_a: Option<i64>,
+    pub pieces: Vec<Piece>,
+    pub gif: Option<Gif>,
 }
 
 /// Un salon : ses messages et ce que j'y préparais.
@@ -301,9 +330,10 @@ pub struct Depot {
     pub autocollants: Vec<Piece>,
     suivant: i64,
     /// Absent : données d'exemple.
-    client: Option<Client>,
+    pub(super) client: Option<Client>,
+    pub(super) klipy: Klipy,
     /// Images reçues ; vide pendant le téléchargement ou après un échec.
-    images: HashMap<IdFichier, Option<Arc<Image>>>,
+    images: HashMap<IdFichier, Option<ImageSource>>,
 }
 
 struct Courant(EntityId, Entity<Depot>);
@@ -328,6 +358,7 @@ impl Depot {
             autocollants: if exemple { super::exemple::autocollants() } else { Vec::new() },
             suivant: PREMIER_ENVOI,
             client,
+            klipy: Klipy::default(),
             images: HashMap::new(),
         });
         cx.set_global(Courant(etat.entity_id(), depot.clone()));
@@ -366,8 +397,7 @@ impl Depot {
         salon: IdSalon,
         moi: IdUtilisateur,
         texte: &str,
-        reponse_a: Option<i64>,
-        pieces: Vec<Piece>,
+        Joint { reponse_a, pieces, gif }: Joint,
         cx: &mut Context<Self>,
     ) -> i64 {
         self.suivant += 1;
@@ -375,6 +405,14 @@ impl Depot {
         for piece in pieces.iter().filter(|p| p.nom.to_lowercase().ends_with(".gif")) {
             self.gifs.retain(|g| g.nom != piece.nom);
             self.gifs.insert(0, piece.clone());
+        }
+        if let Some(gif) = &gif {
+            // Seulement l'adresse : les règles de KLIPY interdisent de garder l'image.
+            modifier(cx, |p| {
+                p.gifs_recents.retain(|g| g.adresse != gif.adresse);
+                p.gifs_recents.insert(0, gif.clone());
+                p.gifs_recents.truncate(GIFS_RECENTS);
+            });
         }
         let reel = self.client.is_some();
         let id = if reel { -self.suivant } else { self.suivant };
@@ -385,6 +423,7 @@ impl Depot {
             message.cle = cle();
         }
         (message.reponse_a, message.pieces, message.envoi) = (reponse_a, pieces, Envoi::EnCours);
+        message.gif = gif;
         self.fil(salon).messages.push(message);
         self.expedier(salon, id, moi, cx);
         cx.notify();
@@ -438,7 +477,7 @@ impl Depot {
                     texte: message.texte.clone(),
                     reponse_a: message.reponse_a.map(IdMessage),
                     pieces_jointes,
-                    gif: None,
+                    gif: message.gif.clone(),
                 };
                 client.envoyer_message(salon, demande).await
             };
@@ -488,7 +527,7 @@ impl Depot {
     fn remplacer(fil: &mut Fil, mut neuf: Message, ancien: &Message) {
         // Mon image reste celle de ce PC : pas de téléchargement ni de clignotement.
         for (n, a) in neuf.pieces.iter_mut().zip(&ancien.pieces) {
-            (n.source, n.chemin) = (a.source.clone(), a.chemin.clone());
+            (n.source, n.chemin, n.image) = (a.source.clone(), a.chemin.clone(), a.image.clone());
         }
         let place = fil.place(neuf.id);
         fil.messages.insert(place, neuf);
@@ -558,6 +597,8 @@ impl Depot {
         let m = self.fils.get(&salon)?.messages.last()?;
         let texte = match (m.texte.lines().next(), m.pieces.first()) {
             (Some(ligne), _) if !ligne.is_empty() => ligne.to_string().into(),
+            _ if m.gif.is_some() && m.auteur == moi => "Tu as envoyé un GIF".into(),
+            _ if m.gif.is_some() => "GIF reçu".into(),
             (_, Some(_)) if m.auteur == moi => "Tu as envoyé un fichier".into(),
             _ => "Fichier reçu".into(),
         };
@@ -626,20 +667,24 @@ impl Depot {
         .detach();
     }
 
-    /// Une image du serveur, demandée au premier appel. Rien tant qu'elle n'est pas là.
+    /// L'image d'un serveur, demandée au premier appel. Rien tant qu'elle n'est pas là.
     pub fn image(&mut self, id: &IdFichier, cx: &mut Context<Self>) -> Option<ImageSource> {
         if let Some(image) = self.images.get(id) {
-            return image.clone().map(ImageSource::Image);
+            return image.clone();
         }
         let demande = self.client.as_ref()?.fichier(id);
-        // shortcut: images gardées toute la session ; à borner si la mémoire dépasse l'objectif.
+        let decodage = self.klipy.decodage.clone();
+        // Gardées toute la session : une par serveur, et 8 Mo au plus chacune.
         self.images.insert(id.clone(), None);
         let id = id.clone();
         cx.spawn(async move |depot, cx| {
             // En cas d'échec la place reste grise ; redemandée après une resynchronisation.
             let Ok(octets) = demande.await else { return };
-            let Some(format) = format_image(&octets) else { return };
-            let image = Arc::new(Image::from_bytes(format, octets.to_vec()));
+            let tour = decodage.lock_owned().await;
+            // Montrée en petit : GPUI la garderait entière.
+            let lire = async move { (photos::serveur(&octets), tour) };
+            let (Some(image), _) = cx.background_executor().spawn(lire).await else { return };
+            let image = ImageSource::Render(image);
             let _ = depot.update(cx, |d, cx| {
                 d.images.insert(id, Some(image));
                 // Le rail et les réglages montrent aussi ces images.
@@ -650,7 +695,7 @@ impl Depot {
         None
     }
 
-    pub fn image_prete(id: &IdFichier, cx: &App) -> Option<Arc<Image>> {
+    pub fn image_prete(id: &IdFichier, cx: &App) -> Option<ImageSource> {
         cx.try_global::<Courant>()?.1.read(cx).images.get(id)?.clone()
     }
 }
@@ -662,7 +707,7 @@ pub(crate) fn cle() -> String {
 }
 
 /// À exécuter hors du fil d'affichage.
-fn lire(piece: &Piece) -> impl Future<Output = Result<Vec<u8>, Echec>> + Send + use<> {
+pub(super) fn lire(piece: &Piece) -> impl Future<Output = Result<Vec<u8>, Echec>> + Send + use<> {
     let (nom, image, chemin) = (piece.nom.clone(), piece.image.clone(), piece.chemin.clone());
     async move {
         let lu = match (image, chemin) {

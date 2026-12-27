@@ -42,7 +42,15 @@ fn poser() -> Result<()> {
         .filter(|d| d.is_absolute())
         .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))
         .context("dossier personnel inconnu")?;
-    let neuve = fiche(std::env::current_exe()?.to_str().context("chemin du programme illisible")?);
+    let mut programme = std::env::current_exe()?;
+    // Une AppImage tourne dans un dossier qui disparaît à la fermeture : le lanceur l'ouvre, elle.
+    // Lancé depuis une autre AppImage, OndCord hérite de ses variables sans être dans son dossier.
+    if let (Some(dossier), Some(image)) = (std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE"))
+        && programme.starts_with(dossier)
+    {
+        programme = image.into();
+    }
+    let neuve = fiche(programme.to_str().context("chemin du programme illisible")?);
     let chemin = donnees.join(format!("applications/{APPLICATION}.desktop"));
     let poser = match fs::read_to_string(&chemin) {
         Ok(ancienne) => ancienne != neuve && seulement_deplacee(&ancienne, &neuve),

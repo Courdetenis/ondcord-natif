@@ -14,7 +14,7 @@ use protocole::{EtatRelation, IdUtilisateur, Presence};
 
 use super::{
     colonne::Colonne,
-    commun::{Ton, activite, appeler, avatar, bouton, ecrire_a, en_commun, vide},
+    commun::{Ton, activite, appeler, avatar, bouton, ecrire_a, en_commun},
     exemple,
     profil::{Menu, panneau},
     relations::{Relations, accepter, annuler, debloquer, pseudo_demande, relations, retirer},
@@ -22,6 +22,7 @@ use super::{
 use crate::{
     branchement::attendre,
     composants::*,
+    ecrans::discussion::annonce,
     etat::{Etat, Superposition},
     jetons::{self, e},
     theme::couleurs,
@@ -125,7 +126,7 @@ impl Amis {
             Some(Ok(message)) => (None, Some(message.clone())),
             None => (None, None),
         };
-        // Sans envoi vide, le champ garde sa valeur pour être corrigée.
+        // Sans envoi le champ garde sa valeur pour être corrigée.
         if succes.is_some() && !self.pseudo.read(cx).value().is_empty() {
             self.pseudo.update(cx, |champ, cx| champ.set_value("", window, cx));
         }
@@ -234,9 +235,12 @@ impl Amis {
         let envoyees = self.relations.read(cx).envoyees.clone();
         let bloques = self.relations.read(cx).bloques.clone();
         if recues.is_empty() && envoyees.is_empty() {
-            page.push(
-                vide("Aucune demande", "Les demandes d'ami arriveront ici.", cx).into_any_element(),
-            );
+            page.push(vide(
+                "user-plus",
+                "Aucune demande",
+                "Les demandes d'ami arriveront ici.",
+                cx,
+            ));
         }
         if !recues.is_empty() {
             page.push(
@@ -423,7 +427,7 @@ impl Render for Amis {
                     } else {
                         ("Personne en ligne", "Tes amis apparaîtront ici à leur arrivée.")
                     };
-                    page.push(vide(titre, aide, cx).into_any_element());
+                    page.push(vide("users-three", titre, aide, cx));
                 } else {
                     let haut = if onglet == TOUS { 8. } else { 0. };
                     let mot = if onglet == TOUS { "ami" } else { "ami en ligne" };
@@ -484,6 +488,16 @@ impl Render for Amis {
             .child(centre)
             .children(profil)
     }
+}
+
+/// Prend toute la place restante de la page.
+fn vide(
+    dessin: &'static str,
+    titre: &'static str,
+    aide: &'static str,
+    cx: &gpui_kit::App,
+) -> gpui_kit::AnyElement {
+    annonce(dessin, titre, aide, cx).h_auto().flex_1().into_any_element()
 }
 
 #[cfg(test)]

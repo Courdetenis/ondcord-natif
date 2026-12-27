@@ -1,8 +1,8 @@
 //! La fenêtre : barre de titre, rail, colonne des salons, écran courant et fenêtre superposée.
 
 use gpui_kit::{
-    AnyView, App, Context, Entity, QuitMode, SharedString, TitlebarOptions, Window, WindowBounds,
-    WindowDecorations, WindowOptions, base::Button, div, prelude::*, px, size,
+    AnyView, App, Context, Entity, KeystrokeEvent, QuitMode, SharedString, TitlebarOptions, Window,
+    WindowBounds, WindowDecorations, WindowOptions, base::Button, div, prelude::*, px, size,
 };
 use protocole::{GenreSalon, IdSalon};
 
@@ -13,10 +13,11 @@ use crate::{
     Ressources,
     appel::{self, Phase},
     branchement,
+    bureau::{Manque, manque},
     composants::*,
-    ecrans,
+    ecrans::{self, partage::PetitLecteur},
     etat::{Ecran, Etat, PageReglages, Superposition, icone_salon, image_serveur, statut},
-    exemple,
+    exemple, images,
     jetons::{self, e},
     preferences,
     theme::{self, couleurs},
@@ -27,6 +28,7 @@ pub struct Application {
     /// Vue de l'écran courant : une seule vit à la fois.
     courante: Option<(Ecran, AnyView)>,
     superposee: Option<(Superposition, AnyView)>,
+    petit: Option<Entity<PetitLecteur>>,
 }
 
 /// Ouvre l'application sur la session gardée, ou sur l'écran de connexion.
@@ -95,9 +97,12 @@ impl Application {
         .detach();
         let suivi = etat.clone();
         cx.on_window_closed(move |cx, _| {
+            // Plus rien ne se dessine ; le micro, la caméra et le partage s'arrêtent tout de suite.
             let fin = appel::raccrocher_et_attendre(&suivi, cx);
+            let affichage = images::laisser_finir(cx);
             cx.spawn(async move |cx| {
                 fin.await;
+                affichage.await;
                 cx.update(|cx| cx.quit());
             })
             .detach();
@@ -108,10 +113,15 @@ impl Application {
             vue.etat.update(cx, |etat, cx| {
                 etat.fenetre_active = active;
                 etat.accorder_lecture(cx);
+                etat.accorder_videos();
             });
             branchement::marquer_lu(&vue.etat, cx);
         };
         cx.observe_window_activation(window, devant).detach();
+        cx.observe_keystrokes(|vue, ev: &KeystrokeEvent, _, cx| {
+            vue.etat.update(cx, |etat, cx| etat.touche_fenetre(&ev.keystroke, cx));
+        })
+        .detach();
         Self::avec(etat, cx)
     }
 
@@ -127,7 +137,7 @@ impl Application {
             cx.notify();
         })
         .detach();
-        Self { etat, courante: None, superposee: None }
+        Self { etat, courante: None, superposee: None, petit: None }
     }
 
     /// Crée la vue de l'écran s'il vient de changer.
@@ -141,6 +151,19 @@ impl Application {
         let vue = ecrans::vue(ecran, &self.etat, window, cx);
         self.courante = Some((ecran, vue.clone()));
         vue
+    }
+
+    fn petit(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<PetitLecteur>> {
+        let voulu = self.etat.read(cx).petit;
+        if self.petit.as_ref().map(|p| p.read(cx).partage) != voulu {
+            let etat = self.etat.clone();
+            self.petit = voulu.map(|v| cx.new(|cx| PetitLecteur::new(etat, v, window, cx)));
+        }
+        self.petit.clone()
     }
 
     fn superposition(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyView> {
@@ -439,6 +462,14 @@ fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<impl IntoElement + use<>> {
         _ => return None,
     };
     let fermable = lu.avis.as_ref() == Some(&texte);
+    let manque = manque(&texte);
+    let remede = |id: &'static str, nom: &'static str, agir: fn(&mut Etat, &mut Context<Etat>)| {
+        let etat = etat.clone();
+        Bouton::new(id, nom).on_click(move |_, _, cx| etat.update(cx, agir))
+    };
+    let encore = (manque == Some(Manque::Bureau))
+        .then(|| remede("reessayer-touches", "Réessayer", Etat::reessayer_touches));
+    let voix = manque.map(|_| remede("a-la-voix", "Ouvrir quand je parle", Etat::passer_a_la_voix));
     let etat = etat.clone();
     Some(
         div()
@@ -449,9 +480,12 @@ fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<impl IntoElement + use<>> {
             .gap(e(2.))
             .min_h(jetons::CONTROLE)
             .px(e(4.))
+            .when(manque.is_some(), |d| d.py(e(1.)))
             .bg(c.b3)
             .child(icone(dessin, c.voix))
             .child(div().min_w_0().child(texte))
+            .children(encore)
+            .children(voix)
             .when(fermable, |d| {
                 d.child(BoutonIcone::new("fermer-avis", "x", "Fermer").on_click(move |_, _, cx| {
                     etat.update(cx, |etat, cx| {
@@ -513,6 +547,9 @@ impl Render for Application {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ecran = self.etat.read(cx).ecran;
         let c = couleurs(cx);
+        // La vue qui part vit jusqu'au bout : celle qui arrive reprend sa vidéo sans trou.
+        let _partante = self.petit.clone();
+        let petit = self.petit(window, cx);
         let vue = self.vue(window, cx);
         let superposee = self.superposition(window, cx);
         let rail = ecrans::avec_rail(ecran).then(|| self.rail(cx).into_any_element());
@@ -535,6 +572,8 @@ impl Render for Application {
                     .children(colonne)
                     .child(div().flex_1().min_w_0().h_full().child(vue)),
             )
+            // Au-dessus du champ d'écriture et de la barre d'appel.
+            .children(petit.map(|p| div().absolute().right(e(5.)).bottom(e(22.)).child(p)))
             .children(superposee)
             .children(bords(window))
     }

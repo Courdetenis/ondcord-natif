@@ -2,19 +2,26 @@
 //!
 //! Rempli par le serveur ([`crate::branchement`]), ou par [`crate::exemple`] pour les photos.
 
-use std::time::Duration;
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use client_reseau::{Client, Liaison};
-use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Task, Window};
+use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Task, WeakEntity, Window};
+use media_api::InfosEncodeur;
 use protocole::{
-    Bonhomme, ConversationPrivee, Decor, EtatRelation, GenreSalon, Horodatage, IdSalon, IdServeur,
-    IdUtilisateur, ImageServeur, Membre, ModificationProfil, Presence, Relation, Role, Salon,
-    Serveur, Utilisateur,
+    Bonhomme, ConversationPrivee, Decor, EtatRelation, GenreSalon, Horodatage, IdFichier, IdSalon,
+    IdServeur, IdUtilisateur, ImageServeur, Membre, ModificationProfil, Presence, Relation, Role,
+    Salon, Serveur, Son, Utilisateur,
 };
 
 use crate::{
     appel::{Ligne, Phase},
+    bureau::{Bulles, Touches},
     composants::{EtatAppel, Statut},
+    images::{Cle, VueVideo},
+    photos::Photo,
 };
 
 /// Ce qui occupe la fenêtre.
@@ -129,6 +136,19 @@ pub struct Etat {
     /// Dernier bonhomme choisi, pas encore envoyé.
     pub(crate) bonhomme_en_route: Option<Task<()>>,
     pub(crate) avatars: salon::Avatars,
+    /// Photos de profil ; vide pendant le téléchargement ou après un échec.
+    pub(crate) photos: HashMap<IdFichier, Option<Photo>>,
+    /// Les soundboards de tous les serveurs, dans l'ordre des pads.
+    pub(crate) sons: Vec<Son>,
+    /// Les vidéos à l'écran, et les partages que j'ai rendus muets.
+    pub(crate) regards: HashMap<Cle, WeakEntity<VueVideo>>,
+    pub(crate) partages_muets: HashSet<IdUtilisateur>,
+    /// Le partage qui flotte en petit pendant qu'on regarde autre chose.
+    pub(crate) petit: Option<(IdSalon, IdUtilisateur)>,
+    /// Celui de mon partage en cours.
+    pub(crate) encodeur: Option<InfosEncodeur>,
+    pub(crate) touches: Touches,
+    pub(crate) bulles: Bulles,
 }
 
 impl Etat {
@@ -158,6 +178,14 @@ impl Etat {
             ligne: None,
             bonhomme_en_route: None,
             avatars: salon::Avatars::default(),
+            photos: HashMap::new(),
+            sons: Vec::new(),
+            regards: HashMap::new(),
+            partages_muets: HashSet::new(),
+            petit: None,
+            encodeur: None,
+            touches: Touches::default(),
+            bulles: Bulles::default(),
         }
     }
 
@@ -179,6 +207,9 @@ impl Etat {
             && self.client.is_none()
         {
             self.non_lus.retain(|(salon, _)| *salon != id);
+        }
+        if let Ecran::Partage(..) = ecran {
+            self.petit = None;
         }
         self.ecran = ecran;
         self.superposition = None;
@@ -250,8 +281,7 @@ impl Etat {
 
     pub fn raccrocher(&mut self, cx: &mut Context<Self>) {
         self.quitter_ligne();
-        self.vocal = None;
-        (self.appel.camera, self.appel.partage) = (false, false);
+        (self.vocal, self.petit) = (None, None);
         if matches!(self.ecran, Ecran::Vocal(_) | Ecran::Partage(..)) {
             let ecran = self.accueil();
             self.aller(ecran, cx);
@@ -329,6 +359,26 @@ impl Etat {
         })
     }
 
+    /// Le serveur dont on montre la soundboard : celui du salon vocal, ou de la page ouverte.
+    pub(crate) fn serveur_des_sons(&self) -> IdServeur {
+        match (self.ecran, self.vocal) {
+            (Ecran::ReglagesServeur(id), _) => id,
+            (Ecran::Vocal(salon), _) | (_, Some(salon)) => {
+                self.salon(salon).map_or(self.serveur, |s| s.serveur)
+            }
+            _ => self.serveur,
+        }
+    }
+
+    pub(crate) fn sons_de(&self, serveur: IdServeur) -> impl Iterator<Item = &Son> {
+        self.sons.iter().filter(move |s| s.serveur == serveur)
+    }
+
+    /// Un son se retire par qui l'a ajouté, ou par l'administration.
+    pub(crate) fn peut_retirer(&self, son: &Son) -> bool {
+        son.ajoute_par == self.moi || self.role(son.serveur, self.moi) >= Some(Role::Administrateur)
+    }
+
     pub fn presents_dans(&self, salon: IdSalon) -> impl Iterator<Item = &Present> {
         self.presents.iter().filter(move |p| p.salon == salon)
     }
@@ -347,7 +397,8 @@ impl Etat {
         lus + recues.count() as u32
     }
 
-    /// Avatar net à cette taille, fusionné une seule fois.
+    /// Photo de profil ou bonhomme, net à cette taille et préparé une seule fois. La vue Salon garde
+    /// toujours le bonhomme : elle ne passe pas par ici.
     pub fn avatar(
         &mut self,
         id: IdUtilisateur,
@@ -355,8 +406,24 @@ impl Etat {
         parle: bool,
         window: &Window,
     ) -> Option<ImageSource> {
+        if let Some(photo) = self.photo(id, taille, window) {
+            return Some(photo);
+        }
         let bonhomme = self.utilisateur(id)?.bonhomme;
         self.avatar_de(&bonhomme, taille, parle, window)
+    }
+
+    /// La photo de cette personne, si elle en a une et qu'elle est arrivée.
+    pub(crate) fn photo(
+        &mut self,
+        id: IdUtilisateur,
+        taille: Pixels,
+        window: &Window,
+    ) -> Option<ImageSource> {
+        let fichier = self.utilisateurs.iter().find(|u| u.id == id)?.photo.as_ref()?;
+        let photo = self.photos.get_mut(fichier)?.as_mut()?;
+        let pixels = (f32::from(taille) * window.scale_factor()).ceil() as u32;
+        Some(ImageSource::Render(photo.obtenir(pixels)))
     }
 
     /// Le même, pour quelqu'un que le serveur n'a pas encore présenté.
@@ -410,7 +477,7 @@ pub fn image_serveur(image: &ImageServeur, cx: &App) -> ImageSource {
     if let ImageServeur::Envoyee(id) = image
         && let Some(recue) = crate::ecrans::discussion::Depot::image_prete(id, cx)
     {
-        return ImageSource::Image(recue);
+        return recue;
     }
     match image {
         ImageServeur::Fromage => png!("serveurs/fromage.png"),

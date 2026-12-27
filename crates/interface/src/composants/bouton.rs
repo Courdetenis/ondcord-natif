@@ -21,6 +21,8 @@ enum Variante {
     Principal,
     Secondaire,
     Danger,
+    /// Texte rouge : une sortie qui ne détruit rien.
+    Sortie,
 }
 
 /// Bouton avec texte. Secondaire par défaut ; une seule action principale par zone.
@@ -58,6 +60,11 @@ impl Bouton {
         self
     }
 
+    pub fn sortie(mut self) -> Self {
+        self.variante = Variante::Sortie;
+        self
+    }
+
     /// 40 px de haut au lieu de 36.
     pub fn grand(mut self) -> Self {
         self.grand = true;
@@ -92,6 +99,7 @@ impl RenderOnce for Bouton {
                 (c.accent, c.sur_accent, filet_interieur(c.blanc.opacity(0.5), px(1.5)))
             }
             Variante::Secondaire => (c.b3, c.texte, filet_interieur(c.filet, px(1.))),
+            Variante::Sortie => (c.b3, c.erreur, filet_interieur(c.filet, px(1.))),
             Variante::Danger => (c.danger, c.sur_danger, Vec::new()),
         };
         let halo = c.focus();

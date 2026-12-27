@@ -8,6 +8,7 @@ use protocole::IdMessage;
 use super::{
     Discussion, Fenetre, exemple,
     fil::{self, Depot, Genre, Piece},
+    klipy::Place,
 };
 use crate::{
     composants::{self, *},
@@ -96,21 +97,25 @@ impl Discussion {
         let mut visuels = Vec::new();
         let mut fichiers = Vec::new();
         for (i, piece) in message.pieces.iter().enumerate() {
-            let mut piece = piece.clone();
-            if piece.source.is_none() && piece.genre == Genre::Image {
-                let recue = piece
-                    .fichier
-                    .as_ref()
-                    .and_then(|id| self.depot.update(cx, |d, cx| d.image(id, cx)));
-                // Pas encore là : la place reste grise.
-                piece.source =
-                    Some(recue.unwrap_or_else(|| ImageSource::Custom(Arc::new(|_, _| None))));
-            }
-            let Some(source) = piece.source.clone() else {
-                fichiers.push((i, piece));
-                continue;
-            };
+            let piece = piece.clone();
             let (largeur, hauteur) = fil::ajuster(piece.largeur, piece.hauteur, place);
+            let cote = largeur.min(hauteur) as f32 * window.scale_factor();
+            let source = match self.depot.update(cx, |d, cx| d.joint(&piece, cote as u32, cx)) {
+                Ok(Some(source)) => source,
+                // Pas encore là : la place reste grise.
+                Ok(None) if piece.genre == Genre::Image => {
+                    ImageSource::Custom(Arc::new(|_, _| None))
+                }
+                Ok(None) => {
+                    fichiers.push((i, piece, None));
+                    continue;
+                }
+                // Le fichier, lui, se télécharge toujours.
+                Err(raison) => {
+                    fichiers.push((i, piece, Some(raison)));
+                    continue;
+                }
+            };
             visuels.push(piece.clone());
             ligne = ligne.piece(if piece.genre == Genre::Video {
                 composants::Piece::Video {
@@ -122,6 +127,21 @@ impl Discussion {
             } else {
                 composants::Piece::Image { source, nom: piece.nom.clone(), largeur, hauteur }
             });
+        }
+        if let Some(gif) = &message.gif {
+            let taille = fil::ajuster(gif.largeur, gif.hauteur, place);
+            let cote = taille.0.min(taille.1) as f32 * window.scale_factor();
+            let image = self.depot.update(cx, |d, cx| d.gif(&gif.adresse, cote as u32, cx));
+            let nom = match gif.description.trim() {
+                "" => "GIF".into(),
+                description => SharedString::new(description),
+            };
+            let image = match image {
+                Place::Attente => Ok(None),
+                Place::Image(image) => Ok(Some(ImageSource::Render(image))),
+                Place::Perdue(raison) => Err(raison),
+            };
+            ligne = ligne.piece(composants::Piece::Gif { image, nom, taille });
         }
         for (icone, nombre, mienne) in message.reactions.clone() {
             let vue = cx.entity();
@@ -151,8 +171,10 @@ impl Discussion {
             });
         });
 
-        let cartes: Vec<AnyElement> =
-            fichiers.into_iter().map(|(i, piece)| self.carte_fichier(id, i, piece, cx)).collect();
+        let cartes: Vec<AnyElement> = fichiers
+            .into_iter()
+            .map(|(i, piece, raison)| self.carte_fichier(id, i, piece, raison, cx))
+            .collect();
 
         let focus = self.focus.entry(id).or_insert_with(|| cx.focus_handle()).clone();
         let montrer = self.survole == Some(id)
@@ -201,6 +223,7 @@ impl Discussion {
         id: i64,
         i: usize,
         piece: Piece,
+        raison: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = couleurs(cx);
@@ -238,7 +261,8 @@ impl Discussion {
                         div()
                             .taille(jetons::TEXTE_SECONDAIRE)
                             .text_color(c.secondaire)
-                            .child(detail),
+                            .child(detail)
+                            .children(raison),
                     ),
             )
             .child(

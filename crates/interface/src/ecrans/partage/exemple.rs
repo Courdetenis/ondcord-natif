@@ -2,7 +2,10 @@
 
 use std::sync::{Arc, LazyLock};
 
-use gpui_kit::{Global, Image, ImageFormat, ImageSource};
+use gpui_kit::{Global, Image, ImageFormat, ImageSource, SharedString};
+use media_api::ModeSon;
+
+use super::lancer::{Source, Vignette};
 
 // `etat::png!` résout son chemin depuis le fichier appelant : inutilisable dans un sous-dossier.
 macro_rules! png {
@@ -16,25 +19,17 @@ macro_rules! png {
     }};
 }
 
-/// Vignette d'une source à partager.
-#[derive(Clone)]
-pub(super) enum Vignette {
-    Image(ImageSource),
-    /// Fenêtre de texte, dessinée.
-    Lignes,
-}
-
-pub(super) struct Source {
-    pub nom: &'static str,
-    pub vignette: Vignette,
-}
-
 pub(super) fn image_du_jeu() -> ImageSource {
     png!("exemples/course.png")
 }
 
 pub(super) fn sources() -> Vec<Source> {
-    let source = |nom, vignette| Source { nom, vignette };
+    let source = |nom: &str, vignette| Source {
+        id: String::new(),
+        nom: SharedString::new(nom),
+        son: ModeSon::Application { processus: 0 },
+        vignette,
+    };
     vec![
         source("Turbo Colline", Vignette::Image(image_du_jeu())),
         source("Navigateur", Vignette::Lignes),

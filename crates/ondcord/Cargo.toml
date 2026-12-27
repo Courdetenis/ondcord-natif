@@ -8,9 +8,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# Les autres crates reviennent avec la partie technique : l'application montre d'abord ses écrans.
 [dependencies]
 interface.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+capture-linux.workspace = true
 
 # Icône et version de l'exécutable Windows. Même version que GPUI.
 [build-dependencies]

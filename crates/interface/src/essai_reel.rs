@@ -3,42 +3,29 @@
 //! Se lance par `crates/interface/essai-reel.sh`, qui prépare le serveur, LiveKit et un PipeWire
 //! sans matériel : aucun micro n'est ouvert et rien ne s'entend.
 
+mod fonctions;
+
 use std::{
-    collections::HashMap,
     env,
     path::Path,
     process::{Child, Command},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 
-use client_reseau::{Client, Liaison, Trousseau};
+use client_reseau::{Client, Liaison};
 use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, base::Root};
 use protocole::{EtatRelation, GenreSalon, Role};
+
+pub(crate) use fonctions::bac;
 
 use crate::{
     appel::{Phase, raccrocher_et_attendre},
     application::Application,
     ecrans::discussion::Depot,
     etat::{Ecran, Etape, Etat, Superposition},
+    faux_serveur::EnMemoire,
 };
-
-#[derive(Default)]
-struct EnMemoire(Mutex<HashMap<String, String>>);
-
-impl Trousseau for EnMemoire {
-    fn lire(&self, cle: &str) -> Result<Option<String>, String> {
-        Ok(self.0.lock().unwrap().get(cle).cloned())
-    }
-    fn ecrire(&self, cle: &str, secret: &str) -> Result<(), String> {
-        self.0.lock().unwrap().insert(cle.into(), secret.into());
-        Ok(())
-    }
-    fn effacer(&self, cle: &str) -> Result<(), String> {
-        self.0.lock().unwrap().remove(cle);
-        Ok(())
-    }
-}
 
 fn ouvrir<'a>(
     dossier: &Path,

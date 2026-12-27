@@ -376,8 +376,8 @@ impl Bienvenue {
             Pseudo::Vide | Pseudo::Inconnu => None,
             Pseudo::Verification => Some(discret("Vérification…").into_any_element()),
             Pseudo::Libre => Some(verdict("check-circle", c.succes, "Libre")),
-            Pseudo::Pris => Some(verdict("warning-circle", c.danger, "Déjà pris")),
-            Pseudo::Invalide => Some(verdict("warning-circle", c.danger, "Invalide")),
+            Pseudo::Pris => Some(verdict("warning-circle", c.erreur, "Déjà pris")),
+            Pseudo::Invalide => Some(verdict("warning-circle", c.erreur, "Invalide")),
         };
         let essaye = self.compte.essaye;
         let erreur_pseudo = match etat_pseudo {

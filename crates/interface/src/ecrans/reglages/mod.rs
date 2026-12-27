@@ -6,26 +6,31 @@ mod apparence;
 mod communs;
 mod exemple;
 mod pages;
+mod performances;
+mod photo;
 mod voix;
 
-use std::{collections::VecDeque, path::PathBuf};
+use std::collections::VecDeque;
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, SharedString, Subscription,
+    AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, SharedString, Subscription, Task,
     Window,
     base::{input::InputState, slider::SliderState},
     div,
     prelude::*,
 };
 
-use media_api::{NiveauxMicro, Peripheriques};
+use media_api::{ChoixSource, NiveauxMicro, Peripheriques, Webcam};
+use video::GenreVideo;
 
 use crate::{
     appel::{Mesure, garde, lister, options},
     application::pied,
     composants::*,
     ecrans::Scene,
+    essai_micro::{EssaiMicro, SignalEssai},
     etat::{Ecran, Etat, PageReglages, Superposition, image_serveur},
+    images::{ApercuWebcam, VueVideo, lister_cameras, noms_des_cameras, regarder, systeme},
     jetons::e,
     preferences::{modifier, preferences},
     theme::{CouleurPad, couleurs},
@@ -57,6 +62,17 @@ const PAGES: [&[Entree]; 2] = {
     ]
 };
 
+enum VueCamera {
+    Appel(Entity<VueVideo>),
+    Essai(Entity<ApercuWebcam>),
+}
+
+impl VueCamera {
+    fn en_appel(&self) -> bool {
+        matches!(self, Self::Appel(_))
+    }
+}
+
 pub struct Reglages {
     etat: Entity<Etat>,
     focus: FocusHandle,
@@ -79,6 +95,9 @@ pub struct Reglages {
     ouverture: usize,
     gain_auto: bool,
     test: bool,
+    /// Le micro ouvert pour le test hors d'un appel.
+    essai: Option<(Entity<EssaiMicro>, Subscription)>,
+    refus_essai: Option<SharedString>,
 
     // Apparence
     /// Taille du texte, contraste.
@@ -93,24 +112,35 @@ pub struct Reglages {
     /// Actuel, nouveau.
     mots_de_passe: [Entity<InputState>; 2],
     envoi_mot_de_passe: bool,
-    photo: Option<PathBuf>,
+    recadrage: Option<photo::Recadrage>,
     avis_photo: Option<SharedString>,
     avis_profil: Option<Result<SharedString, SharedString>>,
     avis_mot_de_passe: Option<Result<SharedString, SharedString>>,
 
     // Webcam et partage
     camera: Entity<ListeDeroulante>,
+    cameras: Vec<Webcam>,
     camera_coupee: bool,
     flou: bool,
     apercu: bool,
+    /// Ma caméra pendant l'aperçu : celle de l'appel si elle y filme déjà.
+    vue_camera: Option<VueCamera>,
     definition: usize,
     cadence: usize,
     encodeur: usize,
-    son_du_jeu: bool,
+    /// Celui du jeu, ou de tout le PC quand le système choisit la source.
+    son_du_partage: bool,
+    son_du_pc: bool,
     sans_voix: bool,
 
+    // Performances
+    releve: performances::Releve,
+    /// Une lecture par seconde, tant que la page est ouverte.
+    _releve: Option<Task<()>>,
+
     // Raccourcis
-    raccourcis: Vec<(&'static str, Option<SharedString>)>,
+    /// Dans l'ordre de [`crate::bureau::ACTIONS`].
+    raccourcis: [Option<String>; 5],
     /// Ligne en cours d'enregistrement, et l'écoute du clavier.
     enregistre: Option<(usize, Subscription)>,
     conflit: Option<SharedString>,
@@ -126,7 +156,14 @@ pub struct Reglages {
 
 impl Reglages {
     pub fn new(etat: Entity<Etat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&etat, |_, _, cx| cx.notify()).detach();
+        cx.observe(&etat, |vue: &mut Self, _, cx| {
+            // Le bandeau de l'appel le change aussi.
+            if vue.reel {
+                vue.ouverture = usize::from(preferences(cx).touche_parler);
+            }
+            cx.notify();
+        })
+        .detach();
         let reel = etat.read(cx).client.is_some();
         let gardees = preferences(cx);
         let focus = cx.focus_handle();
@@ -146,7 +183,7 @@ impl Reglages {
         let curseur = |valeur: f32, cx: &mut Context<Self>| {
             let s = cx.new(|_| SliderState::new().max(100.).step(1.).default_value(valeur));
             cx.observe(&s, |v: &mut Self, _, cx| {
-                v.garder_voix(cx);
+                v.garder(cx);
                 cx.notify();
             })
             .detach();
@@ -185,8 +222,10 @@ impl Reglages {
 
         if reel {
             Self::suivre_le_son(&etat, &micro, &sortie, cx);
+            Self::suivre_la_camera(&camera, window, cx);
         }
         let choix = cx.new(|cx| crate::ecrans::createur::Choix::new(etat.clone(), window, cx));
+        let son_du_pc = reel && systeme::choix_source() == ChoixSource::Systeme;
         Self {
             choix,
             etat,
@@ -200,9 +239,11 @@ impl Reglages {
             volumes,
             enceintes: usize::from(!reel || gardees.enceintes),
             bruit: gardees.bruit.min(2),
-            ouverture: 0,
+            ouverture: usize::from(gardees.touche_parler),
             gain_auto: gardees.gain_automatique,
             test: !reel,
+            essai: None,
+            refus_essai: None,
             lecture,
             decors_assortis: true,
             decors_animes: true,
@@ -211,28 +252,33 @@ impl Reglages {
             description,
             mots_de_passe,
             envoi_mot_de_passe: false,
-            photo: None,
+            recadrage: None,
             avis_photo: None,
             avis_profil: None,
             avis_mot_de_passe: None,
             camera,
-            camera_coupee: true,
+            cameras: Vec::new(),
+            camera_coupee: gardees.camera_coupee,
             flou: false,
             apercu: false,
-            definition: 1,
-            cadence: 1,
+            vue_camera: None,
+            definition: usize::from(gardees.partage_haut),
+            cadence: usize::from(gardees.partage_fluide),
             encodeur: 0,
-            son_du_jeu: true,
+            son_du_partage: if son_du_pc { gardees.partage_son_pc } else { gardees.partage_son },
+            son_du_pc,
+            releve: performances::Releve::default(),
+            _releve: None,
             sans_voix: true,
-            raccourcis: exemple::RACCOURCIS
-                .iter()
-                .map(|(nom, touches)| (*nom, touches.map(SharedString::from)))
-                .collect(),
+            raccourcis: match reel {
+                true => gardees.raccourcis,
+                false => exemple::RACCOURCIS.map(|t| t.map(str::to_owned)),
+            },
             enregistre: None,
             conflit: None,
-            notifier_messages: true,
-            notifier_mentions: true,
-            notifier_arrivees: false,
+            notifier_messages: gardees.notifier_messages,
+            notifier_mentions: gardees.notifier_mentions,
+            notifier_arrivees: gardees.notifier_arrivees,
             sons: true,
             bloques: exemple::BLOQUES.to_vec(),
         }
@@ -259,6 +305,7 @@ impl Reglages {
             if let EvenementListe::Choix(rang) = *ev {
                 let choisi = garde(&vue.peripheriques.micros, rang);
                 modifier(cx, |p| p.micro = choisi);
+                vue.essai = None;
                 vue.etat.update(cx, |etat, cx| etat.regler_son(cx));
             }
         })
@@ -267,40 +314,138 @@ impl Reglages {
             if let EvenementListe::Choix(rang) = *ev {
                 let choisie = garde(&vue.peripheriques.sorties, rang);
                 modifier(cx, |p| p.sortie = choisie);
+                vue.essai = None;
                 vue.etat.update(cx, |etat, cx| etat.regler_son(cx));
             }
         })
         .detach();
         cx.subscribe(etat, |vue, etat, _: &Mesure, cx| {
             if let Some(ligne) = etat.read(cx).ligne.as_ref().filter(|_| vue.test) {
-                if vue.mesures.len() == exemple::BARRES {
-                    vue.mesures.pop_front();
-                }
-                vue.mesures.push_back(ligne.micro);
+                let micro = ligne.micro;
+                vue.mesurer(micro, cx);
+            }
+        })
+        .detach();
+    }
+
+    fn mesurer(&mut self, micro: NiveauxMicro, cx: &mut Context<Self>) {
+        if self.mesures.len() == exemple::BARRES {
+            self.mesures.pop_front();
+        }
+        self.mesures.push_back(micro);
+        if self.etat.read(cx).fenetre_active {
+            cx.notify();
+        }
+    }
+
+    fn essayer_le_micro(&mut self, cx: &mut Context<Self>) {
+        let reglages = preferences(cx).audio();
+        let micro = cx.new(|cx| EssaiMicro::new(reglages, cx));
+        let suivi = cx.subscribe(&micro, |vue, _, signal: &SignalEssai, cx| match signal {
+            SignalEssai::Niveaux(lus) => vue.mesurer(*lus, cx),
+            SignalEssai::Echec(raison) => {
+                (vue.test, vue.essai) = (false, None);
+                vue.refus_essai = Some(raison.clone());
+                cx.notify();
+            }
+        });
+        self.essai = Some((micro, suivi));
+    }
+
+    fn suivre_la_camera(
+        camera: &Entity<ListeDeroulante>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        lister_cameras(cx, |vue, trouvees, cx| {
+            let (noms, rang) = noms_des_cameras(&trouvees, preferences(cx).camera.as_deref());
+            vue.camera.update(cx, |l, cx| l.definir(noms, rang, cx));
+            vue.cameras = trouvees;
+        });
+        cx.subscribe_in(camera, window, |vue, _, ev: &EvenementListe, window, cx| {
+            if let EvenementListe::Choix(rang) = *ev {
+                let choisie = vue.cameras.get(rang).map(|c| c.id.clone());
+                modifier(cx, |p| p.camera = choisie);
+                vue.etat.update(cx, Etat::changer_camera);
+                // L'aperçu repart sur la nouvelle.
+                vue.vue_camera = None;
+                vue.accorder_page(Some(PageReglages::Webcam), window, cx);
                 cx.notify();
             }
         })
         .detach();
     }
 
-    /// Enregistre ce que la page « Voix et son » vient de changer et l'applique à l'appel.
-    fn garder_voix(&mut self, cx: &mut Context<Self>) {
+    /// Ouvre ou referme ce qui ne tourne que sur une page.
+    fn accorder_page(
+        &mut self,
+        page: Option<PageReglages>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.reel {
             return;
         }
-        // shortcut: les raccourcis globaux ne sont pas branchés, le micro s'ouvre à la voix.
-        self.ouverture = 0;
+        self.apercu &= page == Some(PageReglages::Webcam);
+        let en_appel = self.etat.read(cx).appel.camera;
+        if !self.apercu || self.vue_camera.as_ref().is_some_and(|v| v.en_appel() != en_appel) {
+            self.vue_camera = None;
+        }
+        if self.apercu && self.vue_camera.is_none() {
+            self.vue_camera = Some(match en_appel {
+                true => {
+                    let moi = self.etat.read(cx).moi;
+                    VueCamera::Appel(regarder(&self.etat, (moi, GenreVideo::Webcam), window, cx))
+                }
+                false => {
+                    let choisie = preferences(cx).camera;
+                    VueCamera::Essai(cx.new(|cx| ApercuWebcam::new(choisie, window, cx)))
+                }
+            });
+        }
+        self.test &= page == Some(PageReglages::VoixEtSon);
+        // En appel, le micro ouvert est celui de l'appel.
+        match self.test && self.etat.read(cx).ligne.is_none() {
+            true if self.essai.is_none() => self.essayer_le_micro(cx),
+            true => {}
+            false => self.essai = None,
+        }
+        match page == Some(PageReglages::Performances) {
+            true if self._releve.is_none() => self._releve = Some(performances::relever(cx)),
+            true => {}
+            false => self._releve = None,
+        }
+    }
+
+    /// Enregistre ce que la page vient de changer et l'applique à l'appel.
+    fn garder(&mut self, cx: &mut Context<Self>) {
+        if !self.reel {
+            return;
+        }
         let avant = preferences(cx);
         let [niveau, voix, sons, partages] =
             self.volumes.each_ref().map(|v| v.read(cx).value().end());
         let (enceintes, bruit, gain) = (self.enceintes == 1, self.bruit, self.gain_auto);
+        let (touche, raccourcis) = (self.ouverture == 1, self.raccourcis.clone());
+        let notifier = (self.notifier_messages, self.notifier_mentions, self.notifier_arrivees);
+        let camera_coupee = self.camera_coupee;
+        let partage = (self.definition == 1, self.cadence == 1);
+        let (son, son_du_pc) = (self.son_du_partage, self.son_du_pc);
         modifier(cx, |p| {
             (p.enceintes, p.bruit, p.gain_automatique) = (enceintes, bruit, gain);
             (p.niveau_micro, p.volumes) = (niveau, [voix, sons, partages]);
+            (p.touche_parler, p.raccourcis) = (touche, raccourcis);
+            (p.notifier_messages, p.notifier_mentions, p.notifier_arrivees) = notifier;
+            p.camera_coupee = camera_coupee;
+            (p.partage_haut, p.partage_fluide) = partage;
+            *(if son_du_pc { &mut p.partage_son_pc } else { &mut p.partage_son }) = son;
         });
         if preferences(cx) != avant {
+            // Le test reprend avec les nouveaux réglages au prochain dessin.
+            self.essai = None;
             self.etat.update(cx, |etat, cx| {
                 etat.regler_son(cx);
+                etat.accorder_touches(cx);
                 if enceintes != avant.enceintes {
                     etat.annoncer(cx);
                 }
@@ -390,17 +535,12 @@ impl Render for Reglages {
         use PageReglages as P;
         let c = couleurs(cx);
         let page = self.page(cx);
+        self.accorder_page(page, window, cx);
         let contenu = match page {
-            Some(P::Webcam) if self.reel => self.indisponible("Webcam", cx),
-            Some(P::Partage) if self.reel => self.indisponible("Partage d'écran", cx),
-            Some(P::Raccourcis) if self.reel => self.indisponible("Raccourcis", cx),
-            Some(P::Notifications) if self.reel => self.indisponible("Notifications", cx),
-            Some(P::Performances) if self.reel => self.indisponible("Performances", cx),
-            None if self.reel => self.indisponible("Soundboard", cx),
             Some(P::Profil) => self.profil(window, cx),
             Some(P::Bonhomme) => self.bonhomme(window, cx),
             Some(P::VoixEtSon) => self.voix_et_son(cx),
-            Some(P::Webcam) => self.webcam(cx),
+            Some(P::Webcam) => self.webcam(window, cx),
             Some(P::Partage) => self.partage(cx),
             Some(P::Apparence) => self.apparence(cx),
             Some(P::Raccourcis) => self.raccourcis(cx),
@@ -485,6 +625,8 @@ pub fn scenes() -> Vec<Scene> {
         scene!("reglages-profil", false, Profil, &[]),
         scene!("reglages-profil-clair", true, Profil, &[]),
         scene!("reglages-profil-erreurs", false, Profil, &[(420., 460.), (468., 793.)]),
+        scene!("reglages-photo", false, Profil, &[(545., 172.)]),
+        scene!("reglages-photo-clair", true, Profil, &[(545., 172.)]),
         scene!("reglages-bonhomme", false, Bonhomme, &[]),
         scene!("reglages-webcam", false, Webcam, &[]),
         scene!("reglages-partage", false, Partage, &[]),
@@ -499,7 +641,7 @@ pub fn scenes() -> Vec<Scene> {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{TestAppContext, base::Root};
+    use gpui_kit::{TestAppContext, base::Root, test::TestWindowExt as _};
 
     use super::*;
     use crate::application::Application;
@@ -522,5 +664,51 @@ mod tests {
         // Échap quitte les réglages et rend l'écran d'avant.
         cx.simulate_keystrokes("escape");
         assert_eq!(etat.read_with(cx, |e, _| e.ecran), Ecran::Amis);
+    }
+
+    #[gpui_kit::test]
+    fn photo_recadree_envoyee_puis_retiree(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).expect("initialisation"));
+        let mut vue = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let etat = cx.new(|_| crate::exemple::etat());
+            let reglages = cx.new(|cx| Reglages::new(etat, window, cx));
+            vue = Some(reglages.clone());
+            Root::new(reglages, window, cx)
+        });
+        let vue = vue.expect("vue");
+        let mienne = |v: &Reglages, cx: &gpui_kit::App| {
+            let etat = v.etat.read(cx);
+            etat.utilisateur(etat.moi).and_then(|u| u.photo.clone())
+        };
+        let image = || image::RgbaImage::from_pixel(400, 200, image::Rgba([9, 9, 9, 255]));
+
+        // Échap abandonne : rien ne part.
+        vue.update_in(cx, |v, window, cx| v.recadrer_photo(image(), window, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        assert!(vue.read_with(cx, |v, cx| v.recadrage.is_none() && mienne(v, cx).is_none()));
+
+        // Les flèches placent la photo, Tab mène à « Utiliser ».
+        vue.update_in(cx, |v, window, cx| v.recadrer_photo(image(), window, cx));
+        cx.run_until_parked();
+        let centre = |v: &Reglages, _: &gpui_kit::App| v.recadrage.as_ref().map(|r| r.centre());
+        cx.simulate_keystrokes("right");
+        assert_eq!(vue.read_with(cx, centre), Some((0.525, 0.5)));
+        cx.simulate_keystrokes("left left up");
+        let (x, y) = vue.read_with(cx, centre).expect("cadre");
+        assert!((x - 0.475).abs() < 1e-4 && y == 0.5, "la hauteur entière est prise");
+        for touche in ["tab", "tab", "tab", "enter"] {
+            cx.update(|window, cx| window.press(touche, cx));
+            cx.run_until_parked();
+        }
+        let posee = vue.read_with(cx, mienne).expect("photo");
+        vue.read_with(cx, |v, cx| {
+            assert!(v.recadrage.is_none(), "la fenêtre se ferme");
+            assert!(v.etat.read(cx).photos[&posee].is_some());
+        });
+
+        vue.update_in(cx, |v, window, cx| v.retirer_photo(window, cx));
+        assert_eq!(vue.read_with(cx, mienne), None);
     }
 }

@@ -270,7 +270,7 @@ impl Render for Inviter {
                             .on_click(cx.listener(|vue, _, _, cx| vue.copier(cx))),
                     ),
             )
-            .children(self.erreur.clone().map(|m| div().mt(e(2.)).text_color(c.danger).child(m)))
+            .children(self.erreur.clone().map(|m| div().mt(e(2.)).text_color(c.erreur).child(m)))
             .child(libelle("Durée"))
             .child(Segmente::new("duree", DUREES.map(|d| d.0), self.duree).on_change(
                 move |i, _, cx| {

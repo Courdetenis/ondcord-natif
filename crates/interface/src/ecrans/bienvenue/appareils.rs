@@ -1,5 +1,5 @@
-//! Micro et casque (maquette 15), webcam (maquette 16). Avec un serveur, seuls les appareils et
-//! l'écoute se choisissent : l'essai et la webcam ne servent qu'aux photos.
+//! Micro et casque (maquette 15), webcam (maquette 16). Avec un serveur, l'essai du micro est vrai :
+//! cinq secondes de prise, réécoutées aussitôt, puis le micro se referme.
 
 use std::time::Duration;
 
@@ -14,13 +14,15 @@ use gpui_kit::{
 use protocole::{Accessoire, Bonhomme};
 
 use super::{Bienvenue, Choix, Situation, choisir, choix, commun::*, exemple};
-use media_api::Peripheriques;
+use media_api::{Peripheriques, Webcam};
 
 use crate::{
     appel::{garde, lister, options},
     composants::*,
     ecrans::createur::calques,
+    essai_micro::{EssaiMicro, SignalEssai, jouer_repere},
     etat::{Etape, Etat},
+    images::{ApercuWebcam, lister_cameras, noms_des_cameras},
     jetons::{self, e},
     preferences::{modifier, preferences},
     theme::{contour, couleurs, filet_interieur},
@@ -38,11 +40,19 @@ fn grand_apercu(b: &Bonhomme, bouche_ouverte: bool, cx: &mut gpui_kit::App) -> I
         .unwrap_or_else(|| image!("createur/fond.png"))
 }
 
+/// Le même réglage que « Webcam » dans les réglages : éteinte tant qu'on ne dit pas le contraire.
+fn couper_camera(coupee: bool, cx: &mut gpui_kit::App) {
+    modifier(cx, |p| p.camera_coupee = coupee);
+    cx.refresh_windows();
+}
+
 /// Un essai dure 5 secondes, avancé par pas de 100 ms.
 const PAS: u8 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Essai {
+    /// Rien n'a été dit.
+    Attente,
     /// Une prise est là, prête à réécouter.
     Pret,
     Lecture(u8),
@@ -55,6 +65,7 @@ impl Essai {
     fn barres(self) -> usize {
         let total = exemple::NIVEAUX.len();
         match self {
+            Self::Attente => 0,
             Self::Pret => exemple::BARRES_LUES,
             Self::Ecoute => total,
             Self::Lecture(n) | Self::Capture(n) => total * usize::from(n) / usize::from(PAS),
@@ -78,9 +89,20 @@ pub(super) struct Appareils {
     sortie: Entity<ListeDeroulante>,
     camera: Entity<ListeDeroulante>,
     peripheriques: Peripheriques,
+    /// Ce que montre l'essai en arrivant.
+    depart: Essai,
     essai: Essai,
+    /// Le vrai micro, ouvert le temps de la prise et de la réécoute.
+    prise: Option<(Entity<EssaiMicro>, Subscription)>,
+    /// Ce qu'il a capté, une valeur par barre.
+    niveaux: Vec<f32>,
+    /// Pourquoi l'essai du micro ou de la sortie n'a pas marché.
+    refus: Option<SharedString>,
     son_d_essai: bool,
     apercu: bool,
+    cameras: Vec<Webcam>,
+    /// La vraie caméra, allumée tant que c'est là.
+    camera_allumee: Option<Entity<ApercuWebcam>>,
     minuterie: Option<Task<()>>,
     _abonnements: Vec<Subscription>,
 }
@@ -142,13 +164,14 @@ impl Appareils {
                 }
             }),
         ];
-        Self::avec(micro, sortie, camera, _abonnements)
+        Self::avec(micro, sortie, camera, Essai::Pret, _abonnements)
     }
 
     fn avec(
         micro: Entity<ListeDeroulante>,
         sortie: Entity<ListeDeroulante>,
         camera: Entity<ListeDeroulante>,
+        depart: Essai,
         _abonnements: Vec<Subscription>,
     ) -> Self {
         Self {
@@ -156,9 +179,15 @@ impl Appareils {
             sortie,
             camera,
             peripheriques: Peripheriques::default(),
-            essai: Essai::Pret,
+            depart,
+            essai: depart,
+            prise: None,
+            niveaux: Vec::new(),
+            refus: None,
             son_d_essai: false,
             apercu: false,
+            cameras: Vec::new(),
+            camera_allumee: None,
             minuterie: None,
             _abonnements,
         }
@@ -175,7 +204,7 @@ impl Appareils {
         };
         let micro = liste("Micro", "microphone", "Aucun micro détecté");
         let sortie = liste("Sortie", "speaker-high", "Aucune sortie détectée");
-        let camera = liste("Caméra", "video-camera", INDISPONIBLE);
+        let camera = liste("Caméra", "video-camera", "Aucune caméra détectée");
         lister(cx, |vue, trouves, cx| {
             let gardees = preferences(cx);
             for (liste, appareils, garde) in [
@@ -184,6 +213,10 @@ impl Appareils {
             ] {
                 let (noms, rang) = options(appareils, garde.as_deref());
                 liste.update(cx, |l, cx| l.definir(noms, rang, cx));
+            }
+            if !trouves.sorties.is_empty() {
+                let sortie = vue.appareils.sortie.clone();
+                sortie.update(cx, |l, cx| l.changer_action(Some("Tester".into()), cx));
             }
             vue.appareils.peripheriques = trouves;
         });
@@ -198,22 +231,118 @@ impl Appareils {
                 if let EvenementListe::Choix(rang) = *ev {
                     let choisie = garde(&vue.appareils.peripheriques.sorties, rang);
                     modifier(cx, |p| p.sortie = choisie);
+                } else {
+                    vue.tester_sortie(cx);
+                }
+            }),
+            cx.subscribe_in(&camera, window, |vue, _, ev: &EvenementListe, window, cx| match *ev {
+                EvenementListe::Choix(rang) => {
+                    let choisie = vue.appareils.cameras.get(rang).map(|c| c.id.clone());
+                    modifier(cx, |p| p.camera = choisie);
+                    if vue.appareils.camera_allumee.is_some() {
+                        vue.allumer(true, window, cx);
+                    }
+                }
+                EvenementListe::Action => {
+                    vue.allumer(vue.appareils.camera_allumee.is_none(), window, cx);
                 }
             }),
         ];
-        Self::avec(micro, sortie, camera, abonnements)
+        Self::avec(micro, sortie, camera, Essai::Attente, abonnements)
     }
 
     /// Coupe l'essai et l'aperçu en quittant l'étape.
-    pub(super) fn arreter(&mut self) {
+    pub(super) fn arreter(&mut self, cx: &mut Context<Bienvenue>) {
+        self.camera_allumee = None;
+        self.accorder_action(cx);
         self.minuterie = None;
-        self.essai = Essai::Pret;
+        self.prise = None;
+        (self.essai, self.refus) = (self.depart, None);
         self.son_d_essai = false;
         self.apercu = false;
     }
 }
 
+impl Appareils {
+    /// « Voir l'aperçu » n'apparaît qu'avec une caméra.
+    fn accorder_action(&self, cx: &mut Context<Bienvenue>) {
+        if self.cameras.is_empty() {
+            return;
+        }
+        let texte =
+            if self.camera_allumee.is_some() { "Couper l'aperçu" } else { "Voir l'aperçu" };
+        self.camera.update(cx, |l, cx| l.changer_action(Some(texte.into()), cx));
+    }
+}
+
 impl Bienvenue {
+    pub(super) fn chercher_cameras(&self, cx: &mut Context<Self>) {
+        lister_cameras(cx, |vue, trouvees, cx| {
+            let (noms, rang) = noms_des_cameras(&trouvees, preferences(cx).camera.as_deref());
+            vue.appareils.camera.update(cx, |l, cx| l.definir(noms, rang, cx));
+            vue.appareils.cameras = trouvees;
+            vue.appareils.accorder_action(cx);
+        });
+    }
+
+    /// La caméra ne s'allume que sur demande.
+    fn allumer(&mut self, oui: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // L'ancienne s'éteint d'abord : deux ouvertures se disputeraient la même caméra.
+        self.appareils.camera_allumee = None;
+        self.appareils.camera_allumee =
+            oui.then(|| cx.new(|cx| ApercuWebcam::new(preferences(cx).camera, window, cx)));
+        self.appareils.accorder_action(cx);
+        cx.notify();
+    }
+
+    /// La minuterie part quand le micro répond : les premiers mots ne sont pas perdus.
+    fn prendre(&mut self, cx: &mut Context<Self>) {
+        let reglages = preferences(cx).audio();
+        let micro = cx.new(|cx| EssaiMicro::new(reglages, cx));
+        let suivi = cx.subscribe(&micro, |vue, _, signal: &SignalEssai, cx| match signal {
+            SignalEssai::Niveaux(lus) => {
+                let a = &mut vue.appareils;
+                let Essai::Capture(_) = a.essai else { return };
+                a.niveaux.resize(a.essai.barres(), lus.capte.min(1.));
+                if a.minuterie.is_none() {
+                    vue.lancer_essai(Essai::Capture(0), cx);
+                }
+            }
+            SignalEssai::Echec(raison) => {
+                vue.arreter_prise(Essai::Attente, cx);
+                vue.appareils.refus = Some(raison.clone());
+            }
+        });
+        let a = &mut self.appareils;
+        a.prise = Some((micro, suivi));
+        (a.minuterie, a.refus) = (None, None);
+        a.niveaux.clear();
+        a.essai = Essai::Capture(0);
+        cx.notify();
+    }
+
+    fn arreter_prise(&mut self, essai: Essai, cx: &mut Context<Self>) {
+        self.appareils.prise = None;
+        self.appareils.minuterie = None;
+        self.appareils.essai = essai;
+        cx.notify();
+    }
+
+    /// Le micro n'entend que la prise : la réécoute la suit tout de suite, puis il se referme.
+    fn suivre_prise(&mut self, cx: &Context<Self>) {
+        let a = &mut self.appareils;
+        match a.essai {
+            Essai::Pret => {
+                a.essai = Essai::Lecture(0);
+                if let Some((micro, _)) = &a.prise {
+                    micro.read(cx).reecouter();
+                }
+            }
+            Essai::Ecoute => a.prise = None,
+            _ => {}
+        }
+    }
+
     fn lancer_essai(&mut self, essai: Essai, cx: &mut Context<Self>) {
         self.appareils.essai = essai;
         self.appareils.son_d_essai = false;
@@ -224,6 +353,9 @@ impl Bienvenue {
                         cx.background_executor().timer(Duration::from_millis(100)).await;
                         let encore = vue.update(cx, |vue, cx| {
                             vue.appareils.essai = vue.appareils.essai.suivant();
+                            if vue.reel {
+                                vue.suivre_prise(cx);
+                            }
                             cx.notify();
                             matches!(vue.appareils.essai, Essai::Lecture(_) | Essai::Capture(_))
                         });
@@ -237,7 +369,21 @@ impl Bienvenue {
     }
 
     fn tester_sortie(&mut self, cx: &mut Context<Self>) {
-        self.lancer_essai(Essai::Pret, cx);
+        if self.reel {
+            let sortie = preferences(cx).sortie;
+            let jouer = cx.background_executor().spawn(async { jouer_repere(sortie) });
+            cx.spawn(async move |vue, cx| {
+                let refus = jouer.await.err();
+                let _ = vue.update(cx, |vue, cx| {
+                    vue.appareils.refus = refus;
+                    cx.notify();
+                });
+            })
+            .detach();
+            self.arreter_prise(Essai::Attente, cx);
+        } else {
+            self.lancer_essai(Essai::Pret, cx);
+        }
         self.appareils.son_d_essai = true;
         self.appareils.minuterie = Some(cx.spawn(async move |vue, cx| {
             cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -277,6 +423,9 @@ impl Bienvenue {
                     .child("Plus tard")
                     .on_click(cx.listener(move |v, _, w, cx| {
                         choisir(cx, plus_tard);
+                        if v.reel && avant == Etape::Micro {
+                            couper_camera(true, cx);
+                        }
                         v.aller(apres, w, cx);
                     })),
             )
@@ -358,13 +507,18 @@ impl Bienvenue {
     fn prise(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         let essai = self.appareils.essai;
-        let absent = choix(cx).situation == Situation::Aucun;
+        let reel = self.reel;
+        let absent = !reel && choix(cx).situation == Situation::Aucun;
         let lues = if absent { 0 } else { essai.barres() };
         let barres = exemple::NIVEAUX
             .iter()
             .enumerate()
             .map(|(i, niveau)| Barre {
-                niveau: if absent { 0. } else { *niveau },
+                niveau: match reel {
+                    true => self.appareils.niveaux.get(i).copied().unwrap_or(0.),
+                    false if absent => 0.,
+                    false => *niveau,
+                },
                 couleur: if i < lues { c.anneau } else { c.texte.opacity(0.19) },
             })
             // Fenêtre étroite : une barre sur deux, pour que la prise reste entière.
@@ -380,8 +534,21 @@ impl Bienvenue {
                 Essai::Lecture(_) => {
                     (statut("play", c.texte, "Réécoute"), Some(("Arrêter", "stop")))
                 }
+                Essai::Attente => (
+                    statut("microphone", c.discret, "Cinq secondes, puis tu te réécoutes"),
+                    Some(("Faire un essai", "microphone")),
+                ),
+                // Presque rien capté : mauvais micro, ou coupé sur le casque.
+                Essai::Ecoute if reel && self.appareils.niveaux.iter().all(|n| *n < 0.05) => (
+                    statut("warning-circle", c.discret, "On ne t'entend presque pas"),
+                    Some(("Refaire un essai", "microphone")),
+                ),
                 Essai::Ecoute => (
-                    statut("check-circle", c.succes, "Niveau parfait"),
+                    statut(
+                        "check-circle",
+                        c.succes,
+                        if reel { "On t'entend bien" } else { "Niveau parfait" },
+                    ),
                     Some(("Refaire un essai", "microphone")),
                 ),
                 Essai::Pret => (
@@ -392,7 +559,7 @@ impl Bienvenue {
         };
         let suite = match essai {
             Essai::Pret => Essai::Lecture(0),
-            Essai::Ecoute => Essai::Capture(0),
+            Essai::Ecoute | Essai::Attente => Essai::Capture(0),
             Essai::Lecture(_) | Essai::Capture(_) => Essai::Pret,
         };
         div()
@@ -409,9 +576,15 @@ impl Bienvenue {
                     .h(jetons::CONTROLE)
                     .child(verdict.flex_1())
                     .children(texte.map(|(texte, dessin)| {
-                        Bouton::new("essai", texte)
-                            .icone(dessin)
-                            .on_click(cx.listener(move |v, _, _, cx| v.lancer_essai(suite, cx)))
+                        div().debug_selector(|| "essai-micro".into()).child(
+                            Bouton::new("essai", texte).icone(dessin).on_click(cx.listener(
+                                move |v, _, _, cx| match suite {
+                                    Essai::Capture(_) if v.reel => v.prendre(cx),
+                                    _ if v.reel => v.arreter_prise(Essai::Attente, cx),
+                                    _ => v.lancer_essai(suite, cx),
+                                },
+                            )),
+                        )
                     })),
             )
             .child(div().overflow_hidden().child(CourbeAudio::new(barres, e(18.))))
@@ -431,8 +604,8 @@ impl Bienvenue {
             div()
                 .flex()
                 .flex_col()
-                .when(!reel, |d| d.child(self.prise(window, cx)))
-                .child(etiquette("Micro").when(!reel, |d| d.mt(e(6.))))
+                .child(self.prise(window, cx))
+                .child(etiquette("Micro").mt(e(6.)))
                 // Les listes communes font 44 px, la maquette 48 : la marge garde l'alignement.
                 .child(div().pb(e(1.)).child(self.appareils.micro.clone()))
                 .child(etiquette("Sortie").mt(e(5.)))
@@ -446,6 +619,9 @@ impl Bienvenue {
                             .child("Son d'essai en cours…"),
                     )
                 })
+                .children(
+                    self.appareils.refus.clone().map(|r| div().mt(e(3.)).child(alerte(r, cx))),
+                )
                 .into_any_element()
         });
         let formulaire = div()
@@ -455,10 +631,7 @@ impl Bienvenue {
             .child(self.entete_etape(
                 1,
                 "On t'entend bien ?",
-                match reel {
-                    true => "Choisis tes appareils. Le test du micro est dans les réglages.",
-                    false => "Dis quelque chose, ton bonhomme met son casque et répète.",
-                },
+                "Dis quelque chose, ton bonhomme met son casque et répète.",
                 cx,
             ))
             .child(contenu)
@@ -486,11 +659,14 @@ impl Bienvenue {
             )
             .child(self.pied_etape(
                 Etape::Accessoires,
-                if reel { Etape::Pret } else { Etape::Webcam },
+                Etape::Webcam,
                 |c| (c.micro, c.sortie, c.enceintes) = (0, 0, false),
                 cx,
             ));
-        let parle = !reel && choix.situation == Situation::Normale;
+        let parle = match reel {
+            true => matches!(self.appareils.essai, Essai::Lecture(_)),
+            false => choix.situation == Situation::Normale,
+        };
         let nom = self.nom_sur_image(parle, cx);
         // Le bonhomme met son casque et répète.
         let b = Bonhomme {
@@ -506,10 +682,17 @@ impl Bienvenue {
     fn source(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         let choix = choix(cx);
-        let detectee =
-            !matches!(choix.situation, Situation::Aucun | Situation::Refuse | Situation::Recherche);
-        let webcam = choix.webcam && detectee;
-        let carte = |i: usize, nom: &'static str, precision: &'static str, dessin: AnyElement| {
+        let reel = self.reel;
+        let detectee = match reel {
+            true => !self.appareils.cameras.is_empty(),
+            false => !matches!(
+                choix.situation,
+                Situation::Aucun | Situation::Refuse | Situation::Recherche
+            ),
+        };
+        let voulue = if reel { !preferences(cx).camera_coupee } else { choix.webcam };
+        let webcam = voulue && detectee;
+        let carte = |i: usize, nom: &'static str, precision: SharedString, dessin: AnyElement| {
             let choisie = (i == 1) == webcam;
             let halo = c.halo(c.b0, c.texte);
             Radio::new((ElementId::from("source"), i.to_string()))
@@ -553,7 +736,10 @@ impl Bienvenue {
                         ),
                 )
                 .child(dessin)
-                .on_change(move |_, _, _, cx| choisir(cx, |c| c.webcam = i == 1))
+                .on_change(move |_, _, _, cx| match reel {
+                    true => couper_camera(i == 0, cx),
+                    false => choisir(cx, |c| c.webcam = i == 1),
+                })
         };
         let b = moi(self.etat.read(cx));
         let apercu = calques::profil(&b, 88, cx)
@@ -564,11 +750,15 @@ impl Bienvenue {
             .flex_col()
             .flex_none()
             .gap(e(2.))
-            .child(carte(0, "Mon bonhomme", "Il bouge et parle avec ta voix", apercu))
+            .child(carte(0, "Mon bonhomme", "Il bouge et parle avec ta voix".into(), apercu))
             .child(carte(
                 1,
                 "Ma webcam",
-                if detectee { exemple::CAMERA_DETECTEE } else { "Aucune caméra détectée" },
+                match self.appareils.cameras.first() {
+                    _ if !detectee => "Aucune caméra détectée".into(),
+                    Some(camera) => format!("{}, détectée", camera.nom).into(),
+                    None => exemple::CAMERA_DETECTEE.into(),
+                },
                 icone("video-camera", c.secondaire).size(e(6.)).into_any_element(),
             ))
     }
@@ -576,48 +766,50 @@ impl Bienvenue {
     fn options_camera(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         let choix = choix(cx);
-        let ligne =
-            |nom: &'static str, precision: &'static str, actif, changer: fn(&mut Choix, bool)| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(e(4.))
-                    .min_h(e(15.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(nom))
-                            .child(
-                                div()
-                                    .taille(jetons::TEXTE_SECONDAIRE)
-                                    .text_color(c.secondaire)
-                                    .child(precision),
-                            ),
-                    )
-                    .child(Interrupteur::new(nom, nom, actif).on_change(move |v, _, cx| {
-                        choisir(cx, |c| changer(c, v));
-                    }))
-            };
-        div()
-            .flex_none()
-            .mt(e(5.))
-            .px(e(5.))
-            .py(e(1.))
-            .rounded(jetons::RAYON_IMAGE)
-            .bg(c.b1)
-            .child(ligne(
-                "Caméra coupée en arrivant",
-                "Personne ne te voit sans ton accord",
-                !choix.camera_allumee,
-                |c, v| c.camera_allumee = !v,
-            ))
+        let ligne = |nom: &'static str,
+                     precision: &'static str,
+                     actif,
+                     changer: fn(&mut gpui_kit::App, bool)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(e(4.))
+                .min_h(e(15.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(nom))
+                        .child(
+                            div()
+                                .taille(jetons::TEXTE_SECONDAIRE)
+                                .text_color(c.secondaire)
+                                .child(precision),
+                        ),
+                )
+                .child(Interrupteur::new(nom, nom, actif).on_change(move |v, _, cx| {
+                    changer(cx, v);
+                }))
+        };
+        let boite =
+            div().flex_none().mt(e(5.)).px(e(5.)).py(e(1.)).rounded(jetons::RAYON_IMAGE).bg(c.b1);
+        let (arrivee, accord) =
+            ("Caméra coupée en arrivant", "Personne ne te voit sans ton accord");
+        if self.reel {
+            // Le flou de la maquette attend d'exister.
+            let coupee = preferences(cx).camera_coupee;
+            return boite.child(ligne(arrivee, accord, coupee, |cx, v| couper_camera(v, cx)));
+        }
+        boite
+            .child(ligne(arrivee, accord, !choix.camera_allumee, |cx, v| {
+                choisir(cx, |c| c.camera_allumee = !v);
+            }))
             .child(div().h(px(1.)).bg(c.filet))
             .child(ligne(
                 "Flouter l'arrière-plan",
                 "Utilise un peu la carte graphique",
                 choix.flou,
-                |c, v| c.flou = v,
+                |cx, v| choisir(cx, |c| c.flou = v),
             ))
     }
 
@@ -689,6 +881,9 @@ impl Bienvenue {
             .left_0()
             .child(self.nom_sur_image(false, cx))
             .when(self.appareils.apercu, |d| d.child(self.apercu(cx)))
+            .children(self.appareils.camera_allumee.clone().map(|camera| {
+                div().absolute().left(e(10.)).right(e(10.)).bottom(e(10.)).h(e(76.)).child(camera)
+            }))
             .into_any_element();
         let image = grand_apercu(&moi(self.etat.read(cx)), false, cx);
         deux_colonnes(image, Some(sur_image), false, formulaire, cx)

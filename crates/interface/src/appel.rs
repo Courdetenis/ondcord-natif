@@ -1,21 +1,22 @@
 //! L'appel en cours : entrer dans un salon vocal, en sortir, le régler et suivre les niveaux.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use audio::{Appel, Signal};
 use futures::StreamExt as _;
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
-use media_api::{Canal, MoteurAudio, NiveauxMicro, Peripherique, Peripheriques};
-use protocole::{EtatVocal, IdSalon, MessageClient};
+use media_api::{Canal, NiveauxMicro, Peripherique, Peripheriques};
+use protocole::{EtatVocal, IdSalon, IdSon, IdUtilisateur, MessageClient};
 
 use crate::{
     dates,
     etat::{Etat, Present},
+    images::{Branchee, Moteur},
     preferences::preferences,
 };
 
 /// 30 lectures des niveaux par seconde au plus.
-const LECTURE: Duration = Duration::from_millis(34);
+pub(crate) const LECTURE: Duration = Duration::from_millis(34);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Phase {
@@ -29,7 +30,9 @@ pub(crate) struct Ligne {
     pub phase: Phase,
     /// Dernière lecture du micro, pour le test des réglages.
     pub micro: NiveauxMicro,
-    moteur: Option<Box<dyn MoteurAudio>>,
+    /// Lâchée avant le moteur : elle retire ses pistes tant que le salon est ouvert.
+    pub videos: Option<Branchee>,
+    pub moteur: Option<Box<dyn Moteur>>,
     suivi: Task<()>,
     lecture: Option<Task<()>>,
 }
@@ -38,6 +41,14 @@ pub(crate) struct Ligne {
 pub(crate) struct Mesure;
 
 impl EventEmitter<Mesure> for Etat {}
+
+/// Quelqu'un vient de jouer un son dans mon salon.
+pub(crate) struct SonJoue {
+    pub son: IdSon,
+    pub par: IdUtilisateur,
+}
+
+impl EventEmitter<SonJoue> for Etat {}
 
 /// Cherche les micros et les sorties hors du fil d'affichage.
 pub(crate) fn lister<V: 'static>(
@@ -88,7 +99,8 @@ pub(crate) fn raccrocher_et_attendre(etat: &Entity<Etat>, cx: &mut App) -> Task<
     let ligne = etat.update(cx, |etat, _| etat.ligne.take());
     let etat = etat.clone();
     cx.spawn(async move |cx| {
-        let Some(Ligne { moteur: Some(moteur), suivi, .. }) = ligne else { return };
+        let Some(Ligne { videos, moteur: Some(moteur), suivi, .. }) = ligne else { return };
+        drop(videos);
         drop(moteur);
         let delai = cx.background_executor().timer(Duration::from_millis(500));
         futures::future::select(suivi, delai).await;
@@ -132,15 +144,19 @@ impl Etat {
         self.ligne = Some(Ligne {
             phase: Phase::Entree,
             micro: NiveauxMicro::default(),
+            videos: None,
             moteur: None,
             suivi,
             lecture: None,
         });
+        self.accorder_touches(cx);
+        self.reessayer_touches(cx);
+        self.dire_micro_ferme(cx);
         self.annoncer(cx);
         cx.notify();
     }
 
-    fn brancher(&mut self, moteur: Box<dyn MoteurAudio>, cx: &mut Context<Self>) {
+    fn brancher(&mut self, moteur: Box<dyn Moteur>, cx: &mut Context<Self>) {
         if let Some(ligne) = &mut self.ligne {
             ligne.moteur = Some(moteur);
         }
@@ -169,6 +185,8 @@ impl Etat {
                         depuis: dates::maintenant(),
                     });
                 }
+                self.preparer_sons();
+                self.brancher_videos(cx);
             }
             Signal::Reconnexion => ligne.phase = Phase::Reconnexion,
             Signal::Coupe(raison) => self.couper(raison, cx),
@@ -188,6 +206,10 @@ impl Etat {
     pub(crate) fn quitter_ligne(&mut self) {
         let moi = self.moi;
         self.presents.retain(|p| p.id != moi);
+        (self.appel.camera, self.appel.partage) = (false, false);
+        self.appel.camera_demandee = false;
+        self.encodeur = None;
+        self.partages_muets.clear();
         if self.ligne.take().is_some() {
             for p in &mut self.presents {
                 p.niveau = 0.;
@@ -202,10 +224,68 @@ impl Etat {
                 micro_coupe: self.appel.micro_coupe,
                 sourdine: self.appel.casque_coupe,
                 sur_enceintes: preferences(cx).enceintes,
-                partage: false,
-                camera: false,
+                partage: self.appel.partage,
+                camera: self.appel.camera,
             };
             client.signaler(MessageClient::EtatVocal { etat });
+        }
+    }
+
+    /// En vocal, met sur le disque les sons du serveur : ils se jouent alors sans attendre.
+    pub(crate) fn preparer_sons(&self) {
+        let (Some(client), Some(Phase::Dedans), Some(salon)) =
+            (&self.client, self.phase(), self.vocal.and_then(|v| self.salon(v)))
+        else {
+            return;
+        };
+        for son in self.sons_de(salon.serveur) {
+            // Un échec se verra en le jouant.
+            drop(client.fichier(&son.fichier));
+        }
+    }
+
+    /// Le fait entendre, que la fenêtre soit devant ou non. Décodé à chaque fois : une soundboard
+    /// pleine garderait soixante mégaoctets.
+    pub(crate) fn son_joue(
+        &mut self,
+        salon: IdSalon,
+        id: IdSon,
+        par: IdUtilisateur,
+        cx: &mut Context<Self>,
+    ) {
+        if self.vocal != Some(salon) || self.ligne.is_none() {
+            return;
+        }
+        cx.emit(SonJoue { son: id, par });
+        let (Some(client), Some(son)) = (&self.client, self.sons.iter().find(|s| s.id == id))
+        else {
+            return;
+        };
+        let demande = client.fichier(&son.fichier);
+        cx.spawn(async move |etat, cx| {
+            let lu = match demande.await {
+                Ok(octets) => {
+                    let lire = async move { audio::lire_opus(&octets) };
+                    cx.background_executor().spawn(lire).await.map_err(|e| e.to_string())
+                }
+                Err(echec) => Err(echec.message),
+            };
+            let _ = etat.update(cx, |etat, cx| match lu {
+                Ok(echantillons) if etat.vocal == Some(salon) => etat.jouer_ici(echantillons),
+                Ok(_) => {}
+                Err(raison) => {
+                    etat.avis = Some(format!("Ce son n'a pas pu être joué. {raison}").into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Dans l'appel, pour moi seul. Rend faux sans appel.
+    pub(crate) fn jouer_ici(&mut self, echantillons: Arc<[f32]>) {
+        if let Some(moteur) = self.ligne.as_mut().and_then(|l| l.moteur.as_mut()) {
+            moteur.jouer_son(echantillons);
         }
     }
 
@@ -291,14 +371,16 @@ impl Etat {
     }
 
     #[cfg(test)]
-    pub(crate) fn ligne_d_essai(
-        &mut self,
-        moteur: impl MoteurAudio + 'static,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn signal_d_essai(&mut self, signal: Signal, cx: &mut Context<Self>) {
+        self.signal(signal, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ligne_d_essai(&mut self, moteur: impl Moteur + 'static, cx: &mut Context<Self>) {
         self.ligne = Some(Ligne {
             phase: Phase::Entree,
             micro: NiveauxMicro::default(),
+            videos: None,
             moteur: None,
             suivi: Task::ready(()),
             lecture: None,
@@ -312,7 +394,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use gpui_kit::{AppContext as _, TestAppContext};
-    use media_api::{Peripheriques, ReglagesAudio, Resultat};
+    use media_api::{MoteurAudio, Peripheriques, ReglagesAudio, Resultat};
     use protocole::{IdServeur, IdUtilisateur};
 
     use super::*;
@@ -366,6 +448,8 @@ mod tests {
         }
         fn jouer_son(&mut self, _: Arc<[f32]>) {}
     }
+
+    impl Moteur for Essai {}
 
     #[test]
     fn l_appareil_garde_se_retrouve() {

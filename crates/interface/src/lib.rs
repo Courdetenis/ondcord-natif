@@ -6,15 +6,21 @@
 mod appel;
 pub mod application;
 mod branchement;
+mod bureau;
 pub mod composants;
 mod dates;
 pub mod ecrans;
+mod essai_micro;
 #[cfg(test)]
 mod essai_reel;
 pub mod etat;
 mod exemple;
+#[cfg(test)]
+mod faux_serveur;
+mod images;
 pub mod jetons;
 pub mod markdown;
+mod photos;
 mod preferences;
 mod ressources;
 pub mod theme;
