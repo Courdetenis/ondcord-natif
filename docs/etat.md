@@ -1,14 +1,13 @@
 # État du projet
 
-Mis à jour le 26 décembre 2026. L'historique des sessions précédentes est dans git.
+Mis à jour le 27 décembre 2026. L'historique des sessions précédentes est dans git.
 
 ## En bref
 
 - **Phase 0 : finie.**
 - **Phase 1 : les sept branches sont fusionnées dans `main`.** Les branches et leurs copies dans `.claude/worktrees/` sont conservées.
 - **Porte 1 : à passer par Alexis**, avec [porte-1.md](porte-1.md). La partie technique de la phase 2 attend ses quatre réponses.
-- **Design de l'application : construit en entier avant la partie technique**, à la demande d'Alexis. Les 20 maquettes et les écrans sans maquette existent dans `crates/interface/src/ecrans/`, avec des données d'exemple. Rien n'est branché : ni réseau, ni son, ni vidéo.
-
+- **Design de l'application : construit en entier avant la partie technique**, à la demande d'Alexis. Les 20 maquettes et les écrans sans maquette existent dans `crates/interface/src/ecrans/`.
 - **Application branchée au vrai serveur** le 27 décembre 2026 : comptes, serveurs, salons écrits et vocaux, invitations, messages, fichiers, amis, vocal. Voir [branchement.md](branchement.md). Essayée ici de bout en bout en local ; **NAS réel, vrais micros et Windows 11 à essayer par Alexis**.
 - **Pas encore disponible** dans l'application : partage d'écran, webcam, soundboard, raccourcis, touche pour parler, notifications, photo de profil, recherche de GIF.
 
