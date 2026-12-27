@@ -545,6 +545,24 @@ impl Depot {
         cx.notify();
     }
 
+    /// Lit le salon s'il ne l'a jamais été, ou s'il faut le relire.
+    pub fn preparer(&mut self, salon: IdSalon, moi: IdUtilisateur, cx: &mut Context<Self>) {
+        if self.client.is_some() && self.fil(salon).charge == Charge::Absent {
+            self.charger(salon, moi, cx);
+        }
+    }
+
+    /// Date et début du dernier message, pour la liste des conversations.
+    pub fn apercu(&self, salon: IdSalon, moi: IdUtilisateur) -> Option<(Horodatage, SharedString)> {
+        let m = self.fils.get(&salon)?.messages.last()?;
+        let texte = match (m.texte.lines().next(), m.pieces.first()) {
+            (Some(ligne), _) if !ligne.is_empty() => ligne.to_string().into(),
+            (_, Some(_)) if m.auteur == moi => "Tu as envoyé un fichier".into(),
+            _ => "Fichier reçu".into(),
+        };
+        Some((m.envoye_le, texte))
+    }
+
     /// Lit les derniers messages. Ceux déjà affichés restent jusqu'à la réponse.
     pub fn charger(&mut self, salon: IdSalon, moi: IdUtilisateur, cx: &mut Context<Self>) {
         let Some(client) = &self.client else { return };

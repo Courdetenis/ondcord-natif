@@ -45,6 +45,27 @@ pub(crate) fn attendre_dans<V: 'static, T: 'static>(
     .detach();
 }
 
+/// Pour une action sans place à côté d'elle pour une erreur : l'échec va dans le bandeau.
+pub(crate) fn agir<T: 'static>(
+    etat: &Entity<Etat>,
+    demande: Reponse<T>,
+    cx: &mut App,
+    reussi: impl FnOnce(&mut Etat, T, &mut Context<Etat>) + 'static,
+) {
+    let etat = etat.clone();
+    cx.spawn(async move |cx| {
+        let reponse = demande.await;
+        etat.update(cx, |etat, cx| {
+            match reponse {
+                Ok(valeur) => reussi(etat, valeur, cx),
+                Err(echec) => etat.avis = Some(echec.message.into()),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
 /// Dossiers de l'application : réglages, puis cache.
 pub(crate) fn dossiers() -> (PathBuf, PathBuf) {
     let maison = || std::env::home_dir().unwrap_or_default();
@@ -197,6 +218,7 @@ impl Etat {
         let (client, fenetre_active) = (self.client.take(), self.fenetre_active);
         *self = Self { client, avis, fenetre_active, ..Self::new(IdUtilisateur(0), IdServeur(0)) };
         Depot::oublier(cx);
+        crate::ecrans::amis::oublier(cx);
         cx.notify();
     }
 
@@ -257,9 +279,7 @@ impl Etat {
     fn suivre(&mut self, contenu: ContenuEvenement) {
         use ContenuEvenement as C;
         match contenu {
-            C::ConversationOuverte { conversation } => {
-                poser(&mut self.conversations, conversation, |c| c.salon);
-            }
+            C::ConversationOuverte { conversation } => self.ajouter_conversation(conversation),
             C::UtilisateurChange { utilisateur } => {
                 poser(&mut self.utilisateurs, utilisateur, |u| u.id);
             }
@@ -306,6 +326,10 @@ impl Etat {
         poser(&mut self.serveurs, serveur, |s| s.id);
         self.montrer_serveur(id, cx);
         self.fermer(cx);
+    }
+
+    pub(crate) fn ajouter_conversation(&mut self, conversation: ConversationPrivee) {
+        poser(&mut self.conversations, conversation, |c| c.salon);
     }
 
     pub(crate) fn ajouter_salon(&mut self, salon: Salon) {

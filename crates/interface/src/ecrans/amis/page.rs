@@ -10,16 +10,17 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use protocole::{IdUtilisateur, Presence};
+use protocole::{EtatRelation, IdUtilisateur, Presence};
 
 use super::{
     colonne::Colonne,
-    commun::{Ton, activite, appeler, avatar, bouton, ecrire_a, vide},
+    commun::{Ton, activite, appeler, avatar, bouton, ecrire_a, en_commun, vide},
     exemple,
     profil::{Menu, panneau},
-    relations::{Relations, accepter, relations, retirer},
+    relations::{Relations, accepter, annuler, debloquer, pseudo_demande, relations, retirer},
 };
 use crate::{
+    branchement::attendre,
     composants::*,
     etat::{Etat, Superposition},
     jetons::{self, e},
@@ -43,6 +44,7 @@ pub struct Amis {
     pseudo: Entity<InputState>,
     /// Réponse au dernier envoi.
     reponse: Option<Result<String, String>>,
+    envoi: bool,
     onglet: usize,
     focus: FocusHandle,
 }
@@ -68,12 +70,43 @@ impl Amis {
         })
         .detach();
         let focus = cx.focus_handle();
-        Self { etat, relations, colonne, menu, pseudo, reponse: None, onglet: TOUS, focus }
+        Self {
+            etat,
+            relations,
+            colonne,
+            menu,
+            pseudo,
+            reponse: None,
+            envoi: false,
+            onglet: TOUS,
+            focus,
+        }
     }
 
     fn envoyer(&mut self, cx: &mut Context<Self>) {
         let saisi = self.pseudo.read(cx).value();
         let etat = self.etat.clone();
+        if let Some(client) = etat.read(cx).client.clone() {
+            let pseudo = match pseudo_demande(&saisi) {
+                _ if self.envoi => return,
+                Ok(pseudo) => pseudo.to_string(),
+                Err(erreur) => {
+                    self.reponse = Some(Err(erreur));
+                    return cx.notify();
+                }
+            };
+            (self.envoi, self.reponse) = (true, None);
+            cx.notify();
+            return attendre(client.demander_ami(&pseudo), cx, move |vue, reponse, _| {
+                vue.envoi = false;
+                vue.reponse = Some(match reponse {
+                    // La personne avait déjà demandé : c'est fait.
+                    Ok(r) if r.etat == EtatRelation::Ami => Ok(format!("{pseudo} est ton ami.")),
+                    Ok(_) => Ok(format!("Demande envoyée à {pseudo}.")),
+                    Err(erreur) => Err(erreur.to_string()),
+                });
+            });
+        }
         self.reponse = Some(self.relations.update(cx, |r, cx| {
             cx.notify();
             r.demander(&saisi, etat.read(cx))
@@ -116,6 +149,8 @@ impl Amis {
                         bouton("envoyer", "Envoyer une demande", Ton::Neutre, jetons::CHAMP, c)
                             .bg(c.b3)
                             .px(e(4.))
+                            .disabled(self.envoi)
+                            .when(self.envoi, |b| b.opacity(0.45))
                             .child("Envoyer une demande")
                             .on_click(cx.listener(|v, _, _, cx| v.envoyer(cx))),
                     ),
@@ -165,10 +200,19 @@ impl Amis {
             .into_iter()
             .map(|qui| {
                 let nom = self.etat.read(cx).nom(qui);
-                let detail = exemple::RECUES
-                    .iter()
-                    .find(|(id, _)| *id == qui)
-                    .map_or("", |(_, texte)| texte);
+                let lu = self.etat.read(cx);
+                let detail: SharedString = match lu.client {
+                    None => exemple::RECUES
+                        .iter()
+                        .find(|(id, _)| *id == qui)
+                        .map_or("", |(_, texte)| texte)
+                        .into(),
+                    // Un serveur en commun aide à reconnaître la personne.
+                    Some(_) => en_commun(lu, qui)
+                        .first()
+                        .and_then(|id| lu.serveur(*id))
+                        .map_or("Veut être ton ami".into(), |s| format!("Dans {}", s.nom).into()),
+                };
                 let avatar = avatar(&self.etat, qui, e(11.), None, window, cx);
                 let (refus, accord) = (self.etat.clone(), self.etat.clone());
                 let id = qui.0 as usize;
@@ -179,7 +223,7 @@ impl Amis {
                         .principal()
                         .on_click(move |_, _, cx| accepter(&accord, qui, cx)),
                 ];
-                Self::demande(nom, detail.into(), avatar, actions, cx)
+                Self::demande(nom, detail, avatar, actions, cx)
             })
             .collect()
     }
@@ -205,17 +249,14 @@ impl Amis {
             page.push(
                 Self::titre(compte(envoyees.len(), "demande envoyée"), haut, 1.).into_any_element(),
             );
-            for (i, pseudo) in envoyees.into_iter().enumerate() {
-                let relations = self.relations.clone();
-                let annuler = Bouton::new(("annuler", i), "Annuler").on_click(move |_, _, cx| {
-                    relations.update(cx, |r, cx| {
-                        if i < r.envoyees.len() {
-                            r.envoyees.remove(i);
-                        }
-                        cx.notify();
-                    });
-                });
-                let avatar = Avatar::new(e(11.), None);
+            for (i, (qui, pseudo)) in envoyees.into_iter().enumerate() {
+                let etat = self.etat.clone();
+                let annuler = Bouton::new(("annuler", i), "Annuler")
+                    .on_click(move |_, _, cx| annuler(&etat, i, cx));
+                let avatar = match qui {
+                    Some(qui) => avatar(&self.etat, qui, e(11.), None, window, cx),
+                    None => Avatar::new(e(11.), None),
+                };
                 page.push(
                     Self::demande(pseudo, "En attente".into(), avatar, vec![annuler], cx)
                         .into_any_element(),
@@ -226,15 +267,9 @@ impl Amis {
             page.push(Self::titre("Personnes bloquées", 8., 1.).into_any_element());
             for qui in bloques {
                 let nom = self.etat.read(cx).nom(qui);
-                let relations = self.relations.clone();
-                let debloquer = Bouton::new(("debloquer", qui.0 as usize), "Débloquer").on_click(
-                    move |_, _, cx| {
-                        relations.update(cx, |r, cx| {
-                            r.bloques.retain(|id| *id != qui);
-                            cx.notify();
-                        });
-                    },
-                );
+                let etat = self.etat.clone();
+                let debloquer = Bouton::new(("debloquer", qui.0 as usize), "Débloquer")
+                    .on_click(move |_, _, cx| debloquer(&etat, qui, cx));
                 let avatar = avatar(&self.etat, qui, e(11.), None, window, cx);
                 page.push(
                     Self::demande(nom, "Bloqué".into(), avatar, vec![debloquer], cx)
@@ -320,6 +355,7 @@ impl Amis {
             )
             .child(
                 BoutonIcone::new(("appeler", id), "phone", format!("Appeler {nom}"))
+                    .indisponible(self.etat.read(cx).client.is_some())
                     .on_click(move |_, _, cx| appeler(&appel, qui, cx)),
             )
     }

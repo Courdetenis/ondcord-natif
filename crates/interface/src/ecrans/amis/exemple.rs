@@ -1,4 +1,4 @@
-//! Données d'exemple de la maquette 06, à retirer avec `client-reseau`.
+//! Données d'exemple de la maquette 06, pour les photos et les essais.
 
 use protocole::{IdServeur, IdUtilisateur};
 

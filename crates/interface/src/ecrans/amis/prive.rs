@@ -14,12 +14,13 @@ use super::{
 };
 use crate::{
     composants::*,
+    ecrans::discussion::Discussion,
     etat::{Etat, Superposition},
     jetons::{self, e},
     theme::couleurs,
 };
 
-// shortcut: heure fixe des messages écrits ici ; `client-reseau` donnera l'horodatage.
+// Heure fixe des messages écrits dans l'exemple.
 const MAINTENANT: &str = "21:05";
 
 pub struct Prive {
@@ -29,6 +30,8 @@ pub struct Prive {
     colonne: Entity<Colonne>,
     menu: Entity<Menu>,
     saisie: Entity<Saisie>,
+    /// Les vrais messages, avec un serveur.
+    discussion: Option<Entity<Discussion>>,
     defilement: ScrollHandle,
 }
 
@@ -47,10 +50,13 @@ impl Prive {
         cx.observe(&etat, |_, _, cx| cx.notify()).detach();
         cx.observe(&relations, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&saisie, window, Self::saisie).detach();
+        let salon = etat.read(cx).conversation(avec).filter(|_| etat.read(cx).client.is_some());
+        let discussion = salon
+            .map(|salon| cx.new(|cx| Discussion::privee(etat.clone(), salon, avec, window, cx)));
         relations.update(cx, |r, cx| r.lire(avec, cx));
         let defilement = ScrollHandle::new();
         defilement.scroll_to_bottom();
-        Self { etat, avec, relations, colonne, menu, saisie, defilement }
+        Self { etat, avec, relations, colonne, menu, saisie, discussion, defilement }
     }
 
     fn envoyer(&mut self, texte: &str, apercu: &str, cx: &mut Context<Self>) {
@@ -149,6 +155,7 @@ impl Render for Prive {
             .child(
                 BoutonIcone::new("appeler", "phone", format!("Appeler {nom}"))
                     .actif(appel)
+                    .indisponible(self.etat.read(cx).client.is_some())
                     .on_click(move |_, _, cx| appeler(&appeler_etat, avec, cx)),
             )
             .child(
@@ -212,35 +219,43 @@ impl Render for Prive {
                         )),
                 )
             })
-            .child(
-                div()
-                    .id("messages")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.defilement)
-                    .pb(e(5.))
-                    // Pousse les messages en bas quand ils sont peu nombreux.
-                    .child(div().flex_1())
-                    .child(debut)
-                    .children(lignes),
-            )
-            .child(if ami {
-                self.saisie.clone().into_any_element()
-            } else {
-                div()
-                    .flex_none()
-                    .px(e(6.))
-                    .pb(e(6.))
-                    .text_color(c.discret)
-                    .child(format!("Ajoute {nom} en ami pour lui écrire."))
-                    .into_any_element()
+            .when_some(self.discussion.clone(), |d, discussion| {
+                d.child(div().flex_1().min_h_0().child(discussion))
+            })
+            .when(self.discussion.is_none(), |d| {
+                d.child(
+                    div()
+                        .id("messages")
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.defilement)
+                        .pb(e(5.))
+                        // Pousse les messages en bas quand ils sont peu nombreux.
+                        .child(div().flex_1())
+                        .child(debut)
+                        .children(lignes),
+                )
+                .child(if ami {
+                    self.saisie.clone().into_any_element()
+                } else {
+                    div()
+                        .flex_none()
+                        .px(e(6.))
+                        .pb(e(6.))
+                        .text_color(c.discret)
+                        .child(format!("Ajoute {nom} en ami pour lui écrire."))
+                        .into_any_element()
+                })
             });
 
         let profil = (large && !masque).then(|| {
-            let saisie = self.saisie.clone();
+            let saisie = match &self.discussion {
+                Some(discussion) => discussion.read(cx).saisie.clone(),
+                None => self.saisie.clone(),
+            };
             let ecrire = move |window: &mut Window, cx: &mut gpui_kit::App| {
                 window.focus(&saisie.focus_handle(cx), cx);
             };

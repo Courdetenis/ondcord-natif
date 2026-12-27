@@ -58,7 +58,7 @@ pub struct Discussion {
     salon: IdSalon,
     nom: SharedString,
     depot: Entity<Depot>,
-    saisie: Entity<Saisie>,
+    pub(crate) saisie: Entity<Saisie>,
     liste: ListState,
     /// Ce que la liste connaît, pour ne lui signaler que les changements.
     ids: Vec<i64>,
@@ -214,11 +214,7 @@ impl Discussion {
     fn accorder(&mut self, cx: &mut Context<Self>) {
         if self.etat.read(cx).client.is_some() {
             let (salon, moi) = (self.salon, self.etat.read(cx).moi);
-            self.depot.update(cx, |d, cx| {
-                if d.fil(salon).charge == Charge::Absent {
-                    d.charger(salon, moi, cx);
-                }
-            });
+            self.depot.update(cx, |d, cx| d.preparer(salon, moi, cx));
             let noms = {
                 let etat = self.etat.read(cx);
                 self.depot.read(cx).ecrivent(salon).map(|qui| etat.nom(qui)).collect()
@@ -654,8 +650,9 @@ impl Discussion {
 
     fn contenu(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         // Pendant une relecture, ce qui était affiché le reste.
+        let reel = self.etat.read(cx).client.is_some();
         let charge = match self.charge(cx) {
-            Charge::EnCours if !self.ids.is_empty() => Charge::Pret,
+            Charge::EnCours if reel && !self.ids.is_empty() => Charge::Pret,
             charge => charge,
         };
         match charge {

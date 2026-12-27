@@ -4,11 +4,13 @@ use gpui_kit::{
     App, BoxShadow, ElementId, Entity, FontWeight, Hsla, ImageSource, Pixels, SharedString, Window,
     base::Button, div, prelude::*, px,
 };
-use protocole::{IdUtilisateur, Presence};
+use protocole::{IdServeur, IdUtilisateur, Presence};
 
 use super::{exemple, relations::relations};
 use crate::{
+    branchement::agir,
     composants::*,
+    dates,
     etat::{Ecran, Etat, statut},
     jetons::{self, e},
     theme::{Couleurs, couleurs, filet_interieur},
@@ -51,7 +53,8 @@ pub(super) fn activite(etat: &Etat, qui: IdUtilisateur) -> SharedString {
     let Some(u) = etat.utilisateur(qui) else { return "".into() };
     let present = etat.presents.iter().find(|p| p.id == qui);
     if let Some(p) = present.filter(|_| u.presence == Presence::EnLigne) {
-        if let Some(jeu) = exemple::partage(qui).filter(|_| p.partage) {
+        let exemple = etat.client.is_none();
+        if let Some(jeu) = exemple::partage(qui).filter(|_| p.partage && exemple) {
             return format!("Partage {jeu}").into();
         }
         if p.enceintes {
@@ -76,11 +79,48 @@ pub(super) fn nom_presence(presence: Presence) -> &'static str {
 pub(super) fn description(etat: &Etat, qui: IdUtilisateur) -> SharedString {
     match etat.utilisateur(qui) {
         Some(u) if !u.description.is_empty() => u.description.clone().into(),
+        _ if etat.client.is_some() => "".into(),
         _ => exemple::description(qui).into(),
     }
 }
 
+/// Temps passé en vocal.
+pub(super) fn duree_vocal(etat: &Etat, qui: IdUtilisateur) -> String {
+    match etat.presents.iter().find(|p| p.id == qui).filter(|_| etat.client.is_some()) {
+        Some(present) => dates::duree(present.depuis),
+        None => exemple::duree_vocal(qui).into(),
+    }
+}
+
+/// « mars 2021 ».
+pub(super) fn amis_depuis(etat: &Etat, qui: IdUtilisateur) -> String {
+    match etat.relations.iter().find(|r| r.avec == qui) {
+        Some(relation) => dates::mois(relation.depuis),
+        None => exemple::amis_depuis(qui).into(),
+    }
+}
+
+/// Serveurs où nous sommes tous les deux.
+pub(super) fn en_commun(etat: &Etat, qui: IdUtilisateur) -> Vec<IdServeur> {
+    if etat.client.is_none() {
+        return exemple::en_commun(qui).to_vec();
+    }
+    let miens = etat.serveurs.iter().map(|s| s.id);
+    miens.filter(|s| etat.role(*s, qui).is_some()).collect()
+}
+
 pub(super) fn ecrire_a(etat: &Entity<Etat>, qui: IdUtilisateur, cx: &mut App) {
+    let lu = etat.read(cx);
+    if lu.conversation(qui).is_none()
+        && let Some(client) = &lu.client
+    {
+        let demande = client.conversation(qui);
+        return agir(etat, demande, cx, move |e, conversation, cx| {
+            e.ajouter_conversation(conversation);
+            e.fermer(cx);
+            e.aller(Ecran::Prive(qui), cx);
+        });
+    }
     etat.update(cx, |e, cx| {
         // La carte de profil se ferme même si la conversation est déjà ouverte.
         e.fermer(cx);
