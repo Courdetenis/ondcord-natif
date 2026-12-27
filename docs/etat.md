@@ -2,6 +2,25 @@
 
 Mis à jour le 27 décembre 2026. L'historique des sessions précédentes est dans git.
 
+## Vérifications locales du 27 décembre, en cours
+
+- **Testé ici.** Contrôles RustSec et licences des deux graphes Cargo, compatibilité du correctif D-Bus local (hors contrôle automatique), tests du cache et 59 tests serveur. La revue défensive reste partielle. Rapport de travail privé dans `target/audit/`.
+- **Testé ici.** Après ouverture et fermeture de 100 fenêtres GPUI de test, le registre retenait 100 menus. Il en conserve zéro après correction. Les trois tests du composant passent.
+- **Testé ici sous Wine.** Trois passages du scénario simulant un encodeur qui retient une image. Le test vérifie l’ordre exact sans temporisation.
+- **Testé ici.** Lecture des sons du serveur. Le sinus de 250 ms, présent à gauche seulement, donnait 12 000 échantillons mono. Il donne 24 000 échantillons entrelacés. Le canal droit reste silencieux après mixage. 21 tests audio actifs réussis, puis appel à deux sur PipeWire privé avec coupure et reprise réseau.
+- **Testé ici.** Le clavier atteint les curseurs des menus de volume avec haut et bas. Gauche et droite changent la valeur par pas de cinq. Le test vérifie les deux bornes. À 960 × 600 et 18 px, les deux boutons d’un message en échec tiennent sur la ligne suivante, en clair et en sombre.
+- **Testé ici.** Les listes du menu commun rendent immédiatement le focus et s’effacent en 120 ms. Réouverture et réduction des animations testées. Les menus avec contrôles libres ou curseurs se ferment directement pour éviter de conserver des cibles de clic. Sept images de `36-fermeture` à 40 ms d’intervalle. Temps CPU médian de cinq rendus optimisés après échauffement, lancement et export PNG inclus, 856 ms avant et 870 ms après. Plages de mesures superposées, coût de l’animation seule indéterminé.
+- **Compilé seulement pour Windows.** Capture, tests croisés et Clippy strict sur le client complet. La CI verte de `2922e90` précède ces changements.
+- **À tester par Alexis.** NAS, inscription par e-mail, périphériques réels, appel et partage Windows 11, latence NVIDIA, AMD, Intel et HDR. Les paquets déjà préparés ne contiennent pas ces corrections.
+
+### Mesures locales et portée
+
+- Client optimisé, KWin virtuel, profil vierge, avant les retouches des menus. Pendant 30 minutes, les 61 relevés donnent 74 descripteurs ouverts, 30 fils et 60 Mio vidéo. CPU moyen de 0,028 % de la machine. La mémoire résidente passe de 225,2 Mio à 5 s à 228 Mio à 35 s puis 35,7 Mio à la fin. Environ 58 Mio de pages échangées en fin de mesure pendant des compilations. Refaire sans pression mémoire avant de conclure sur la cible de 220 Mio.
+- Test GPUI optimisé sans rendu GPU, après un aller-retour d’échauffement entre général et clips. De 69 880 à 69 944 Kio résidents, stable du tour 10 au tour 100, quatre descripteurs, deux fils et aucune page échangée. Durée totale du test 0,64 s. Ce test court ne mesure pas la latence perçue.
+- Partage 1440p de synthèse, pic RSS observé de 928 Mio, jusqu’à 50 fils et 287 descripteurs dans le processus des deux clients. Les 711 Mio historiques et la cible de 350 Mio concernent le récepteur seul. Le parcours vérifie aussi la poursuite du son et l’arrêt du décodage quand la fenêtre est cachée.
+- Tests locaux du workspace, 288 réussis et 49 ignorés, puis ajout et exécution séparée du test des 100 allers-retours. Les dix parties de l’essai réel passent. Partage rejoué après cet ajout. Clippy strict Linux sur toutes les cibles. Aucune nouvelle CI distante lancée.
+- Restent notamment les mesures longues en appel et en réception isolée, les autres cycles de 100, le démarrage, le défilement, les partages simultanés et les mesures serveur. Les trois audits restent ouverts.
+
 ## En bref
 
 - **Phase 0 : finie.**
@@ -23,8 +42,8 @@ Mis à jour le 27 décembre 2026. L'historique des sessions précédentes est da
 - **Vague D, à savoir** :
   - Voix hachée pendant un partage : en « Casque », l'anti-écho écoutait tout le son du PC. Il n'écoute plus que ce qu'OndCord joue. Appel local avec musique : 33 % de voix perdue avant, 0 % après.
   - Notifications d'un salon ou d'un serveur sans réglage : les mentions seulement. En silence : ni son ni bulle, la pastille garde les mentions. Une seule règle, `Etat::previent`.
-  - Les sons déjà ajoutés à une soundboard gardent leur ancienne compression : les ajouter de nouveau. Conversion à 320 kb/s stéréo, mais l'application les joue encore en mono (`Sons` dans `crates/audio/src/mixage.rs`).
-  - Un menu commun (`composants/menu.rs`) ouvert depuis une fenêtre modale passe dessous : à corriger.
+  - Les sons déjà ajoutés à une soundboard gardent leur ancienne compression : les ajouter de nouveau. Conversion à 320 kb/s stéréo. Les sons du serveur sont maintenant décodés et mixés en stéréo. L’aperçu local reste mono.
+  - Menu sous une modale signalé précédemment, non reproduit sur la création de salon. Le test sélectionne 100 fois une entrée au centre de la modale sans la fermer. Les autres modales restent à vérifier.
   - Le limiteur de sortie baisse tout le mélange quand un son dépasse.
 - **Pas encore disponible** dans l'application : voir la liste des écarts V6.
 
