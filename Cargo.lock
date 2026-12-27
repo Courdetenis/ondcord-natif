@@ -4450,9 +4450,11 @@ dependencies = [
  "jiff 1.1.1",
  "media-api",
  "protocole",
+ "rendu-video",
  "salon",
  "serde",
  "serde_json",
+ "video",
 ]
 
 [[package]]

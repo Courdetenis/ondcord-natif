@@ -10,9 +10,7 @@ use gpui_kit::{
     px, size,
 };
 
-use super::{
-    Changement, INDISPONIBLE, Typo, bouton::Action, cerne, icone, icone_pleine, infobulle,
-};
+use super::{Changement, Typo, bouton::Action, cerne, icone, icone_pleine, infobulle};
 use crate::{
     jetons::{self, e},
     theme::{CouleurPad, contour, couleurs, filet_interieur},
@@ -240,7 +238,6 @@ pub enum ActionAppel {
 #[derive(IntoElement)]
 pub struct BarreAppel {
     etat: EtatAppel,
-    sans_images: bool,
     action: Changement<ActionAppel>,
 }
 
@@ -249,13 +246,7 @@ impl BarreAppel {
         etat: EtatAppel,
         action: impl Fn(ActionAppel, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { etat, sans_images: false, action: Rc::new(action) }
-    }
-
-    /// Caméra et partage pas encore branchés.
-    pub fn sans_images(mut self, sans: bool) -> Self {
-        self.sans_images = sans;
-        self
+        Self { etat, action: Rc::new(action) }
     }
 }
 
@@ -266,8 +257,6 @@ impl RenderOnce for BarreAppel {
         let bouton = |quoi: ActionAppel, nom: &'static str, dessin: &'static str, actif, coupe| {
             let halo = c.halo(c.bulle, c.blanc);
             let raccroche = quoi == ActionAppel::Raccrocher;
-            let absent =
-                self.sans_images && matches!(quoi, ActionAppel::Camera | ActionAppel::Partage);
             let couleur = if raccroche {
                 c.sur_danger
             } else if actif {
@@ -292,9 +281,7 @@ impl RenderOnce for BarreAppel {
                 .w(e(if raccroche { 14. } else { 11. }))
                 .h(e(10.))
                 .rounded(e(2.25))
-                .disabled(absent)
-                .when(absent, |b| b.opacity(0.45))
-                .when(!absent, |b| b.cursor_pointer())
+                .cursor_pointer()
                 .map(|b| {
                     if raccroche {
                         b.bg(c.danger).hover(|s| s.opacity(0.92))
@@ -305,7 +292,7 @@ impl RenderOnce for BarreAppel {
                     }
                 })
                 .focus_visible(|s| s.shadow(halo))
-                .tooltip(infobulle(if absent { INDISPONIBLE } else { nom }))
+                .tooltip(infobulle(nom))
                 .on_click(move |_, w, cx| action(quoi, w, cx))
                 .child(image.size(e(5.)))
         };

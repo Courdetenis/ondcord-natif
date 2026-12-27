@@ -5,12 +5,13 @@ use std::{sync::Arc, time::Duration};
 use audio::{Appel, Signal};
 use futures::StreamExt as _;
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
-use media_api::{Canal, MoteurAudio, NiveauxMicro, Peripherique, Peripheriques};
+use media_api::{Canal, NiveauxMicro, Peripherique, Peripheriques};
 use protocole::{EtatVocal, IdSalon, IdSon, IdUtilisateur, MessageClient};
 
 use crate::{
     dates,
     etat::{Etat, Present},
+    images::{Branchee, Moteur},
     preferences::preferences,
 };
 
@@ -29,7 +30,9 @@ pub(crate) struct Ligne {
     pub phase: Phase,
     /// Dernière lecture du micro, pour le test des réglages.
     pub micro: NiveauxMicro,
-    moteur: Option<Box<dyn MoteurAudio>>,
+    /// Lâchée avant le moteur : elle retire ses pistes tant que le salon est ouvert.
+    pub videos: Option<Branchee>,
+    pub moteur: Option<Box<dyn Moteur>>,
     suivi: Task<()>,
     lecture: Option<Task<()>>,
 }
@@ -96,7 +99,8 @@ pub(crate) fn raccrocher_et_attendre(etat: &Entity<Etat>, cx: &mut App) -> Task<
     let ligne = etat.update(cx, |etat, _| etat.ligne.take());
     let etat = etat.clone();
     cx.spawn(async move |cx| {
-        let Some(Ligne { moteur: Some(moteur), suivi, .. }) = ligne else { return };
+        let Some(Ligne { videos, moteur: Some(moteur), suivi, .. }) = ligne else { return };
+        drop(videos);
         drop(moteur);
         let delai = cx.background_executor().timer(Duration::from_millis(500));
         futures::future::select(suivi, delai).await;
@@ -140,6 +144,7 @@ impl Etat {
         self.ligne = Some(Ligne {
             phase: Phase::Entree,
             micro: NiveauxMicro::default(),
+            videos: None,
             moteur: None,
             suivi,
             lecture: None,
@@ -148,7 +153,7 @@ impl Etat {
         cx.notify();
     }
 
-    fn brancher(&mut self, moteur: Box<dyn MoteurAudio>, cx: &mut Context<Self>) {
+    fn brancher(&mut self, moteur: Box<dyn Moteur>, cx: &mut Context<Self>) {
         if let Some(ligne) = &mut self.ligne {
             ligne.moteur = Some(moteur);
         }
@@ -178,6 +183,7 @@ impl Etat {
                     });
                 }
                 self.preparer_sons();
+                self.brancher_videos(cx);
             }
             Signal::Reconnexion => ligne.phase = Phase::Reconnexion,
             Signal::Coupe(raison) => self.couper(raison, cx),
@@ -197,6 +203,9 @@ impl Etat {
     pub(crate) fn quitter_ligne(&mut self) {
         let moi = self.moi;
         self.presents.retain(|p| p.id != moi);
+        (self.appel.camera, self.appel.partage) = (false, false);
+        self.encodeur = None;
+        self.partages_muets.clear();
         if self.ligne.take().is_some() {
             for p in &mut self.presents {
                 p.niveau = 0.;
@@ -211,8 +220,8 @@ impl Etat {
                 micro_coupe: self.appel.micro_coupe,
                 sourdine: self.appel.casque_coupe,
                 sur_enceintes: preferences(cx).enceintes,
-                partage: false,
-                camera: false,
+                partage: self.appel.partage,
+                camera: self.appel.camera,
             };
             client.signaler(MessageClient::EtatVocal { etat });
         }
@@ -358,14 +367,16 @@ impl Etat {
     }
 
     #[cfg(test)]
-    pub(crate) fn ligne_d_essai(
-        &mut self,
-        moteur: impl MoteurAudio + 'static,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn signal_d_essai(&mut self, signal: Signal, cx: &mut Context<Self>) {
+        self.signal(signal, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ligne_d_essai(&mut self, moteur: impl Moteur + 'static, cx: &mut Context<Self>) {
         self.ligne = Some(Ligne {
             phase: Phase::Entree,
             micro: NiveauxMicro::default(),
+            videos: None,
             moteur: None,
             suivi: Task::ready(()),
             lecture: None,
@@ -379,7 +390,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use gpui_kit::{AppContext as _, TestAppContext};
-    use media_api::{Peripheriques, ReglagesAudio, Resultat};
+    use media_api::{MoteurAudio, Peripheriques, ReglagesAudio, Resultat};
     use protocole::{IdServeur, IdUtilisateur};
 
     use super::*;
@@ -433,6 +444,8 @@ mod tests {
         }
         fn jouer_son(&mut self, _: Arc<[f32]>) {}
     }
+
+    impl Moteur for Essai {}
 
     #[test]
     fn l_appareil_garde_se_retrouve() {

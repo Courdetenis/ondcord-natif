@@ -19,9 +19,11 @@ gpui-kit.workspace = true
 image = { version = "=0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 media-api.workspace = true
 protocole.workspace = true
+rendu-video.workspace = true
 salon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+video.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

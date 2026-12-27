@@ -9,6 +9,7 @@ use gpui_kit::{
     px,
 };
 use protocole::{IdSalon, IdUtilisateur};
+use video::GenreVideo;
 
 use super::{
     exemple::{self, Simulation},
@@ -17,7 +18,9 @@ use super::{
 use crate::{
     composants::*,
     etat::{Ecran, Etat, Superposition},
+    images::{VueVideo, regarder},
     jetons::{self, e},
+    preferences::{modifier, preferences},
     theme::{couleurs, melanger},
 };
 
@@ -35,11 +38,12 @@ pub struct Spectateur {
     salon: IdSalon,
     qui: IdUtilisateur,
     simulation: Option<Simulation>,
+    /// Absente en exemple.
+    video: Option<Entity<VueVideo>>,
     volume: Entity<SliderState>,
     muet: bool,
-    /// Image dans l'image.
-    incruste: bool,
     plein: bool,
+    recue: bool,
     focus: FocusHandle,
 }
 
@@ -52,22 +56,40 @@ impl Spectateur {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&etat, |_, _, cx| cx.notify()).detach();
-        let volume = cx.new(|_| SliderState::new().default_value(70.));
-        cx.observe(&volume, |vue: &mut Self, _, cx| {
-            vue.muet = false;
-            cx.notify();
+        let reel = etat.read(cx).client.is_some();
+        let depart = if reel { preferences(cx).volumes[2] } else { 70. };
+        let muet = etat.read(cx).partages_muets.contains(&qui);
+        let volume = cx.new(|_| SliderState::new().default_value(depart));
+        cx.observe(&volume, move |vue: &mut Self, volume, cx| {
+            let valeur = volume.read(cx).value().end();
+            if reel {
+                modifier(cx, |p| p.volumes[2] = valeur);
+                vue.etat.update(cx, |etat, cx| etat.regler_volumes(cx));
+            }
+            vue.rendre_muet(false, cx);
         })
         .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let video = reel.then(|| regarder(&etat, (qui, GenreVideo::Partage), window, cx));
+        if let Some(video) = &video {
+            // La première image remplace « démarre ».
+            cx.observe(video, |vue, video, cx| {
+                if !std::mem::replace(&mut vue.recue, video.read(cx).recue()) {
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         Self {
             etat,
             salon,
             qui,
             simulation: simulation(cx),
+            recue: video.as_ref().is_some_and(|v| v.read(cx).recue()),
+            video,
             volume,
-            muet: false,
-            incruste: false,
+            muet,
             plein: false,
             focus,
         }
@@ -78,6 +100,7 @@ impl Spectateur {
             self.etat.read(cx).presents_dans(self.salon).any(|p| p.id == self.qui && p.partage);
         match self.simulation {
             _ if !partage => Flux::Termine,
+            _ if self.video.is_some() && !self.recue => Flux::Demarre,
             Some(Simulation::Demarre) => Flux::Demarre,
             Some(Simulation::ConnexionFaible) => Flux::Faible,
             _ => Flux::Direct,
@@ -88,6 +111,23 @@ impl Spectateur {
         self.quitter_plein_ecran(window);
         let salon = self.salon;
         self.etat.update(cx, |e, cx| e.aller(Ecran::Vocal(salon), cx));
+    }
+
+    /// Le partage flotte alors au-dessus du salon, et suit la navigation.
+    fn reduire(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.quitter_plein_ecran(window);
+        let (salon, qui) = (self.salon, self.qui);
+        self.etat.update(cx, |etat, cx| {
+            etat.petit = Some((salon, qui));
+            etat.aller(Ecran::Vocal(salon), cx);
+        });
+    }
+
+    fn rendre_muet(&mut self, muet: bool, cx: &mut Context<Self>) {
+        let qui = self.qui;
+        self.muet = muet;
+        self.etat.update(cx, |etat, cx| etat.couper_partage(qui, muet, cx));
+        cx.notify();
     }
 
     fn plein_ecran(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -168,7 +208,10 @@ impl Spectateur {
                     haut_centre().child(retour.opacity(0.).group_hover("video", |s| s.opacity(1.))),
                 ),
             Flux::Direct | Flux::Faible => cadre
-                .child(incrustation(c.ombre))
+                .child(match &self.video {
+                    Some(video) => video.clone().into_any_element(),
+                    None => incrustation(c.ombre).into_any_element(),
+                })
                 .child(
                     haut_centre()
                         .child(retour.opacity(0.).group_hover("video", |s| s.opacity(1.)))
@@ -203,7 +246,11 @@ impl Spectateur {
                     .child(icone_pleine("broadcast", rouge))
                     .child("Direct"),
             )
-            .child(if flux == Flux::Faible { "720p à 30" } else { "1080p à 60" })
+            .children(match &self.video {
+                Some(_) => qualite(etat, self.qui),
+                None if flux == Flux::Faible => Some("720p à 30".into()),
+                None => Some("1080p à 60".into()),
+            })
             .child(
                 div()
                     .id("spectateurs")
@@ -339,14 +386,7 @@ impl Spectateur {
                     "video-camera",
                     if appel.camera { c.accent } else { c.texte },
                 )
-                .on_click(agir(|etat, cx| {
-                    etat.appel.camera = !etat.appel.camera;
-                    let (moi, camera) = (etat.moi, etat.appel.camera);
-                    for p in etat.presents.iter_mut().filter(|p| p.id == moi) {
-                        p.camera = camera;
-                    }
-                    cx.notify();
-                })),
+                .on_click(agir(Etat::basculer_camera)),
             )
             // La soundboard vit dans le salon : on y retourne, ouverte.
             .child(simple("soundboard", "Soundboard", "music-notes", c.texte).on_click(
@@ -403,10 +443,7 @@ impl Spectateur {
                     } else {
                         icone("speaker-high", c.texte)
                     })
-                    .on_click(cx.listener(|vue, _, _, cx| {
-                        vue.muet = !vue.muet;
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|vue, _, _, cx| vue.rendre_muet(!vue.muet, cx))),
             )
             .child(
                 div()
@@ -420,12 +457,7 @@ impl Spectateur {
                     .flex()
                     .child(
                         BoutonIcone::new("incruster", "sidebar-simple", "Image dans l'image")
-                            .actif(self.incruste)
-                            .on_click(cx.listener(|vue, _, window, cx| {
-                                vue.quitter_plein_ecran(window);
-                                vue.incruste = !vue.incruste;
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(|vue, _, window, cx| vue.reduire(window, cx))),
                     )
                     .child(
                         BoutonIcone::new(
@@ -437,6 +469,17 @@ impl Spectateur {
                     ),
             )
     }
+}
+
+/// Ce qui arrive vraiment, relevé à l'instant du dessin.
+fn qualite(etat: &Etat, qui: IdUtilisateur) -> Option<SharedString> {
+    let mesures = etat.flux()?.mesures();
+    let recue = mesures
+        .receptions
+        .iter()
+        .find(|r| r.utilisateur == qui.0 && r.genre == GenreVideo::Partage)
+        .filter(|r| r.hauteur > 0)?;
+    Some(format!("{}p à {:.0}", recue.hauteur, recue.decodees_s).into())
 }
 
 /// L'image reçue et ce que le jeu écrit dessus.
@@ -516,32 +559,6 @@ impl Render for Spectateur {
         };
         let etroit = window.viewport_size().width < e(320.);
         let video = self.video(flux, cx);
-        let video = if self.incruste {
-            div()
-                .relative()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .items_center()
-                .justify_center()
-                .text_color(c.secondaire)
-                .child("Le partage est en petit, en bas à droite.")
-                .child(
-                    div()
-                        .absolute()
-                        .right(e(5.))
-                        .bottom(e(2.))
-                        .flex()
-                        .flex_col()
-                        .w(e(100.))
-                        .h(e(56.))
-                        .child(incrustation_ou(flux, video)),
-                )
-                .into_any_element()
-        } else {
-            video.into_any_element()
-        };
         let personnes = self.personnes(etroit, window, cx);
         let barre = self.barre(cx);
         let commandes = self.commandes(etroit, cx);
@@ -582,17 +599,5 @@ impl Render for Spectateur {
                         .child(commandes),
                 ),
         )
-    }
-}
-
-/// En petit, seule l'image reste : les messages gardent leur cadre.
-fn incrustation_ou(flux: Flux, video: Stateful<Div>) -> AnyElement {
-    match flux {
-        Flux::Direct | Flux::Faible => img(exemple::image_du_jeu())
-            .size_full()
-            .rounded(jetons::RAYON_CONTROLE)
-            .object_fit(ObjectFit::Cover)
-            .into_any_element(),
-        Flux::Demarre | Flux::Termine => video.into_any_element(),
     }
 }

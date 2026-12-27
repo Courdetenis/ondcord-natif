@@ -3,11 +3,13 @@
 use gpui_kit::{AnyElement, Context, Window, base::Button, div, img, prelude::*, px};
 
 use protocole::CouleurCorps;
+use video::GenreVideo;
 
 use super::{Vocal, centre};
 use crate::{
     composants::*,
     etat::{Ecran, Present},
+    images::regarder,
     jetons::{self, e},
     theme::{couleurs, filet_interieur, melanger},
 };
@@ -25,11 +27,18 @@ fn colonnes(tuiles: usize) -> usize {
 impl Vocal {
     pub(super) fn tuiles(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let presents: Vec<Present> =
             self.etat.read(cx).presents_dans(self.salon).copied().collect();
+        if self.etat.read(cx).client.is_some() {
+            self.webcams.retain(|id, _| presents.iter().any(|p| p.id == *id && p.camera));
+            for p in presents.iter().filter(|p| p.camera) {
+                let vue = regarder(&self.etat, (p.id, GenreVideo::Webcam), window, cx);
+                self.webcams.insert(p.id, vue);
+            }
+        }
         let mut tuiles: Vec<AnyElement> = Vec::new();
         for p in &presents {
             if p.partage {
@@ -71,8 +80,10 @@ impl Vocal {
         let id = p.id;
         let muet = crate::preferences::preferences(cx).muets.contains(&id.0);
         let parle = p.niveau > 0. && !muet;
-        // Webcam simulée : le visage en grand à la place de la vidéo.
-        let taille = if p.camera { e(44.) } else { e(24.) };
+        let webcam = self.webcams.get(&id).cloned();
+        // En exemple, le visage en grand remplace la vidéo. Sinon il attend la première image.
+        let simulee = p.camera && webcam.is_none();
+        let taille = if simulee { e(44.) } else { e(24.) };
         let (nom, corps, image) = self.etat.update(cx, |etat, _| {
             let corps =
                 etat.utilisateur(id).map(|u| u.bonhomme.corps).unwrap_or(CouleurCorps::Corail);
@@ -84,7 +95,7 @@ impl Vocal {
             melanger(c.pseudo(corps), c.b1, if c.clair { 0.2 } else { 0.35 })
         };
         let halo = c.halo(c.b2, c.accent);
-        let visage = if p.camera {
+        let visage = if simulee {
             div().size(taille).flex_none().children(image.map(|i| img(i).size_full()))
         } else {
             let avatar = Avatar::new(taille, image);
@@ -123,6 +134,7 @@ impl Vocal {
             .focus_visible(|s| s.shadow(halo))
             .when(p.camera && parle, |b| b.shadow(filet_interieur(c.anneau, px(3.))))
             .child(visage)
+            .children(webcam.map(|w| div().absolute().top_0().left_0().size_full().child(w)))
             .child(div().absolute().left(e(3.)).bottom(e(3.)).child(etiquette))
             .on_click(cx.listener(move |v, _, window, cx| v.ouvrir_menu(id, window, cx)))
     }

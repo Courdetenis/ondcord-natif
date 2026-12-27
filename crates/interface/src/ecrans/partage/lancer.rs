@@ -1,20 +1,40 @@
 //! La fenêtre de la maquette 04.
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FontWeight, ObjectFit, Pixels, Window, base::Button,
-    div, img, prelude::*, px, relative,
+    AnyElement, App, Context, Div, Entity, FontWeight, ImageSource, ObjectFit, Pixels,
+    SharedString, Window, base::Button, div, img, prelude::*, px, relative,
 };
 
 use super::{
-    exemple::{self, Simulation, Source, Vignette},
-    partager, simulation,
+    exemple::{self, Simulation},
+    simulation,
 };
 use crate::{
     composants::*,
     etat::Etat,
     jetons::{self, e},
+    preferences::{modifier, preferences},
     theme::couleurs,
 };
+use media_api::{ChoixSource, GenreSource, ModeSon};
+use rendu_video::Ecran;
+use video::DemandePartage;
+
+/// Vignette d'une source à partager.
+pub(super) enum Vignette {
+    Image(ImageSource),
+    /// Fenêtre de texte, dessinée.
+    Lignes,
+    /// Capture de la source. Vide si le système la refuse.
+    Capture(Ecran),
+}
+
+pub(super) struct Source {
+    pub id: String,
+    pub nom: SharedString,
+    pub son: ModeSon,
+    pub vignette: Vignette,
+}
 
 /// Qui choisit la source à partager.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,6 +55,11 @@ fn variante() -> Variante {
 
 pub struct LancerPartage {
     etat: Entity<Etat>,
+    /// Faux : données d'exemple.
+    reel: bool,
+    /// La liste des sources n'est pas encore là.
+    cherche: bool,
+    erreur: Option<SharedString>,
     modale: Entity<EtatModale>,
     variante: Variante,
     sources: Vec<Source>,
@@ -59,25 +84,127 @@ impl LancerPartage {
         })
         .detach();
         cx.observe(&etat, |_, _, cx| cx.notify()).detach();
-        Self {
+        let reel = etat.read(cx).client.is_some();
+        let gardees = preferences(cx);
+        let mut vue = Self {
+            logiciel: match reel {
+                true => etat.read(cx).encodeur.as_ref().is_some_and(|e| !e.materiel),
+                false => simulation == Some(Simulation::EncodageLogiciel),
+            },
             etat,
+            reel,
+            cherche: false,
+            erreur: None,
             modale,
             variante: match simulation {
                 Some(Simulation::Systeme) => Variante::Systeme,
                 Some(_) => Variante::Vignettes,
                 None => variante(),
             },
-            sources: if simulation == Some(Simulation::AucuneFenetre) {
+            sources: if reel || simulation == Some(Simulation::AucuneFenetre) {
                 Vec::new()
             } else {
                 exemple::sources()
             },
             choisie: 0,
-            logiciel: simulation == Some(Simulation::EncodageLogiciel),
-            haute: true,
-            fluide: true,
-            son: true,
+            haute: !reel || gardees.partage_haut,
+            fluide: !reel || gardees.partage_fluide,
+            son: !reel || gardees.partage_son,
             sans_voix: true,
+        };
+        cx.on_release_in(window, |vue, window, cx| vue.vider(window, cx)).detach();
+        if reel {
+            vue.chercher(window, cx);
+        }
+        vue
+    }
+
+    fn vider(&mut self, window: &mut Window, cx: &mut App) {
+        for source in &mut self.sources {
+            if let Vignette::Capture(ecran) = &mut source.vignette {
+                ecran.vider(window, cx);
+            }
+        }
+        self.sources.clear();
+    }
+
+    /// Liste les écrans et les fenêtres, puis leurs aperçus un par un.
+    fn chercher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.reel {
+            self.sources = exemple::sources();
+            return cx.notify();
+        }
+        if std::mem::replace(&mut self.cherche, true) {
+            return;
+        }
+        self.vider(window, cx);
+        (self.choisie, self.erreur) = (0, None);
+        cx.notify();
+        let recherche = cx
+            .background_executor()
+            .spawn(async { (video::choix_source(), video::sources().map_err(|e| e.to_string())) });
+        cx.spawn_in(window, async move |vue, cx| {
+            let (choix, trouvees) = recherche.await;
+            let trouvees = trouvees.unwrap_or_else(|raison| {
+                _ = vue.update(cx, |vue, _| vue.erreur = Some(raison.into()));
+                Vec::new()
+            });
+            let ids: Vec<_> = trouvees.iter().map(|s| s.id.clone()).collect();
+            let suite = vue.update(cx, |vue, cx| {
+                vue.cherche = false;
+                vue.variante = match choix {
+                    ChoixSource::Application => Variante::Vignettes,
+                    ChoixSource::Systeme => Variante::Systeme,
+                };
+                vue.sources = trouvees
+                    .into_iter()
+                    .map(|s| Source {
+                        son: match s.genre {
+                            GenreSource::Fenetre { processus: Some(processus) } => {
+                                ModeSon::Application { processus }
+                            }
+                            _ => ModeSon::ToutSaufOndCord,
+                        },
+                        id: s.id,
+                        nom: s.nom.into(),
+                        vignette: Vignette::Capture(Ecran::default()),
+                    })
+                    .collect();
+                cx.notify();
+            });
+            if suite.is_err() {
+                return;
+            }
+            for id in ids {
+                let cherchee = id.clone();
+                let image = cx.background_executor().spawn(async move { video::apercu(&cherchee) });
+                // Fenêtre fermée entre-temps : sa vignette reste vide.
+                let Ok(image) = image.await else { continue };
+                let suite = vue.update_in(cx, |vue, window, cx| {
+                    let source = vue.sources.iter_mut().find(|s| s.id == id);
+                    if let Some(Source { vignette: Vignette::Capture(ecran), .. }) = source {
+                        ecran.presenter(image, window, cx);
+                        cx.notify();
+                    }
+                });
+                if suite.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn demande(&self) -> DemandePartage {
+        let source =
+            self.sources.get(self.choisie).filter(|_| self.variante == Variante::Vignettes);
+        DemandePartage {
+            source: source.map(|s| s.id.clone()),
+            hauteur: if self.haute { 1080 } else { 720 },
+            images_par_seconde: if self.fluide { 60 } else { 30 },
+            debit_bits_s: u32::from(self.debit()) * 1_000_000,
+            son: self.son.then(|| source.map_or(ModeSon::ToutSaufOndCord, |s| s.son)),
+            curseur: true,
         }
     }
 
@@ -122,24 +249,23 @@ impl LancerPartage {
                 )
                 .into_any_element();
         }
-        match self.sources.get(self.choisie).map(|s| s.vignette.clone()) {
+        if self.cherche {
+            return cadre().child("Recherche des écrans et des fenêtres").into_any_element();
+        }
+        match self.sources.get(self.choisie).map(|s| &s.vignette) {
             None => cadre()
                 .child(icone("app-window", c.discret).size(e(16.)))
+                .child(div().titre(jetons::TITRE_20).text_color(c.texte).child(match self.erreur {
+                    Some(_) => "La liste n'arrive pas",
+                    None => "Aucune fenêtre trouvée",
+                }))
+                .child(self.erreur.clone().unwrap_or("Ouvre ton jeu, puis actualise.".into()))
                 .child(
-                    div()
-                        .titre(jetons::TITRE_20)
-                        .text_color(c.texte)
-                        .child("Aucune fenêtre trouvée"),
+                    Bouton::new("actualiser", "Actualiser")
+                        .on_click(cx.listener(|vue, _, window, cx| vue.chercher(window, cx))),
                 )
-                .child("Ouvre ton jeu, puis actualise.")
-                .child(Bouton::new("actualiser", "Actualiser").on_click(cx.listener(
-                    |vue, _, _, cx| {
-                        vue.sources = exemple::sources();
-                        cx.notify();
-                    },
-                )))
                 .into_any_element(),
-            Some(Vignette::Image(image)) => img(image)
+            Some(Vignette::Image(image)) => img(image.clone())
                 .mt(e(4.))
                 .w_full()
                 .h(hauteur)
@@ -150,6 +276,9 @@ impl LancerPartage {
             Some(Vignette::Lignes) => {
                 cadre().items_start().child(lignes(e(2.), cx)).into_any_element()
             }
+            Some(Vignette::Capture(ecran)) => {
+                cadre().px(e(0.)).child(ecran.element(jetons::RAYON_CONTROLE)).into_any_element()
+            }
         }
     }
 
@@ -157,7 +286,9 @@ impl LancerPartage {
         let c = couleurs(cx);
         let choix = c.halo(c.b2, c.texte);
         let focus = c.focus();
-        div().flex().flex_none().gap(e(4.)).mt(e(5.)).h(e(28.)).children(
+        let rangee = div().id("sources").flex().flex_none().gap(e(4.)).mt(e(5.)).h(e(28.));
+        // Au-delà de la maquette, la rangée défile.
+        rangee.when(self.sources.len() > 4, |d| d.overflow_x_scroll()).children(
             self.sources.iter().enumerate().map(|(i, source)| {
                 let choisie = i == self.choisie;
                 let image = match &source.vignette {
@@ -166,12 +297,15 @@ impl LancerPartage {
                         .rounded(jetons::RAYON_LIGNE)
                         .object_fit(ObjectFit::Cover)
                         .into_any_element(),
+                    Vignette::Capture(ecran) => {
+                        ecran.element(jetons::RAYON_LIGNE).into_any_element()
+                    }
                     Vignette::Lignes => {
                         div().size_full().p(e(3.)).child(lignes(e(1.), cx)).into_any_element()
                     }
                 };
                 Button::new(("source", i))
-                    .accessibility_label(source.nom)
+                    .accessibility_label(source.nom.clone())
                     .selected(choisie)
                     .group("source")
                     .flex()
@@ -179,7 +313,10 @@ impl LancerPartage {
                     .items_stretch()
                     .justify_start()
                     .flex_1()
-                    .min_w_0()
+                    .map(|b| match self.sources.len() > 4 {
+                        true => b.min_w(e(35.)),
+                        false => b.min_w_0().max_w(e(37.)),
+                    })
                     .rounded(jetons::RAYON_LIGNE)
                     .cursor_pointer()
                     .focus_visible(|s| s.bg(c.b3).shadow(focus.clone()))
@@ -204,7 +341,7 @@ impl LancerPartage {
                                     d.text_color(c.secondaire)
                                 }
                             })
-                            .child(source.nom),
+                            .child(source.nom.clone()),
                     )
                     .on_click(cx.listener(move |vue, _, _, cx| {
                         vue.choisie = i;
@@ -219,33 +356,39 @@ impl LancerPartage {
         let vue = cx.entity();
         let titre = |texte| div().mb(e(2.)).font_weight(FontWeight::SEMIBOLD).child(texte);
         let filet = || div().flex_none().h(px(1.)).bg(c.filet);
-        let interrupteur =
-            |id, nom: &'static str, detail: &'static str, actif, changer: fn(&mut Self, bool)| {
-                let vue = vue.clone();
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(e(4.))
-                    .min_h(e(15.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(nom))
-                            .child(
-                                div()
-                                    .taille(jetons::TEXTE_SECONDAIRE)
-                                    .text_color(c.secondaire)
-                                    .child(detail),
-                            ),
-                    )
-                    .child(Interrupteur::new(id, nom, actif).on_change(move |v, _, cx| {
+        let interrupteur = |id,
+                            nom: &'static str,
+                            detail: &'static str,
+                            actif,
+                            fige,
+                            changer: fn(&mut Self, bool)| {
+            let vue = vue.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap(e(4.))
+                .min_h(e(15.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(nom))
+                        .child(
+                            div()
+                                .taille(jetons::TEXTE_SECONDAIRE)
+                                .text_color(c.secondaire)
+                                .child(detail),
+                        ),
+                )
+                .child(Interrupteur::new(id, nom, actif).desactive(fige).on_change(
+                    move |v, _, cx| {
                         vue.update(cx, |vue, cx| {
                             changer(vue, v);
                             cx.notify();
                         })
-                    }))
-            };
+                    },
+                ))
+        };
         let segmente =
             |id: &'static str, choix: [&'static str; 2], haut, changer: fn(&mut Self, bool)| {
                 let vue = vue.clone();
@@ -258,6 +401,10 @@ impl LancerPartage {
             };
         let encodage = if self.logiciel {
             ("warning", c.voix, "Encodé par le processeur : le jeu peut ralentir".to_string())
+        } else if self.reel && !en_cours {
+            // Le partage dira lequel a vraiment servi.
+            let texte = format!("Carte graphique si possible, environ {} Mb/s", self.debit());
+            ("graphics-card", c.secondaire, texte)
         } else {
             let texte = format!("Encodé par la carte graphique, environ {} Mb/s", self.debit());
             ("graphics-card", c.secondaire, texte)
@@ -270,14 +417,21 @@ impl LancerPartage {
             .child(titre("Images par seconde").mt(e(5.)))
             .child(segmente("cadence", ["30", "60"], self.fluide, |v, b| v.fluide = b))
             .child(filet().mt(e(6.)).mb(e(3.)))
-            .child(interrupteur("son", "Son du jeu", "Part avec l'image", self.son, |v, b| {
-                v.son = b
-            }))
+            .child(interrupteur(
+                "son",
+                "Son du jeu",
+                "Part avec l'image",
+                self.son,
+                false,
+                |v, b| v.son = b,
+            ))
             .child(interrupteur(
                 "sans-voix",
                 "Sans vos voix",
                 "Personne ne s'entend en double",
                 self.sans_voix,
+                // Les voix ne partent jamais dans un partage.
+                self.reel,
                 |v, b| v.sans_voix = b,
             ))
             .child(filet().mt(e(3.)).mb(e(5.)))
@@ -291,13 +445,12 @@ impl LancerPartage {
                     .child(icone(encodage.0, encodage.1))
                     .child(div().flex_1().min_w_0().child(encodage.2)),
             )
-            .child(self.actions(en_cours).mt_auto().pt(e(6.)))
+            .child(self.actions(en_cours, cx).mt_auto().pt(e(6.)))
     }
 
-    fn actions(&self, en_cours: bool) -> Div {
+    fn actions(&self, en_cours: bool, cx: &mut Context<Self>) -> Div {
         let modale = self.modale.clone();
         let annuler = modale.clone();
-        let etat = self.etat.clone();
         let fermer = |modale: &Entity<EtatModale>, window: &mut Window, cx: &mut App| {
             modale.update(cx, |m, cx| m.fermer(window, cx));
         };
@@ -317,12 +470,22 @@ impl LancerPartage {
                         .on_click(move |_, window, cx| fermer(&annuler, window, cx)),
                 ),
             )
-            .child(div().flex().flex_col().flex_1().child(principal.grand().on_click(
-                move |_, window, cx| {
-                    etat.update(cx, |etat, cx| partager(etat, !en_cours, cx));
+            .child(div().flex().flex_col().flex_1().child(principal.grand().on_click(cx.listener(
+                move |vue, _, window, cx| {
+                    let demande = vue.demande();
+                    let (haut, fluide, son) = (vue.haute, vue.fluide, vue.son);
+                    if vue.reel && !en_cours {
+                        modifier(cx, |p| {
+                            (p.partage_haut, p.partage_fluide, p.partage_son) = (haut, fluide, son)
+                        });
+                    }
+                    vue.etat.update(cx, |etat, cx| match en_cours {
+                        true => etat.arreter_partage(cx),
+                        false => etat.partager(demande, cx),
+                    });
                     fermer(&modale, window, cx);
                 },
-            )))
+            ))))
     }
 }
 
@@ -355,7 +518,8 @@ impl Render for LancerPartage {
         let en_cours = self.etat.read(cx).appel.partage;
         let titre = if en_cours { "Tu partages ton écran" } else { "Partager ton écran" };
         // Sans vignettes, l'aperçu prend aussi leur place.
-        let avec_vignettes = self.variante == Variante::Vignettes && !self.sources.is_empty();
+        let avec_vignettes =
+            !self.cherche && self.variante == Variante::Vignettes && !self.sources.is_empty();
         let apercu = self.apercu(if avec_vignettes { hauteur } else { hauteur + e(33.) }, cx);
         let vignettes = avec_vignettes.then(|| self.vignettes(cx));
         let reglages = self.reglages(en_cours, cx);

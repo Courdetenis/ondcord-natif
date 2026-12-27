@@ -14,7 +14,7 @@ use crate::{
     appel::{self, Phase},
     branchement,
     composants::*,
-    ecrans,
+    ecrans::{self, partage::PetitLecteur},
     etat::{Ecran, Etat, PageReglages, Superposition, icone_salon, image_serveur, statut},
     exemple,
     jetons::{self, e},
@@ -27,6 +27,7 @@ pub struct Application {
     /// Vue de l'écran courant : une seule vit à la fois.
     courante: Option<(Ecran, AnyView)>,
     superposee: Option<(Superposition, AnyView)>,
+    petit: Option<Entity<PetitLecteur>>,
 }
 
 /// Ouvre l'application sur la session gardée, ou sur l'écran de connexion.
@@ -108,6 +109,7 @@ impl Application {
             vue.etat.update(cx, |etat, cx| {
                 etat.fenetre_active = active;
                 etat.accorder_lecture(cx);
+                etat.accorder_videos();
             });
             branchement::marquer_lu(&vue.etat, cx);
         };
@@ -127,7 +129,7 @@ impl Application {
             cx.notify();
         })
         .detach();
-        Self { etat, courante: None, superposee: None }
+        Self { etat, courante: None, superposee: None, petit: None }
     }
 
     /// Crée la vue de l'écran s'il vient de changer.
@@ -141,6 +143,19 @@ impl Application {
         let vue = ecrans::vue(ecran, &self.etat, window, cx);
         self.courante = Some((ecran, vue.clone()));
         vue
+    }
+
+    fn petit(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<PetitLecteur>> {
+        let voulu = self.etat.read(cx).petit;
+        if self.petit.as_ref().map(|p| p.read(cx).partage) != voulu {
+            let etat = self.etat.clone();
+            self.petit = voulu.map(|v| cx.new(|cx| PetitLecteur::new(etat, v, window, cx)));
+        }
+        self.petit.clone()
     }
 
     fn superposition(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyView> {
@@ -513,6 +528,9 @@ impl Render for Application {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ecran = self.etat.read(cx).ecran;
         let c = couleurs(cx);
+        // La vue qui part vit jusqu'au bout : celle qui arrive reprend sa vidéo sans trou.
+        let _partante = self.petit.clone();
+        let petit = self.petit(window, cx);
         let vue = self.vue(window, cx);
         let superposee = self.superposition(window, cx);
         let rail = ecrans::avec_rail(ecran).then(|| self.rail(cx).into_any_element());
@@ -535,6 +553,8 @@ impl Render for Application {
                     .children(colonne)
                     .child(div().flex_1().min_w_0().h_full().child(vue)),
             )
+            // Au-dessus du champ d'écriture et de la barre d'appel.
+            .children(petit.map(|p| div().absolute().right(e(5.)).bottom(e(22.)).child(p)))
             .children(superposee)
             .children(bords(window))
     }

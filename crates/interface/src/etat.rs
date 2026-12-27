@@ -2,10 +2,14 @@
 //!
 //! Rempli par le serveur ([`crate::branchement`]), ou par [`crate::exemple`] pour les photos.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use client_reseau::{Client, Liaison};
-use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Task, Window};
+use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Task, WeakEntity, Window};
+use media_api::InfosEncodeur;
 use protocole::{
     Bonhomme, ConversationPrivee, Decor, EtatRelation, GenreSalon, Horodatage, IdFichier, IdSalon,
     IdServeur, IdUtilisateur, ImageServeur, Membre, ModificationProfil, Presence, Relation, Role,
@@ -15,6 +19,7 @@ use protocole::{
 use crate::{
     appel::{Ligne, Phase},
     composants::{EtatAppel, Statut},
+    images::{Cle, VueVideo},
     photos::Photo,
 };
 
@@ -134,6 +139,13 @@ pub struct Etat {
     pub(crate) photos: HashMap<IdFichier, Option<Photo>>,
     /// Les soundboards de tous les serveurs, dans l'ordre des pads.
     pub(crate) sons: Vec<Son>,
+    /// Les vidéos à l'écran, et les partages que j'ai rendus muets.
+    pub(crate) regards: HashMap<Cle, WeakEntity<VueVideo>>,
+    pub(crate) partages_muets: HashSet<IdUtilisateur>,
+    /// Le partage qui flotte en petit pendant qu'on regarde autre chose.
+    pub(crate) petit: Option<(IdSalon, IdUtilisateur)>,
+    /// Celui de mon partage en cours.
+    pub(crate) encodeur: Option<InfosEncodeur>,
 }
 
 impl Etat {
@@ -165,6 +177,10 @@ impl Etat {
             avatars: salon::Avatars::default(),
             photos: HashMap::new(),
             sons: Vec::new(),
+            regards: HashMap::new(),
+            partages_muets: HashSet::new(),
+            petit: None,
+            encodeur: None,
         }
     }
 
@@ -186,6 +202,9 @@ impl Etat {
             && self.client.is_none()
         {
             self.non_lus.retain(|(salon, _)| *salon != id);
+        }
+        if let Ecran::Partage(..) = ecran {
+            self.petit = None;
         }
         self.ecran = ecran;
         self.superposition = None;
@@ -257,8 +276,7 @@ impl Etat {
 
     pub fn raccrocher(&mut self, cx: &mut Context<Self>) {
         self.quitter_ligne();
-        self.vocal = None;
-        (self.appel.camera, self.appel.partage) = (false, false);
+        (self.vocal, self.petit) = (None, None);
         if matches!(self.ecran, Ecran::Vocal(_) | Ecran::Partage(..)) {
             let ecran = self.accueil();
             self.aller(ecran, cx);

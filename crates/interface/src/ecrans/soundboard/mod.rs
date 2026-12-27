@@ -329,6 +329,8 @@ mod tests {
         }
     }
 
+    impl crate::images::Moteur for Moteur {}
+
     fn recu(id: i64, nom: &str, icone: &str) -> protocole::Son {
         protocole::Son {
             id: IdSon(id),

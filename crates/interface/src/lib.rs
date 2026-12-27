@@ -15,6 +15,7 @@ pub mod etat;
 mod exemple;
 #[cfg(test)]
 mod faux_serveur;
+mod images;
 pub mod jetons;
 pub mod markdown;
 mod photos;

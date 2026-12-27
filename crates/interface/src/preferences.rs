@@ -40,6 +40,13 @@ pub(crate) struct Preferences {
     pub animations_reduites: Option<bool>,
     /// Personnes coupées pour moi seul.
     pub muets: BTreeSet<i64>,
+    /// Identifiant de la caméra ; absent : la première.
+    pub camera: Option<String>,
+    pub camera_coupee: bool,
+    /// Derniers choix de la fenêtre de partage : 1080p, 60 images par seconde, son du jeu.
+    pub partage_haut: bool,
+    pub partage_fluide: bool,
+    pub partage_son: bool,
 }
 
 impl Default for Preferences {
@@ -58,6 +65,11 @@ impl Default for Preferences {
             personnes: BTreeMap::new(),
             animations_reduites: None,
             muets: BTreeSet::new(),
+            camera: None,
+            camera_coupee: true,
+            partage_haut: true,
+            partage_fluide: true,
+            partage_son: true,
         }
     }
 }
