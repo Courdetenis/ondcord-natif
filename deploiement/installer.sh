@@ -13,12 +13,44 @@ arret() { printf '\nARRÊT : %s\n' "$*" >&2; exit 1; }
 demander() {
   local reponse
   while true; do
-    if [[ ${4:-} == cache ]]; then read -rsp "$2 : " reponse; echo; else read -rp "$2 : " reponse; fi
+    if [[ ${4:-} == cache ]]; then IFS= read -rsp "$2 : " reponse; echo; else IFS= read -rp "$2 : " reponse; fi
     if [[ $reponse =~ ^$3$ ]]; then printf -v "$1" %s "$reponse"; return; fi
     echo "  Réponse non valide, recommence."
   done
 }
 lire_env() { [[ -f $cible/.env ]] && sed -n "s/^$1=//p" "$cible/.env" | tail -1 || true; }
+
+# Fichiers livrés avec le prototype, avant que .livre ne garde une copie de chacun.
+prototype=" fe44fb1e73ba793881ea601bf17ddbb5b66411f4e0968fe6349a4371cb23ff7f \
+7f1f71a3434f49ee688e7a653951d13a2b753689b545e9171fc2d420fb30309a \
+b2d245b7537e869dc09a6a483aa58e83e816191ae7f304470a24749a25876c91 \
+72fe35b8afb13d3aca5c1857f82737a441ecc1b7d8eb3eea13f4345c852fb53a \
+bb08c7303d1e55882c5feb5cf361c77906a291f6471f38da4bcfcd96ded6d98e \
+ce49e51210cb079b71e612c979cc15906948d4f66cf51eacf2b43b805f9a7f1d \
+e9832e4efa3df9d42622a97c704103ff09abeba80242256e6e6bcfb01b6ec0ab "
+# Vrai si la personne a changé ce fichier depuis qu'il a été livré.
+modifie() {
+  [[ -f $cible/$1 ]] && ! cmp -s "$cible/$1" "$cible/.livre/$1" &&
+    [[ $prototype != *" $(sha256sum <"$cible/$1" | cut -d' ' -f1) "* ]]
+}
+# Pose un fichier de réglages sans jamais écraser ce que la personne a changé.
+poser() {
+  if ! modifie "$1" || cmp -s "$cible/$1" "$source_/$1"; then
+    install -m 644 "$source_/$1" "$cible/$1"
+    rm -f "$cible/$1.nouveau"
+  elif [[ $1 == compose.yaml ]]; then
+    # Celui-ci doit suivre la version du serveur.
+    local ancien="$1.ancien-$(date +%Y%m%d-%H%M%S)"
+    mv "$cible/$1" "$cible/$ancien"
+    install -m 644 "$source_/$1" "$cible/$1"
+    remarques+=("compose.yaml est remplacé. Tes changements sont dans $ancien : remets-les dans un fichier à part, ajouté à COMPOSE_FILE dans .env.")
+  else
+    install -m 644 "$source_/$1" "$cible/$1.nouveau"
+    remarques+=("$1 : tes changements sont gardés. La nouvelle version est à côté, dans $1.nouveau.")
+  fi
+  install -m 644 "$source_/$1" "$cible/.livre/$1"
+}
+remarques=()
 
 [[ $EUID == 0 ]] || arret "lance : sudo bash installer.sh"
 [[ $(uname -m) == x86_64 ]] || arret "ce serveur est prévu pour un processeur Intel ou AMD 64 bits"
@@ -67,7 +99,7 @@ echo "Serveur : https://$api"
 dire "Ports"
 if [[ -z $(docker ps -q --filter label=com.docker.compose.project=ondcord) ]]; then
   ports=(7880 7881 7882 8080)
-  if [[ $profil == caddy ]]; then ports+=(80 443); fi
+  if [[ $profil == *caddy* ]]; then ports+=(80 443); fi
   for port in "${ports[@]}"; do
     if ss -Hlntu | awk '{print $5}' | grep -qE ":$port$"; then
       ss -Hlntup | grep -E ":$port " >&2 || true
@@ -87,17 +119,26 @@ fi
 image=$(gzip -dc "$source_/image.tar.gz" | docker load | sed -n 's/^Loaded image: //p' | tail -1)
 [[ -n $image ]] || arret "image.tar.gz est illisible : recopie le paquet"
 if [[ $source_ != "$cible" ]]; then
-  install -m 644 "$source_"/{compose.yaml,livekit.yaml,Caddyfile} "$cible/"
+  install -d -m 700 "$cible/.livre"
+  for fichier in compose.yaml livekit.yaml Caddyfile; do poser "$fichier"; done
   install -m 755 "$source_/diagnostic.sh" "$cible/"
 fi
 install -d -o 10001 -g 10001 -m 700 "$cible/donnees"
-rm -f "$cible/compose.prototype.yaml"
+if modifie compose.prototype.yaml; then
+  remarques+=("compose.prototype.yaml ne sert plus. Tu l'avais changé : il reste là, à toi de voir.")
+else
+  rm -f "$cible/compose.prototype.yaml"
+fi
+# Un fichier ajouté à la main reste.
+compose=:$(lire_env COMPOSE_FILE):
+compose=${compose/:compose.prototype.yaml:/:}
+compose=${compose#:} compose=${compose%:}
 secret=$(lire_env LIVEKIT_SECRET)
 # Ce que tu as ajouté toi-même, et le code du logiciel d'essais, restent.
 connues='COMPOSE_FILE|COMPOSE_PROFILES|ONDCORD_IMAGE|DOMAINE_API|DOMAINE_VOIX|LIVEKIT_SECRET|TUNNEL_TOKEN'
 autres=$([[ -f $cible/.env ]] && grep -vE "^($connues)=|^$" "$cible/.env" || true)
 cat >"$cible/.env.nouveau" <<FIN
-COMPOSE_FILE=compose.yaml
+COMPOSE_FILE=${compose:-compose.yaml}
 COMPOSE_PROFILES=$profil
 ONDCORD_IMAGE=$image
 DOMAINE_API=$api
@@ -171,7 +212,7 @@ Sur la box, redirige vers ${locale:-le NAS} :
    7881 en TCP
    7882 en UDP
 FIN
-if [[ $profil == caddy ]]; then printf '   80 en TCP\n   443 en TCP\n'; fi
+if [[ $profil == *caddy* ]]; then printf '   80 en TCP\n   443 en TCP\n'; fi
 cat <<FIN
 
 Dans OndCord, sur ton PC :
@@ -184,3 +225,7 @@ $([[ -z $(lire_env ONDCORD_CODE_ACCES) ]] || printf '\nLogiciel d'"'"'essais, co
 Une fois la box réglée, contrôle avec l'adresse IPv4 publique de la box :
    cd $cible && sudo ./diagnostic.sh ADRESSE_IPV4
 FIN
+if ((${#remarques[@]})); then
+  dire "À regarder dans $cible"
+  printf -- '- %s\n' "${remarques[@]}"
+fi

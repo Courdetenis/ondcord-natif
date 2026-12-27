@@ -28,6 +28,7 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 | 26/12/2026 | Tout le design passe avant la partie technique | demande d'Alexis |
 | 26/12/2026 | L'ambiance d'un serveur s'applique quand on regarde ce serveur ; ailleurs, celle de la personne | la création d'un serveur choisit une ambiance, aucune maquette ne dit où elle sert |
 | 26/12/2026 | L'application dessine sa barre de titre et ses bords sur les deux systèmes | maquettes |
+| 27/12/2026 | Le vocal passe par la chaîne maison dans les deux profils, plus par `PlatformAudio` ; « Casque » garde l'anti-écho standard | `PlatformAudio` ne donne ni volume par personne, ni niveaux, ni moyen de mixer la soundboard |
 
 ## À trancher par Alexis
 

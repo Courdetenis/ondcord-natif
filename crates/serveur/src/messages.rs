@@ -171,7 +171,7 @@ pub async fn envoyer(
         Some(_) => return refus(CodeErreur::Invalide, "Cette clé sert déjà dans un autre salon."),
         None => {}
     }
-    etat.limites.compter(format!("message {}", moi.id), 30, Duration::from_secs(10))?;
+    etat.limites_membres.compter(format!("message {}", moi.id), 30, Duration::from_secs(10))?;
     if let Some(reponse) = demande.reponse_a
         && !existe(&mut a, "SELECT 1 FROM messages WHERE id = ? AND salon = ?", &[reponse.0, salon])
             .await?
@@ -285,7 +285,7 @@ pub async fn reagir(
     if symbole.is_empty() || symbole.len() > 64 || symbole.contains(char::is_control) {
         return refus(CodeErreur::Invalide, "Cette réaction n'est pas valable.");
     }
-    etat.limites.compter(format!("reaction {}", moi.id), 60, Duration::from_secs(10))?;
+    etat.limites_membres.compter(format!("reaction {}", moi.id), 60, Duration::from_secs(10))?;
     let mut a = etat.base.ecrire().await?;
     exiger_message(&mut a, id, moi).await?;
     let autres: i64 = sqlx::query_scalar(
@@ -402,7 +402,7 @@ pub async fn rechercher(
     if texte.is_empty() || texte.chars().count() > 200 {
         return refus(CodeErreur::Invalide, "Écris de 1 à 200 caractères à chercher.");
     }
-    etat.limites.compter(format!("recherche {}", moi.id), 30, Duration::from_secs(10))?;
+    etat.limites_membres.compter(format!("recherche {}", moi.id), 30, Duration::from_secs(10))?;
     let mut cx = etat.base.lire().await?;
     let trouves: Vec<sqlx::types::Json<Message>> = sqlx::query_scalar(
         "SELECT json FROM messages_json WHERE id IN (

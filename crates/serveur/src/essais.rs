@@ -90,6 +90,7 @@ impl Essai {
         let donnees = std::env::temp_dir().join(format!("ondcord-essai-{alea}"));
         let mut reglages = Reglages::lire(variable).unwrap();
         reglages.donnees = donnees.clone();
+        reglages.libre_min = 0;
         let etat = Etat::ouvrir(reglages).await.unwrap();
         Self { routes: application(etat.clone()).unwrap(), etat, donnees }
     }
@@ -1230,6 +1231,12 @@ async fn fichiers() {
     let mut geante = std::io::Cursor::new(Vec::new());
     image::RgbImage::new(12_001, 1).write_to(&mut geante, image::ImageFormat::Png).unwrap();
     refuse(envoyer("a.png", geante.into_inner()).await, CodeErreur::FormatRefuse);
+    let mut etendu = Vec::new();
+    let mut encodeur = gif::Encoder::new(&mut etendu, 12_001, 1, &[0; 6]).unwrap();
+    let pixel = gif::Frame::from_indexed_pixels(1, 1, vec![0], None);
+    encodeur.write_frame(&pixel).unwrap();
+    drop(encodeur);
+    refuse(envoyer("a.gif", etendu).await, CodeErreur::FormatRefuse);
     refuse(envoyer("a", vec![0; 25 * 1024 * 1024 + 1]).await, CodeErreur::TropGros);
     refuse(envoyer("a", vec![]).await, CodeErreur::Invalide);
     let page: PieceJointe = lu(envoyer("a.html", b"<html>".to_vec()).await);
@@ -1338,6 +1345,151 @@ fn enumerations_en_texte() {
     assert_eq!(texte(&Role::Proprietaire).unwrap(), "proprietaire");
     assert_eq!(texte(&Presence::HorsLigne).unwrap(), "hors_ligne");
     assert_eq!(texte(&EtatRelation::DemandeEnvoyee).unwrap(), "demande_envoyee");
+}
+
+impl Essai {
+    /// Une requête sans session, vue comme venant de cette adresse.
+    async fn depuis(&self, ip: &str, methode: &str, chemin: &str, corps: Value) -> Reponse {
+        let requete = Request::builder()
+            .method(methode)
+            .uri(format!("/api/v1{chemin}"))
+            .header("x-forwarded-for", ip)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(corps.to_string()))
+            .unwrap();
+        let reponse = self.routes.clone().oneshot(requete).await.unwrap();
+        let statut = reponse.status();
+        let octets = axum::body::to_bytes(reponse.into_body(), usize::MAX).await.unwrap();
+        (statut, serde_json::from_slice(&octets).unwrap_or(Value::Null))
+    }
+}
+
+#[tokio::test]
+async fn bonjour_en_attente_par_adresse() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let e = Essai::nouveau().await;
+    let adresse = e.adresse().await;
+    let ouvrir = async |ip: &str| {
+        let mut demande = adresse.as_str().into_client_request().unwrap();
+        demande.headers_mut().insert("x-forwarded-for", ip.parse().unwrap());
+        tokio_tungstenite::connect_async(demande).await.map(|(prise, _)| prise)
+    };
+    let mut muettes = Vec::new();
+    for _ in 0..10 {
+        muettes.push(ouvrir("192.0.2.1").await.unwrap());
+    }
+    assert!(ouvrir("192.0.2.1").await.is_err());
+    assert!(ouvrir("192.0.2.2").await.is_ok());
+    // Une connexion fermée rend sa place.
+    muettes.pop().unwrap().close(None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(ouvrir("192.0.2.1").await.is_ok());
+}
+
+#[tokio::test]
+async fn codes_d_invitation() {
+    let e = Essai::nouveau().await;
+    let (chef, bob, carl) =
+        (e.personne("chef").await, e.personne("bob").await, e.personne("carl").await);
+    let (serveur, _, _) = e.serveur(&chef).await;
+    e.inviter(&chef, serveur, &bob).await;
+    e.inviter(&chef, serveur, &carl).await;
+    let chemin = format!("/serveurs/{serveur}/invitations");
+    let demande = json!({"utilisations": null, "duree_s": null});
+    let du_chef: Invitation = lu(e.faire(&chef, "POST", &chemin, demande.clone()).await);
+    let de_carl: Invitation = lu(e.faire(&carl, "POST", &chemin, demande.clone()).await);
+    // Un simple membre ne voit que les siens.
+    let vus: Vec<Invitation> = e.lire(&carl, &chemin).await;
+    assert_eq!(vus.iter().map(|i| &i.code).collect::<Vec<_>>(), [&de_carl.code]);
+    assert!(e.lire::<Vec<Invitation>>(&bob, &chemin).await.is_empty());
+    assert_eq!(e.lire::<Vec<Invitation>>(&chef, &chemin).await.len(), 2);
+
+    // Partir de soi-même ne touche pas aux codes.
+    reussi(
+        e.faire(&carl, "DELETE", &format!("/serveurs/{serveur}/membres/{}", carl.id), Value::Null)
+            .await,
+    );
+    assert_eq!(e.lire::<Vec<Invitation>>(&chef, &chemin).await.len(), 2);
+    // Une exclusion les ferme tous.
+    reussi(
+        e.faire(&chef, "DELETE", &format!("/serveurs/{serveur}/membres/{}", bob.id), Value::Null)
+            .await,
+    );
+    for code in [&du_chef.code, &de_carl.code] {
+        let retour = e.faire(&bob, "POST", &format!("/invitations/{code}"), Value::Null).await;
+        refuse(retour, CodeErreur::InvitationInvalide);
+    }
+}
+
+#[tokio::test]
+async fn place_des_fichiers() {
+    let e = Essai::nouveau().await;
+    let alice = e.personne("alice").await;
+    let envoyer = async |essai: &Essai, octets: &[u8]| -> Reponse {
+        let envoi = essai.brut(Method::POST, "/fichiers?nom=a", &alice.jeton, octets.to_vec());
+        let (statut, corps) = envoi.await;
+        (statut, serde_json::from_slice(&corps).unwrap())
+    };
+    let mut a = e.etat.base.ecrire().await.unwrap();
+    for sql in [
+        "INSERT INTO fichiers (empreinte, type_mime, octets) VALUES ('gros', 'x', 2147483638)",
+        "INSERT INTO envois SELECT 'gros', id, 'gros', 0 FROM utilisateurs",
+    ] {
+        sqlx::query(sql).execute(&mut *a).await.unwrap();
+    }
+    a.valider().await.unwrap();
+    // Dix octets de reste, et renvoyer le même fichier ne compte pas deux fois.
+    reussi(envoyer(&e, b"0123456789").await);
+    reussi(envoyer(&e, b"0123456789").await);
+    refuse(envoyer(&e, b"x").await, CodeErreur::TropGros);
+
+    // Disque presque plein : refus avant de recevoir quoi que ce soit.
+    let mut reglages = Reglages::lire(variable).unwrap();
+    assert_eq!(reglages.libre_min, 5 * 1024 * 1024 * 1024);
+    reglages.donnees = e.donnees.clone();
+    reglages.libre_min = u64::MAX;
+    let etat = Etat::ouvrir(reglages).await.unwrap();
+    let plein =
+        Essai { routes: application(etat.clone()).unwrap(), etat, donnees: e.donnees.join("x") };
+    refuse(envoyer(&plein, b"0123456789").await, CodeErreur::TropGros);
+}
+
+/// Les échecs des autres ne ferment pas la porte à qui est déjà venu de cette adresse.
+#[tokio::test]
+async fn compte_attaque() {
+    let e = Essai::nouveau().await;
+    let mdp = crate::limites::hexa(&crate::limites::alea::<8>().unwrap());
+    let mut a = e.etat.base.ecrire().await.unwrap();
+    let hache = hacher_maintenant(mdp.as_bytes()).unwrap();
+    comptes::creer(&mut a, "alice", &hache, None).await.unwrap();
+    a.valider().await.unwrap();
+    let essai = async |ip: &str, mdp: &str| {
+        let corps = json!({"pseudo": "alice", "mot_de_passe": mdp});
+        e.depuis(ip, "POST", "/connexion", corps).await
+    };
+    reussi(essai("192.0.2.1", &mdp).await);
+    // Les /64 d'un même abonné comptent ensemble.
+    for i in 0..10 {
+        refuse(essai(&format!("2001:db8:0:{i}::1"), "faux").await, CodeErreur::IdentifiantsRefuses);
+    }
+    refuse(essai("2001:db8:0:99::1", "faux").await, CodeErreur::TropRapide);
+    for i in 0..90 {
+        let ip = format!("198.51.100.{}", i / 10);
+        refuse(essai(&ip, "faux").await, CodeErreur::IdentifiantsRefuses);
+    }
+    refuse(essai("203.0.113.1", &mdp).await, CodeErreur::TropRapide);
+    reussi(essai("192.0.2.1", &mdp).await);
+}
+
+#[tokio::test]
+async fn cinquante_comptes_au_plus() {
+    let e = Essai::nouveau().await;
+    let mut a = e.etat.base.ecrire().await.unwrap();
+    for i in 0..50 {
+        comptes::creer(&mut a, &format!("compte{i}"), "x", None).await.unwrap();
+    }
+    let refus = comptes::creer(&mut a, "de-trop", "x", None).await.unwrap_err();
+    assert_eq!(refus.0.code, CodeErreur::Interdit);
 }
 
 // ---------- De bout en bout, avec le vrai client ----------

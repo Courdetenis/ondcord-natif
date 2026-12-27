@@ -8,6 +8,7 @@ use crate::{
     base::dernier_numero,
     comptes::{self, Moi},
     echec::{Echec, Resultat, echec},
+    limites::Ip,
     messages, vocal,
 };
 use axum::{
@@ -29,6 +30,8 @@ use tokio::{sync::broadcast::error::RecvError, time::timeout};
 const TRAME_MAX: usize = 8 * 1024;
 const ACTIVITE_MAX: usize = 128;
 const CONNEXIONS_PAR_PERSONNE: u32 = 10;
+const ATTENTES_MAX: usize = 200;
+const ATTENTES_PAR_ADRESSE: usize = 10;
 const ATTENTE_BONJOUR: Duration = Duration::from_secs(10);
 /// Au-delà, le client ne lit plus : il reprendra plus tard.
 const ATTENTE_ENVOI: Duration = Duration::from_secs(20);
@@ -40,14 +43,45 @@ const PAR_LECTURE: i64 = 200;
 /// Diffusé en mémoire : à qui, et le message prêt à envoyer.
 pub type Diffusion = Arc<(Vec<i64>, String)>;
 
-pub async fn ouvrir(State(etat): App, demande: WebSocketUpgrade) -> Resultat<Response> {
-    let place = etat.attentes.clone().try_acquire_owned().map_err(|_| {
-        echec(CodeErreur::TropRapide, "Trop de connexions en attente. Réessaie dans un instant.")
-    })?;
+/// Une connexion qui n'a pas encore dit bonjour : n'importe qui peut en ouvrir.
+struct Attente {
+    etat: Arc<Etat>,
+    ip: String,
+}
+
+impl Attente {
+    fn prendre(etat: &Arc<Etat>, ip: String) -> Resultat<Self> {
+        let mut attentes = etat.attentes.lock().unwrap_or_else(PoisonError::into_inner);
+        let siennes = attentes.iter().filter(|a| **a == ip).count();
+        if attentes.len() >= ATTENTES_MAX || siennes >= ATTENTES_PAR_ADRESSE {
+            return Err(echec(
+                CodeErreur::TropRapide,
+                "Trop de connexions en attente. Réessaie dans un instant.",
+            ));
+        }
+        attentes.push(ip.clone());
+        Ok(Self { etat: etat.clone(), ip })
+    }
+}
+
+impl Drop for Attente {
+    fn drop(&mut self) {
+        let mut attentes = self.etat.attentes.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(rang) = attentes.iter().position(|a| *a == self.ip) {
+            attentes.swap_remove(rang);
+        }
+    }
+}
+
+pub async fn ouvrir(State(etat): App, Ip(ip): Ip, demande: WebSocketUpgrade) -> Resultat<Response> {
+    let attente = Attente::prendre(&etat, ip)?;
     Ok(demande.max_message_size(TRAME_MAX).max_frame_size(TRAME_MAX).on_upgrade(
         async move |mut prise| {
             let accueil = timeout(ATTENTE_BONJOUR, accueillir(&etat, &mut prise)).await;
-            drop(place);
+            if let Ok(Ok(Some((moi, _)))) = &accueil {
+                etat.retenir_adresse(moi.id, &attente.ip);
+            }
+            drop(attente);
             let fin = match accueil {
                 Ok(Ok(Some((moi, dernier)))) => suivre(&etat, &mut prise, moi, dernier).await,
                 Ok(Ok(None)) | Err(_) => Ok(()),
@@ -196,7 +230,7 @@ async fn suivre(
                 match trame {
                     Some(Ok(Trame::Text(trame))) => {
                         let cle = format!("direct {}", moi.session);
-                        etat.limites.compter(cle, 100, Duration::from_secs(10))?;
+                        etat.limites_membres.compter(cle, 100, Duration::from_secs(10))?;
                         let message = serde_json::from_str(&trame).map_err(|_| illisible())?;
                         if let Err(Echec(erreur)) = traiter(etat, moi, message).await
                             && !envoyer(prise, &MessageServeur::Erreur { erreur }).await

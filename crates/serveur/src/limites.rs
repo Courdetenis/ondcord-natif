@@ -42,8 +42,8 @@ impl Ip {
             .and_then(|v| v.rsplit(',').next())
             .and_then(|v| v.trim().parse::<IpAddr>().ok());
         match adresse {
-            // Un abonné IPv6 reçoit tout un /64.
-            Some(IpAddr::V6(v6)) => format!("{:x?}", &v6.segments()[..4]),
+            // Un abonné IPv6 reçoit souvent plusieurs /64, au plus un /48.
+            Some(IpAddr::V6(v6)) => format!("{:x?}", &v6.segments()[..3]),
             Some(v4) => v4.to_string(),
             None => "locale".into(),
         }
@@ -68,13 +68,18 @@ impl Limites {
         if compteurs.len() >= COMPTEURS_MAX {
             compteurs.retain(|_, (fin, _)| *fin > maintenant);
         }
-        let plein = compteurs.len() >= COMPTEURS_MAX && !compteurs.contains_key(&cle);
+        if compteurs.len() >= COMPTEURS_MAX && !compteurs.contains_key(&cle) {
+            return refus(
+                CodeErreur::TropRapide,
+                "Le serveur est occupé. Réessaie dans un instant.",
+            );
+        }
         let nouveau = (maintenant + fenetre, 0);
         let compteur = compteurs.entry(cle).or_insert(nouveau);
         if compteur.0 <= maintenant {
             *compteur = nouveau;
         }
-        if plein || compteur.1 >= max {
+        if compteur.1 >= max {
             let minutes = (compteur.0 - maintenant).as_secs() / 60 + 1;
             return refus(
                 CodeErreur::TropRapide,
@@ -165,6 +170,18 @@ mod tests {
     }
 
     #[test]
+    fn table_pleine() {
+        let limites = Limites::default();
+        let minute = Duration::from_secs(60);
+        for i in 0..COMPTEURS_MAX {
+            assert!(limites.compter(i.to_string(), 2, minute).is_ok());
+        }
+        assert!(limites.compter("nouveau".into(), 2, minute).is_err());
+        assert!(limites.compter("0".into(), 2, minute).is_ok());
+        assert_eq!(limites.0.lock().unwrap().len(), COMPTEURS_MAX);
+    }
+
+    #[test]
     fn adresse_du_client() {
         let lue = |valeurs: &[&str]| {
             let mut entetes = HeaderMap::new();
@@ -176,7 +193,8 @@ mod tests {
         assert_eq!(lue(&["1.1.1.1, 2.2.2.2"]), "2.2.2.2");
         assert_eq!(lue(&["1.1.1.1", "3.3.3.3"]), "3.3.3.3");
         assert_eq!(lue(&["2001:db8::1"]), lue(&["2001:db8::ffff:2"]));
-        assert_ne!(lue(&["2001:db8::1"]), lue(&["2001:db8:0:1::1"]));
+        assert_eq!(lue(&["2001:db8::1"]), lue(&["2001:db8:0:1::1"]));
+        assert_ne!(lue(&["2001:db8::1"]), lue(&["2001:db8:1::1"]));
         assert_eq!(lue(&["pas une adresse"]), "locale");
     }
 }
