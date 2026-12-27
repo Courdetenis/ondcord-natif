@@ -11,4 +11,15 @@ workspace = true
 [dependencies]
 
 [target.'cfg(target_os = "linux")'.dependencies]
+anyhow.workspace = true
+ashpd = { workspace = true, features = ["screencast"] }
+async-channel = "2.5"
+futures-lite = "2.7"
+glow = "0.18"
+khronos-egl = { version = "6.0", features = ["dynamic"] }
+libc = "0.2"
+# Pour libwebrtc.a, dont les `pw_*` prennent la place de ceux de libpipewire : voir `pw.rs`.
+livekit.workspace = true
 media-api.workspace = true
+pipewire = { workspace = true, features = ["v0_3_65"] }
+tracing.workspace = true
