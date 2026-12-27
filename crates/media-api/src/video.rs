@@ -32,6 +32,27 @@ pub struct ReglagesCapture {
     pub hauteur_max: u32,
     pub images_par_seconde: u32,
     pub curseur: bool,
+    /// Rend des images en mémoire centrale, pour l'encodage logiciel. Sinon, elles restent dans la
+    /// carte graphique.
+    pub en_memoire: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Webcam {
+    /// Stable d'un démarrage à l'autre.
+    pub id: String,
+    pub nom: String,
+}
+
+/// Toujours en mémoire centrale, 720p à 30 images par seconde au plus.
+pub trait CaptureWebcam: Send {
+    fn lister(&self) -> Resultat<Vec<Webcam>>;
+    /// Peut attendre l'accord de la personne : ne pas appeler depuis le fil de l'interface.
+    ///
+    /// `None` : la première caméra. `recepteur` est appelé sur le fil de capture et ne doit pas bloquer.
+    fn demarrer(&mut self, webcam: Option<String>, recepteur: RecepteurImages) -> Resultat<()>;
+    /// Au retour, `recepteur` n'est plus appelé et le voyant de la caméra est éteint.
+    fn arreter(&mut self);
 }
 
 #[derive(Debug)]

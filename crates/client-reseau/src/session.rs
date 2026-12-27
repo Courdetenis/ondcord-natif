@@ -410,6 +410,17 @@ impl Interieur {
         }
     }
 
+    pub async fn apercu_gif(self: Arc<Self>, id: String) -> Result<Arc<[u8]>, Echec> {
+        let session = self.session()?;
+        let appel = Appel::new(Method::GET, &[&"gifs", &id, &"apercu"]).telecharge();
+        let octets = self
+            .avec_jeton(&session, async |jeton| {
+                self.http.envoyer(&session.base, Some(jeton), appel).await
+            })
+            .await?;
+        Ok(octets.into())
+    }
+
     // shortcut: rien ne limite la taille des fichiers gardés, à borner si un cache dépasse 1 Go.
     pub async fn fichier(self: Arc<Self>, id: IdFichier) -> Result<Arc<[u8]>, Echec> {
         // Devient un nom de fichier local.

@@ -59,6 +59,23 @@ pub struct PageMessages {
     pub reste_avant: bool,
 }
 
+/// Résultat de recherche. Le serveur interroge le service de GIF : personne d'autre ne voit qui cherche.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Gif {
+    /// Valable une heure après la recherche.
+    pub id: String,
+    pub description: String,
+    /// Taille de l'aperçu.
+    pub largeur: u32,
+    pub hauteur: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PageGifs {
+    pub gifs: Vec<Gif>,
+    pub reste_apres: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConversationPrivee {
     pub salon: IdSalon,

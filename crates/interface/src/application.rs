@@ -48,7 +48,7 @@ pub fn lancer() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1440.), px(900.)), cx)),
             window_min_size: Some(size(px(960.), px(600.))),
-            app_id: Some("ondcord".into()),
+            app_id: Some("fr.ondcord.OndCord".into()),
             // Une seule barre de titre : la nôtre.
             titlebar: Some(TitlebarOptions {
                 title: Some("OndCord".into()),

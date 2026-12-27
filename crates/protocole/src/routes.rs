@@ -41,6 +41,9 @@
 //! | `GET /recherche?texte={t}&serveur={id}&salon={id}&avant={message}` | | [`PageMessages`](crate::PageMessages) |
 //! | `POST /fichiers?nom={nom}` | octets du fichier | [`PieceJointe`](crate::PieceJointe) |
 //! | `GET /fichiers/{empreinte}` | | octets du fichier |
+//! | `GET /gifs?texte={t}&page={n}` (sans texte : les tendances) | | [`PageGifs`](crate::PageGifs) |
+//! | `GET /gifs/{id}/apercu` | | octets de l'aperçu animé |
+//! | `POST /gifs/{id}` (le copie sur le serveur, à joindre ensuite à un message) | | [`PieceJointe`](crate::PieceJointe) |
 //! | `POST /salons/{id}/vocal` | | [`AccesVocal`](crate::AccesVocal) |
 //! | `POST /serveurs/{id}/sons` | `multipart` : `infos` ([`AjoutSon`](crate::AjoutSon)), `fichier` | [`Son`](crate::Son) |
 //! | `DELETE /sons/{id}` | | |

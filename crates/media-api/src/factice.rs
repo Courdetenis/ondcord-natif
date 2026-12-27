@@ -317,6 +317,7 @@ mod tests {
             hauteur_max: 36,
             images_par_seconde: 100,
             curseur: true,
+            en_memoire: true,
         };
         capture.demarrer(reglages, Box::new(move |e| drop(tx.send(e)))).unwrap();
 

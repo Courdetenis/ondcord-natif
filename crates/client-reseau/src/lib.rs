@@ -367,6 +367,33 @@ impl Client {
         self.appeler(Appel::new(Method::GET, &[&"utilisateurs", &id.0]))
     }
 
+    /// Sans texte : les tendances. `page` commence à 1.
+    pub fn gifs(&self, texte: &str, page: u32) -> Reponse<PageGifs> {
+        self.appeler(
+            Appel::new(Method::GET, &[&"gifs"])
+                .parametre("texte", Some(texte))
+                .parametre("page", Some(page)),
+        )
+    }
+
+    pub fn apercu_gif(&self, id: &str) -> Reponse<Arc<[u8]>> {
+        self.lancer(self.interieur.clone().apercu_gif(id.to_owned()))
+    }
+
+    /// Le copie sur le serveur, prêt à joindre à un message.
+    pub fn choisir_gif(&self, id: &str) -> Reponse<PieceJointe> {
+        self.appeler(Appel::new(Method::POST, &[&"gifs", &id]))
+    }
+
+    /// `None` : revient au bonhomme.
+    pub fn photo(&self, image: Option<Vec<u8>>) -> Reponse<Utilisateur> {
+        let chemin: &[&dyn std::fmt::Display] = &[&"moi", &"photo"];
+        self.appeler(match image {
+            Some(octets) => Appel::new(Method::PUT, chemin).octets(octets),
+            None => Appel::new(Method::DELETE, chemin),
+        })
+    }
+
     pub fn modifier_profil(&self, demande: ModificationProfil) -> Reponse<Utilisateur> {
         self.appeler(Appel::new(Method::PATCH, &[&"moi"]).json(&demande))
     }

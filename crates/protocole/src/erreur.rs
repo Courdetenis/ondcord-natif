@@ -19,6 +19,8 @@ pub enum CodeErreur {
     SoundboardPleine,
     SalonPlein,
     TropRapide,
+    /// Fonction que ce serveur ne propose pas, par exemple les GIF sans clé.
+    PasDisponible,
     VersionIncompatible,
     /// Un code ajouté par un serveur plus récent se lit comme une erreur interne.
     #[serde(other)]
@@ -38,6 +40,7 @@ impl CodeErreur {
             Self::VersionIncompatible => 426,
             Self::TropRapide => 429,
             Self::Interne => 500,
+            Self::PasDisponible => 503,
         }
     }
 }

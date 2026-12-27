@@ -29,7 +29,6 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 | 26/12/2026 | L'ambiance d'un serveur s'applique quand on regarde ce serveur ; ailleurs, celle de la personne | la création d'un serveur choisit une ambiance, aucune maquette ne dit où elle sert |
 | 26/12/2026 | L'application dessine sa barre de titre et ses bords sur les deux systèmes | maquettes |
 | 27/12/2026 | Le vocal passe par la chaîne maison dans les deux profils, plus par `PlatformAudio` ; « Casque » garde l'anti-écho standard | `PlatformAudio` ne donne ni volume par personne, ni niveaux, ni moyen de mixer la soundboard |
-
-## À trancher par Alexis
-
-- **Recherche de GIF.** Envoyer un GIF depuis son PC ne pose aucun problème. Chercher un GIF dans l'application demande un service extérieur, à choisir gratuit, et qui verrait les recherches.
+| 27/12/2026 | GIF en ligne par KLIPY, à travers le NAS, avec une clé gratuite à créer | demande d'Alexis ; Tenor est fermé, GIPHY interdit le passage par un serveur |
+| 27/12/2026 | Vidéo affichée par image recopiée, sans correctif de GPUI | 2,75 % de CPU au banc, sous le budget de 8 % ; le correctif attend l'essai sur Windows 11 |
+| 27/12/2026 | Exclure un membre supprime tous les codes d'invitation du serveur | sinon il revient avec celui d'un autre |

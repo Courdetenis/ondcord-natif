@@ -9,6 +9,7 @@ Mis à jour le 27 décembre 2026. L'historique des sessions précédentes est da
 - **Porte 1 : à passer par Alexis**, avec [porte-1.md](porte-1.md). La partie technique de la phase 2 attend ses quatre réponses.
 - **Design de l'application : construit en entier avant la partie technique**, à la demande d'Alexis. Les 20 maquettes et les écrans sans maquette existent dans `crates/interface/src/ecrans/`.
 - **Application branchée au vrai serveur** le 27 décembre 2026 : comptes, serveurs, salons écrits et vocaux, invitations, messages, fichiers, amis, vocal. Voir [branchement.md](branchement.md). Essayée ici de bout en bout en local ; **NAS réel, vrais micros et Windows 11 à essayer par Alexis**.
+- **En cours, nuit du 27 décembre 2026** : partage, webcam, soundboard, touche pour parler, notifications, photo de profil, GIF. Contrats dans [media-branchement.md](media-branchement.md), une branche par agent. Le travail reprend seul après chaque remise à zéro du quota.
 - **Pas encore disponible** dans l'application : partage d'écran, webcam, soundboard, raccourcis, touche pour parler, notifications, photo de profil, recherche de GIF.
 
 ## L'application
