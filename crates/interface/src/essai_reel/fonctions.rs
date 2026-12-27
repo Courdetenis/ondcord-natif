@@ -365,6 +365,8 @@ fn photo(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     banc.jusqu_a("recadrage", 5, |banc| banc.a.montre("valider-photo"));
     banc.a.cliquer("valider-photo");
     banc.jusqu_a("B voit la photo de A", 10, |banc| recue(banc).is_some());
+    // La fenêtre finit de s'effacer : d'ici là, elle retient les clics.
+    banc.pendant(200);
     banc.a.cliquer("bonhomme");
     banc.jusqu_a("B revoit le bonhomme", 10, |banc| {
         banc.b.lire(|e| e.utilisateur(qui).is_some_and(|u| u.photo.is_none()))
@@ -402,6 +404,8 @@ fn soundboard(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
         })
         .detach();
     });
+    // La fenêtre finit de s'effacer : d'ici là, elle retient les clics.
+    banc.pendant(200);
     banc.a.cliquer(("pad", id.0 as usize));
     banc.jusqu_a("B lit « A joue »", 5, |_| !joues.borrow().is_empty());
     assert_eq!(*joues.borrow(), [(id, banc.a.moi)]);
