@@ -7,8 +7,8 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
-/// Réserve de chaque voix reçue avant la carte son, en ms.
-const RESERVE_VOIX: f64 = 40.0;
+/// Réserve de chaque voix et de chaque partage reçus avant la carte son, en ms.
+const RESERVE: f64 = 40.0;
 const SONS_MAX: usize = 16;
 
 /// Bout interface de la soundboard.
@@ -95,34 +95,49 @@ impl Iterator for Rampe {
 pub struct Limiteur(f32);
 
 impl Limiteur {
-    pub fn passer(&mut self, x: f32) -> f32 {
+    /// Une trame, d'un ou de plusieurs canaux baissés ensemble.
+    pub fn passer(&mut self, trame: &mut [f32]) {
         const DECLIN: f32 = 1.0 - 10.0 / CADENCE as f32;
-        self.0 = x.abs().max(self.0 * DECLIN);
-        x / self.0.max(1.0)
+        self.0 = trame.iter().fold(self.0 * DECLIN, |crete, x| crete.max(x.abs()));
+        trame.iter_mut().for_each(|x| *x /= self.0.max(1.0));
     }
 }
 
 pub struct Mixage {
     voix: Vec<LecteurVoix>,
+    /// Le son des partages, en stéréo.
+    partages: Vec<LecteurVoix>,
     sons: Lecture,
     commun: Arc<Commun>,
     gain_voix: f32,
     gain_sons: f32,
+    gain_partages: f32,
     limiteur: Limiteur,
     tampon: Vec<f32>,
     melange: Vec<f32>,
 }
 
 impl Mixage {
-    pub fn new(voix: Vec<Sortie>, sons: Lecture, commun: Arc<Commun>) -> Self {
+    /// `voix` : files mono. `partages` : files stéréo.
+    pub fn new(
+        voix: Vec<Sortie>,
+        partages: Vec<Sortie>,
+        sons: Lecture,
+        commun: Arc<Commun>,
+    ) -> Self {
+        let lecteurs = |files: Vec<Sortie>| {
+            files.into_iter().map(|file| LecteurVoix::new(file, RESERVE)).collect()
+        };
         Self {
-            voix: voix.into_iter().map(|v| LecteurVoix::new(v, RESERVE_VOIX)).collect(),
+            voix: lecteurs(voix),
+            partages: lecteurs(partages),
             sons,
             commun,
             gain_voix: 0.0,
             gain_sons: 0.0,
+            gain_partages: 0.0,
             limiteur: Limiteur::default(),
-            tampon: vec![0.0; BLOC],
+            tampon: vec![0.0; 2 * BLOC],
             melange: vec![0.0; BLOC],
         }
     }
@@ -147,7 +162,22 @@ impl Mixage {
             let gain = ouvert * self.commun.volume_sons.lire();
             self.sons.ajouter(melange, Rampe::vers(&mut self.gain_sons, gain, trames));
             for (trame, x) in morceau.as_chunks_mut::<2>().0.iter_mut().zip(&*melange) {
-                trame.fill(self.limiteur.passer(*x));
+                trame.fill(*x);
+            }
+            let gain = ouvert * self.commun.volume_partages.lire();
+            let gain = Rampe::vers(&mut self.gain_partages, gain, trames);
+            let partage = &mut self.tampon[..2 * trames];
+            for lecteur in &mut self.partages {
+                if lecteur.rendre(partage, ns) {
+                    let trames = partage.as_chunks::<2>().0.iter().zip(gain.clone());
+                    for (y, (x, g)) in morceau.as_chunks_mut::<2>().0.iter_mut().zip(trames) {
+                        y[0] += g * x[0];
+                        y[1] += g * x[1];
+                    }
+                }
+            }
+            for trame in morceau.as_chunks_mut::<2>().0 {
+                self.limiteur.passer(trame);
             }
         }
     }

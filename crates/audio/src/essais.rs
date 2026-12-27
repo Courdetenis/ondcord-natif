@@ -311,7 +311,7 @@ fn le_mixage_suit_les_volumes_sans_allouer() {
     let commun = Arc::new(Commun::default());
     let (mut entree, sortie) = file(1, CADENCE);
     let (mut sons, lecture) = mixage::sons();
-    let mut mixage = Mixage::new(vec![sortie], lecture, commun.clone());
+    let mut mixage = Mixage::new(vec![sortie], vec![], lecture, commun.clone());
     let sinus = |hz: f32| move |n: usize| 0.25 * (TAU * hz * n as f32 / CADENCE as f32).sin();
     let mut ns = 0;
     // Niveau et mémoire touchée pendant 300 ms, après 200 ms de mise en place.

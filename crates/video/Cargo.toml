@@ -9,5 +9,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+futures-channel = "0.3.34"
+futures-util = "0.3.34"
 livekit.workspace = true
 media-api.workspace = true
+rtrb = "0.3.6"
+tokio = { workspace = true, features = ["rt", "macros", "sync", "time"] }
+
+[dev-dependencies]
+livekit-token = "0.6.3"
