@@ -1,0 +1,725 @@
+use crate::{
+    Echec, Liaison, Nouvelle, Trousseau,
+    cache::Cache,
+    http::{Appel, Http, adresse, hors_ligne, refus},
+};
+use futures::{
+    SinkExt, StreamExt,
+    channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded},
+};
+use protocole::*;
+use reqwest::{Method, Upgraded, Url};
+use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
+use std::{
+    convert::Infallible,
+    fs,
+    hash::{BuildHasher, Hasher, RandomState},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    sync::OnceCell,
+    task::{AbortHandle, spawn_blocking},
+    time::{Instant, sleep, sleep_until, timeout},
+};
+use tokio_tungstenite::{WebSocketStream, tungstenite::Message as Trame};
+
+/// Dans le dossier d'un compte, l'adresse de son serveur. Sans ce fichier, la session est finie.
+const MARQUE: &str = "adresse";
+const PREFIXE_COMPTE: &str = "compte-";
+/// Le système peut demander à la personne d'ouvrir son trousseau.
+const DELAI_TROUSSEAU: Duration = Duration::from_secs(60);
+const ESSAIS_ENVOI: u32 = 3;
+
+#[derive(Clone)]
+pub struct Delais {
+    pub requete: Duration,
+    /// Attente avant de se reconnecter : double à chaque échec, avec une part de hasard.
+    pub reprise_min: Duration,
+    pub reprise_max: Duration,
+    /// Silence avant un ping, puis temps laissé pour y répondre.
+    pub ping: Duration,
+    pub reponse_ping: Duration,
+    pub version: Duration,
+}
+
+impl Default for Delais {
+    fn default() -> Self {
+        Self {
+            requete: Duration::from_secs(15),
+            reprise_min: Duration::from_secs(1),
+            reprise_max: Duration::from_secs(30),
+            ping: Duration::from_secs(15),
+            reponse_ping: Duration::from_secs(10),
+            version: Duration::from_secs(300),
+        }
+    }
+}
+
+pub struct Session {
+    base: Url,
+    /// Aussi la clé du jeton dans le trousseau.
+    nom: String,
+    /// Un dossier par connexion : deux comptes ne peuvent pas se mélanger.
+    dossier: PathBuf,
+    jeton: OnceCell<Secret>,
+    cache: Cache,
+    signaux: UnboundedSender<MessageClient>,
+    suivi: OnceLock<AbortHandle>,
+    /// Nombre d'états reçus du serveur.
+    etats: AtomicU64,
+}
+
+impl Session {
+    fn new(racine: &Path, nom: String, base: Url) -> (Arc<Self>, UnboundedReceiver<MessageClient>) {
+        let (signaux, reception) = unbounded();
+        let dossier = racine.join(&nom);
+        let session = Self {
+            base,
+            cache: Cache::new(&dossier),
+            dossier,
+            nom,
+            jeton: OnceCell::new(),
+            signaux,
+            suivi: OnceLock::new(),
+            etats: AtomicU64::new(0),
+        };
+        (Arc::new(session), reception)
+    }
+
+    fn fichier(&self, id: &IdFichier) -> PathBuf {
+        self.dossier.join("fichiers").join(&id.0)
+    }
+}
+
+pub struct Interieur {
+    racine: PathBuf,
+    trousseau: Arc<dyn Trousseau>,
+    delais: Delais,
+    http: Http,
+    nouvelles: UnboundedSender<Nouvelle>,
+    courante: Mutex<Option<Arc<Session>>>,
+    /// Une connexion à la fois.
+    connexion: tokio::sync::Mutex<()>,
+    durable: AtomicBool,
+}
+
+/// Raison de la fin d'une liaison.
+enum Fin {
+    Coupure,
+    Version,
+    Perdue,
+}
+
+impl From<Echec> for Fin {
+    fn from(echec: Echec) -> Self {
+        match echec.code {
+            Some(CodeErreur::NonConnecte) => Self::Perdue,
+            Some(CodeErreur::VersionIncompatible) => Self::Version,
+            _ => Self::Coupure,
+        }
+    }
+}
+
+/// Ce qui survit d'une liaison à la suivante.
+struct Suivi {
+    /// Absent : à redemander. Son numéro est celui du dernier événement transmis.
+    etat: Option<EtatComplet>,
+    signaux: UnboundedReceiver<MessageClient>,
+    vocal: Option<MessageClient>,
+    activite: Option<MessageClient>,
+    liaison: Option<Liaison>,
+    essais: u32,
+}
+
+impl Interieur {
+    pub fn new(
+        racine: PathBuf,
+        trousseau: Arc<dyn Trousseau>,
+        delais: Delais,
+        nouvelles: UnboundedSender<Nouvelle>,
+    ) -> Self {
+        Self {
+            racine,
+            trousseau,
+            http: Http::new(delais.requete),
+            delais,
+            nouvelles,
+            courante: Mutex::new(None),
+            connexion: tokio::sync::Mutex::new(()),
+            durable: AtomicBool::new(true),
+        }
+    }
+
+    fn courante(&self) -> MutexGuard<'_, Option<Arc<Session>>> {
+        self.courante.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn session_gardee(&self) -> bool {
+        self.courante().is_some()
+    }
+
+    pub fn session_durable(&self) -> bool {
+        self.durable.load(Ordering::Relaxed)
+    }
+
+    fn annoncer(&self, nouvelle: Nouvelle) {
+        // L'interface peut être déjà fermée.
+        let _ = self.nouvelles.unbounded_send(nouvelle);
+    }
+
+    /// Avant de lancer le fil : `session_gardee` répond dès le démarrage.
+    pub fn reprendre(&self) -> Option<(Arc<Session>, UnboundedReceiver<MessageClient>)> {
+        let (nom, base) = comptes(&self.racine).into_iter().find_map(|nom| {
+            let base = fs::read_to_string(self.racine.join(&nom).join(MARQUE)).ok()?;
+            Some((nom, adresse(&base).ok()?))
+        })?;
+        let (session, signaux) = Session::new(&self.racine, nom, base);
+        *self.courante() = Some(session.clone());
+        Some((session, signaux))
+    }
+
+    pub async fn ouvrir_session(self: Arc<Self>, lieu: String, appel: Appel) -> Result<(), Echec> {
+        let base = adresse(&lieu)?;
+        let _une_seule = self.connexion.lock().await;
+        let ouverte: protocole::Session = self.http.appeler(&base, None, appel).await?;
+
+        let nom = format!("{PREFIXE_COMPTE}{:016x}", hasard());
+        let (session, signaux) = Session::new(&self.racine, nom.clone(), base.clone());
+        creer_dossier(&session.dossier.join("fichiers")).map_err(|e| {
+            tracing::error!("dossier local : {e}");
+            hors_ligne("Impossible d'écrire sur le disque. Vérifie qu'il reste de la place.")
+        })?;
+        let jeton = ouverte.jeton.0.clone();
+        let range = self
+            .au_trousseau(move |t| t.ecrire(&nom, &jeton))
+            .await
+            .and_then(|()| {
+                fs::write(session.dossier.join(MARQUE), base.as_str()).map_err(|e| e.to_string())
+            })
+            .inspect_err(|e| tracing::warn!("session non gardée : {e}"));
+        self.durable.store(range.is_ok(), Ordering::Relaxed);
+        let _ = session.jeton.set(ouverte.jeton);
+
+        let ancienne = self.courante().replace(session.clone());
+        if let Some(ancienne) = ancienne {
+            self.effacer(&ancienne).await;
+        }
+        self.clone().suivre_en_fond(session, signaux);
+        tokio::spawn(self.clone().menage());
+        Ok(())
+    }
+
+    pub fn suivre_en_fond(
+        self: Arc<Self>,
+        session: Arc<Session>,
+        signaux: UnboundedReceiver<MessageClient>,
+    ) {
+        let tache = tokio::spawn(self.suivre(session.clone(), signaux));
+        let _ = session.suivi.set(tache.abort_handle());
+    }
+
+    pub async fn deconnecter(self: Arc<Self>) -> Result<(), Echec> {
+        let session = self.courante().take();
+        if let Some(session) = session {
+            let jeton = self.jeton(&session).await.cloned();
+            self.effacer(&session).await;
+            if let Ok(jeton) = jeton {
+                let fin = Appel::new(Method::DELETE, &[&"session"]).delai(Duration::from_secs(5));
+                // Sans réseau, le jeton reste valable côté serveur, mais plus personne ne l'a.
+                let _ = self.http.envoyer(&session.base, Some(&jeton), fin).await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Le serveur ne veut plus de ce jeton.
+    fn perdre(self: &Arc<Self>, session: &Arc<Session>) {
+        if self.courante().take_if(|s| Arc::ptr_eq(s, session)).is_none() {
+            return;
+        }
+        self.annoncer(Nouvelle::SessionPerdue);
+        let (moi, session) = (self.clone(), session.clone());
+        tokio::spawn(async move { moi.effacer(&session).await });
+    }
+
+    async fn effacer(&self, session: &Session) {
+        if let Some(suivi) = session.suivi.get() {
+            suivi.abort();
+        }
+        // D'abord la marque : si la suite échoue, le démarrage suivant finit le ménage.
+        let _ = fs::remove_file(session.dossier.join(MARQUE));
+        session.cache.fermer().await;
+        let nom = session.nom.clone();
+        if let Err(e) = self.au_trousseau(move |t| t.effacer(&nom)).await {
+            tracing::warn!("jeton resté dans le trousseau : {e}");
+        }
+        let dossier = session.dossier.clone();
+        if let Ok(Err(e)) = spawn_blocking(move || fs::remove_dir_all(dossier)).await {
+            tracing::warn!("cache local resté sur le disque : {e}");
+        }
+    }
+
+    /// Restes d'une fermeture brutale ou d'une session sans trousseau.
+    pub async fn menage(self: Arc<Self>) {
+        let _pas_pendant = self.connexion.lock().await;
+        let garde = self.courante().as_ref().map(|s| s.nom.clone());
+        for nom in comptes(&self.racine) {
+            if garde.as_ref() == Some(&nom) {
+                continue;
+            }
+            let dossier = self.racine.join(&nom);
+            let _ = spawn_blocking(move || fs::remove_dir_all(dossier)).await;
+            let _ = self.au_trousseau(move |t| t.effacer(&nom)).await;
+        }
+    }
+
+    async fn au_trousseau<T: Send + 'static>(
+        &self,
+        action: impl FnOnce(&dyn Trousseau) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let trousseau = self.trousseau.clone();
+        match timeout(DELAI_TROUSSEAU, spawn_blocking(move || action(&*trousseau))).await {
+            Ok(Ok(resultat)) => resultat,
+            _ => Err("aucune réponse".into()),
+        }
+    }
+
+    async fn jeton<'a>(&self, session: &'a Session) -> Result<&'a Secret, Echec> {
+        session
+            .jeton
+            .get_or_try_init(|| async {
+                let nom = session.nom.clone();
+                match self.au_trousseau(move |t| t.lire(&nom)).await {
+                    Ok(Some(jeton)) => Ok(Secret(jeton)),
+                    Ok(None) => Err(non_connecte()),
+                    Err(e) => {
+                        tracing::warn!("trousseau illisible : {e}");
+                        Err(hors_ligne("Le trousseau du système ne répond pas. Reconnecte-toi."))
+                    }
+                }
+            })
+            .await
+    }
+
+    fn session(&self) -> Result<Arc<Session>, Echec> {
+        self.courante().clone().ok_or_else(non_connecte)
+    }
+
+    /// Une requête avec le jeton. Un jeton refusé finit la session.
+    async fn avec_jeton<T>(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        requete: impl AsyncFnOnce(&Secret) -> Result<T, Echec>,
+    ) -> Result<T, Echec> {
+        let resultat = match self.jeton(session).await {
+            Ok(jeton) => requete(jeton).await,
+            Err(e) => Err(e),
+        };
+        if matches!(&resultat, Err(e) if e.code == Some(CodeErreur::NonConnecte)) {
+            self.perdre(session);
+        }
+        resultat
+    }
+
+    async fn demander<T: DeserializeOwned>(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        appel: Appel,
+    ) -> Result<T, Echec> {
+        self.avec_jeton(session, async |jeton| {
+            self.http.appeler(&session.base, Some(jeton), appel).await
+        })
+        .await
+    }
+
+    pub async fn appeler<T: DeserializeOwned>(self: Arc<Self>, appel: Appel) -> Result<T, Echec> {
+        self.demander(&self.session()?, appel).await
+    }
+
+    pub async fn appeler_public<T: DeserializeOwned>(
+        self: Arc<Self>,
+        lieu: String,
+        appel: Appel,
+    ) -> Result<T, Echec> {
+        self.http.appeler(&adresse(&lieu)?, None, appel).await
+    }
+
+    pub async fn messages(
+        self: Arc<Self>,
+        salon: IdSalon,
+        avant: Option<IdMessage>,
+        limite: u32,
+    ) -> Result<PageMessages, Echec> {
+        let session = self.session()?;
+        let appel = Appel::new(Method::GET, &[&"salons", &salon.0, &"messages"])
+            .parametre("avant", avant.map(|m| m.0))
+            .parametre("limite", Some(limite));
+        let echec = loop {
+            let etats = session.etats.load(Ordering::Relaxed);
+            match self.demander(&session, appel.clone()).await {
+                // Une page plus vieille que le dernier état peut manquer de messages que personne
+                // ne renverra : à redemander.
+                Ok(_) if etats != session.etats.load(Ordering::Relaxed) => {}
+                Ok(page) => {
+                    if avant.is_none() {
+                        noter(session.cache.page_recente(salon, &page).await);
+                    }
+                    return Ok(page);
+                }
+                Err(echec) if echec.code.is_none() => break echec,
+                Err(echec) => return Err(echec),
+            }
+        };
+        match session.cache.page(salon, avant, limite).await {
+            Ok(page) if !page.messages.is_empty() => Ok(page),
+            _ => Err(echec),
+        }
+    }
+
+    pub async fn envoyer_message(
+        self: Arc<Self>,
+        salon: IdSalon,
+        envoi: EnvoiMessage,
+    ) -> Result<Message, Echec> {
+        let session = self.session()?;
+        let appel = Appel::new(Method::POST, &[&"salons", &salon.0, &"messages"]).json(&envoi);
+        let mut essai = 0;
+        loop {
+            let resultat = self.demander(&session, appel.clone()).await;
+            essai += 1;
+            // Sans réponse, le message est peut-être arrivé : la clé évite le doublon.
+            if essai == ESSAIS_ENVOI || !matches!(&resultat, Err(e) if e.code.is_none()) {
+                return resultat;
+            }
+            sleep(self.delais.reprise_min * essai).await;
+        }
+    }
+
+    // shortcut: rien ne limite la taille des fichiers gardés, à borner si un cache dépasse 1 Go.
+    pub async fn fichier(self: Arc<Self>, id: IdFichier) -> Result<Arc<[u8]>, Echec> {
+        // Devient un nom de fichier local.
+        if id.0.len() != 64 || !id.0.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(refus(CodeErreur::Invalide, "Ce fichier n'existe pas."));
+        }
+        let session = self.session()?;
+        let chemin = session.fichier(&id);
+        let lu = spawn_blocking({
+            let chemin = chemin.clone();
+            move || fs::read(chemin)
+        });
+        if let Ok(Ok(octets)) = lu.await {
+            return Ok(octets.into());
+        }
+        let appel = Appel::new(Method::GET, &[&"fichiers", &id.0]).telecharge();
+        let octets = self
+            .avec_jeton(&session, async |jeton| {
+                self.http.envoyer(&session.base, Some(jeton), appel).await
+            })
+            .await?;
+        let verifie = spawn_blocking(move || {
+            let empreinte: String =
+                Sha256::digest(&octets).iter().map(|octet| format!("{octet:02x}")).collect();
+            if empreinte != id.0 {
+                return None;
+            }
+            // Le renommage évite de garder un fichier à moitié écrit.
+            let provisoire = chemin.with_extension(format!("{:016x}", hasard()));
+            if let Err(e) =
+                fs::write(&provisoire, &octets).and_then(|()| fs::rename(&provisoire, &chemin))
+            {
+                tracing::warn!("fichier non gardé : {e}");
+                let _ = fs::remove_file(provisoire);
+            }
+            Some(octets.into())
+        });
+        verifie
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| hors_ligne("Ce fichier est arrivé abîmé. Réessaie."))
+    }
+
+    pub fn signaler(&self, message: MessageClient) {
+        if let Some(session) = &*self.courante() {
+            let _ = session.signaux.unbounded_send(message);
+        }
+    }
+
+    async fn suivre(
+        self: Arc<Self>,
+        session: Arc<Session>,
+        signaux: UnboundedReceiver<MessageClient>,
+    ) {
+        match session.cache.etat().await {
+            Ok(Some(etat)) => self.annoncer(Nouvelle::Etat(Box::new(etat))),
+            Ok(None) => {}
+            Err(e) => noter(Err(e)),
+        }
+        if let Err(echec) = self.jeton(&session).await
+            && echec.code.is_none()
+        {
+            // Trousseau fermé pour l'instant : la session gardée resservira à la prochaine ouverture.
+            self.courante().take_if(|s| Arc::ptr_eq(s, &session));
+            self.annoncer(Nouvelle::SessionPerdue);
+            return;
+        }
+        let mut suivi =
+            Suivi { etat: None, signaux, vocal: None, activite: None, liaison: None, essais: 0 };
+        loop {
+            let Err(fin) = self.lier(&session, &mut suivi).await;
+            let attente = match fin {
+                Fin::Perdue => return self.perdre(&session),
+                Fin::Version => {
+                    self.changer_liaison(&mut suivi, Liaison::VersionIncompatible);
+                    self.delais.version
+                }
+                Fin::Coupure => {
+                    self.changer_liaison(&mut suivi, Liaison::Reconnexion);
+                    let double = self.delais.reprise_min * 2u32.pow(suivi.essais.min(10));
+                    double.min(self.delais.reprise_max)
+                }
+            };
+            suivi.essais += 1;
+            sleep(attente.mul_f64(0.5 + (hasard() % 1000) as f64 / 2000.0)).await;
+        }
+    }
+
+    fn changer_liaison(&self, suivi: &mut Suivi, liaison: Liaison) {
+        if suivi.liaison.replace(liaison) != Some(liaison) {
+            self.annoncer(Nouvelle::Liaison(liaison));
+        }
+    }
+
+    /// Une liaison, de la demande d'état à la coupure.
+    async fn lier(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        suivi: &mut Suivi,
+    ) -> Result<Infallible, Fin> {
+        let jeton = self.jeton(session).await?;
+        let etat = match &mut suivi.etat {
+            Some(etat) => etat,
+            vide => {
+                let appel = Appel::new(Method::GET, &[&"etat"]);
+                let etat: EtatComplet =
+                    self.http.appeler(&session.base, Some(jeton), appel).await?;
+                session.etats.fetch_add(1, Ordering::Relaxed);
+                noter(session.cache.nouvel_etat(&etat).await);
+                self.annoncer(Nouvelle::Etat(Box::new(etat.clone())));
+                vide.insert(etat)
+            }
+        };
+
+        let mut ws = self.http.websocket(&session.base, jeton).await?;
+        let silence = self.delais.reponse_ping;
+        let bonjour = MessageClient::Bonjour {
+            version: VERSION,
+            jeton: jeton.clone(),
+            dernier_evenement: Some(etat.dernier_evenement),
+        };
+        envoyer(&mut ws, trame(&bonjour), silence).await?;
+
+        let mut accueilli = false;
+        let mut ping_envoye = false;
+        let mut echeance = Instant::now() + self.delais.ping;
+        loop {
+            let recu = tokio::select! {
+                recu = ws.next() => recu,
+                Some(signal) = suivi.signaux.next(), if accueilli => {
+                    if let Some(trame) = retenir(signal, &mut suivi.vocal, &mut suivi.activite) {
+                        envoyer(&mut ws, trame, silence).await?;
+                    }
+                    continue;
+                }
+                () = sleep_until(echeance) => {
+                    if ping_envoye {
+                        return Err(Fin::Coupure);
+                    }
+                    envoyer(&mut ws, Trame::Ping(Default::default()), silence).await?;
+                    ping_envoye = true;
+                    echeance = Instant::now() + silence;
+                    continue;
+                }
+            };
+            ping_envoye = false;
+            echeance = Instant::now() + self.delais.ping;
+            let texte = match recu {
+                Some(Ok(Trame::Text(texte))) => texte,
+                Some(Ok(Trame::Ping(_) | Trame::Pong(_))) => continue,
+                _ => return Err(Fin::Coupure),
+            };
+            let Ok(message) = serde_json::from_str(&texte) else {
+                // Un événement illisible serait perdu : l'état complet le remplace.
+                tracing::warn!("message du serveur illisible, resynchronisation");
+                suivi.etat = None;
+                return Err(Fin::Coupure);
+            };
+            match message {
+                MessageServeur::Bienvenue => {
+                    accueilli = true;
+                    suivi.essais = 0;
+                    if suivi.liaison.replace(Liaison::EnLigne) != Some(Liaison::EnLigne) {
+                        self.annoncer(Nouvelle::Liaison(Liaison::EnLigne));
+                    }
+                    // Le reste, écrit pendant la coupure, est périmé.
+                    while let Ok(signal) = suivi.signaux.try_recv() {
+                        retenir(signal, &mut suivi.vocal, &mut suivi.activite);
+                    }
+                    for signal in [&suivi.vocal, &suivi.activite].into_iter().flatten() {
+                        envoyer(&mut ws, trame(signal), silence).await?;
+                    }
+                }
+                MessageServeur::Resynchroniser => {
+                    suivi.etat = None;
+                    return Err(Fin::Coupure);
+                }
+                MessageServeur::Evenement(Evenement { numero, contenu }) => {
+                    if numero <= etat.dernier_evenement {
+                        continue;
+                    }
+                    etat.dernier_evenement = numero;
+                    let change = appliquer(etat, &contenu);
+                    self.annoncer(Nouvelle::Evenement(contenu.clone()));
+                    noter(match &contenu {
+                        ContenuEvenement::MessageCree { message } => {
+                            session.cache.message_cree(message).await
+                        }
+                        ContenuEvenement::MessageModifie { message } => {
+                            session.cache.message_modifie(message).await
+                        }
+                        ContenuEvenement::MessageSupprime { message, .. } => {
+                            session.cache.message_supprime(*message).await
+                        }
+                        _ if change => session.cache.garder_etat(etat).await,
+                        _ => Ok(()),
+                    });
+                }
+                MessageServeur::Ephemere { contenu } => self.annoncer(Nouvelle::Ephemere(contenu)),
+                MessageServeur::Erreur { erreur } => {
+                    let fin = Fin::from(Echec { code: Some(erreur.code), message: String::new() });
+                    if !matches!(fin, Fin::Coupure) {
+                        return Err(fin);
+                    }
+                    // Un signal refusé ne coupe pas la liaison.
+                    tracing::debug!("refus du serveur : {:?}", erreur.code);
+                }
+            }
+        }
+    }
+}
+
+fn non_connecte() -> Echec {
+    refus(CodeErreur::NonConnecte, "Tu n'es plus connecté. Reconnecte-toi.")
+}
+
+fn noter(resultat: Result<(), sqlx::Error>) {
+    if let Err(e) = resultat {
+        tracing::warn!("cache local : {e}");
+    }
+}
+
+async fn envoyer(
+    ws: &mut WebSocketStream<Upgraded>,
+    trame: Trame,
+    delai: Duration,
+) -> Result<(), Fin> {
+    match timeout(delai, ws.send(trame)).await {
+        Ok(Ok(())) => Ok(()),
+        _ => Err(Fin::Coupure),
+    }
+}
+
+fn trame(message: &MessageClient) -> Trame {
+    Trame::text(serde_json::to_string(message).unwrap_or_default())
+}
+
+/// Garde le dernier état vocal et la dernière activité, à redire après une coupure.
+fn retenir(
+    signal: MessageClient,
+    vocal: &mut Option<MessageClient>,
+    activite: &mut Option<MessageClient>,
+) -> Option<Trame> {
+    let envoi = trame(&signal);
+    match signal {
+        // Le client dit bonjour lui-même.
+        MessageClient::Bonjour { .. } => return None,
+        MessageClient::EtatVocal { .. } => *vocal = Some(signal),
+        MessageClient::Activite { .. } => *activite = Some(signal),
+        MessageClient::EntrainDEcrire { .. } | MessageClient::JouerSon { .. } => {}
+    }
+    Some(envoi)
+}
+
+/// Tient à jour l'état gardé pour l'ouverture hors ligne. Rend vrai s'il a changé.
+fn appliquer(etat: &mut EtatComplet, contenu: &ContenuEvenement) -> bool {
+    fn mettre<T: Clone, C: PartialEq>(liste: &mut Vec<T>, element: &T, cle: impl Fn(&T) -> C) {
+        match liste.iter_mut().find(|e| cle(e) == cle(element)) {
+            Some(place) => *place = element.clone(),
+            None => liste.push(element.clone()),
+        }
+    }
+    use ContenuEvenement::*;
+    match contenu {
+        // Les messages ont leur table ; la présence vocale n'a pas de sens hors ligne.
+        MessageCree { .. }
+        | MessageModifie { .. }
+        | MessageSupprime { .. }
+        | VocalRejoint { .. }
+        | VocalChange { .. }
+        | VocalQuitte { .. } => return false,
+        LectureChangee { lecture } => mettre(&mut etat.lectures, lecture, |l| l.salon),
+        ConversationOuverte { conversation } => {
+            mettre(&mut etat.conversations, conversation, |c| c.salon);
+        }
+        UtilisateurChange { utilisateur } => {
+            mettre(&mut etat.utilisateurs, utilisateur, |u| u.id);
+        }
+        RelationChangee { relation } => mettre(&mut etat.relations, relation, |r| r.avec),
+        RelationSupprimee { avec } => etat.relations.retain(|r| r.avec != *avec),
+        ServeurChange { serveur } => mettre(&mut etat.serveurs, serveur, |s| s.id),
+        ServeurRetire { serveur } => {
+            etat.serveurs.retain(|s| s.id != *serveur);
+            etat.membres.retain(|m| m.serveur != *serveur);
+            etat.salons.retain(|s| s.serveur != *serveur);
+            etat.sons.retain(|s| s.serveur != *serveur);
+        }
+        MembreChange { membre } => {
+            mettre(&mut etat.membres, membre, |m| (m.serveur, m.utilisateur));
+        }
+        MembreRetire { serveur, utilisateur } => {
+            etat.membres.retain(|m| (m.serveur, m.utilisateur) != (*serveur, *utilisateur));
+        }
+        SalonChange { salon } => mettre(&mut etat.salons, salon, |s| s.id),
+        SalonSupprime { salon, .. } => etat.salons.retain(|s| s.id != *salon),
+        SonChange { son } => mettre(&mut etat.sons, son, |s| s.id),
+        SonSupprime { son, .. } => etat.sons.retain(|s| s.id != *son),
+    }
+    true
+}
+
+fn comptes(racine: &Path) -> Vec<String> {
+    let Ok(entrees) = fs::read_dir(racine) else { return Vec::new() };
+    entrees
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|nom| nom.starts_with(PREFIXE_COMPTE))
+        .collect()
+}
+
+/// Lisible par la personne seule. Sous Windows, son dossier de profil l'est déjà.
+pub fn creer_dossier(chemin: &Path) -> std::io::Result<()> {
+    let mut dossier = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut dossier, 0o700);
+    dossier.recursive(true).create(chemin)
+}
+
+/// Pour des noms et des attentes, pas pour des secrets.
+fn hasard() -> u64 {
+    RandomState::new().build_hasher().finish()
+}
