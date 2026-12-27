@@ -285,7 +285,12 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| "127.0.0.1:8080".into())
         .parse()
         .context("ONDCORD_ECOUTE est invalide")?;
-    tracing_subscriber::fmt().with_ansi(false).with_writer(std::io::stderr).init();
+    tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(std::io::stderr)
+        // Symphonia commente chaque fichier qu'il lit.
+        .with_env_filter("info,symphonia=off")
+        .init();
     let arguments: Vec<String> = env::args().skip(1).collect();
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => servir(adresse).await,

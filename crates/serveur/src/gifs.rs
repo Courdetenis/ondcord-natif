@@ -86,7 +86,8 @@ pub struct Gifs {
 
 /// Le texte d'une erreur de `reqwest` cite l'adresse, donc la clé.
 fn panne(erreur: reqwest::Error) -> Echec {
-    tracing::warn!("KLIPY : {}", erreur.without_url());
+    let (connexion, delai) = (erreur.is_connect(), erreur.is_timeout());
+    tracing::warn!(connexion, delai, "KLIPY : {}", erreur.without_url());
     muet()
 }
 
