@@ -74,7 +74,7 @@ pub async fn demander(
     moi: Moi,
     Json(demande): Json<DemandeAmi>,
 ) -> Resultat<Json<Relation>> {
-    etat.limites.compter(format!("ami {}", moi.id), 30, Duration::from_secs(300))?;
+    etat.limites_membres.compter(format!("ami {}", moi.id), 30, Duration::from_secs(300))?;
     let mut a = etat.base.ecrire().await?;
     let trouve: Option<i64> = sqlx::query_scalar("SELECT id FROM utilisateurs WHERE cle = ?")
         .bind(cle_pseudo(demande.pseudo.trim()))

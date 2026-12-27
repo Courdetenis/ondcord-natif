@@ -14,6 +14,8 @@ pub struct Reglages {
     pub secret: String,
     /// Logiciel d'essais de la porte 1. Vide : ses salons et sa page n'existent pas.
     pub code_acces: Option<String>,
+    /// Sous ce seuil d'octets libres, plus de fichiers : la base et les sauvegardes passent d'abord.
+    pub libre_min: u64,
 }
 
 pub fn donnees(variable: impl Fn(&str) -> Option<String>) -> PathBuf {
@@ -32,6 +34,7 @@ impl Reglages {
             cle: lire("LIVEKIT_CLE")?,
             secret: lire("LIVEKIT_SECRET")?,
             code_acces: facultatif("ONDCORD_CODE_ACCES"),
+            libre_min: 5 << 30,
         };
         ensure!(
             reglages.code_acces.as_ref().is_none_or(|c| c.len() >= CODE_MIN),

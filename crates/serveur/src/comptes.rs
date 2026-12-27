@@ -27,6 +27,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 const JOUR_MS: i64 = 24 * 3600 * 1000;
 /// Repoussée à chaque ouverture de l'application.
 const SESSION_MS: i64 = 90 * JOUR_MS;
+const COMPTES_MAX: i64 = 50;
 const SESSIONS_PAR_PERSONNE: i64 = 20;
 const CINQ_MINUTES: Duration = Duration::from_secs(300);
 const QUART_D_HEURE: Duration = Duration::from_secs(900);
@@ -122,17 +123,21 @@ pub async fn connexion(
     Json(demande): Json<Connexion>,
 ) -> Resultat<Json<Session>> {
     let cle = cle_pseudo(&demande.pseudo);
-    let cles = [format!("connexion {ip}"), format!("compte {}", hexa(&empreinte(&cle)))];
-    let [par_ip, par_compte] = cles.clone();
-    etat.limites.compter(par_ip, 10, CINQ_MINUTES)?;
-    // Au-delà de ce qu'une seule adresse peut essayer : elle ne bloque pas le compte d'un autre.
-    etat.limites.compter(par_compte, 100, QUART_D_HEURE)?;
+    let mut cles = vec![format!("connexion {ip}")];
+    etat.limites.compter(cles[0].clone(), 10, CINQ_MINUTES)?;
     let compte: Option<(i64, String)> =
         sqlx::query_as("SELECT id, mot_de_passe FROM utilisateurs WHERE cle = ?")
             .bind(&cle)
             .fetch_optional(&mut *etat.base.lire().await?)
             .await?;
     let (id, attendu) = compte.unzip();
+    // shortcut: qui attaque depuis une dizaine d'adresses bloque les connexions au compte depuis une
+    // adresse nouvelle, à revoir si cela arrive. Celles où la personne est déjà venue passent.
+    if !id.is_some_and(|id| etat.adresse_connue(id, &ip)) {
+        let par_compte = format!("compte {}", hexa(&empreinte(&cle)));
+        etat.limites.compter(par_compte.clone(), 100, QUART_D_HEURE)?;
+        cles.push(par_compte);
+    }
     let taille_bonne = demande.mot_de_passe.0.len() <= 4 * MOT_DE_PASSE_MAX;
     let bon = taille_bonne && etat.hacheur.verifier(demande.mot_de_passe, attendu.clone()).await?;
     let (Some(id), Some(attendu), true) = (id, attendu, bon) else {
@@ -149,6 +154,7 @@ pub async fn connexion(
     }
     let session = ouvrir_session(&mut a, id).await?;
     a.valider().await?;
+    etat.retenir_adresse(id, &ip);
     for cle in &cles {
         etat.limites.rendre(cle);
     }
@@ -186,6 +192,11 @@ pub async fn creer(
     mot_de_passe_hache: &str,
     email: Option<&str>,
 ) -> Resultat<i64> {
+    let comptes: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM utilisateurs").fetch_one(&mut **a).await?;
+    if comptes >= COMPTES_MAX {
+        return refus(CodeErreur::Interdit, "Ce serveur a déjà ses 50 comptes, le maximum.");
+    }
     let creation = sqlx::query_scalar(
         "INSERT INTO utilisateurs (pseudo, cle, mot_de_passe, email, bonhomme, etat_vocal, cree_le)
          VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (cle) DO NOTHING RETURNING id",
@@ -217,7 +228,7 @@ pub async fn inscription(
     Json(demande): Json<Inscription>,
 ) -> Resultat<Json<Session>> {
     etat.limites.compter(format!("inscription {ip}"), 20, CINQ_MINUTES)?;
-    let code = serveurs::code_valide(&etat, &ip, &demande.invitation).await?;
+    let code = serveurs::code_valide(&etat, &etat.limites, &ip, &demande.invitation).await?;
     exiger_identifiants(&demande.pseudo, &demande.mot_de_passe)?;
     let email = demande.email.as_deref().map(str::trim).filter(|e| !e.is_empty());
     if email.is_some_and(|e| e.len() > 254 || !e.contains('@') || e.contains(char::is_whitespace)) {
@@ -239,7 +250,13 @@ pub async fn disponibilite(
     Path(pseudo): Path<String>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Resultat<Json<DisponibilitePseudo>> {
-    serveurs::code_valide(&etat, &ip, q.get("invitation").map_or("", String::as_str)).await?;
+    serveurs::code_valide(
+        &etat,
+        &etat.limites,
+        &ip,
+        q.get("invitation").map_or("", String::as_str),
+    )
+    .await?;
     exiger_pseudo(&pseudo)?;
     let pris: Option<i64> = sqlx::query_scalar("SELECT id FROM utilisateurs WHERE cle = ?")
         .bind(cle_pseudo(&pseudo))
@@ -262,7 +279,7 @@ pub async fn changer_mot_de_passe(
     Json(demande): Json<ChangementMotDePasse>,
 ) -> Resultat<StatusCode> {
     let cle = format!("mot de passe {}", moi.id);
-    etat.limites.compter(cle.clone(), 10, QUART_D_HEURE)?;
+    etat.limites_membres.compter(cle.clone(), 10, QUART_D_HEURE)?;
     let actuel: String = sqlx::query_scalar("SELECT mot_de_passe FROM utilisateurs WHERE id = ?")
         .bind(moi.id)
         .fetch_one(&mut *etat.base.lire().await?)
@@ -276,7 +293,7 @@ pub async fn changer_mot_de_passe(
     let mut a = etat.base.ecrire().await?;
     remplacer_mot_de_passe(&mut a, moi.id, &nouveau, Some(moi.session)).await?;
     a.valider().await?;
-    etat.limites.rendre(&cle);
+    etat.limites_membres.rendre(&cle);
     vocal::reconcilier(&etat).await;
     Ok(StatusCode::NO_CONTENT)
 }

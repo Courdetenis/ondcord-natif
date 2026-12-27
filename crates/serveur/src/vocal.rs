@@ -40,6 +40,24 @@ fn acces(etat: &Etat, chambre: String, identite: i64) -> Resultat<Json<AccesVoca
     Ok(Json(AccesVocal { url: reglages.url_livekit.clone(), jeton: Secret(jeton) }))
 }
 
+const SESSION_EXPIREE: &str = "Ta session a expiré. Reconnecte-toi.";
+
+/// Le code se devine, contrairement à un jeton de session : ses essais sont comptés.
+fn acces_essai(etat: &Etat, ip: &str, salon: i64, jeton: &str) -> Resultat<Json<AccesVocal>> {
+    let cle = format!("vocal {ip}");
+    etat.limites.compter(cle.clone(), 20, Duration::from_secs(60))?;
+    let code = etat.reglages.code_acces.as_ref();
+    if !code.is_some_and(|c| jeton.as_bytes().ct_eq(c.as_bytes()).into()) {
+        return refus(CodeErreur::NonConnecte, SESSION_EXPIREE);
+    }
+    etat.limites.rendre(&cle);
+    if salon <= 0 {
+        return introuvable();
+    }
+    let identite = etat.identite_essai.fetch_add(1, Ordering::Relaxed);
+    acces(etat, format!("{ESSAI}{salon}"), identite)
+}
+
 pub async fn demander_acces(
     State(etat): App,
     Ip(ip): Ip,
@@ -47,23 +65,13 @@ pub async fn demander_acces(
     entetes: HeaderMap,
 ) -> Resultat<Json<AccesVocal>> {
     let jeton = porteur(&entetes);
-    let cle = format!("vocal {ip}");
-    etat.limites.compter(cle.clone(), 20, Duration::from_secs(60))?;
-    if let Some(code) = &etat.reglages.code_acces
-        && bool::from(jeton.as_bytes().ct_eq(code.as_bytes()))
-    {
-        etat.limites.rendre(&cle);
-        if salon <= 0 {
-            return introuvable();
-        }
-        let identite = etat.identite_essai.fetch_add(1, Ordering::Relaxed);
-        return acces(&etat, format!("{ESSAI}{salon}"), identite);
-    }
-    let mut a = etat.base.ecrire().await?;
-    let Some(moi) = Moi::trouver(&mut a, jeton).await? else {
-        return refus(CodeErreur::NonConnecte, "Ta session a expiré. Reconnecte-toi.");
+    let Some(moi) = Moi::trouver(&mut *etat.base.lire().await?, jeton).await? else {
+        return acces_essai(&etat, &ip, salon, jeton);
     };
-    etat.limites.rendre(&cle);
+    let mut a = etat.base.ecrire().await?;
+    if !moi.encore_valide(&mut a).await? {
+        return refus(CodeErreur::NonConnecte, SESSION_EXPIREE);
+    }
     let sql = "SELECT s.genre AS json FROM salons s JOIN acces a ON a.salon = s.id
          WHERE s.id = ? AND a.utilisateur = ?";
     match un(&mut a, sql, &[salon, moi.id]).await? {

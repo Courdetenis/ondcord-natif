@@ -35,6 +35,7 @@ const COTE_MAX: u32 = 12_000;
 const MEMOIRE_MAX: u64 = 300 * 1024 * 1024;
 /// Toutes les images d'un GIF ensemble.
 const PIXELS_GIF_MAX: u64 = 600_000_000;
+const QUOTA: i64 = 2 << 30;
 const JOUR: Duration = Duration::from_secs(24 * 3600);
 
 /// Fichier de travail, effacé s'il n'est pas rangé.
@@ -132,8 +133,11 @@ fn reecrire_image(
     limites.max_image_width = Some(COTE_MAX);
     limites.max_image_height = Some(COTE_MAX);
     limites.max_alloc = Some(MEMOIRE_MAX);
-    lecteur.limits(limites);
+    lecteur.limits(limites.clone());
     let mut decodeur = lecteur.into_decoder()?;
+    // `from_decoder` ne compte pas l'image elle-même.
+    limites.reserve(decodeur.total_bytes())?;
+    decodeur.set_limits(limites)?;
     let orientation = decodeur.orientation()?;
     let mut image = image::DynamicImage::from_decoder(decodeur)?;
     image.apply_orientation(orientation);
@@ -164,6 +168,7 @@ fn reecrire_gif(entree: &Chemin, sortie: &Chemin) -> anyhow::Result<(u32, u32)> 
     options.check_frame_consistency(true);
     let mut lecteur = options.read_info(BufReader::new(File::open(entree)?))?;
     let (largeur, hauteur) = (lecteur.width(), lecteur.height());
+    anyhow::ensure!(u32::from(largeur.max(hauteur)) <= COTE_MAX, "GIF trop grand");
     let palette = lecteur.global_palette().unwrap_or_default().to_vec();
     let mut ecrit =
         gif::Encoder::new(BufWriter::new(File::create(sortie)?), largeur, hauteur, &palette)?;
@@ -198,8 +203,14 @@ pub async fn envoyer(
     Query(q): Query<DemandeEnvoi>,
     corps: Body,
 ) -> Resultat<Json<PieceJointe>> {
-    etat.limites.compter(format!("fichier {}", moi.id), 30, Duration::from_secs(60))?;
+    etat.limites_membres.compter(format!("fichier {}", moi.id), 30, Duration::from_secs(60))?;
     let dossier = etat.reglages.donnees.join(DOSSIER);
+    if fs2::available_space(&dossier)? < etat.reglages.libre_min {
+        return refus(
+            CodeErreur::TropGros,
+            "Le serveur n'a presque plus de place pour les fichiers. Préviens la personne qui le gère.",
+        );
+    }
     let recu = Temporaire(dossier.join(format!("envoi-{}.tmp", hexa(&alea::<16>()?))));
     let mut fichier = tokio::fs::File::create_new(&recu.0).await?;
     let (mut flux, mut octets) = (corps.into_data_stream(), 0);
@@ -219,10 +230,14 @@ pub async fn envoyer(
     fichier.flush().await?;
     drop(fichier);
 
-    let place = etat.images.acquire().await?;
+    let place = etat.images.clone().acquire_owned().await?;
     let chemin = recu.0.clone();
-    let controle = tokio::task::spawn_blocking(move || controler(&chemin)).await??;
-    drop(place);
+    let controle = tokio::task::spawn_blocking(move || {
+        // Rendue à la fin du calcul, même si la requête est abandonnée avant.
+        let _place = place;
+        controler(&chemin)
+    });
+    let controle = controle.await??;
     let Controle { empreinte, type_mime, octets, taille } = match controle {
         Ok(controle) => controle,
         Err(raison) => return refus(CodeErreur::FormatRefuse, raison),
@@ -230,6 +245,20 @@ pub async fn envoyer(
     let nom = nom_affiche(&q.nom);
     let (largeur, hauteur) = taille.unzip();
     let mut a = etat.base.ecrire().await?;
+    let deja: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(octets), 0) FROM envois JOIN fichiers ON empreinte = fichier
+         WHERE utilisateur = ? AND fichier <> ?",
+    )
+    .bind(moi.id)
+    .bind(&empreinte)
+    .fetch_one(&mut *a)
+    .await?;
+    if deja + i64::try_from(octets)? > QUOTA {
+        return refus(
+            CodeErreur::TropGros,
+            "Tes fichiers occupent déjà 2 Go. Supprime des messages avec des fichiers, puis réessaie demain.",
+        );
+    }
     sqlx::query(
         "INSERT INTO fichiers (empreinte, type_mime, octets, largeur, hauteur)
          VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
@@ -321,4 +350,33 @@ pub async fn nettoyer(etat: &Etat) -> Resultat<()> {
     .execute(&mut *a)
     .await?;
     Ok(a.valider().await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Peu de côtés mais 16 bits par couleur : la mémoire compte, pas seulement les pixels.
+    #[test]
+    fn memoire_d_une_image_comptee_avant() {
+        fn crc(octets: &[u8]) -> u32 {
+            !octets.iter().fold(u32::MAX, |crc, o| {
+                (0..8).fold(crc ^ u32::from(*o), |c, _| {
+                    (c >> 1) ^ if c & 1 == 1 { 0xEDB8_8320 } else { 0 }
+                })
+            })
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba16(1, 1).write_to(&mut png, ImageFormat::Png).unwrap();
+        let mut png = png.into_inner();
+        png[16..24].copy_from_slice(&[7000_u32.to_be_bytes(), 7000_u32.to_be_bytes()].concat());
+        let somme = crc(&png[12..29]);
+        png[29..33].copy_from_slice(&somme.to_be_bytes());
+        let nom = format!("ondcord-essai-{}.png", hexa(&alea::<8>().unwrap()));
+        let entree = Temporaire(std::env::temp_dir().join(nom));
+        let sortie = Temporaire(entree.0.with_extension("sortie"));
+        std::fs::write(&entree.0, png).unwrap();
+        let refus = reecrire_image(&entree.0, &sortie.0, "image/png").unwrap_err();
+        assert!(matches!(refus.downcast_ref(), Some(image::ImageError::Limits(_))), "{refus:#}");
+    }
 }

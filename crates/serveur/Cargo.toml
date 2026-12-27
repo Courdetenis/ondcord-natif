@@ -12,6 +12,7 @@ workspace = true
 anyhow.workspace = true
 argon2 = "0.6"
 axum = { workspace = true, features = ["ws"] }
+fs2 = "0.4.3"
 futures-util = { version = "0.3", default-features = false }
 getrandom = "0.4"
 gif = "0.14"

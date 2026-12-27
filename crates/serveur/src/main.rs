@@ -38,11 +38,11 @@ use livekit_api::{
 };
 use protocole::{CodeErreur, routes::PREFIXE};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     env, fs,
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
-    sync::{Arc, Mutex, atomic::AtomicI64},
+    sync::{Arc, Mutex, PoisonError, atomic::AtomicI64},
     time::Duration,
 };
 use tokio::{
@@ -51,7 +51,6 @@ use tokio::{
 };
 
 const CORPS_MAX: usize = 64 * 1024;
-const CONNEXIONS_EN_ATTENTE: usize = 200;
 const SEMAINE_MS: i64 = 7 * 24 * 3600 * 1000;
 
 pub type App = State<Arc<Etat>>;
@@ -59,12 +58,17 @@ pub type App = State<Arc<Etat>>;
 pub struct Etat {
     base: Base,
     reglages: Reglages,
+    /// Par adresse, avant de savoir qui demande.
     limites: Limites,
+    /// Par personne connectée : des inconnus ne peuvent pas remplir cette table.
+    limites_membres: Limites,
+    /// Adresses où une personne a déjà prouvé qui elle est, depuis le démarrage.
+    adresses_connues: Mutex<HashSet<(i64, String)>>,
     hacheur: Hacheur,
     /// Une image à la fois : le réencodage prend un cœur entier.
-    images: Semaphore,
-    /// WebSockets qui n'ont pas encore dit bonjour.
-    attentes: Arc<Semaphore>,
+    images: Arc<Semaphore>,
+    /// Adresses des WebSockets qui n'ont pas encore dit bonjour.
+    attentes: Mutex<Vec<String>>,
     connectes: Mutex<HashMap<i64, u32>>,
     ephemeres: broadcast::Sender<direct::Diffusion>,
     livekit: RoomClient,
@@ -92,9 +96,11 @@ impl Etat {
         Ok(Arc::new(Self {
             base: Base::ouvrir(&reglages.donnees).await?,
             limites: Limites::default(),
+            limites_membres: Limites::default(),
+            adresses_connues: Mutex::default(),
             hacheur: Hacheur::new()?,
-            images: Semaphore::new(1),
-            attentes: Arc::new(Semaphore::new(CONNEXIONS_EN_ATTENTE)),
+            images: Arc::new(Semaphore::new(1)),
+            attentes: Mutex::default(),
             connectes: Mutex::default(),
             ephemeres: broadcast::channel(256).0,
             livekit: RoomClient::with_api_key(
@@ -113,6 +119,16 @@ impl Etat {
             identite_essai: AtomicI64::new(maintenant()),
             reglages,
         }))
+    }
+
+    fn retenir_adresse(&self, id: i64, ip: &str) {
+        let mut connues = self.adresses_connues.lock().unwrap_or_else(PoisonError::into_inner);
+        connues.insert((id, ip.to_owned()));
+    }
+
+    fn adresse_connue(&self, id: i64, ip: &str) -> bool {
+        let connues = self.adresses_connues.lock().unwrap_or_else(PoisonError::into_inner);
+        connues.contains(&(id, ip.to_owned()))
     }
 }
 

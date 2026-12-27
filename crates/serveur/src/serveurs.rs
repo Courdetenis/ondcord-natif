@@ -5,7 +5,7 @@ use crate::{
     base::{Action, Cible, dernier_numero, existe, liste, maintenant, texte, un},
     comptes::Moi,
     echec::{Resultat, introuvable, refus},
-    limites::{Ip, alea},
+    limites::{Ip, Limites, alea},
     vocal,
 };
 use axum::{
@@ -288,10 +288,9 @@ pub async fn retirer_membre(
             }
             Some(_) => {}
         }
-        // Ses propres codes le feraient revenir aussitôt.
-        sqlx::query("DELETE FROM invitations WHERE serveur = ? AND par = ?")
+        // N'importe quel code qu'il connaît le ferait revenir aussitôt.
+        sqlx::query("DELETE FROM invitations WHERE serveur = ?")
             .bind(serveur)
-            .bind(id)
             .execute(&mut *a)
             .await?;
     }
@@ -382,9 +381,11 @@ pub async fn invitations(
     Path(serveur): Path<i64>,
 ) -> Resultat<Json<Vec<Invitation>>> {
     let mut cx = etat.base.lire().await?;
-    exiger(&mut cx, serveur, moi, Role::Membre).await?;
-    let sql = "SELECT json FROM invitations_json WHERE serveur = ?";
-    Ok(Json(liste(&mut cx, sql, &[serveur]).await?))
+    let mon_role = exiger(&mut cx, serveur, moi, Role::Membre).await?;
+    let mut codes: Vec<Invitation> =
+        liste(&mut cx, "SELECT json FROM invitations_json WHERE serveur = ?", &[serveur]).await?;
+    codes.retain(|i| mon_role >= Role::Administrateur || i.par.0 == moi.id);
+    Ok(Json(codes))
 }
 
 /// Le code tel qu'il est rangé, même tapé en minuscules ou sans tiret.
@@ -408,14 +409,19 @@ fn invitation_refusee<T>() -> Resultat<T> {
 }
 
 /// Rend le code normalisé. Seuls les codes faux comptent dans la limite.
-pub async fn code_valide(etat: &Etat, ip: &str, code: &str) -> Resultat<String> {
-    let cle = format!("invitation {ip}");
-    etat.limites.compter(cle.clone(), 30, Duration::from_secs(300))?;
+pub async fn code_valide(
+    etat: &Etat,
+    limites: &Limites,
+    qui: &str,
+    code: &str,
+) -> Resultat<String> {
+    let cle = format!("invitation {qui}");
+    limites.compter(cle.clone(), 30, Duration::from_secs(300))?;
     let code = normaliser(code);
     if lire_invitation(&mut *etat.base.lire().await?, &code).await?.is_none() {
         return invitation_refusee();
     }
-    etat.limites.rendre(&cle);
+    limites.rendre(&cle);
     Ok(code)
 }
 
@@ -436,10 +442,9 @@ pub async fn utiliser_code(a: &mut Action, code: &str, id: i64) -> Resultat<Serv
 pub async fn rejoindre(
     State(etat): App,
     moi: Moi,
-    Ip(ip): Ip,
     Path(code): Path<String>,
 ) -> Resultat<Json<Serveur>> {
-    let code = code_valide(&etat, &ip, &code).await?;
+    let code = code_valide(&etat, &etat.limites_membres, &moi.id.to_string(), &code).await?;
     let mut a = etat.base.ecrire().await?;
     let serveur = utiliser_code(&mut a, &code, moi.id).await?;
     a.valider().await?;
@@ -451,7 +456,7 @@ pub async fn apercu(
     Ip(ip): Ip,
     Path(code): Path<String>,
 ) -> Resultat<Json<ApercuInvitation>> {
-    let code = code_valide(&etat, &ip, &code).await?;
+    let code = code_valide(&etat, &etat.limites, &ip, &code).await?;
     let apercu: Option<sqlx::types::Json<ApercuInvitation>> = sqlx::query_scalar(
         "SELECT json_object('par', u.pseudo, 'bonhomme', json(u.bonhomme), 'serveur', s.nom,
             'image', json(s.image),
