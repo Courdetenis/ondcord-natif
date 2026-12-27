@@ -10,8 +10,10 @@ Mis à jour le 27 décembre 2026. L'historique des sessions précédentes est da
 - **Design de l'application : construit en entier avant la partie technique**, à la demande d'Alexis. Les 20 maquettes et les écrans sans maquette existent dans `crates/interface/src/ecrans/`.
 - **Application branchée au vrai serveur** le 27 décembre 2026 : comptes, serveurs, salons écrits et vocaux, invitations, messages, fichiers, amis, vocal. Voir [branchement.md](branchement.md). Essayée ici de bout en bout en local ; **NAS réel, vrais micros et Windows 11 à essayer par Alexis**.
 - **Les sept fonctions du 27 décembre 2026 sont dans `main`** : partage d'écran, webcam, soundboard, touche pour parler, notifications, photo de profil, GIF. Contrats dans [media-branchement.md](media-branchement.md). Essayées avec mires, faux bureau et fausse caméra ; **vrai matériel à essayer par Alexis**.
-  - En cours : défauts trouvés par la relecture du client, essai de bout en bout des sept fonctions, AppImage, installeur Windows et son des partages en stéréo (branche worktree-agent-a122c17c81c187e34).
-  - Avant la livraison : ajouter un son contre la vraie image Docker (borne mémoire).
+  - Les défauts des deux relectures sont corrigés. Parcours réel complet, sept fonctions comprises : `crates/interface/essai-reel.sh <binaire ondcord-serveur> [partie…]`, 8 parties sur 8.
+  - Paquets : NAS par `outils/paquet-nas.sh` (soundboard essayée dans la vraie image) ; Linux et Windows par la CI de `main`, artefacts `ondcord-linux`, `ondcord-windows-installeur` et `ondcord-windows`, avec le son des partages en stéréo. À déposer dans `essais/`.
+  - Reste de la phase 3 : performances (mémoire au-dessus de l'objectif en regardant un partage), accessibilité et clavier, mise à jour intégrée, Flatpak.
+  - À trancher par Alexis : la vidéo s'arrête quand OndCord n'est pas la fenêtre active, donc pas de partage regardé sur un second écran pendant un jeu.
   - À trancher par Alexis : l'icône de l'application (onde sur fond rose), et F8 au lieu de « Verr. maj » pour la touche pour parler, que Windows ne sait pas réserver.
 - **Pas encore disponible** dans l'application : décors d'Apparence, autocollants, messages épinglés, appels privés, discussion du salon vocal, clic sur une notification.
 
