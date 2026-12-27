@@ -51,6 +51,14 @@ else
   bon "7880 et 8080 restent sur 127.0.0.1"
 fi
 
+echo "--- Sauvegarde"
+derniere=$(find donnees/sauvegardes -mindepth 1 -maxdepth 1 -type d -name '2*' -mtime -2 2>/dev/null | sort | tail -1)
+if [[ -n $derniere ]]; then
+  bon "derniere : ${derniere##*/} (UTC)"
+else
+  mauvais "aucune depuis deux jours : sudo docker compose exec ondcord /ondcord-serveur sauvegarder"
+fi
+
 echo "--- Adresses annoncees par LiveKit (publique/locale)"
 # Le Compose de Debian 13 ajoute un code d'effacement devant chaque ligne.
 journal=$(docker compose logs --no-log-prefix livekit 2>/dev/null | sed 's/\x1b\[2K//')
