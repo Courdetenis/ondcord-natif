@@ -63,5 +63,5 @@ const BAISSE: f32 = 0.45;
 
 pub(super) fn volume() -> Volume {
     let courbe = ORIGINE.map(|n| f32::from(n) / 100.).to_vec();
-    Volume { courbe, lufs: -5., gain: -9., echelle: BAISSE }
+    Volume::exemple(courbe, -5., -9., BAISSE)
 }

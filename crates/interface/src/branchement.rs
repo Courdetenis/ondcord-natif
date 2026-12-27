@@ -101,7 +101,12 @@ pub(crate) fn recevoir(etat: &Entity<Etat>, nouvelle: Nouvelle, cx: &mut App) {
         Nouvelle::Ephemere(Ephemere::SonJoue { salon, son, par }) => {
             etat.update(cx, |etat, cx| etat.son_joue(salon, son, par, cx));
         }
-        Nouvelle::Ephemere(Ephemere::AppelEntrant { .. } | Ephemere::AppelRefuse { .. }) => {}
+        Nouvelle::Ephemere(Ephemere::AppelEntrant { salon, par }) => {
+            etat.update(cx, |etat, cx| etat.appel_entrant(salon, par, cx));
+        }
+        Nouvelle::Ephemere(Ephemere::AppelRefuse { salon, .. }) => {
+            etat.update(cx, |etat, cx| etat.appel_refuse(salon, cx));
+        }
         Nouvelle::Liaison(liaison) => etat.update(cx, |etat, cx| {
             if etat.liaison != Some(liaison) {
                 etat.liaison = Some(liaison);
@@ -449,6 +454,7 @@ impl Etat {
             salon,
             niveau: avant.map_or(0., |p| p.niveau),
             micro_coupe: etat.micro_coupe,
+            sourdine: etat.sourdine,
             enceintes: etat.sur_enceintes,
             partage: etat.partage,
             camera: etat.camera,
@@ -481,14 +487,17 @@ impl Etat {
 
     /// Quitte ce qui n'existe plus : salon supprimé, serveur perdu, appel coupé.
     fn verifier(&mut self, cx: &mut Context<Self>) {
-        if self.vocal.is_some_and(|v| self.salon(v).is_none()) {
+        // Les conversations privées ont leur vocal.
+        let prive = |id: IdSalon| self.conversations.iter().any(|c| c.salon == id);
+        if self.vocal.is_some_and(|v| self.salon(v).is_none() && !prive(v)) {
             self.quitter_ligne();
             self.vocal = None;
         }
         let salons = &self.salons;
         let salon_la = |id: IdSalon| salons.iter().any(|s| s.id == id);
-        self.presents.retain(|p| salon_la(p.salon));
         let conversations = &self.conversations;
+        self.presents
+            .retain(|p| salon_la(p.salon) || conversations.iter().any(|c| c.salon == p.salon));
         self.non_lus.retain(|(s, _)| salon_la(*s) || conversations.iter().any(|c| c.salon == *s));
         let serveurs = &self.serveurs;
         let existe = |ecran: Ecran| match ecran {

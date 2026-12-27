@@ -17,7 +17,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "bonhommes/debout",
         "bonhommes/debout/face",
     ];
-    let icones = ["icones/fill/speaker-hifi-fill.svg", "icones/fill/microphone-slash-fill.svg"];
+    let icones = [
+        "icones/fill/speaker-hifi-fill.svg",
+        "icones/fill/microphone-slash-fill.svg",
+        "icones/fill/headphones-slash-fill.svg",
+    ];
     let mut chemins: Vec<String> = icones.iter().map(|s| s.to_string()).collect();
     for dossier in dossiers {
         println!("cargo:rerun-if-changed={}", assets.join(dossier).display());

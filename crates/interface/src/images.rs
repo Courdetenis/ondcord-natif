@@ -210,7 +210,9 @@ impl Etat {
         });
         ligne.videos = Some(Branchee { flux, _suivis: [images, suivi] });
         self.accorder_videos();
-        if !preferences(cx).camera_coupee {
+        // Un appel privé n'a pas d'écran pour les images : la caméra n'y démarre pas seule.
+        let prive = self.conversations.iter().any(|c| Some(c.salon) == self.vocal);
+        if !prive && !preferences(cx).camera_coupee {
             self.allumer_camera(cx);
         }
     }

@@ -11,12 +11,6 @@ use crate::{
 /// Depuis quand l'appel dure. Viendra du serveur.
 pub(super) const DUREE: &str = "depuis 1 h 12";
 
-pub(super) const MESSAGES: [(IdUtilisateur, &str); 3] = [
-    (ZELIE, "qui est chaud pour une course ce soir ?"),
-    (BAPTOU, "moi, mais je reste sur les enceintes"),
-    (NONO, "je lance le partage dans deux minutes"),
-];
-
 pub(super) fn canape(etat: &mut Etat, cx: &mut Context<Etat>) {
     etat.appel.soundboard = true;
     etat.rejoindre(LE_CANAPE, cx);
@@ -55,6 +49,7 @@ fn present(id: IdUtilisateur) -> Present {
         salon: LE_CANAPE,
         niveau: 0.,
         micro_coupe: false,
+        sourdine: false,
         enceintes: false,
         partage: false,
         camera: false,
@@ -99,4 +94,41 @@ pub(super) fn perdue(etat: &mut Etat, cx: &mut Context<Etat>) {
     canape(etat, cx);
     etat.appel.soundboard = false;
     etat.presents.clear();
+}
+
+pub(super) fn sourd(etat: &mut Etat, cx: &mut Context<Etat>) {
+    canape(etat, cx);
+    etat.couper_casque(cx);
+}
+
+pub(super) fn partages(etat: &mut Etat, cx: &mut Context<Etat>) {
+    canape(etat, cx);
+    etat.appel.soundboard = false;
+    for p in &mut etat.presents {
+        p.partage |= p.id == ZELIE;
+    }
+}
+
+pub(super) fn appel_entrant(etat: &mut Etat, cx: &mut Context<Etat>) {
+    etat.aller(crate::etat::Ecran::Prive(NONO), cx);
+    etat.appel_entrant(protocole::IdSalon(-9), ZELIE, cx);
+}
+
+pub(super) fn appel_sonne(etat: &mut Etat, cx: &mut Context<Etat>) {
+    etat.aller(crate::etat::Ecran::Prive(ZELIE), cx);
+    etat.appeler_ami(ZELIE, cx);
+}
+
+pub(super) fn appel_refuse(etat: &mut Etat, cx: &mut Context<Etat>) {
+    appel_sonne(etat, cx);
+    etat.appel_refuse(protocole::IdSalon(-ZELIE.0), cx);
+}
+
+/// Les appareils des menus du micro et du casque, sans toucher à ceux de la machine.
+pub(super) fn appareils(sortie: bool) -> Vec<media_api::Peripherique> {
+    let noms = match sortie {
+        true => ["Casque USB", "Enceintes du bureau"],
+        false => ["Interface USB, entrée 1", "Micro du casque"],
+    };
+    noms.map(|n| media_api::Peripherique { id: n.into(), nom: n.into(), par_defaut: false }).into()
 }

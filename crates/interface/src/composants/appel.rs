@@ -3,15 +3,21 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, BoxShadow, ElementId, FontWeight, Hsla, Pixels, SharedString, Window,
+    AnyElement, App, BoxShadow, Context, ElementId, Entity, FontWeight, Hsla, MouseButton, Pixels,
+    Point, SharedString, Window,
     base::{Button, Toggle},
     canvas, div, fill, point,
     prelude::*,
     px, size,
 };
 
-use super::{Changement, Typo, bouton::Action, cerne, icone, icone_pleine, infobulle};
+use super::{
+    Avatar, Bouton, BoutonIcone, Changement, Typo, bouton::Action, cerne, icone, icone_pleine,
+    infobulle,
+};
 use crate::{
+    appel::Issue,
+    etat::Etat,
     jetons::{self, e},
     theme::{CouleurPad, contour, couleurs, filet_interieur},
 };
@@ -242,14 +248,27 @@ pub enum ActionAppel {
 pub struct BarreAppel {
     etat: EtatAppel,
     action: Changement<ActionAppel>,
+    menu: Option<MenuSon>,
 }
+
+/// Menu du micro, ou du casque si vrai.
+type MenuSon = Rc<dyn Fn(bool, Point<Pixels>, &mut Window, &mut App)>;
 
 impl BarreAppel {
     pub fn new(
         etat: EtatAppel,
         action: impl Fn(ActionAppel, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { etat, action: Rc::new(action) }
+        Self { etat, action: Rc::new(action), menu: None }
+    }
+
+    /// Clic droit, touche Menu ou Maj+F10 sur le micro et le casque.
+    pub fn menu(
+        mut self,
+        f: impl Fn(bool, Point<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.menu = Some(Rc::new(f));
+        self
     }
 }
 
@@ -301,6 +320,26 @@ impl RenderOnce for BarreAppel {
                 .tooltip(infobulle(nom))
                 .on_click(move |_, w, cx| action(quoi, w, cx))
                 .child(image.size(e(5.)))
+                .into_any_element()
+        };
+        let avec_menu = |sortie: bool, enfant: AnyElement| {
+            let (souris, clavier) = (self.menu.clone(), self.menu.clone());
+            div()
+                .flex_none()
+                .on_mouse_down(MouseButton::Right, move |ev, w, cx| {
+                    if let Some(f) = &souris {
+                        f(sortie, ev.position, w, cx);
+                    }
+                })
+                .on_key_down(move |ev, w, cx| {
+                    let t = &ev.keystroke;
+                    if let Some(f) = &clavier
+                        && (t.key == "menu" || t.key == "f10" && t.modifiers.shift)
+                    {
+                        f(sortie, w.mouse_position(), w, cx);
+                    }
+                })
+                .child(enfant)
         };
         let mut ombre: BoxShadow = contour(c.ombre.opacity(0.33), px(0.));
         ombre.offset.y = e(2.);
@@ -315,19 +354,25 @@ impl RenderOnce for BarreAppel {
             .bg(c.bulle)
             .shadow(vec![ombre])
             .child(cerne(jetons::RAYON_IMAGE, px(0.), px(2.5), c.blanc))
-            .child(bouton(
-                ActionAppel::Micro,
-                if s.micro_coupe { "Réactiver le micro" } else { "Couper le micro" },
-                if s.micro_coupe { "microphone-slash" } else { "microphone" },
+            .child(avec_menu(
                 false,
-                s.micro_coupe,
+                bouton(
+                    ActionAppel::Micro,
+                    if s.micro_coupe { "Réactiver le micro" } else { "Couper le micro" },
+                    if s.micro_coupe { "microphone-slash" } else { "microphone" },
+                    false,
+                    s.micro_coupe,
+                ),
             ))
-            .child(bouton(
-                ActionAppel::Casque,
-                if s.casque_coupe { "Réactiver le son" } else { "Couper le son" },
-                "headphones",
-                false,
-                s.casque_coupe,
+            .child(avec_menu(
+                true,
+                bouton(
+                    ActionAppel::Casque,
+                    if s.casque_coupe { "Réactiver le son" } else { "Couper le son" },
+                    if s.casque_coupe { "headphones-slash" } else { "headphones" },
+                    false,
+                    s.casque_coupe,
+                ),
             ))
             .child(bouton(
                 ActionAppel::Camera,
@@ -395,4 +440,92 @@ impl RenderOnce for CourbeAudio {
         .w(largeur)
         .h(self.hauteur)
     }
+}
+
+/// Appel privé, entrant ou en cours : sous la barre de titre, sur tous les écrans.
+pub(crate) fn bandeau_appel(
+    etat: &Entity<Etat>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<impl IntoElement + use<>> {
+    let c = couleurs(cx);
+    let lu = etat.read(cx);
+    let entrant = lu.sonnerie.as_ref().map(|s| s.par);
+    let (qui, issue) = match (entrant, &lu.appel_prive) {
+        (Some(par), _) => (par, None),
+        (None, Some(a)) => (a.avec, Some(a.issue)),
+        _ => return None,
+    };
+    let nom = lu.nom(qui);
+    let (micro, casque) = (lu.appel.micro_coupe, lu.appel.casque_coupe);
+    let texte = match issue {
+        None => format!("{nom} t'appelle"),
+        Some(Issue::Sonne) => format!("Appel de {nom}, ça sonne…"),
+        Some(Issue::EnCours) => format!("En appel avec {nom}"),
+        Some(Issue::Refuse) => format!("{nom} a refusé l'appel"),
+        Some(Issue::SansReponse) => format!("{nom} n'a pas répondu"),
+    };
+    let image = etat.update(cx, |etat, _| etat.avatar(qui, e(8.), false, window));
+    let agir = |f: fn(&mut Etat, &mut Context<Etat>)| {
+        let etat = etat.clone();
+        move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| etat.update(cx, f)
+    };
+    let boutons: Vec<AnyElement> = match issue {
+        None => vec![
+            Bouton::new("accepter", "Accepter")
+                .icone("phone")
+                .principal()
+                .on_click(agir(Etat::accepter_appel))
+                .into_any_element(),
+            Bouton::new("refuser", "Refuser")
+                .danger()
+                .on_click(agir(Etat::refuser_appel))
+                .into_any_element(),
+        ],
+        Some(Issue::Sonne | Issue::EnCours) => vec![
+            BoutonIcone::new(
+                "micro-prive",
+                if micro { "microphone-slash" } else { "microphone" },
+                if micro { "Rouvrir le micro" } else { "Couper le micro" },
+            )
+            .on_click(agir(Etat::couper_micro))
+            .into_any_element(),
+            BoutonIcone::new(
+                "casque-prive",
+                if casque { "headphones-slash" } else { "headphones" },
+                if casque { "Réactiver le son" } else { "Couper le son" },
+            )
+            .on_click(agir(Etat::couper_casque))
+            .into_any_element(),
+            Bouton::new("raccrocher-prive", "Raccrocher")
+                .danger()
+                .on_click(agir(Etat::finir_appel_prive))
+                .into_any_element(),
+        ],
+        _ => vec![
+            Bouton::new("rappeler", "Rappeler")
+                .on_click({
+                    let etat = etat.clone();
+                    move |_, _, cx| etat.update(cx, |etat, cx| etat.appeler_ami(qui, cx))
+                })
+                .into_any_element(),
+            BoutonIcone::new("fermer-appel", "x", "Fermer")
+                .on_click(agir(Etat::finir_appel_prive))
+                .into_any_element(),
+        ],
+    };
+    Some(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(e(3.))
+            .px(e(4.))
+            .py(e(2.))
+            .bg(c.b1)
+            .text_color(c.texte)
+            .child(Avatar::new(e(8.), image))
+            .child(div().flex_1().min_w_0().truncate().child(texte))
+            .children(boutons),
+    )
 }

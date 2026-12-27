@@ -10,7 +10,7 @@ use protocole::{EtatVocal, IdSalon, IdSon, IdUtilisateur, MessageClient};
 
 use crate::{
     dates,
-    etat::{Etat, Present},
+    etat::{Ecran, Etat, Present},
     images::{Branchee, Moteur},
     preferences::preferences,
 };
@@ -23,6 +23,34 @@ pub(crate) enum Phase {
     Entree,
     Dedans,
     Reconnexion,
+}
+
+/// Au-delà, personne n'a répondu.
+const SONNERIE: Duration = Duration::from_secs(45);
+
+/// Où en est mon appel privé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Issue {
+    Sonne,
+    EnCours,
+    Refuse,
+    SansReponse,
+}
+
+pub(crate) struct AppelPrive {
+    pub salon: IdSalon,
+    pub avec: IdUtilisateur,
+    pub issue: Issue,
+    _attente: Task<()>,
+}
+
+/// Quelqu'un m'appelle.
+pub(crate) struct Sonnerie {
+    pub salon: IdSalon,
+    pub par: IdUtilisateur,
+    /// Sa présence est arrivée : sa disparition voudra dire qu'il a raccroché.
+    vu: bool,
+    _fin: Task<()>,
 }
 
 /// Lâcher la ligne raccroche.
@@ -110,6 +138,171 @@ pub(crate) fn raccrocher_et_attendre(etat: &Entity<Etat>, cx: &mut App) -> Task<
 }
 
 impl Etat {
+    /// Bouton d'appel d'une conversation privée.
+    pub(crate) fn appeler_ami(&mut self, avec: IdUtilisateur, cx: &mut Context<Self>) {
+        if self
+            .appel_prive
+            .as_ref()
+            .is_some_and(|a| a.avec == avec && matches!(a.issue, Issue::Sonne | Issue::EnCours))
+        {
+            return;
+        }
+        let Some(client) = self.client.clone() else {
+            // En exemple, l'identifiant négatif ne rencontre aucun salon de serveur.
+            return self.lancer_prive(IdSalon(-avec.0), avec, cx);
+        };
+        if let Some(salon) = self.conversation(avec) {
+            return self.lancer_prive(salon, avec, cx);
+        }
+        let demande = client.conversation(avec);
+        cx.spawn(async move |etat, cx| {
+            let reponse = demande.await;
+            let _ = etat.update(cx, |etat, cx| match reponse {
+                Ok(conversation) => {
+                    let salon = conversation.salon;
+                    etat.ajouter_conversation(conversation);
+                    etat.lancer_prive(salon, avec, cx);
+                }
+                Err(echec) => {
+                    etat.avis = Some(echec.message.into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn lancer_prive(&mut self, salon: IdSalon, avec: IdUtilisateur, cx: &mut Context<Self>) {
+        // Il m'appelait au même moment : c'est la réponse.
+        self.sonnerie = self.sonnerie.take().filter(|s| s.salon != salon);
+        self.entrer_prive(salon, cx);
+        let attente = cx.spawn(async move |etat, cx| {
+            cx.background_executor().timer(SONNERIE).await;
+            let _ = etat.update(cx, |etat, cx| {
+                etat.finir_prive(salon, Issue::SansReponse, cx);
+            });
+        });
+        self.appel_prive = Some(AppelPrive { salon, avec, issue: Issue::Sonne, _attente: attente });
+        self.suivre_appel_prive(cx);
+        cx.notify();
+    }
+
+    fn entrer_prive(&mut self, salon: IdSalon, cx: &mut Context<Self>) {
+        if self.client.is_some() {
+            return self.appeler(salon, cx);
+        }
+        let moi = self.moi;
+        self.presents.retain(|p| p.id != moi);
+        self.presents.push(Present {
+            id: moi,
+            salon,
+            niveau: 0.,
+            micro_coupe: self.appel.micro_coupe,
+            sourdine: self.appel.casque_coupe,
+            enceintes: false,
+            partage: false,
+            camera: false,
+            depuis: 0,
+        });
+        self.vocal = Some(salon);
+        cx.notify();
+    }
+
+    /// Ne plus sonner : refusé ou resté sans réponse.
+    fn finir_prive(&mut self, salon: IdSalon, issue: Issue, cx: &mut Context<Self>) {
+        let Some(a) = self.appel_prive.as_mut() else { return };
+        if a.salon != salon || a.issue != Issue::Sonne {
+            return;
+        }
+        a.issue = issue;
+        self.quitter_ligne();
+        self.vocal = None;
+        cx.notify();
+    }
+
+    pub(crate) fn appel_refuse(&mut self, salon: IdSalon, cx: &mut Context<Self>) {
+        self.finir_prive(salon, Issue::Refuse, cx);
+    }
+
+    pub(crate) fn appel_entrant(
+        &mut self,
+        salon: IdSalon,
+        par: IdUtilisateur,
+        cx: &mut Context<Self>,
+    ) {
+        if par == self.moi || self.vocal == Some(salon) {
+            return;
+        }
+        let fin = cx.spawn(async move |etat, cx| {
+            cx.background_executor().timer(SONNERIE).await;
+            let _ = etat.update(cx, |etat, cx| {
+                etat.sonnerie = etat.sonnerie.take().filter(|s| s.salon != salon);
+                cx.notify();
+            });
+        });
+        self.sonnerie = Some(Sonnerie { salon, par, vu: false, _fin: fin });
+        self.suivre_appel_prive(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn accepter_appel(&mut self, cx: &mut Context<Self>) {
+        let Some(Sonnerie { salon, par, .. }) = self.sonnerie.take() else { return };
+        self.aller(Ecran::Prive(par), cx);
+        self.lancer_prive(salon, par, cx);
+    }
+
+    pub(crate) fn refuser_appel(&mut self, cx: &mut Context<Self>) {
+        let Some(sonnerie) = self.sonnerie.take() else { return };
+        if let Some(client) = &self.client {
+            client.signaler(MessageClient::RefuserAppel { salon: sonnerie.salon });
+        }
+        cx.notify();
+    }
+
+    /// Raccroche, ou ferme le bandeau d'un appel sans suite.
+    pub(crate) fn finir_appel_prive(&mut self, cx: &mut Context<Self>) {
+        let Some(a) = self.appel_prive.take() else { return };
+        if self.vocal == Some(a.salon) {
+            self.raccrocher(cx);
+        }
+        cx.notify();
+    }
+
+    /// À chaque changement : l'autre a décroché, raccroché, ou j'ai quitté l'appel autrement.
+    /// Ne prévient que s'il change quelque chose, sinon il se rappellerait sans fin.
+    pub(crate) fn suivre_appel_prive(&mut self, cx: &mut Context<Self>) {
+        if let Some(s) = &self.sonnerie {
+            let la = self.presents_dans(s.salon).any(|p| p.id == s.par);
+            if self.vocal == Some(s.salon) || s.vu && !la {
+                self.sonnerie = None;
+                cx.notify();
+            } else if la && let Some(s) = &mut self.sonnerie {
+                s.vu = true;
+            }
+        }
+        let Some(a) = &self.appel_prive else { return };
+        let (salon, avec, issue) = (a.salon, a.avec, a.issue);
+        if !matches!(issue, Issue::Sonne | Issue::EnCours) {
+            return;
+        }
+        let repondu = self.presents_dans(salon).any(|p| p.id == avec);
+        let coupe = self.client.is_some() && self.ligne.is_none();
+        if self.vocal != Some(salon) || coupe {
+            self.appel_prive = None;
+        } else if issue == Issue::Sonne && repondu {
+            if let Some(a) = &mut self.appel_prive {
+                a.issue = Issue::EnCours;
+            }
+        } else if issue == Issue::EnCours && !repondu {
+            // Il a raccroché : rien à garder ouvert seul.
+            self.appel_prive = None;
+            self.raccrocher(cx);
+        } else {
+            return;
+        }
+        cx.notify();
+    }
+
     pub(crate) fn phase(&self) -> Option<Phase> {
         self.ligne.as_ref().map(|l| l.phase)
     }
@@ -179,6 +372,7 @@ impl Etat {
                         salon,
                         niveau: 0.,
                         micro_coupe: self.appel.micro_coupe,
+                        sourdine: self.appel.casque_coupe,
                         enceintes: preferences(cx).enceintes,
                         partage: false,
                         camera: false,
@@ -257,6 +451,9 @@ impl Etat {
             return;
         }
         cx.emit(SonJoue { son: id, par });
+        if preferences(cx).sons_coupes.contains(&par.0) {
+            return;
+        }
         let (Some(client), Some(son)) = (&self.client, self.sons.iter().find(|s| s.id == id))
         else {
             return;
@@ -398,7 +595,6 @@ mod tests {
     use protocole::{IdServeur, IdUtilisateur};
 
     use super::*;
-    use crate::etat::Ecran;
 
     const MOI: IdUtilisateur = IdUtilisateur(1);
     const ZOE: IdUtilisateur = IdUtilisateur(2);
@@ -498,6 +694,7 @@ mod tests {
                 salon: SALON,
                 niveau: 0.,
                 micro_coupe: false,
+                sourdine: false,
                 enceintes: false,
                 partage: false,
                 camera: false,
@@ -569,5 +766,57 @@ mod tests {
             assert_eq!(e.avis.as_deref(), Some("Le salon a fermé."));
         });
         assert!(lu(&|r| r.raccroche));
+    }
+
+    #[gpui_kit::test]
+    fn un_appel_prive_sonne_repond_et_se_termine(cx: &mut TestAppContext) {
+        let etat = cx.new(|_| crate::exemple::etat());
+        let ami = crate::exemple::ZELIE;
+        let la = |e: &mut Etat, salon| {
+            let mut p = e.presents[0];
+            (p.id, p.salon) = (ami, salon);
+            e.presents.push(p);
+        };
+        let issue = |e: &Etat| e.appel_prive.as_ref().map(|a| a.issue);
+
+        // Sans réponse.
+        etat.update(cx, |e, cx| {
+            e.presents.retain(|p| p.id != ami);
+            e.appeler_ami(ami, cx);
+        });
+        cx.executor().advance_clock(SONNERIE);
+        cx.run_until_parked();
+        etat.read_with(cx, |e, _| {
+            assert_eq!((issue(e), e.vocal), (Some(Issue::SansReponse), None))
+        });
+
+        // Refusé.
+        etat.update(cx, |e, cx| {
+            e.appeler_ami(ami, cx);
+            e.appel_refuse(e.vocal.unwrap(), cx);
+            assert_eq!(issue(e), Some(Issue::Refuse));
+        });
+
+        // Décroché, puis il raccroche.
+        etat.update(cx, |e, cx| {
+            e.appeler_ami(ami, cx);
+            let salon = e.vocal.unwrap();
+            la(e, salon);
+            e.suivre_appel_prive(cx);
+            assert_eq!(issue(e), Some(Issue::EnCours));
+            e.presents.retain(|p| p.id != ami);
+            e.suivre_appel_prive(cx);
+            assert_eq!((issue(e), e.vocal), (None, None));
+        });
+
+        // Appel entrant : le bandeau part quand l'autre raccroche.
+        etat.update(cx, |e, cx| {
+            la(e, IdSalon(-9));
+            e.appel_entrant(IdSalon(-9), ami, cx);
+            assert!(e.sonnerie.is_some());
+            e.presents.retain(|p| p.id != ami);
+            e.suivre_appel_prive(cx);
+            assert!(e.sonnerie.is_none());
+        });
     }
 }

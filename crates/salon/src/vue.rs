@@ -21,6 +21,7 @@ pub struct Personne {
     pub nom: SharedString,
     pub bonhomme: Bonhomme,
     pub micro_coupe: bool,
+    pub sourdine: bool,
     /// Sur enceintes plutôt qu'au casque.
     pub enceinte: bool,
 }
@@ -290,6 +291,7 @@ struct Etiquette {
     nom: SharedString,
     parle: bool,
     micro_coupe: bool,
+    sourdine: bool,
     enceinte: bool,
 }
 
@@ -336,7 +338,10 @@ fn dessiner_etiquette(e: Etiquette, largeur: f32) -> impl IntoElement {
                         .when(e.enceinte, |d| {
                             d.child(icone("icones/fill/speaker-hifi-fill.svg", texte))
                         })
-                        .when(e.micro_coupe, |d| {
+                        .when(e.sourdine, |d| {
+                            d.child(icone("icones/fill/headphones-slash-fill.svg", texte))
+                        })
+                        .when(e.micro_coupe && !e.sourdine, |d| {
                             d.child(icone("icones/fill/microphone-slash-fill.svg", texte))
                         })
                 })
@@ -416,6 +421,7 @@ impl Render for VueSalon {
                     nom: personne.nom.clone(),
                     parle: voix.parle,
                     micro_coupe: personne.micro_coupe,
+                    sourdine: personne.sourdine,
                     enceinte: personne.enceinte,
                 });
             }
@@ -446,6 +452,7 @@ mod tests {
             nom: "Alexis".into(),
             bonhomme: Bonhomme::default(),
             micro_coupe: false,
+            sourdine: false,
             enceinte: false,
         };
         vue.update(&mut cx, |v, cx| v.set_personnes(vec![personne.clone()], cx));

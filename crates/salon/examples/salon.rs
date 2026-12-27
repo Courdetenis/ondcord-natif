@@ -39,6 +39,7 @@ fn personnes(n: usize) -> Vec<Personne> {
         nom: nom.into(),
         bonhomme: Bonhomme { corps, joues, regard, accessoire, ..Bonhomme::default() },
         micro_coupe: nom == "Kiwi",
+        sourdine: false,
         enceinte: nom == "Baptou",
     })
     .collect()

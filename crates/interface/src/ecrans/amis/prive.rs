@@ -7,12 +7,13 @@ use protocole::IdUtilisateur;
 
 use super::{
     colonne::Colonne,
-    commun::{appeler, avatar},
+    commun::avatar,
     page::LARGEUR_PROFIL,
     profil::{Menu, panneau},
     relations::{Relations, relations},
 };
 use crate::{
+    appel::Issue,
     composants::*,
     ecrans::discussion::Discussion,
     etat::{Etat, Superposition},
@@ -115,7 +116,11 @@ impl Render for Prive {
         let moi = self.etat.read(cx).moi;
         let nom = self.etat.read(cx).nom(avec);
         let ami = self.etat.read(cx).amis.contains(&avec);
-        let (appel, masque, messages) = {
+        let en_appel =
+            self.etat.read(cx).appel_prive.as_ref().is_some_and(|a| {
+                a.avec == avec && matches!(a.issue, Issue::Sonne | Issue::EnCours)
+            });
+        let (masque, messages) = {
             let r = self.relations.read(cx);
             let messages: Vec<_> = r
                 .conversations
@@ -128,7 +133,7 @@ impl Render for Prive {
                         .collect()
                 })
                 .unwrap_or_default();
-            (r.appel == Some(avec), r.profil_masque, messages)
+            (r.profil_masque, messages)
         };
 
         let lignes: Vec<_> = messages
@@ -149,14 +154,15 @@ impl Render for Prive {
         let large = window.viewport_size().width >= LARGEUR_PROFIL;
         let etat = self.etat.clone();
         let relations = self.relations.clone();
-        let raccrocher = self.relations.clone();
         let appeler_etat = self.etat.clone();
         let entete = EnTete::new(Some("chat-circle"), nom.clone())
             .child(
                 BoutonIcone::new("appeler", "phone", format!("Appeler {nom}"))
-                    .actif(appel)
-                    .indisponible(self.etat.read(cx).client.is_some())
-                    .on_click(move |_, _, cx| appeler(&appeler_etat, avec, cx)),
+                    .actif(en_appel)
+                    .indisponible(!ami)
+                    .on_click(move |_, _, cx| {
+                        appeler_etat.update(cx, |e, cx| e.appeler_ami(avec, cx));
+                    }),
             )
             .child(
                 BoutonIcone::new("profil", "sidebar-simple", "Profil")
@@ -197,28 +203,6 @@ impl Render for Prive {
             .h_full()
             .bg(c.b2)
             .child(entete)
-            .when(appel, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(e(3.))
-                        .px(e(6.))
-                        .py(e(3.))
-                        .bg(c.b1)
-                        .child(icone("phone-call", c.succes))
-                        .child(div().flex_1().child(format!("Appel de {nom} en cours…")))
-                        .child(Bouton::new("raccrocher", "Raccrocher").danger().on_click(
-                            move |_, _, cx| {
-                                raccrocher.update(cx, |r, cx| {
-                                    r.appel = None;
-                                    cx.notify();
-                                });
-                            },
-                        )),
-                )
-            })
             .when_some(self.discussion.clone(), |d, discussion| {
                 d.child(div().flex_1().min_h_0().child(discussion))
             })

@@ -11,6 +11,8 @@ use protocole::{GenreSalon, IdSalon};
 use client_reseau::{Client, Liaison, Nouvelle};
 use futures::{StreamExt as _, channel::mpsc::UnboundedReceiver};
 
+use crate::composants::bandeau_appel;
+use crate::ecrans::vocal::avec_menu;
 use crate::{
     Ressources,
     appel::{self, Phase},
@@ -150,6 +152,7 @@ impl Application {
 
     fn avec(etat: Entity<Etat>, cx: &mut Context<Self>) -> Self {
         cx.observe(&etat, |_, etat, cx| {
+            etat.update(cx, Etat::suivre_appel_prive);
             accorder(&etat, cx);
             cx.notify();
         })
@@ -289,6 +292,7 @@ impl Application {
                         .when(p.partage, |l| l.etat("screencast"))
                         .when(p.camera, |l| l.etat("video-camera"))
                         .when(p.enceintes, |l| l.etat("speaker-hifi"))
+                        .when(p.sourdine, |l| l.etat("headphones-slash"))
                         .when(p.micro_coupe, |l| l.etat("microphone-slash"))
                         .on_click(move |_, _, cx| {
                             etat.update(cx, |e, cx| e.ouvrir(Superposition::Profil(p.id), cx));
@@ -439,23 +443,27 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
                         .truncate()
                         .child(nom),
                 )
-                .child(
+                .child(avec_menu(
                     BoutonIcone::new(
                         "micro",
                         if appel.micro_coupe { "microphone-slash" } else { "microphone" },
                         if appel.micro_coupe { "Rouvrir le micro" } else { "Couper le micro" },
                     )
                     .on_click(agir(Etat::couper_micro)),
-                )
-                .child(
+                    etat,
+                    false,
+                ))
+                .child(avec_menu(
                     BoutonIcone::new(
                         "casque",
-                        "headphones",
+                        if appel.casque_coupe { "headphones-slash" } else { "headphones" },
                         if appel.casque_coupe { "Réactiver le son" } else { "Couper le son" },
                     )
                     .actif(appel.casque_coupe)
                     .on_click(agir(Etat::couper_casque)),
-                )
+                    etat,
+                    true,
+                ))
                 .child(BoutonIcone::new("reglages", "gear-six", "Réglages").on_click(agir(
                     |etat, cx| etat.aller(Ecran::Reglages(PageReglages::VoixEtSon), cx),
                 ))),
@@ -582,6 +590,7 @@ impl Render for Application {
             .bg(c.b0)
             .child(BarreTitre)
             .children(bandeau(&self.etat, cx).map(|b| mouvement::entree(b, "bandeau")))
+            .children(bandeau_appel(&self.etat, window, cx))
             .child(
                 div()
                     .flex()

@@ -15,6 +15,7 @@ use super::{
     exemple::{self, Simulation},
     simulation,
 };
+use crate::ecrans::vocal::avec_menu;
 use crate::{
     composants::*,
     ecrans::discussion::{actions, annonce},
@@ -358,7 +359,7 @@ impl Spectateur {
             .flex_none()
             .gap(e(1.))
             .p(e(1.5))
-            .child(
+            .child(avec_menu(
                 simple(
                     "micro",
                     if appel.micro_coupe { "Réactiver le micro" } else { "Couper le micro" },
@@ -366,16 +367,20 @@ impl Spectateur {
                     teinte(appel.micro_coupe),
                 )
                 .on_click(agir(Etat::couper_micro)),
-            )
-            .child(
+                &self.etat,
+                false,
+            ))
+            .child(avec_menu(
                 simple(
                     "casque",
                     if appel.casque_coupe { "Réactiver le son" } else { "Couper le son" },
-                    "headphones",
+                    if appel.casque_coupe { "headphones-slash" } else { "headphones" },
                     teinte(appel.casque_coupe),
                 )
                 .on_click(agir(Etat::couper_casque)),
-            )
+                &self.etat,
+                true,
+            ))
             .child(
                 simple(
                     "camera",

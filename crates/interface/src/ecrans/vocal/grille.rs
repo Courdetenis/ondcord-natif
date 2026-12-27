@@ -1,11 +1,14 @@
 //! Vue Grille : une tuile par personne, plus une par partage d'écran. Sans maquette.
 
-use gpui_kit::{AnyElement, Context, Window, base::Button, div, img, prelude::*, px};
+use gpui_kit::{
+    AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, Window, base::Button, div, img,
+    prelude::*, px,
+};
 
 use protocole::CouleurCorps;
 use video::GenreVideo;
 
-use super::{Vocal, centre};
+use super::{Vocal, centre, menu_personne};
 use crate::{
     composants::*,
     etat::{Ecran, Present},
@@ -15,7 +18,7 @@ use crate::{
 };
 
 /// Colonnes pour ce nombre de tuiles.
-fn colonnes(tuiles: usize) -> usize {
+pub(super) fn colonnes(tuiles: usize) -> usize {
     match tuiles {
         0 | 1 => 1,
         2..=4 => 2,
@@ -25,11 +28,7 @@ fn colonnes(tuiles: usize) -> usize {
 }
 
 impl Vocal {
-    pub(super) fn tuiles(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    pub(super) fn tuiles(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let presents: Vec<Present> =
             self.etat.read(cx).presents_dans(self.salon).copied().collect();
         if self.etat.read(cx).client.is_some() {
@@ -39,14 +38,41 @@ impl Vocal {
                 self.webcams.insert(p.id, vue);
             }
         }
+        let affiches = self.affiches(true, cx);
         let mut tuiles: Vec<AnyElement> = Vec::new();
         for p in &presents {
-            if p.partage {
+            // En grand au-dessus : pas de tuile en double.
+            if p.partage && !affiches.contains(&p.id) {
                 tuiles.push(self.tuile_partage(p, cx).into_any_element());
             }
         }
         for p in &presents {
             tuiles.push(self.tuile(p, window, cx).into_any_element());
+        }
+        if !affiches.is_empty() {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(e(2.))
+                .size_full()
+                .px(e(4.))
+                .pb(e(20.))
+                .child(self.ecrans_partages(&affiches, cx))
+                .child(
+                    div()
+                        .id("bande")
+                        .flex()
+                        .flex_none()
+                        .gap(e(2.))
+                        .h(super::partages::hauteur_bande())
+                        .overflow_x_scroll()
+                        .children(
+                            tuiles
+                                .into_iter()
+                                .map(|t| div().flex().flex_1().min_w(e(36.)).h_full().child(t)),
+                        ),
+                )
+                .into_any_element();
         }
         let colonnes = colonnes(tuiles.len());
         let mut rangees = Vec::new();
@@ -68,6 +94,7 @@ impl Vocal {
             // La barre d'appel flotte sous les tuiles.
             .pb(e(20.))
             .children(rangees)
+            .into_any_element()
     }
 
     fn tuile(
@@ -109,6 +136,7 @@ impl Vocal {
         // Une seule icône : la plus utile d'abord.
         if let Some(icone) = [
             (muet, "speaker-simple-slash"),
+            (p.sourdine, "headphones-slash"),
             (p.micro_coupe, "microphone-slash"),
             (p.camera, "video-camera"),
             (p.enceintes, "speaker-hifi"),
@@ -136,12 +164,21 @@ impl Vocal {
             .child(visage)
             .children(webcam.map(|w| div().absolute().top_0().left_0().size_full().child(w)))
             .child(div().absolute().left(e(3.)).bottom(e(3.)).child(etiquette))
-            .on_click(cx.listener(move |v, _, window, cx| v.ouvrir_menu(id, window, cx)))
+            .on_click(cx.listener(move |v, ev: &ClickEvent, window, cx| {
+                menu_personne(&v.etat, id, ev.position(), window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |v, ev: &MouseDownEvent, window, cx| {
+                    menu_personne(&v.etat, id, ev.position, window, cx);
+                }),
+            )
     }
 
     fn tuile_partage(&self, p: &Present, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         let (salon, qui) = (self.salon, p.id);
+        let plusieurs = super::partages::partageurs(self.etat.read(cx), salon).len() > 1;
         let etat = self.etat.read(cx);
         let moi = etat.moi == qui;
         let titre = if moi {
@@ -165,13 +202,30 @@ impl Vocal {
                     .child(icone("screencast", c.secondaire).size(e(8.)))
                     .child(titre)
                     .when(!moi, |d| {
-                        d.child(Bouton::new("regarder", "Regarder").principal().on_click(
-                            cx.listener(move |v, _, _, cx| {
-                                v.etat.update(cx, |e, cx| {
-                                    e.aller(Ecran::Partage(salon, qui), cx);
-                                });
-                            }),
-                        ))
+                        let id = qui.0 as usize;
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .justify_center()
+                                .gap(e(2.))
+                                .child(
+                                    Bouton::new(("regarder", id), "Regarder").principal().on_click(
+                                        cx.listener(move |v, _, _, cx| {
+                                            v.etat.update(cx, |e, cx| {
+                                                e.aller(Ecran::Partage(salon, qui), cx);
+                                            });
+                                        }),
+                                    ),
+                                )
+                                .when(plusieurs, |d| {
+                                    d.child(
+                                        Bouton::new(("tout", id), "Tout regarder").on_click(
+                                            cx.listener(|v, _, _, cx| v.tout_regarder(cx)),
+                                        ),
+                                    )
+                                }),
+                        )
                     }),
             )
     }

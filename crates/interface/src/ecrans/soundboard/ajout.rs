@@ -15,12 +15,13 @@ use gpui_kit::{
     base::{
         Button,
         input::{InputEvent, InputState},
+        slider::SliderState,
     },
     div,
     prelude::*,
     px,
 };
-use protocole::limites::{SON_DUREE_MAX_MS, SONS_PAR_SERVEUR};
+use protocole::limites::{SON_DUREE_MAX_MS, SON_VOLUME_MAX, SONS_PAR_SERVEUR};
 
 use super::{
     Banque, COULEURS, ICONES, NOM_MAX, accorder, banque, couleur_envoyee, exemple,
@@ -206,6 +207,8 @@ pub struct AjoutSon {
     mesure: Option<Task<()>>,
     /// Écoute en cours.
     ecoute: Option<Task<()>>,
+    /// Volume choisi pour ce son, de 0 à 150 %.
+    volume: Entity<SliderState>,
     icone: &'static str,
     couleur: CouleurPad,
     apparence_ouverte: bool,
@@ -256,6 +259,10 @@ impl AjoutSon {
                 _ => cx.notify(),
             }),
         ];
+        let max = SON_VOLUME_MAX * 100.;
+        let volume = cx.new(|_| SliderState::new().min(0.).max(max).step(5.).default_value(100.));
+        let mut _abonnements = _abonnements;
+        _abonnements.push(cx.observe(&volume, |_, _, cx| cx.notify()));
         let depot = banque.update(cx, |b, _| b.depot.take());
         let mut vue = Self {
             etat,
@@ -268,6 +275,7 @@ impl AjoutSon {
             envoi: false,
             mesure: None,
             ecoute: None,
+            volume,
             icone: ICONES[0].0,
             couleur: CouleurPad::Ciel,
             apparence_ouverte: false,
@@ -432,10 +440,16 @@ impl AjoutSon {
         }
     }
 
+    /// 1 : le volume commun.
+    fn choisi(&self, cx: &App) -> f32 {
+        self.volume.read(cx).value().end() / 100.
+    }
+
     /// Fait entendre le passage comme il sonnera, au volume choisi pour la soundboard.
     fn faire_entendre(&mut self, lu: &Lu, cx: &mut Context<Self>) {
         let Some(f) = &self.fichier else { return };
-        let gain = f.volume.as_ref().map_or(1., |v| v.echelle);
+        let choisi = self.choisi(cx);
+        let gain = f.volume.as_ref().map_or(1., |v| v.au_volume(choisi));
         let passage: Arc<[f32]> =
             mesure::passage(&lu.echantillons, f.decoupe).iter().map(|x| x * gain).collect();
         if self.etat.read(cx).phase() == Some(Phase::Dedans) {
@@ -494,6 +508,7 @@ impl AjoutSon {
         }
         let nom = self.nom.read(cx).value().trim().to_string();
         let (icone, couleur) = (self.icone, self.couleur);
+        let volume = self.choisi(cx);
         let etat = self.etat.read(cx);
         if let (Some(client), Some(f)) = (&etat.client, &self.fichier)
             && let Some(lu) = &f.lu
@@ -507,7 +522,7 @@ impl AjoutSon {
                 debut_ms,
                 // L'arrondi ne doit pas dépasser les dix secondes.
                 fin_ms: ms(f.decoupe.1).min(debut_ms + SON_DUREE_MAX_MS),
-                volume: 1.,
+                volume,
             };
             let octets = lu.octets.to_vec();
             let demande = client.ajouter_son(etat.serveur_des_sons(), infos, octets);
@@ -727,6 +742,23 @@ impl AjoutSon {
             Some(volume) => div()
                 .child(self.volumes(volume, cx))
                 .child(petit().mt(e(2.5)).child(changement(volume.gain)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(e(3.))
+                        .mt(e(3.))
+                        .child(petit().flex_none().child("Volume de ce son"))
+                        .child(Curseur::new(&self.volume, "Volume de ce son"))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(e(12.))
+                                .text_right()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(format!("{:.0} %", self.choisi(cx) * 100.)),
+                        ),
+                )
                 .into_any_element(),
         };
         let halo = c.focus();
