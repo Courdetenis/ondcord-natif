@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, ExternalPaths, FontWeight, ImageSource, ObjectFit, SharedString,
-    Stateful, Window, base::Button, div, img, prelude::*, px,
+    AnyElement, App, Context, Div, ExternalPaths, Focusable as _, FontWeight, ImageSource,
+    ObjectFit, SharedString, Stateful, Window, base::Button, div, img, prelude::*, px,
 };
 use protocole::{Decor, GenreSalon, Gif, limites::MESSAGE_MAX};
 
@@ -505,6 +505,8 @@ impl Discussion {
         };
         if let Some(Refus::SansCle(raison)) = &self.gifs.refus {
             return div()
+                // Le champ de recherche a disparu avec le focus : Échap doit encore fermer.
+                .track_focus(&self.gifs.champ.focus_handle(cx))
                 .flex()
                 .flex_col()
                 .items_center()
