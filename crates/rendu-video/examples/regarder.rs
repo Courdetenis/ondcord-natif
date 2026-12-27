@@ -121,6 +121,9 @@ fn main() {
                 }
             }
             drop(videos);
+            // Après chaque image rendue, un fil de GPUI garde la carte graphique un instant. Quitter
+            // avant sa fin fait parfois planter le pilote NVIDIA (« double free »).
+            cx.background_executor().timer(Duration::from_millis(500)).await;
             cx.update(|cx| cx.quit());
         })
         .detach();
