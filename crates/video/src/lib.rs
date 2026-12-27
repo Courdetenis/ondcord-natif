@@ -243,6 +243,8 @@ impl Commun {
 
     /// Cherche les pistes par leur source : une reconnexion change leurs identifiants.
     fn retirer(&self, runtime: &Handle, sources: &[TrackSource]) {
+        #[cfg(test)]
+        factices::ralentir();
         let participant = self.salon.local_participant();
         for (sid, publication) in participant.track_publications() {
             if sources.contains(&publication.source()) {

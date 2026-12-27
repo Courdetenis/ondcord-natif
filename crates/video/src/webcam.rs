@@ -18,7 +18,8 @@ use tokio::runtime::Handle;
 const DEBIT: u64 = 1_700_000;
 const IMAGES_PAR_SECONDE: f64 = 30.0;
 
-/// Une seule caméra ouverte à la fois : la suivante attend que la précédente soit éteinte.
+/// Une seule caméra ouverte à la fois : la suivante attend que la précédente soit éteinte, sa piste
+/// retirée et son arrêt annoncé. Pris par ceux qui appellent [`tenir`].
 static CAMERA: Mutex<()> = Mutex::new(());
 
 /// Ouvre la caméra jusqu'à la fin de `boite`. `ouverte` est appelé une fois la caméra allumée.
@@ -28,7 +29,6 @@ fn tenir(
     mut image: impl FnMut(ImageVideo) + Send + 'static,
     ouverte: impl FnOnce() -> Result<(), String>,
 ) -> Fin {
-    let _seule = verrou(&CAMERA);
     if let Some(fin) = boite.fin() {
         return fin;
     }
@@ -61,6 +61,7 @@ fn tenir(
 }
 
 pub fn publier(commun: &Arc<Commun>, runtime: &Handle, camera: Option<String>, boite: &Arc<Boite>) {
+    let _seule = verrou(&CAMERA);
     let _contexte = runtime.enter();
     let taille = VideoResolution { width: 1280, height: 720 };
     let source = NativeVideoSource::new(taille, false);
@@ -130,6 +131,7 @@ impl Essai {
                 let essai = suivi.clone();
                 move |image| essai.images.deposer(ESSAI, image)
             };
+            let _seule = verrou(&CAMERA);
             let fin = tenir(camera, &suivi.boite, vers_ecran, || Ok(()));
             suivi.dire(fin);
         });

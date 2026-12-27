@@ -3,7 +3,7 @@
 use crate::verrou;
 use media_api::factice::{CaptureSonFactice, EncodeurFactice, image_test};
 use media_api::*;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -78,6 +78,12 @@ pub fn webcam() -> Box<dyn CaptureWebcam> {
 /// Largeur de la fenêtre partagée, en 16/9. Zéro : elle est fermée.
 pub static LARGEUR: AtomicU32 = AtomicU32::new(1920);
 pub static IMMOBILE: AtomicBool = AtomicBool::new(false);
+/// Millisecondes de plus pour retirer une piste, comme sur un réseau lent.
+pub static LENTEUR: AtomicU64 = AtomicU64::new(0);
+pub fn ralentir() {
+    std::thread::sleep(Duration::from_millis(LENTEUR.load(Relaxed)));
+}
+
 /// Captures et caméras ouvertes.
 pub static OUVERTES: AtomicU32 = AtomicU32::new(0);
 
