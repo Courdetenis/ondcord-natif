@@ -134,8 +134,8 @@ impl RenderOnce for Pad {
             .hover(|s| s.opacity(0.92))
             .when(self.joue, |b| b.shadow(anneau_joue))
             .focus_visible(|s| s.shadow(halo))
-            .child(icone_pleine(self.icone, dessin).size(px(21.)))
-            .child(self.nom)
+            .child(icone_pleine(self.icone, dessin).flex_none().size(px(21.)))
+            .child(div().min_w_0().truncate().child(self.nom))
             .when_some(self.action, |b, f| b.on_click(move |ev, w, cx| f(ev, w, cx)))
     }
 }
