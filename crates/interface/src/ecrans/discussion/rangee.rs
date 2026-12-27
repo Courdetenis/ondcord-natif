@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{AnyElement, Context, ImageSource, SharedString, Window, div, prelude::*, px};
-use protocole::IdMessage;
+use gpui_kit::{AnyElement, App, Context, ImageSource, SharedString, Window, div, prelude::*, px};
+use protocole::{IdMessage, Role};
 
 use super::{
     Discussion, Fenetre, exemple,
@@ -383,15 +383,10 @@ impl Discussion {
             .when(mien, |d| {
                 d.child(bouton("modifier", "pencil-simple", "Modifier", Self::modifier))
             })
-            .child(
-                bouton(
-                    "epingler",
-                    "push-pin",
-                    if epingle { "Désépingler" } else { "Épingler" },
-                    |vue, id, _, cx| vue.epingler(id, cx),
-                )
-                .indisponible(self.etat.read(cx).client.is_some()),
-            )
+            .when(self.tient_les_epingles(cx), |d| {
+                let nom = if epingle { "Désépingler" } else { "Épingler" };
+                d.child(bouton("epingler", "push-pin", nom, |vue, id, _, cx| vue.epingler(id, cx)))
+            })
             .when(mien, |d| {
                 d.child(bouton("supprimer", "trash", "Supprimer", |vue, id, window, cx| {
                     vue.ouvrir_fenetre(Fenetre::Supprimer(id), window, cx);
@@ -445,8 +440,23 @@ impl Discussion {
         cx.notify();
     }
 
+    /// L'administration du serveur. Une conversation privée n'a pas d'épinglés.
+    pub(super) fn tient_les_epingles(&self, cx: &App) -> bool {
+        let etat = self.etat.read(cx);
+        let serveur = etat.salon(self.salon).map(|s| s.serveur);
+        etat.client.is_none()
+            || serveur.is_some_and(|s| etat.role(s, etat.moi) >= Some(Role::Administrateur))
+    }
+
     fn epingler(&mut self, id: i64, cx: &mut Context<Self>) {
         let salon = self.salon;
+        if let Some(client) = self.etat.read(cx).client.clone() {
+            let epingle = self.depot.update(cx, |d, _| d.message(salon, id).map(|m| m.epingle));
+            if let Some(epingle) = epingle {
+                self.demander(client.epingler(IdMessage(id), !epingle), cx);
+            }
+            return;
+        }
         self.depot.update(cx, |d, cx| {
             if let Some(m) = d.message(salon, id) {
                 m.epingle = !m.epingle;

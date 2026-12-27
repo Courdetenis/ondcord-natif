@@ -396,6 +396,11 @@ async fn droits_de_chaque_route() {
         ("DELETE", format!("/messages/{mot}"), Value::Null),
         ("PUT", format!("/messages/{m}/reactions/x"), Value::Null),
         ("DELETE", format!("/messages/{m}/reactions/x"), Value::Null),
+        ("PUT", format!("/messages/{m}/epingle"), Value::Null),
+        ("DELETE", format!("/messages/{m}/epingle"), Value::Null),
+        ("PUT", format!("/messages/{mot}/epingle"), Value::Null),
+        ("GET", format!("/salons/{texte}/epingles"), Value::Null),
+        ("GET", format!("/salons/{p}/epingles"), Value::Null),
         ("PUT", format!("/salons/{texte}/lecture/{m}"), Value::Null),
         ("PUT", format!("/salons/{p}/lecture/{mot}"), Value::Null),
         ("GET", format!("/fichiers/{fichier}"), Value::Null),
@@ -1543,6 +1548,59 @@ async fn soundboard() {
     assert!(suite(chez_chloe).await.is_empty());
     chez_bob.envoyer(jouer(&son)).await;
     assert_eq!(suite(chez_bob).await, [joue]);
+}
+
+#[tokio::test]
+async fn messages_epingles() {
+    let e = Essai::nouveau().await;
+    let (alice, bob) = (e.personne("alice").await, e.personne("bob").await);
+    let (serveur, texte, _) = e.serveur(&alice).await;
+    e.inviter(&alice, serveur, &bob).await;
+    let un: Message = lu(e.ecrire(&alice, texte, "1", "le code du portail").await);
+    let deux: Message = lu(e.ecrire(&bob, texte, "2", "la date").await);
+    assert!(!un.epingle);
+    let changer = async |qui: &Personne, methode, m: &Message| {
+        e.faire(qui, methode, &format!("/messages/{}/epingle", m.id.0), Value::Null).await
+    };
+    let liste = format!("/salons/{texte}/epingles");
+
+    // Un membre lit la liste, un administrateur la tient. Recommencer ne change rien.
+    refuse(changer(&bob, "PUT", &un).await, CodeErreur::Interdit);
+    for message in [&deux, &un, &un] {
+        reussi(changer(&alice, "PUT", message).await);
+    }
+    refuse(changer(&bob, "DELETE", &deux).await, CodeErreur::Interdit);
+    let page: PageMessages = e.lire(&bob, &liste).await;
+    let ids: Vec<_> = page.messages.iter().map(|m| (m.id, m.epingle)).collect();
+    assert_eq!(ids, [(un.id, true), (deux.id, true)]);
+    reussi(changer(&alice, "DELETE", &deux).await);
+    let page: PageMessages = e.lire(&bob, &liste).await;
+    assert_eq!(page.messages.len(), 1);
+
+    // Pas dans une conversation privée.
+    let prive: ConversationPrivee =
+        lu(e.faire(&alice, "PUT", &format!("/conversations/{}", bob.id), Value::Null).await);
+    let mot: Message = lu(e.ecrire(&alice, prive.salon.0, "3", "entre nous").await);
+    refuse(changer(&alice, "PUT", &mot).await, CodeErreur::Interdit);
+
+    // Cinquante au plus.
+    let mut a = e.etat.base.ecrire().await.unwrap();
+    for n in 0..49 {
+        sqlx::query(
+            "INSERT INTO messages (salon, auteur, texte, cherchable, envoye_le, cle, epingle)
+             VALUES (?, ?, 'x', 'x', 1, ?, 1)",
+        )
+        .bind(texte)
+        .bind(alice.id)
+        .bind(format!("p{n}"))
+        .execute(&mut *a)
+        .await
+        .unwrap();
+    }
+    a.valider().await.unwrap();
+    refuse(changer(&alice, "PUT", &deux).await, CodeErreur::Invalide);
+    reussi(changer(&alice, "DELETE", &un).await);
+    reussi(changer(&alice, "PUT", &deux).await);
 }
 
 #[tokio::test]

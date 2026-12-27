@@ -5,7 +5,7 @@ use crate::{
     base::{Action, Cible, existe, liste, maintenant, un},
     comptes::Moi,
     echec::{Resultat, introuvable, refus},
-    serveurs::role,
+    serveurs::{exiger, role},
 };
 use axum::{
     Json,
@@ -13,7 +13,7 @@ use axum::{
     http::StatusCode,
 };
 use protocole::{
-    limites::{MESSAGE_MAX, cle_pseudo, gif_valide},
+    limites::{EPINGLES_PAR_SALON, MESSAGE_MAX, cle_pseudo, gif_valide},
     *,
 };
 use serde::Deserialize;
@@ -315,6 +315,64 @@ pub async fn supprimer(State(etat): App, moi: Moi, Path(id): Path<i64>) -> Resul
     publier(&mut a, salon, &contenu).await?;
     a.valider().await?;
     Ok(VIDE)
+}
+
+pub async fn epingler(etat: App, moi: Moi, id: Path<i64>) -> Resultat<StatusCode> {
+    changer_epingle(etat, moi, id, true).await
+}
+
+pub async fn desepingler(etat: App, moi: Moi, id: Path<i64>) -> Resultat<StatusCode> {
+    changer_epingle(etat, moi, id, false).await
+}
+
+async fn changer_epingle(
+    State(etat): App,
+    moi: Moi,
+    Path(id): Path<i64>,
+    epingle: bool,
+) -> Resultat<StatusCode> {
+    let mut a = etat.base.ecrire().await?;
+    let message = lire_message(&mut a, id).await?;
+    let salon = message.salon.0;
+    let Some(serveur) = exiger_lecture(&mut a, salon, moi.id).await? else {
+        return refus(CodeErreur::Interdit, "On n'épingle pas dans une conversation privée.");
+    };
+    exiger(&mut a, serveur, moi, Role::Administrateur).await?;
+    if message.epingle == epingle {
+        return Ok(VIDE);
+    }
+    if epingle {
+        let sql = "SELECT count(*) FROM messages WHERE salon = ? AND epingle";
+        let combien: i64 = sqlx::query_scalar(sql).bind(salon).fetch_one(&mut *a).await?;
+        if combien >= i64::try_from(EPINGLES_PAR_SALON)? {
+            return refus(
+                CodeErreur::Invalide,
+                format!("Ce salon a déjà {EPINGLES_PAR_SALON} messages épinglés. Retires-en un."),
+            );
+        }
+    }
+    sqlx::query("UPDATE messages SET epingle = ? WHERE id = ?")
+        .bind(epingle)
+        .bind(id)
+        .execute(&mut *a)
+        .await?;
+    publier_modification(&mut a, id).await?;
+    a.valider().await?;
+    Ok(VIDE)
+}
+
+/// Du plus ancien au plus récent.
+pub async fn epingles(
+    State(etat): App,
+    moi: Moi,
+    Path(salon): Path<i64>,
+) -> Resultat<Json<PageMessages>> {
+    let mut cx = etat.base.lire().await?;
+    exiger_lecture(&mut cx, salon, moi.id).await?;
+    let sql = "SELECT json FROM messages_json
+         WHERE id IN (SELECT id FROM messages WHERE salon = ? AND epingle) ORDER BY id";
+    let messages = liste(&mut cx, sql, &[salon]).await?;
+    Ok(Json(PageMessages { messages, reste_avant: false }))
 }
 
 pub async fn reagir(

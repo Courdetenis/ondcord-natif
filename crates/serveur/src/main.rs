@@ -188,6 +188,8 @@ fn application(etat: Arc<Etat>) -> anyhow::Result<Router> {
         .route("/salons/{id}/lecture/{message}", put(messages::lire))
         .route("/salons/{id}/vocal", post(vocal::demander_acces))
         .route("/messages/{id}", patch(messages::modifier).delete(messages::supprimer))
+        .route("/messages/{id}/epingle", put(messages::epingler).delete(messages::desepingler))
+        .route("/salons/{id}/epingles", get(messages::epingles))
         .route(
             "/messages/{id}/reactions/{symbole}",
             put(messages::reagir).delete(messages::retirer_reaction),

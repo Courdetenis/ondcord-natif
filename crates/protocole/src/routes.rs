@@ -34,9 +34,11 @@
 //! | `PUT /serveurs/{id}/salons/ordre` | [`OrdreSalons`](crate::OrdreSalons) | |
 //! | `PATCH /salons/{id}`, `DELETE /salons/{id}` | [`ModificationSalon`](crate::ModificationSalon) | |
 //! | `GET /salons/{id}/messages?avant={message}&limite={n}` | | [`PageMessages`](crate::PageMessages) |
+//! | `GET /salons/{id}/epingles` | | [`PageMessages`](crate::PageMessages) |
 //! | `POST /salons/{id}/messages` | [`EnvoiMessage`](crate::EnvoiMessage) | [`Message`](crate::Message) |
 //! | `PATCH /messages/{id}`, `DELETE /messages/{id}` | [`ModificationMessage`](crate::ModificationMessage) | |
 //! | `PUT /messages/{id}/reactions/{symbole}`, `DELETE` idem | | |
+//! | `PUT` ou `DELETE /messages/{id}/epingle` | | |
 //! | `PUT /salons/{id}/lecture/{message}` | | |
 //! | `GET /recherche?texte={t}&serveur={id}&salon={id}&avant={message}` | | [`PageMessages`](crate::PageMessages) |
 //! | `POST /fichiers?nom={nom}` | octets du fichier | [`PieceJointe`](crate::PieceJointe) |

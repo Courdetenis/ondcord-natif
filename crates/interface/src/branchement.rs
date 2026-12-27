@@ -548,6 +548,7 @@ mod tests {
             reactions: Vec::new(),
             envoye_le: 1,
             modifie_le: None,
+            epingle: false,
             cle: format!("c{id}"),
         }
     }

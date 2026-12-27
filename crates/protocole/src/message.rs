@@ -40,6 +40,8 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     pub envoye_le: Horodatage,
     pub modifie_le: Option<Horodatage>,
+    #[serde(default)]
+    pub epingle: bool,
     /// Reprise de [`EnvoiMessage::cle`], pour remplacer l'affichage provisoire.
     pub cle: String,
 }

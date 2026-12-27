@@ -227,6 +227,7 @@ impl Discussion {
         if self.etat.read(cx).client.is_some() {
             let (salon, moi) = (self.salon, self.etat.read(cx).moi);
             self.depot.update(cx, |d, cx| d.preparer(salon, moi, cx));
+            self.accorder_epingles(cx);
             let noms = {
                 let etat = self.etat.read(cx);
                 self.depot.read(cx).ecrivent(salon).map(|qui| etat.nom(qui)).collect()
@@ -673,7 +674,27 @@ impl Discussion {
         if !ouvert && droite == Droite::Recherche {
             window.focus(&self.recherche.focus_handle(cx), cx);
         }
+        if !ouvert && droite == Droite::Epingles {
+            // Un échec se réessaie en rouvrant.
+            let salon = self.salon;
+            self.depot.update(cx, |d, _| {
+                if d.epingles.get(&salon).is_some_and(|e| matches!(e.recus, Some(Err(_)))) {
+                    d.epingles.remove(&salon);
+                }
+            });
+            self.accorder_epingles(cx);
+        }
         cx.notify();
+    }
+
+    /// Demande la liste ouverte si elle manque, aussi après une resynchronisation.
+    fn accorder_epingles(&mut self, cx: &mut Context<Self>) {
+        let (salon, moi) = (self.salon, self.etat.read(cx).moi);
+        if self.droite == Some(Droite::Epingles)
+            && !self.depot.read(cx).epingles.contains_key(&salon)
+        {
+            self.depot.update(cx, |d, cx| d.lire_epingles(salon, moi, cx));
+        }
     }
 
     fn aller_au_message(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -702,10 +723,7 @@ impl Discussion {
             )
         };
         EnTete::new(Some("hash"), self.nom.clone())
-            .child(
-                bouton(Droite::Epingles, "push-pin", "Messages épinglés")
-                    .indisponible(self.etat.read(cx).client.is_some()),
-            )
+            .child(bouton(Droite::Epingles, "push-pin", "Messages épinglés"))
             .child(bouton(Droite::Recherche, "magnifying-glass", "Rechercher"))
             .child(bouton(Droite::Membres, "users-three", "Membres"))
     }

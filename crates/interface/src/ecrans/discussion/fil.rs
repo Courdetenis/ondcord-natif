@@ -242,6 +242,7 @@ impl Message {
             .map(|r| (r.symbole.into(), r.par.len() as u32, r.par.contains(&moi)))
             .collect();
         m.modifie = message.modifie_le.is_some();
+        m.epingle = message.epingle;
         m
     }
 
@@ -345,6 +346,13 @@ impl Fil {
     }
 }
 
+/// Les messages épinglés d'un salon, une fois demandés.
+pub struct Epingles {
+    /// Rien tant qu'ils chargent ; sinon la liste, ou pourquoi elle manque.
+    pub recus: Option<Result<Vec<Message>, SharedString>>,
+    _demande: Task<()>,
+}
+
 /// Survit au changement de salon, qui recrée la vue.
 pub struct Depot {
     pub fils: HashMap<IdSalon, Fil>,
@@ -356,6 +364,7 @@ pub struct Depot {
     pub(super) klipy: Klipy,
     /// Images reçues ; vide pendant le téléchargement ou après un échec.
     images: HashMap<IdFichier, Option<ImageSource>>,
+    pub epingles: HashMap<IdSalon, Epingles>,
 }
 
 struct Courant(EntityId, Entity<Depot>);
@@ -382,6 +391,7 @@ impl Depot {
             client,
             klipy: Klipy::default(),
             images: HashMap::new(),
+            epingles: HashMap::new(),
         });
         cx.set_global(Courant(etat.entity_id(), depot.clone()));
         depot
@@ -567,6 +577,7 @@ impl Depot {
         moi: IdUtilisateur,
         cx: &mut Context<Self>,
     ) {
+        self.suivre_epingle(&message, moi, cx);
         let connu = |f: &Fil| f.messages.iter().any(|m| m.id == message.id.0);
         // Pas chargé : la page le rendra à jour.
         if self.fils.get(&message.salon).is_some_and(connu) {
@@ -574,7 +585,52 @@ impl Depot {
         }
     }
 
+    pub fn lire_epingles(&mut self, salon: IdSalon, moi: IdUtilisateur, cx: &mut Context<Self>) {
+        let Some(client) = &self.client else { return };
+        let demande = client.epingles(salon);
+        let _demande = cx.spawn(async move |depot, cx| {
+            let page = demande.await;
+            let recus = page
+                .map(|p| p.messages.into_iter().map(|m| Message::recu(m, moi)).collect())
+                .map_err(|echec| echec.message.into());
+            let _ = depot.update(cx, |d, cx| {
+                if let Some(epingles) = d.epingles.get_mut(&salon) {
+                    epingles.recus = Some(recus);
+                }
+                cx.notify();
+            });
+        });
+        self.epingles.insert(salon, Epingles { recus: None, _demande });
+    }
+
+    /// Même pour un message trop ancien pour être dans le fil.
+    fn suivre_epingle(
+        &mut self,
+        message: &protocole::Message,
+        moi: IdUtilisateur,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(epingles) = self.epingles.get_mut(&message.salon) else { return };
+        match &mut epingles.recus {
+            Some(Ok(liste)) => {
+                liste.retain(|m| m.id != message.id.0);
+                if message.epingle {
+                    let place = liste.partition_point(|m| m.id < message.id.0);
+                    liste.insert(place, Message::recu(message.clone(), moi));
+                }
+                cx.notify();
+            }
+            // La réponse en route date peut-être d'avant.
+            None => self.lire_epingles(message.salon, moi, cx),
+            Some(Err(_)) => {}
+        }
+    }
+
     pub fn retirer(&mut self, salon: IdSalon, id: i64, cx: &mut Context<Self>) {
+        if let Some(Epingles { recus: Some(Ok(liste)), .. }) = self.epingles.get_mut(&salon) {
+            liste.retain(|m| m.id != id);
+            cx.notify();
+        }
         if let Some(fil) = self.fils.get_mut(&salon) {
             fil.messages.retain(|m| m.id != id);
             cx.notify();
@@ -595,6 +651,7 @@ impl Depot {
                 fil.ecrivent.clear();
             }
             self.images.retain(|_, image| image.is_some());
+            self.epingles.clear();
             cx.notify();
         }
     }

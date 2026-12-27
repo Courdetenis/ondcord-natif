@@ -8,7 +8,9 @@ use std::{
 };
 
 use gpui_kit::{ElementId, test::TestWindowExt as _};
-use protocole::{CodeErreur, Gif, IdSalon, IdUtilisateur, ModificationProfil, PageGifs, Presence};
+use protocole::{
+    CodeErreur, Gif, IdMessage, IdSalon, IdUtilisateur, ModificationProfil, PageGifs, Presence,
+};
 use video::GenreVideo;
 
 use super::*;
@@ -744,4 +746,31 @@ fn autocollants(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     banc.a.cliquer(("oui-collant", cle));
     banc.jusqu_a("supprimé", 5, |banc| banc.b.lire(|e| e.autocollants.len() == 1));
     banc.jusqu_a("toujours dans le fil", 5, &affiche);
+}
+
+#[gpui_kit::test]
+#[ignore = "demande essai-reel.sh"]
+fn epingles(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
+    let mut banc = Banc::new(cx_a, cx_b);
+    let general = banc.general;
+    banc.a.aller(Ecran::Texte(general));
+    banc.b.aller(Ecran::Texte(general));
+    ecrire(banc.b.cx, "le code du portail");
+    banc.jusqu_a("reçu", 5, |banc| textes(&banc.a.etat, banc.a.cx, general).len() == 1);
+    let id = banc.a.cx.update(|_, cx| {
+        let depot = Depot::de(&banc.a.etat, cx);
+        depot.read(cx).fils[&general].messages[0].id
+    });
+    // B regarde la liste, vide, avant qu'A n'épingle.
+    banc.b.cliquer("Messages épinglés");
+    banc.pendant(300);
+    let carte = ("trouve", id as usize);
+    assert!(!banc.b.montre(carte));
+    drop(banc.a.client().epingler(IdMessage(id), true));
+    banc.jusqu_a("épinglé chez B", 5, |banc| banc.b.montre(carte));
+    // Ouverte après coup, la liste vient du serveur.
+    banc.a.cliquer("Messages épinglés");
+    banc.jusqu_a("liste chez A", 5, |banc| banc.a.montre(carte));
+    drop(banc.a.client().epingler(IdMessage(id), false));
+    banc.jusqu_a("retiré partout", 5, |banc| !banc.a.montre(carte) && !banc.b.montre(carte));
 }

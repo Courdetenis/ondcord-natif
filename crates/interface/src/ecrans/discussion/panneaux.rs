@@ -836,7 +836,13 @@ impl Discussion {
         let ici = self.depot.read(cx).fils.get(&self.salon);
         // Avec un serveur, c'est lui qui cherche dans tout l'historique.
         let reel = etat.client.is_some();
-        let source = if reel { &self.trouves } else { ici.map_or(&self.trouves, |f| &f.messages) };
+        let epingles = self.depot.read(cx).epingles.get(&self.salon).map(|e| &e.recus);
+        let source = match (reel, recherche, epingles) {
+            (false, ..) => ici.map_or(&self.trouves, |f| &f.messages),
+            (true, false, Some(Some(Ok(liste)))) => liste,
+            (true, false, _) => &Vec::new(),
+            (true, true, _) => &self.trouves,
+        };
         let trouves: Vec<_> = source
             .iter()
             .filter(|m| match recherche {
@@ -852,7 +858,14 @@ impl Discussion {
             (true, true) => format!("Tape un mot pour chercher dans {}.", self.nom),
             (true, false) if self.cherche.is_some() => "Recherche…".into(),
             (true, false) => "Rien trouvé. Essaie un autre mot.".into(),
-            _ => "Rien d'épinglé ici. Survole un message pour l'épingler.".into(),
+            _ if reel && !matches!(epingles, Some(Some(_))) => "Chargement…".into(),
+            _ => match epingles {
+                Some(Some(Err(raison))) => raison.to_string(),
+                _ if self.tient_les_epingles(cx) => {
+                    "Rien d'épinglé ici. Survole un message pour l'épingler.".into()
+                }
+                _ => "Rien d'épinglé ici.".into(),
+            },
         });
         let cartes: Vec<_> = trouves
             .into_iter()

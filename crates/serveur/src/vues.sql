@@ -99,7 +99,8 @@ SELECT m.id, m.salon, json_object(
             FROM reactions WHERE message = m.id GROUP BY symbole
         )
     )),
-    'envoye_le', m.envoye_le, 'modifie_le', m.modifie_le, 'cle', m.cle
+    'envoye_le', m.envoye_le, 'modifie_le', m.modifie_le, 'cle', m.cle,
+    'epingle', json(iif(m.epingle, 'true', 'false'))
 ) AS json
 FROM messages m;
 

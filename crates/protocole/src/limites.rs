@@ -15,6 +15,7 @@ pub const SONS_PAR_SERVEUR: usize = 32;
 pub const SON_DUREE_MAX_MS: u32 = 10_000;
 pub const SON_VOLUME_LUFS: f32 = -14.0;
 pub const SON_PLAFOND_DBTP: f32 = -1.0;
+pub const EPINGLES_PAR_SALON: usize = 50;
 pub const AUTOCOLLANTS_PAR_SERVEUR: usize = 50;
 pub const AUTOCOLLANT_MAX_OCTETS: u64 = 1024 * 1024;
 pub const AUTOCOLLANT_COTE_MAX: u32 = 512;

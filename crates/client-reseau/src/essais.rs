@@ -120,6 +120,7 @@ impl Faux {
             reactions: vec![],
             envoye_le: 0,
             modifie_le: None,
+            epingle: false,
             cle: envoi.cle,
         };
         donnees.messages.push(message.clone());
