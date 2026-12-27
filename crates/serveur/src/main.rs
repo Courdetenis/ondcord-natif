@@ -81,10 +81,6 @@ pub fn pas_encore(quoi: &str) -> Echec {
     echec(CodeErreur::Interdit, format!("{quoi} n'est pas encore disponible sur ce serveur."))
 }
 
-async fn photo_absente(_: Moi) -> Resultat<()> {
-    Err(pas_encore("La photo de profil"))
-}
-
 async fn sons_absents(_: Moi) -> Resultat<()> {
     Err(pas_encore("La soundboard"))
 }
@@ -163,7 +159,7 @@ fn application(etat: Arc<Etat>) -> anyhow::Result<Router> {
         .route("/etat", get(comptes::etat_complet))
         .route("/moi", patch(comptes::modifier_profil))
         .route("/moi/mot-de-passe", put(comptes::changer_mot_de_passe))
-        .route("/moi/photo", put(photo_absente).delete(photo_absente))
+        .route("/moi/photo", put(comptes::changer_photo).delete(comptes::retirer_photo))
         .route("/utilisateurs/{id}", get(relations::profil))
         .route("/amis", post(relations::demander))
         .route("/amis/{id}", put(relations::accepter).delete(relations::retirer))

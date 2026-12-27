@@ -2,13 +2,15 @@
 
 use crate::{
     App, Etat,
-    base::{self, Action, dernier_numero, existe, liste, maintenant, texte, un},
+    base::{self, Action, Vues, dernier_numero, existe, liste, maintenant, texte, un},
     echec::{Echec, Resultat, introuvable, refus},
+    fichiers,
     limites::{Ip, alea, hexa},
     serveurs, vocal,
 };
 use axum::{
     Json,
+    body::Body,
     extract::{FromRequestParts, Path, Query, State},
     http::{HeaderMap, StatusCode, header, request::Parts},
 };
@@ -361,6 +363,38 @@ pub async fn modifier_profil(
     }
     resultat?;
     a.publier_vues(&avant).await?;
+    let Some(utilisateur) = vu_par(&mut a, moi.id, moi.id).await? else { return introuvable() };
+    a.valider().await?;
+    Ok(Json(utilisateur))
+}
+
+pub async fn changer_photo(State(etat): App, moi: Moi, corps: Body) -> Resultat<Json<Utilisateur>> {
+    let (recu, controle) = fichiers::recevoir(&etat, moi, corps, fichiers::Usage::Photo).await?;
+    let mut a = etat.base.ecrire().await?;
+    let avant = a.vues().await?;
+    let photo = fichiers::ranger(&etat, &mut a, moi, recu, controle, "photo".into()).await?;
+    poser_photo(a, &avant, moi, Some(photo.fichier.0)).await
+}
+
+pub async fn retirer_photo(State(etat): App, moi: Moi) -> Resultat<Json<Utilisateur>> {
+    let mut a = etat.base.ecrire().await?;
+    let avant = a.vues().await?;
+    poser_photo(a, &avant, moi, None).await
+}
+
+/// L'ancienne photo part au ménage suivant, si plus rien ne la cite.
+async fn poser_photo(
+    mut a: Action,
+    avant: &Vues,
+    moi: Moi,
+    photo: Option<String>,
+) -> Resultat<Json<Utilisateur>> {
+    sqlx::query("UPDATE utilisateurs SET photo = ? WHERE id = ?")
+        .bind(photo)
+        .bind(moi.id)
+        .execute(&mut *a)
+        .await?;
+    a.publier_vues(avant).await?;
     let Some(utilisateur) = vu_par(&mut a, moi.id, moi.id).await? else { return introuvable() };
     a.valider().await?;
     Ok(Json(utilisateur))

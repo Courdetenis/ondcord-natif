@@ -27,7 +27,7 @@ WHERE EXISTS (SELECT 1 FROM messages m WHERE m.salon = x.salon AND m.auteur = u.
 CREATE TEMP VIEW vus AS
 SELECT moi, id, json_object(
     'id', id, 'pseudo', pseudo, 'description', description, 'bonhomme', json(bonhomme),
-    'photo', NULL,
+    'photo', photo,
     'presence', CASE WHEN moi = id OR visible THEN presence ELSE 'hors_ligne' END,
     'activite', CASE WHEN moi = id OR visible THEN activite END,
     'vu_le', CASE WHEN moi = id OR proche THEN vu_le END

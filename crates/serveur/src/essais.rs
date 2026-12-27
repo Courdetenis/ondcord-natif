@@ -193,6 +193,29 @@ impl Essai {
         self.routes.clone().oneshot(requete).await.unwrap().status()
     }
 
+    /// Trois jours et deux ménages plus tard.
+    async fn vieillir(&self) {
+        let mut a = self.etat.base.ecrire().await.unwrap();
+        sqlx::query("UPDATE envois SET envoye_le = 0").execute(&mut *a).await.unwrap();
+        a.valider().await.unwrap();
+        for _ in 0..2 {
+            for f in fs::read_dir(self.donnees.join("fichiers")).unwrap().flatten() {
+                let vieux = std::time::SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
+                fs::File::open(f.path()).unwrap().set_modified(vieux).unwrap();
+            }
+            crate::nettoyer(&self.etat).await.unwrap();
+        }
+    }
+
+    /// Les fichiers sur le disque.
+    fn ranges(&self) -> Vec<String> {
+        let dossier = fs::read_dir(self.donnees.join("fichiers")).unwrap();
+        let mut noms: Vec<_> =
+            dossier.map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        noms.sort();
+        noms
+    }
+
     /// Sert les mêmes routes sur un vrai port, pour les WebSockets.
     async fn adresse(&self) -> String {
         let ecoute = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -361,12 +384,9 @@ async fn droits_de_chaque_route() {
         let reponse = e.faire(&mallory, methode, &chemin, corps).await;
         assert_eq!(reponse.0, StatusCode::NOT_FOUND, "{methode} {chemin} {reponse:?}");
     }
-    for (methode, chemin) in [
-        ("PUT", "/moi/photo".to_owned()),
-        ("DELETE", "/moi/photo".into()),
-        ("POST", format!("/serveurs/{serveur}/sons")),
-        ("DELETE", "/sons/1".into()),
-    ] {
+    for (methode, chemin) in
+        [("POST", format!("/serveurs/{serveur}/sons")), ("DELETE", "/sons/1".into())]
+    {
         refuse(e.faire(&mallory, methode, &chemin, Value::Null).await, CodeErreur::Interdit);
     }
     let trouve: PageMessages = e.lire(&mallory, "/recherche?texte=secret").await;
@@ -1268,24 +1288,82 @@ async fn fichiers() {
     }
 
     // Un jour plus tard, ce qui ne sert pas s'efface : la base d'abord, le disque au passage suivant.
-    let mut a = e.etat.base.ecrire().await.unwrap();
-    sqlx::query("UPDATE envois SET envoye_le = 0").execute(&mut *a).await.unwrap();
-    a.valider().await.unwrap();
-    for _ in 0..2 {
-        for f in fs::read_dir(e.donnees.join("fichiers")).unwrap().flatten() {
-            let vieux = std::time::SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
-            fs::File::open(f.path()).unwrap().set_modified(vieux).unwrap();
-        }
-        crate::nettoyer(&e.etat).await.unwrap();
-    }
-    let mut restes: Vec<_> = fs::read_dir(e.donnees.join("fichiers"))
-        .unwrap()
-        .map(|f| f.unwrap().file_name().into_string().unwrap())
-        .collect();
-    restes.sort();
+    e.vieillir().await;
+    let restes = e.ranges();
     let mut attendus = vec![piece.fichier.0, jpeg.fichier.0];
     attendus.sort();
     assert_eq!(restes, attendus);
+}
+
+#[tokio::test]
+async fn photo_de_profil() {
+    let e = Essai::nouveau().await;
+    let (alice, bob, mallory) =
+        (e.personne("alice").await, e.personne("bob").await, e.personne("mallory").await);
+    let (serveur, ..) = e.serveur(&alice).await;
+    e.inviter(&alice, serveur, &bob).await;
+    let poser = async |octets: Vec<u8>| -> Reponse {
+        let (statut, corps) = e.brut(Method::PUT, "/moi/photo", &alice.jeton, octets).await;
+        (statut, serde_json::from_slice(&corps).unwrap())
+    };
+    let relire = async |qui: &Personne, photo: &str| {
+        e.brut(Method::GET, &format!("/fichiers/{photo}"), &qui.jeton, vec![]).await
+    };
+    let photo_chez = async |qui: &Personne| {
+        let vus = e.etat_de(qui).await.utilisateurs;
+        vus.into_iter().find(|u| u.id.0 == alice.id).unwrap().photo.map(|p| p.0)
+    };
+
+    // Recadrée au centre, réduite, et ramenée à une image sans rien d'autre.
+    let mut grande = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_fn(1600, 900, |x, _| match x {
+        350..1250 => image::Rgb([0, 200, 0]),
+        _ => image::Rgb([200, 0, 0]),
+    })
+    .write_to(&mut grande, image::ImageFormat::Png)
+    .unwrap();
+    let mut grande = grande.into_inner();
+    grande.extend_from_slice(b"<script>");
+    let adresse = e.adresse().await;
+    let depart = e.etat_de(&bob).await.dernier_evenement;
+    let vu: Utilisateur = lu(poser(grande).await);
+    let photo = vu.photo.unwrap().0;
+    let (statut, octets) = relire(&bob, &photo).await;
+    assert_eq!(statut, StatusCode::OK);
+    let relue = image::load_from_memory(&octets).unwrap().into_rgb8();
+    assert_eq!(relue.dimensions(), (512, 512));
+    assert!(relue.pixels().all(|p| p.0[0] < 40 && p.0[1] > 160));
+    assert!(!octets.windows(8).any(|m| m == b"<script>"));
+    // Bob l'apprend tout de suite. Mallory ne la voit pas.
+    let mut chez_bob = Direct::ouvrir(&adresse, &bob.jeton, Some(depart)).await;
+    assert!(chez_bob.evenements().await.iter().any(|e| matches!(
+        &e.contenu,
+        ContenuEvenement::UtilisateurChange { utilisateur: u }
+            if u.id.0 == alice.id && u.photo.as_ref().is_some_and(|p| p.0 == photo)
+    )));
+    assert_eq!(photo_chez(&bob).await, Some(photo.clone()));
+    assert_eq!(relire(&mallory, &photo).await.0, StatusCode::NOT_FOUND);
+
+    // Une petite image n'est pas agrandie. L'ancienne n'est plus montrée à personne d'autre.
+    let vu: Utilisateur = lu(poser(image(image::ImageFormat::Jpeg)).await);
+    let petite = vu.photo.unwrap().0;
+    let (_, octets) = relire(&bob, &petite).await;
+    let relue = image::load_from_memory(&octets).unwrap();
+    assert_eq!((relue.width(), relue.height()), (20, 20));
+    assert_eq!(relire(&bob, &photo).await.0, StatusCode::NOT_FOUND);
+    for refusee in [b"\x89PNG\r\n\x1a\nrien".to_vec(), b"GIF89a".to_vec(), b"texte".to_vec()] {
+        refuse(poser(refusee).await, CodeErreur::FormatRefuse);
+    }
+    refuse(poser(vec![]).await, CodeErreur::Invalide);
+    assert_eq!(photo_chez(&bob).await, Some(petite.clone()));
+
+    e.vieillir().await;
+    assert_eq!(e.ranges(), [petite.as_str()]);
+    let vu: Utilisateur = lu(e.faire(&alice, "DELETE", "/moi/photo", Value::Null).await);
+    assert_eq!((vu.photo, photo_chez(&bob).await), (None, None));
+    assert_eq!(relire(&bob, &petite).await.0, StatusCode::NOT_FOUND);
+    e.vieillir().await;
+    assert!(e.ranges().is_empty());
 }
 
 #[tokio::test]
