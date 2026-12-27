@@ -160,6 +160,8 @@ pub struct Etat {
     pub presents: Vec<Present>,
     /// Le salon vocal où je suis.
     pub vocal: Option<IdSalon>,
+    /// Le salon vocal dont la discussion est ouverte à côté de la scène.
+    pub(crate) discussion_vocale: Option<IdSalon>,
     pub appel: EtatAppel,
     /// Le micro était déjà coupé quand la sourdine l'a coupé.
     pub(crate) micro_avant: bool,
@@ -212,6 +214,7 @@ impl Etat {
             mentions: Vec::new(),
             presents: Vec::new(),
             vocal: None,
+            discussion_vocale: None,
             appel: EtatAppel::default(),
             micro_avant: false,
             ligne: None,

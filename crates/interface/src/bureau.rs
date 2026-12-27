@@ -367,6 +367,7 @@ impl Etat {
         match self.ecran {
             Ecran::Texte(salon) => Some(salon),
             Ecran::Prive(avec) => self.conversation(avec),
+            Ecran::Vocal(salon) => self.discussion_vocale.filter(|s| *s == salon),
             _ => None,
         }
     }

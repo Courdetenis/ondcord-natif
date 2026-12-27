@@ -93,6 +93,7 @@ impl Vocal {
             })
             .detach();
         }
+        etat.update(cx, |etat, _| etat.discussion_vocale = None);
         let mut vocal = Self {
             etat,
             salon,
@@ -108,6 +109,15 @@ impl Vocal {
         };
         vocal.asseoir(cx);
         vocal
+    }
+
+    /// Ses messages sont lus tant qu'elle est ouverte.
+    fn montrer_discussion(&mut self, vue: Option<Entity<Discussion>>, cx: &mut Context<Self>) {
+        let ouverte = vue.is_some().then_some(self.salon);
+        self.discussion = vue;
+        self.etat.update(cx, |etat, _| etat.discussion_vocale = ouverte);
+        crate::branchement::marquer_lu(&self.etat, cx);
+        cx.notify();
     }
 
     /// Recopie les présents dans la vue Salon, qui ne redessine que ce qui change.
@@ -214,11 +224,11 @@ impl Vocal {
                 BoutonIcone::new("discussion", "chat-circle", "Discussion du salon")
                     .actif(self.discussion.is_some())
                     .on_click(cx.listener(|v, _, window, cx| {
-                        v.discussion = match v.discussion.take() {
+                        let vue = match v.discussion.take() {
                             Some(_) => None,
                             None => Some(panneau_de_salon(&v.etat, v.salon, window, cx)),
                         };
-                        cx.notify();
+                        v.montrer_discussion(vue, cx);
                     })),
             )
             .child(BoutonIcone::new("inviter", "user-plus", "Inviter").on_click(cx.listener(
@@ -386,8 +396,7 @@ impl Vocal {
                     .child(
                         BoutonIcone::new("fermer-discussion", "x", "Fermer la discussion")
                             .on_click(cx.listener(|v, _, _, cx| {
-                                v.discussion = None;
-                                cx.notify();
+                                v.montrer_discussion(None, cx);
                             })),
                     ),
             )
