@@ -685,9 +685,10 @@ fn memoire() -> u64 {
     let champ = |nom| etat.lines().find(|l| l.starts_with(nom)).unwrap().split_whitespace().nth(1);
     let kio = |nom| champ(nom).unwrap().parse::<u64>().unwrap();
     println!(
-        "    résidente {} Mio, propre {} Mio",
+        "    résidente {} Mio, propre {} Mio, échangée {} Mio",
         kio("Rss:") / 1024,
-        kio("Private_Dirty:") / 1024
+        kio("Private_Dirty:") / 1024,
+        kio("Swap:") / 1024
     );
     kio("Rss:") / 1024
 }

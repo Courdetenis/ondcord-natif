@@ -108,7 +108,8 @@ fn abonner(
         TrackSource::ScreenshareAudio => ecoutes.contains(&id),
         _ => return,
     };
-    if voulue != (publication.is_desired() && publication.is_subscribed()) {
+    let fait = publication.is_desired() == voulue && (!voulue || publication.is_subscribed());
+    if !fait {
         publication.set_subscribed(voulue);
     }
 }

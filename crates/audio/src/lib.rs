@@ -128,6 +128,8 @@ impl MoteurAudio for Appel {
         self.commun.sourdine.store(active, Relaxed);
     }
 
+    /// Ce qui est dit jusqu'à 150 ms avant l'appui part aussi ; le relâchement laisse 200 ms pour
+    /// finir le mot.
     fn touche_parler(&mut self, appuyee: bool) {
         self.commun.touche_appuyee.store(appuyee, Relaxed);
     }
