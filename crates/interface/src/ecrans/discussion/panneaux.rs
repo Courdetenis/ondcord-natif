@@ -443,15 +443,15 @@ impl Discussion {
                     .child(ajouter("ajouter-gif", "Choisir un GIF sur ce PC", cx))
                     .into_any_element()
             }
-            // Les fournis, puis ceux du serveur.
+            // Ceux du serveur et leur ajout, puis les fournis : l'inverse les cachait sous le pli.
             Panneau::Autocollant => {
                 let serveur: Vec<AnyElement> =
                     if reel { self.autocollants_recus(window, cx) } else { Vec::new() };
                 boite(101.)
                     .right(bord)
                     .child(self.onglets(panneau, cx))
-                    .children(self.stickers(cx))
                     .children(serveur)
+                    .children(self.stickers(cx))
                     .into_any_element()
             }
             Panneau::Emoji => boite(101.)

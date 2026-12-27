@@ -773,7 +773,7 @@ fn epingles(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     // B regarde la liste, vide, avant qu'A n'épingle.
     banc.b.cliquer("Messages épinglés");
     banc.pendant(300);
-    let carte = ("trouve", id as usize);
+    let carte = ("epingle", id as usize);
     assert!(!banc.b.montre(carte));
     drop(banc.a.client().epingler(IdMessage(id), true));
     banc.jusqu_a("épinglé chez B", 5, |banc| banc.b.montre(carte));
