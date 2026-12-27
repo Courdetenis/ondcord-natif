@@ -689,7 +689,7 @@ impl Discussion {
                 panneaux::annonce(
                     "warning",
                     "Les messages ne sont pas arrivés",
-                    "Vérifie ta connexion, puis réessaie.".into(),
+                    "Vérifie ta connexion, puis réessaie.",
                     cx,
                 )
                 .child(
@@ -703,9 +703,9 @@ impl Discussion {
                 "hash",
                 "C'est calme ici",
                 if self.privee {
-                    format!("Dis bonjour à {}.", self.nom).into()
+                    format!("Dis bonjour à {}.", self.nom)
                 } else {
-                    format!("Écris le premier message dans {}.", self.nom).into()
+                    format!("Écris le premier message dans {}.", self.nom)
                 },
                 cx,
             )

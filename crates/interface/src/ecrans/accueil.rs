@@ -42,29 +42,30 @@ impl Render for Accueil {
         let etat = self.etat.read(cx);
         let attente = etat.ecran == Ecran::Ouverture;
         let role = etat.role(etat.serveur, etat.moi);
-        let (dessin, titre, detail) = match etat.serveur(etat.serveur) {
-            _ if attente && etat.liaison == Some(Liaison::Reconnexion) => (
-                "wifi-slash",
-                "Serveur injoignable",
-                "Vérifie ta connexion. OndCord réessaie tout seul.".into(),
-            ),
-            _ if attente => ("plugs", "Connexion au serveur…", "Un instant.".into()),
-            None => (
-                "couch",
-                "Ton canapé est vide",
-                "Crée un serveur pour tes amis, ou rejoins le leur avec un code.".into(),
-            ),
-            Some(s) if role >= Some(Role::Administrateur) => (
-                "hash",
-                "Pas encore de salon écrit",
-                format!("Ajoute le premier salon de {}.", s.nom).into(),
-            ),
-            Some(s) => (
-                "hash",
-                "Pas encore de salon écrit",
-                format!("Un administrateur de {} doit en créer un.", s.nom).into(),
-            ),
-        };
+        let (dessin, titre, detail): (_, _, gpui_kit::SharedString) =
+            match etat.serveur(etat.serveur) {
+                _ if attente && etat.liaison == Some(Liaison::Reconnexion) => (
+                    "wifi-slash",
+                    "Serveur injoignable",
+                    "Vérifie ta connexion. OndCord réessaie tout seul.".into(),
+                ),
+                _ if attente => ("plugs", "Connexion au serveur…", "Un instant.".into()),
+                None => (
+                    "couch",
+                    "Ton canapé est vide",
+                    "Crée un serveur pour tes amis, ou rejoins le leur avec un code.".into(),
+                ),
+                Some(s) if role >= Some(Role::Administrateur) => (
+                    "hash",
+                    "Pas encore de salon écrit",
+                    format!("Ajoute le premier salon de {}.", s.nom).into(),
+                ),
+                Some(s) => (
+                    "hash",
+                    "Pas encore de salon écrit",
+                    format!("Un administrateur de {} doit en créer un.", s.nom).into(),
+                ),
+            };
         let boutons = match etat.serveur(etat.serveur) {
             _ if attente => {
                 vec![self.bouton("compte", "Changer de compte", Etat::deconnecter)]

@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     App, BoxShadow, ElementId, Entity, FontWeight, Hsla, ImageSource, Pixels, SharedString, Window,
-    base::Button, div, prelude::*, px,
+    base::Button, prelude::*, px,
 };
 use protocole::{IdServeur, IdUtilisateur, Presence};
 
@@ -13,7 +13,7 @@ use crate::{
     dates,
     etat::{Ecran, Etat, statut},
     jetons::{self, e},
-    theme::{Couleurs, couleurs, filet_interieur},
+    theme::{Couleurs, filet_interieur},
 };
 
 /// Avatar avec son point de statut détouré sur `fond`.
@@ -176,17 +176,4 @@ pub(super) fn bouton(
         .cursor_pointer()
         .hover(|s| s.opacity(0.92))
         .focus_visible(|s| s.shadow(halo))
-}
-
-/// Texte centré d'une liste vide.
-pub(super) fn vide(titre: &'static str, aide: &'static str, cx: &App) -> impl IntoElement + use<> {
-    let c = couleurs(cx);
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(e(1.))
-        .py(e(10.))
-        .child(div().titre(jetons::TITRE_16).child(titre))
-        .child(div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.discret).child(aide))
 }

@@ -45,8 +45,13 @@ pub enum Fenetre {
     Supprimer(i64),
 }
 
-/// État vide ou erreur, au milieu de la zone des messages.
-pub fn annonce(dessin: &'static str, titre: &'static str, detail: SharedString, cx: &App) -> Div {
+/// État vide ou erreur, au milieu de la place donnée. Le même partout.
+pub fn annonce(
+    dessin: &'static str,
+    titre: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
     let c = couleurs(cx);
     div()
         .flex()
@@ -68,8 +73,8 @@ pub fn annonce(dessin: &'static str, titre: &'static str, detail: SharedString, 
                 .bg(c.b3)
                 .child(icone(dessin, c.accent).size(e(8.))),
         )
-        .child(div().titre(jetons::TITRE_20).child(titre))
-        .child(div().text_color(c.secondaire).child(detail))
+        .child(div().titre(jetons::TITRE_20).child(titre.into()))
+        .child(div().text_color(c.secondaire).child(detail.into()))
 }
 
 /// Silhouettes immobiles : rien ne se redessine en attendant.
