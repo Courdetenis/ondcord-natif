@@ -15,12 +15,17 @@ use std::sync::atomic::Ordering::Relaxed;
 /// Compte ce que chaque fil alloue et libère.
 struct Compteur;
 
-thread_local!(static MEMOIRE: Cell<usize> = const { Cell::new(0) });
+thread_local! {
+    static MEMOIRE: Cell<usize> = const { Cell::new(0) };
+    /// Le plus gros morceau demandé d'un coup, en octets.
+    pub static PLUS_GROS: Cell<usize> = const { Cell::new(0) };
+}
 
 // SAFETY: tout est confié à l'allocateur du système.
 unsafe impl GlobalAlloc for Compteur {
     unsafe fn alloc(&self, forme: Layout) -> *mut u8 {
         MEMOIRE.set(MEMOIRE.get() + 1);
+        PLUS_GROS.set(PLUS_GROS.get().max(forme.size()));
         // SAFETY: mêmes arguments.
         unsafe { System.alloc(forme) }
     }
@@ -34,13 +39,13 @@ unsafe impl GlobalAlloc for Compteur {
 #[global_allocator]
 static COMPTEUR: Compteur = Compteur;
 
-struct Alea(u64);
+pub struct Alea(u64);
 
 impl Alea {
-    fn new(graine: u64) -> Self {
+    pub fn new(graine: u64) -> Self {
         Self(graine.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
     }
-    fn entre(&mut self, bas: f32, haut: f32) -> f32 {
+    pub fn entre(&mut self, bas: f32, haut: f32) -> f32 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
@@ -98,6 +103,21 @@ pub fn voix(graine: u64, hauteur: f32, secondes: f32, crete: f32) -> Vec<f32> {
     let maximum = sortie.iter().fold(0.0f32, |m, x| m.max(x.abs()));
     sortie.iter_mut().for_each(|x| *x *= gain(crete) / maximum);
     sortie
+}
+
+/// Dans le dossier `ONDCORD_WAV`, s'il est donné.
+pub fn ecrire_wav(nom: &str, signal: &[f32]) {
+    let Ok(dossier) = std::env::var("ONDCORD_WAV") else { return };
+    let taille = 2 * signal.len() as u32;
+    let mut octets = Vec::from(*b"RIFF");
+    octets.extend((36 + taille).to_le_bytes());
+    octets.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    octets.extend((CADENCE as u32).to_le_bytes());
+    octets.extend((2 * CADENCE as u32).to_le_bytes());
+    octets.extend(b"\x02\0\x10\0data");
+    octets.extend(taille.to_le_bytes());
+    octets.extend(signal.iter().flat_map(|x| vers_i16(*x).to_le_bytes()));
+    std::fs::write(format!("{dossier}/{nom}.wav"), octets).unwrap();
 }
 
 struct Scene {
@@ -306,6 +326,111 @@ fn la_porte_laisse_la_voix_et_arrete_le_reste() {
     assert!(crete > 0.95 && crete <= 1.0, "{crete}");
 }
 
+/// Passe `signal` par la porte. `appuyee` : l'état de la touche à chaque bloc.
+fn par_touche(signal: &[f32], appuyee: impl Fn(usize) -> bool) -> Vec<f32> {
+    let commun = Commun::default();
+    commun.par_touche.store(true, Relaxed);
+    let mut porte = Porte::new().expect("détecteur de parole");
+    let mut sortie = Vec::with_capacity(signal.len());
+    for (rang, bloc) in signal.as_chunks::<BLOC>().0.iter().enumerate() {
+        commun.touche_appuyee.store(appuyee(rang), Relaxed);
+        let mut bloc = bloc.map(vers_i16);
+        let avant = MEMOIRE.get();
+        porte.passer(&mut bloc, &commun);
+        assert_eq!(MEMOIRE.get(), avant, "la porte a alloué ou libéré");
+        sortie.extend(bloc.map(|x| x as f32 / 32768.0));
+    }
+    sortie
+}
+
+/// Ce qui manque de `voulu` dans `sortie`, qui peut être en retard de quelques blocs, en dB : 0 quand
+/// tout manque. Rend aussi ce retard.
+fn manque(voulu: &[f32], sortie: &[f32], place: usize) -> (f32, usize) {
+    (0..=20)
+        .map(|retard| {
+            let recu = &sortie[place + retard * BLOC..][..voulu.len()];
+            let ecart: Vec<f32> = voulu.iter().zip(recu).map(|(x, y)| x - y).collect();
+            (dbfs(&ecart) - dbfs(voulu), retard)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .expect("vingt retards essayés")
+}
+
+/// Du bruit de fond, puis deux secondes de parole à partir de `debut` blocs, puis du bruit de fond.
+fn phrase(fond: f32, debut: usize) -> Vec<f32> {
+    let mut alea = Alea::new(9);
+    let mut signal: Vec<f32> =
+        (0..6 * CADENCE).map(|_| 1.7 * gain(fond) * alea.entre(-1.0, 1.0)).collect();
+    // `voix` commence par un quart de seconde de silence.
+    let parole = voix(3, 140.0, 2.25, -15.0).split_off(CADENCE / 4);
+    signal[debut * BLOC..].iter_mut().zip(parole).for_each(|(x, y)| *x += y);
+    signal
+}
+
+#[test]
+fn la_touche_ne_perd_pas_la_premiere_syllabe() {
+    for fond in [-90.0, -50.0] {
+        let signal = phrase(fond, 300);
+        // La parole commence jusqu'à 140 ms avant l'appui.
+        for avance in [0, 2, 5, 10, 14] {
+            let sortie = par_touche(&signal, |bloc| bloc >= 300 + avance);
+            let syllabe = &signal[300 * BLOC..][..15 * BLOC];
+            let (perdu, retard) = manque(syllabe, &sortie, 300 * BLOC);
+            // Une fois la phrase finie, plus aucun retard.
+            let (_, ensuite) = manque(&signal[520 * BLOC..][..20 * BLOC], &sortie, 520 * BLOC);
+            println!(
+                "fond {fond} dBFS, parole {} ms avant l'appui : manque {perdu:.0} dB, retard {} ms \
+                 puis {} ms",
+                avance * 10,
+                retard * 10,
+                ensuite * 10
+            );
+            ecrire_wav(&format!("touche-fond{fond}-avance{}ms", avance * 10), &sortie);
+            assert!(perdu < -25.0 && retard <= avance + 1 && ensuite == 0);
+            // Rien ne part avant l'appui.
+            assert!(sortie[..(300 + avance) * BLOC].iter().all(|x| *x == 0.0));
+        }
+    }
+}
+
+#[test]
+fn la_touche_relachee_laisse_finir_le_mot_puis_se_tait() {
+    let signal = phrase(-90.0, 300);
+    // Relâchée en pleine parole, à la seconde quatre.
+    let sortie = par_touche(&signal, |bloc| (290..400).contains(&bloc));
+    let (perdu, _) = manque(&signal[380 * BLOC..][..38 * BLOC], &sortie, 380 * BLOC);
+    println!("180 ms de plus après le relâchement : manque {perdu:.0} dB");
+    assert!(perdu < -25.0);
+    let silence = sortie.iter().rposition(|x| *x != 0.0).expect("du son") / BLOC;
+    println!("silence {} ms après le relâchement", (silence + 1 - 400) * 10);
+    assert!((418..=422).contains(&silence));
+
+    // Relâchée puis rappuyée aussitôt : rien n'est perdu ni répété.
+    let sortie =
+        par_touche(&signal, |bloc| bloc >= 305 && bloc != 350 && !(400..425).contains(&bloc));
+    let (perdu, _) = manque(&signal[300 * BLOC..][..115 * BLOC], &sortie, 300 * BLOC);
+    println!("rappuyée aussitôt : manque {perdu:.0} dB");
+    assert!(perdu < -15.0 && dbfs(&sortie) < dbfs(&signal) + 0.1);
+}
+
+#[test]
+fn rien_de_dit_micro_coupe_ne_part_avec_la_touche() {
+    let commun = Commun::default();
+    commun.par_touche.store(true, Relaxed);
+    commun.touche_appuyee.store(true, Relaxed);
+    let mut porte = Porte::new().expect("détecteur de parole");
+    let signal = phrase(-90.0, 0);
+    let (_, reste) = signal.split_at(20 * BLOC);
+    passer_porte(&mut porte, &commun, &signal[..20 * BLOC]);
+    commun.micro_coupe.store(true, Relaxed);
+    let (sortie, _) = passer_porte(&mut porte, &commun, &reste[..100 * BLOC]);
+    assert!(sortie[BLOC..].iter().all(|x| *x == 0.0));
+    // Le micro se rouvre, touche encore appuyée, pendant un silence complet.
+    commun.micro_coupe.store(false, Relaxed);
+    let (sortie, _) = passer_porte(&mut porte, &commun, &vec![0.0; 50 * BLOC]);
+    assert!(sortie.iter().all(|x| *x == 0.0));
+}
+
 #[test]
 fn le_mixage_suit_les_volumes_sans_allouer() {
     let commun = Arc::new(Commun::default());
@@ -356,6 +481,46 @@ fn le_mixage_suit_les_volumes_sans_allouer() {
     commun.sourdine.store(true, Relaxed);
     sons.jouer(son);
     assert!(entendre() < -100.0);
+}
+
+#[test]
+fn un_partage_reste_stereo_et_suit_son_volume() {
+    let commun = Arc::new(Commun::default());
+    let (mut entree, sortie) = file(2, CADENCE);
+    let (_sons, lecture) = mixage::sons();
+    let mut mixage = Mixage::new(vec![], vec![sortie], lecture, commun.clone());
+    let mut ns = 0;
+    // Niveaux à gauche et à droite pendant 300 ms, après 200 ms de mise en place.
+    let mut entendre = |volume: f32| {
+        commun.volume_partages.ecrire(volume);
+        let mut rendu = [const { Vec::new() }; 2];
+        for tour in 0..50 {
+            let depart = ns as usize / 10_000_000 * BLOC;
+            let gauche = |n: usize| 0.25 * (TAU * 500.0 * n as f32 / CADENCE as f32).sin();
+            let bloc: Vec<f32> =
+                (depart..depart + BLOC).flat_map(|n| [gauche(n), 0.5 * gauche(n)]).collect();
+            ns += 10_000_000;
+            let mut trames = [0.0; 2 * BLOC];
+            let avant = MEMOIRE.get();
+            entree.deposer(&bloc, ns);
+            mixage.remplir(&mut trames, ns);
+            assert_eq!(MEMOIRE.get(), avant, "le fil audio a alloué ou libéré");
+            if tour >= 20 {
+                for trame in trames.as_chunks::<2>().0 {
+                    rendu[0].push(trame[0]);
+                    rendu[1].push(trame[1]);
+                }
+            }
+        }
+        rendu.map(|canal| dbfs(&canal))
+    };
+    let [gauche, droite] = entendre(1.0);
+    assert!((gauche + 15.05).abs() < 0.3 && (gauche - droite - 6.02).abs() < 0.1);
+    let [double, _] = entendre(2.0);
+    assert!((double - gauche - 6.02).abs() < 0.3);
+    assert!(entendre(0.0)[0] < -100.0);
+    commun.sourdine.store(true, Relaxed);
+    assert!(entendre(1.0)[0] < -100.0);
 }
 
 #[test]

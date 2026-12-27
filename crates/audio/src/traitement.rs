@@ -1,31 +1,81 @@
 //! Le fil de traitement : hors du fil audio, il peut attendre une référence en retard.
 
-use crate::apm::{ReglagesApm, Vad};
+use crate::apm::{Apm, ReglagesApm, Vad};
+use crate::appareils::{self, Cibles};
 use crate::chaine::*;
+use crate::mixage::Mixage;
 use crate::mixage::{Limiteur, Rampe};
 use crate::{Commun, natif};
-use futures_util::FutureExt;
-use livekit::webrtc::{audio_frame::AudioFrame, audio_source::native::NativeAudioSource};
+use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use tokio::sync::mpsc::UnboundedSender;
+
+use media_api::ReglagesAudio;
 
 /// Puissance sous laquelle un son n'est pas de la parole : -60 dBFS.
 const PLANCHER: f32 = 1e-6;
+/// Bruit de fond le plus bas que l'on distingue du silence : -80 dBFS.
+const FOND_MIN: f32 = 1e-8;
 /// Blocs de 10 ms pendant lesquels le micro reste ouvert après la voix.
 const MAINTIEN: u32 = 40;
 
+/// Blocs d'avant l'appui sur la touche que l'on peut encore envoyer : on parle souvent avant d'avoir
+/// fini d'appuyer.
+const AVANCE: usize = 15;
+/// Blocs pendant lesquels la touche relâchée laisse finir le mot.
+const RELACHE: u32 = 20;
+
+/// Un bloc du micro, gardé le temps de savoir si la touche le voulait.
+#[derive(Clone, Copy)]
+struct Garde {
+    bloc: [i16; BLOC],
+    /// Proche du bruit de fond, ou déjà envoyé : le sauter ne s'entend pas.
+    calme: bool,
+    voulu: bool,
+}
+
 /// Laisse passer la voix ou la touche, et rien d'autre.
+///
+/// La sortie suit le micro sans retard, sauf si la parole a commencé avant l'appui. Elle part alors
+/// en retard, puis se rattrape en raccourcissant les silences.
 pub struct Porte {
     vad: Vad,
     maintien: u32,
     gain: f32,
     limiteur: Limiteur,
+    /// Blocs que la touche laisse encore passer.
+    touche: u32,
+    ouverte: bool,
+    /// Puissance du bruit de fond : suit les creux tout de suite, remonte de 9 dB par seconde.
+    fond: f32,
+    gardes: [Garde; AVANCE + 1],
+    tete: usize,
+    /// Blocs de retard de la sortie sur le micro.
+    retard: usize,
 }
 
 impl Porte {
     pub fn new() -> Option<Self> {
-        Some(Self { vad: Vad::new()?, maintien: 0, gain: 0.0, limiteur: Limiteur::default() })
+        Some(Self {
+            vad: Vad::new()?,
+            maintien: 0,
+            gain: 0.0,
+            limiteur: Limiteur::default(),
+            touche: 0,
+            ouverte: false,
+            fond: FOND_MIN,
+            gardes: [Garde { bloc: [0; BLOC], calme: true, voulu: false }; AVANCE + 1],
+            tete: 0,
+            retard: 0,
+        })
+    }
+
+    /// Le bloc capté il y a `age` blocs.
+    fn garde(&mut self, age: usize) -> &mut Garde {
+        &mut self.gardes[(self.tete + AVANCE + 1 - age) % (AVANCE + 1)]
     }
 
     /// Fermée, elle ne laisse que des zéros, qu'Opus n'envoie pas. Rend vrai si la personne parle et
@@ -36,19 +86,60 @@ impl Porte {
         let parole = self.vad.parole(bloc) && puissance > PLANCHER;
         self.maintien = if parole { MAINTIEN } else { self.maintien.saturating_sub(1) };
         let parle = self.maintien > 0;
-        let demandee = if commun.par_touche.load(Relaxed) {
-            commun.touche_appuyee.load(Relaxed)
-        } else {
-            parle
-        };
-        let ouverte = demandee && !commun.micro_coupe.load(Relaxed);
-        let cible = if ouverte { commun.niveau_micro.lire() } else { 0.0 };
-        for (x, g) in bloc.iter_mut().zip(Rampe::vers(&mut self.gain, cible, BLOC)) {
-            let mut y = [g * *x as f32 / 32768.0];
+        self.fond = puissance.min(self.fond * 1.02).max(FOND_MIN);
+
+        let appuyee = commun.touche_appuyee.load(Relaxed);
+        self.touche = if appuyee { RELACHE } else { self.touche.saturating_sub(1) };
+        let par_touche = commun.par_touche.load(Relaxed);
+        let coupe = commun.micro_coupe.load(Relaxed);
+        let ouverte = !coupe && if par_touche { self.touche > 0 } else { parle };
+        let appui = par_touche && ouverte && !self.ouverte;
+        self.ouverte = ouverte;
+
+        self.tete = (self.tete + 1) % (AVANCE + 1);
+        let calme = puissance < 4.0 * self.fond;
+        *self.garde(0) = Garde { bloc: *bloc, calme, voulu: ouverte };
+        if appui {
+            self.retard = AVANCE;
+            while self.retard > 0 && self.garde(self.retard).calme {
+                self.retard -= 1;
+            }
+            // Un bloc de plus, pour monter le son avant le premier mot et non dessus.
+            self.retard = (self.retard + 1).min(AVANCE);
+            (0..=self.retard).for_each(|age| self.garde(age).voulu = true);
+        }
+        if coupe {
+            self.retard = 0;
+        }
+
+        let mut sortie = *self.garde(self.retard);
+        // Envoyé une fois, un bloc ne part plus avec un appui suivant.
+        self.garde(self.retard).calme |= sortie.voulu;
+        if self.retard > 0 && sortie.calme && self.garde(self.retard - 1).calme {
+            // Deux blocs calmes fondus en un : 10 ms de retard en moins.
+            self.retard -= 1;
+            let suivant = self.garde(self.retard).bloc;
+            for (n, (x, y)) in sortie.bloc.iter_mut().zip(suivant).enumerate() {
+                let part = n as f32 / BLOC as f32;
+                *x = (*x as f32 * (1.0 - part) + y as f32 * part) as i16;
+            }
+        }
+        if !sortie.voulu {
+            self.retard = 0;
+        }
+        if coupe {
+            // Ce qui est dit micro coupé ne partira pas avec le prochain appui.
+            self.garde(0).bloc.fill(0);
+        }
+
+        let cible = if sortie.voulu { commun.niveau_micro.lire() } else { 0.0 };
+        let rampe = Rampe::vers(&mut self.gain, cible, BLOC);
+        for ((x, garde), g) in bloc.iter_mut().zip(sortie.bloc).zip(rampe) {
+            let mut y = [g * garde as f32 / 32768.0];
             self.limiteur.passer(&mut y);
             *x = vers_i16(y[0]);
         }
-        parle && ouverte
+        parle && sortie.voulu
     }
 }
 
@@ -56,11 +147,76 @@ fn crete(bloc: impl Iterator<Item = f32>) -> f32 {
     bloc.fold(0.0, |crete, x| crete.max(x.abs()))
 }
 
+/// De quoi changer les réglages pendant que le son tourne. Lâché, il arrête les deux fils.
+pub struct Commandes {
+    apm: Sender<ReglagesApm>,
+    cibles: Sender<Cibles>,
+}
+
+/// L'autre bout, avec les réglages de départ.
+pub struct Ordres {
+    depart: (ReglagesApm, Cibles),
+    apm: Receiver<ReglagesApm>,
+    cibles: Receiver<Cibles>,
+}
+
+pub fn commandes(reglages: &ReglagesAudio) -> (Commandes, Ordres) {
+    let ((apm, ordres_apm), (cibles, ordres_cibles)) = (channel(), channel());
+    let depart = (reglages.into(), reglages.into());
+    (Commandes { apm, cibles }, Ordres { depart, apm: ordres_apm, cibles: ordres_cibles })
+}
+
+impl Commandes {
+    pub fn regler(&self, reglages: &ReglagesAudio) {
+        // Fils déjà arrêtés : plus rien à régler.
+        let _ = self.apm.send(reglages.into());
+        let _ = self.cibles.send(reglages.into());
+    }
+}
+
+/// Lance le fil du traitement et celui des appareils. Ils s'arrêtent quand `commun.termine` devient
+/// vrai. `envoyer` reçoit la voix nettoyée ; `absence`, la raison quand le micro manque.
+pub fn lancer(
+    ordres: Ordres,
+    mixage: Mixage,
+    commun: &Arc<Commun>,
+    absence: UnboundedSender<Option<String>>,
+    envoyer: impl FnMut(&[i16; BLOC]) + Send + 'static,
+) -> Result<[JoinHandle<()>; 2], String> {
+    let panne = |_: std::io::Error| "Le vocal ne démarre pas.".to_owned();
+    let (entree_micro, micro) = file(1, CADENCE);
+    let (entree_reference, reference) = file(2, CADENCE);
+    let (apm, cibles) = ordres.depart;
+    let (Some(apm), Some(porte)) = (Apm::new(apm), Porte::new()) else {
+        return Err("Le traitement de la voix ne démarre pas.".into());
+    };
+    let chaine = Chaine::new(apm, micro, reference);
+    let nommer = |nom: &str| std::thread::Builder::new().name(nom.into());
+    let traitement = nommer("ondcord-traitement")
+        .spawn({
+            let commun = commun.clone();
+            move || tourner(chaine, porte, envoyer, &commun, &ordres.apm)
+        })
+        .map_err(panne)?;
+    let appareils = nommer("ondcord-appareils").spawn({
+        let (commun, reveil) = (commun.clone(), traitement.thread().clone());
+        let entrees = [entree_micro, entree_reference];
+        move || {
+            appareils::tourner(cibles, &ordres.cibles, mixage, entrees, reveil, &commun, &absence)
+        }
+    });
+    let appareils = appareils.map_err(|erreur| {
+        commun.termine.store(true, Relaxed);
+        panne(erreur)
+    })?;
+    Ok([appareils, traitement])
+}
+
 /// Tourne jusqu'à la fin de l'appel.
-pub fn tourner(
+fn tourner(
     mut chaine: Chaine,
     mut porte: Porte,
-    source: NativeAudioSource,
+    mut envoyer: impl FnMut(&[i16; BLOC]),
     commun: &Commun,
     reglages: &Receiver<ReglagesApm>,
 ) {
@@ -89,14 +245,7 @@ pub fn tourner(
                 commun.parle.store(parle, Relaxed);
                 let traite = chaine.bloc_traite.iter().map(|x| *x as f32 / 32768.0);
                 commun.envoye.monter(crete(traite));
-                let trame = AudioFrame {
-                    data: chaine.bloc_traite.as_slice().into(),
-                    sample_rate: CADENCE as u32,
-                    num_channels: 1,
-                    samples_per_channel: BLOC as u32,
-                };
-                // File de taille nulle : la trame part tout de suite, il n'y a rien à attendre.
-                let _ = source.capture_frame(&trame).now_or_never();
+                envoyer(&chaine.bloc_traite);
             }
         }
     }

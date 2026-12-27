@@ -23,8 +23,6 @@ mod natif;
 mod salon;
 mod traitement;
 
-use apm::ReglagesApm;
-use appareils::Cibles;
 pub use decodage::{lire_fichier, lire_opus};
 pub use essai_micro::{EssaiMicro, jouer_hors_appel};
 use futures_channel::mpsc::{UnboundedReceiver, unbounded};
@@ -33,15 +31,15 @@ use mixage::Sons;
 use protocole::AccesVocal;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
+use traitement::Commandes;
 
 /// Un appel en cours. Le lâcher raccroche et rend les appareils.
 pub struct Appel {
     commun: Arc<Commun>,
-    apm: mpsc::Sender<ReglagesApm>,
-    cibles: mpsc::Sender<Cibles>,
+    commandes: Commandes,
     sons: Sons,
     partages: UnboundedSender<(i64, bool)>,
     /// Le lâcher raccroche.
@@ -71,17 +69,13 @@ impl Appel {
         let (signaux, recus) = unbounded();
         let commun = Arc::new(Commun::default());
         commun.regler(&reglages);
-        let (apm, ordres_apm) = mpsc::channel();
-        let (cibles, ordres_cibles) = mpsc::channel();
+        let (commandes, ordres) = traitement::commandes(&reglages);
         let (sons, lecture) = mixage::sons();
         let (partages, ordres_partages) = tokio::sync::mpsc::unbounded_channel();
         let (fin, fini) = oneshot::channel();
         let depart = salon::Depart {
             acces,
-            apm: (&reglages).into(),
-            cibles: (&reglages).into(),
-            ordres_apm,
-            ordres_cibles,
+            ordres,
             ordres_partages,
             lecture,
             commun: commun.clone(),
@@ -92,7 +86,7 @@ impl Appel {
         if fil.spawn(move || salon::tenir(depart)).is_err() {
             let _ = signaux.unbounded_send(Signal::Coupe("Le vocal ne démarre pas.".into()));
         }
-        (Appel { commun, apm, cibles, sons, partages, _fin: fin }, recus)
+        (Appel { commun, commandes, sons, partages, _fin: fin }, recus)
     }
 
     /// Présent une fois connecté, jusqu'à la fin de l'appel. `video` y publie et s'y abonne, avec
@@ -121,9 +115,7 @@ impl MoteurAudio for Appel {
     /// Un appareil débranché est remplacé par celui par défaut, sans erreur.
     fn regler(&mut self, reglages: ReglagesAudio) -> Resultat<()> {
         self.commun.regler(&reglages);
-        // Appel déjà coupé : plus rien à régler.
-        let _ = self.apm.send((&reglages).into());
-        let _ = self.cibles.send((&reglages).into());
+        self.commandes.regler(&reglages);
         Ok(())
     }
 
@@ -136,6 +128,8 @@ impl MoteurAudio for Appel {
         self.commun.sourdine.store(active, Relaxed);
     }
 
+    /// Ce qui est dit jusqu'à 150 ms avant l'appui part aussi ; le relâchement laisse 200 ms pour
+    /// finir le mot.
     fn touche_parler(&mut self, appuyee: bool) {
         self.commun.touche_appuyee.store(appuyee, Relaxed);
     }
@@ -151,11 +145,7 @@ impl MoteurAudio for Appel {
     }
 
     fn niveaux_micro(&self) -> NiveauxMicro {
-        NiveauxMicro {
-            capte: self.commun.capte.vider(),
-            envoye: self.commun.envoye.vider(),
-            parle: self.commun.parle.load(Relaxed),
-        }
+        self.commun.niveaux()
     }
 
     fn niveau_personne(&self, utilisateur: i64) -> f32 {
@@ -169,7 +159,11 @@ impl MoteurAudio for Appel {
 
 /// Peut prendre quelques dizaines de millisecondes.
 pub fn peripheriques() -> Resultat<Peripheriques> {
-    natif::lister().map_err(|erreur| ErreurMedia::Systeme(format!("{erreur:#}")))
+    natif::lister().map_err(panne)
+}
+
+fn panne(erreur: anyhow::Error) -> ErreurMedia {
+    ErreurMedia::Systeme(format!("{erreur:#}"))
 }
 
 /// Un `f32` partagé sans verrou.
@@ -250,6 +244,14 @@ impl Commun {
     fn regler(&self, reglages: &ReglagesAudio) {
         self.niveau_micro.ecrire(reglages.niveau_micro.clamp(0.0, 2.0));
         self.par_touche.store(reglages.ouverture == OuvertureMicro::Touche, Relaxed);
+    }
+
+    fn niveaux(&self) -> NiveauxMicro {
+        NiveauxMicro {
+            capte: self.capte.vider(),
+            envoye: self.envoye.vider(),
+            parle: self.parle.load(Relaxed),
+        }
     }
 
     fn personnes(&self) -> MutexGuard<'_, HashMap<i64, Arc<Personne>>> {

@@ -1,22 +1,20 @@
 //! Le salon LiveKit : publie le micro, reçoit les voix et le son des partages, suit la connexion.
 
-use crate::apm::{Apm, ReglagesApm};
-use crate::appareils::{self, Cibles};
-use crate::chaine::{BLOC, CADENCE, Chaine, Entree, Sortie, file, maintenant};
+use crate::chaine::{BLOC, CADENCE, Entree, Sortie, file, maintenant};
 use crate::mixage::{Lecture, Mixage, Rampe};
-use crate::traitement::{self, Porte};
+use crate::traitement::{self, Ordres};
 use crate::{Commun, Personne, Signal};
 use futures_channel::mpsc::UnboundedSender;
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use livekit::options::AudioEncoding;
 use livekit::prelude::*;
+use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::{AudioSourceOptions, native::NativeAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use protocole::AccesVocal;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::mpsc::Receiver;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
@@ -26,10 +24,7 @@ const VOIX_MAX: usize = 10;
 /// Ce que l'interface confie au fil de l'appel.
 pub struct Depart {
     pub acces: AccesVocal,
-    pub apm: ReglagesApm,
-    pub cibles: Cibles,
-    pub ordres_apm: Receiver<ReglagesApm>,
-    pub ordres_cibles: Receiver<Cibles>,
+    pub ordres: Ordres,
     /// Personne, et si on écoute le son de son partage.
     pub ordres_partages: mpsc::UnboundedReceiver<(i64, bool)>,
     pub lecture: Lecture,
@@ -48,60 +43,43 @@ pub fn tenir(depart: Depart) {
 }
 
 fn lancer(depart: Depart) -> Result<(), String> {
-    let Depart {
-        acces,
-        apm,
-        cibles,
-        ordres_apm,
-        ordres_cibles,
-        ordres_partages,
-        lecture,
-        commun,
-        signaux,
-        fini,
-    } = depart;
-    let panne = |_: std::io::Error| "Le vocal ne démarre pas.".to_owned();
-    let moteur =
-        tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(panne)?;
+    let Depart { acces, ordres, ordres_partages, lecture, commun, signaux, fini } = depart;
+    let moteur = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "Le vocal ne démarre pas.")?;
 
     let files = |canaux| -> (Vec<Entree>, Vec<Sortie>) {
         (0..VOIX_MAX).map(|_| file(canaux, CADENCE / 2)).unzip()
     };
     let ((places_voix, voix), (places_partages, partages)) = (files(1), files(2));
     let places = [places_voix, places_partages];
-    let (entree_micro, micro) = file(1, CADENCE);
-    let (entree_reference, reference) = file(2, CADENCE);
-    let (Some(apm), Some(porte)) = (Apm::new(apm), Porte::new()) else {
-        return Err("Le traitement de la voix ne démarre pas.".into());
-    };
-    let chaine = Chaine::new(apm, micro, reference);
     let source = NativeAudioSource::new(AudioSourceOptions::default(), CADENCE as u32, 1, 0);
     let (absence, absences) = mpsc::unbounded_channel();
 
-    let nommer = |nom: &str| std::thread::Builder::new().name(nom.into());
-    let traitement = nommer("ondcord-traitement")
-        .spawn({
-            let (source, commun) = (source.clone(), commun.clone());
-            move || traitement::tourner(chaine, porte, source, &commun, &ordres_apm)
-        })
-        .map_err(panne)?;
-    let appareils = nommer("ondcord-appareils").spawn({
-        let mixage = Mixage::new(voix, partages, lecture, commun.clone());
-        let (commun, reveil) = (commun.clone(), traitement.thread().clone());
-        let entrees = [entree_micro, entree_reference];
-        move || {
-            appareils::tourner(cibles, &ordres_cibles, mixage, entrees, reveil, &commun, &absence)
+    let mixage = Mixage::new(voix, partages, lecture, commun.clone());
+    let envoyer = {
+        let source = source.clone();
+        move |bloc: &[i16; BLOC]| {
+            let trame = AudioFrame {
+                data: bloc.as_slice().into(),
+                sample_rate: CADENCE as u32,
+                num_channels: 1,
+                samples_per_channel: BLOC as u32,
+            };
+            // File de taille nulle : la trame part tout de suite, il n'y a rien à attendre.
+            let _ = source.capture_frame(&trame).now_or_never();
         }
-    });
+    };
+    let fils = traitement::lancer(ordres, mixage, &commun, absence, envoyer)?;
 
     let suivi = suivre(acces, source, places, &commun, &signaux, absences, ordres_partages, fini);
     let resultat = moteur.block_on(suivi);
     commun.termine.store(true, Relaxed);
     // Les appareils sont rendus avant que l'interface apprenne la coupure.
-    if let Ok(appareils) = appareils {
-        let _ = appareils.join();
+    for fil in fils {
+        let _ = fil.join();
     }
-    let _ = traitement.join();
     resultat
 }
 
@@ -118,7 +96,7 @@ fn identifiant(participant: &RemoteParticipant) -> Option<i64> {
     participant.identity().as_str().parse().ok()
 }
 
-/// Toutes les voix, et le son des partages qu'on regarde.
+/// Toutes les voix, et le son des partages qu'on regarde. Redemande ce qui n'est pas encore là.
 fn abonner(
     participant: &RemoteParticipant,
     publication: &RemoteTrackPublication,
@@ -130,8 +108,17 @@ fn abonner(
         TrackSource::ScreenshareAudio => ecoutes.contains(&id),
         _ => return,
     };
-    if voulue != publication.is_desired() {
+    let fait = publication.is_desired() == voulue && (!voulue || publication.is_subscribed());
+    if !fait {
         publication.set_subscribed(voulue);
+    }
+}
+
+fn abonner_tous(salon: &Room, ecoutes: &HashSet<i64>) {
+    for participant in salon.remote_participants().values() {
+        for publication in participant.track_publications().values() {
+            abonner(participant, publication, ecoutes);
+        }
     }
 }
 
@@ -205,24 +192,24 @@ async fn suivre(
             }
             Some((id, actif)) = ordres_partages.recv() => {
                 if actif { ecoutes.insert(id) } else { ecoutes.remove(&id) };
-                for participant in salon.remote_participants().values() {
-                    for publication in participant.track_publications().values() {
-                        abonner(participant, publication, &ecoutes);
-                    }
-                }
+                abonner_tous(&salon, &ecoutes);
             }
             evenement = evenements.recv() => match evenement {
                 None => break Some(DisconnectReason::UnknownReason),
                 Some(RoomEvent::Disconnected { reason }) => break Some(reason.into()),
                 Some(RoomEvent::Reconnecting) => signaler(Signal::Reconnexion),
-                Some(RoomEvent::Reconnected) => en_ligne(&sans_micro),
+                Some(RoomEvent::Reconnected) => {
+                    // Après une reconnexion complète, le SDK annonce les pistes avant de pouvoir
+                    // s'y abonner : ces demandes-là sont perdues.
+                    abonner_tous(&salon, &ecoutes);
+                    en_ligne(&sans_micro);
+                }
                 // Les pistes déjà là à l'arrivée.
                 Some(RoomEvent::Connected { participants_with_tracks }) => {
                     for (participant, publications) in &participants_with_tracks {
                         publications.iter().for_each(|p| abonner(participant, p, &ecoutes));
                     }
                 }
-                // Reviennent aussi après une reconnexion complète.
                 Some(RoomEvent::TrackPublished { publication, participant }) => {
                     abonner(&participant, &publication, &ecoutes);
                 }

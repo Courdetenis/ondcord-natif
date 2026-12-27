@@ -41,6 +41,11 @@ impl Sons {
         // File pleine : 16 sons attendent déjà.
         let _ = self.demandes.push(son);
     }
+
+    /// Vrai dès qu'un son est joué jusqu'au bout, jusqu'au prochain [`Sons::jouer`].
+    pub fn un_fini(&self) -> bool {
+        !self.finis.is_empty()
+    }
 }
 
 impl Lecture {
