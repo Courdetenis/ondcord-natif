@@ -9,13 +9,16 @@ use std::ptr::NonNull;
 use std::sync::Arc;
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::AudioDecoder;
-use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_OPUS, CODEC_ID_VORBIS};
 use symphonia::core::formats::TrackType;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSourceStream;
 
 /// Un morceau entier, d'où tirer dix secondes : 115 Mo une fois lu.
 const FICHIER_MAX_S: usize = 600;
+
+/// Les encodeurs courants restent sous 1 Mo.
+const TABLES_MAX: u64 = 64 << 20;
 
 /// Fichier Opus du serveur vers 48 kHz mono, pour `MoteurAudio::jouer_son`.
 pub fn lire_opus(octets: &[u8]) -> Resultat<Arc<[f32]>> {
@@ -66,6 +69,11 @@ fn decoder(octets: &[u8], secondes: usize) -> Option<(Vec<f32>, u32)> {
         let opus = Opus::new(parametres.extra_data.as_deref()?)?;
         (Decodeur::Opus(opus), Some(CADENCE as u32), piste.delay.unwrap_or(0) as usize)
     } else {
+        if parametres.codec == CODEC_ID_VORBIS
+            && tables_vorbis(parametres.extra_data.as_deref()?) > TABLES_MAX
+        {
+            return None;
+        }
         let codecs = symphonia::default::get_codecs();
         let decodeur = codecs.make_audio_decoder(parametres, &Default::default()).ok()?;
         (Decodeur::Autre(decodeur), None, 0)
@@ -103,6 +111,23 @@ fn decoder(octets: &[u8], secondes: usize) -> Option<(Vec<f32>, u32)> {
         }
     }
     cadence.filter(|_| !mono.is_empty()).map(|cadence| (mono, cadence))
+}
+
+/// Mémoire que Symphonia prendrait pour les tables de ce Vorbis, en octets, à la louche. Un fichier
+/// de quelques Ko peut en demander 4 Go, réservés avant le premier paquet : l'allocation qui échoue
+/// tue l'application, sans panique à rattraper.
+fn tables_vorbis(entete: &[u8]) -> u64 {
+    // Une table commence, à n'importe quel bit, par 24 bits de signature, 16 de dimensions et 24
+    // d'entrées. Une signature tombée là par hasard ne fait que grossir le total.
+    let (mut lus, mut total) = (0u64, 0u64);
+    for rang in 0..entete.len() * 8 {
+        lus = lus >> 1 | u64::from(entete[rang / 8] >> (rang % 8) & 1) << 63;
+        if lus & 0xff_ffff == 0x56_4342 {
+            let (dimensions, entrees) = (lus >> 24 & 0xffff, lus >> 40);
+            total = total.saturating_add(4 * (dimensions + 8) * entrees);
+        }
+    }
+    total
 }
 
 /// Un WAV en virgule flottante peut contenir l'infini : il rendrait l'appel muet.
@@ -332,6 +357,16 @@ mod tests {
         let fou = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -1e30];
         let son = lire_fichier(&wav(48_000, (0..4_800).map(|n| [fou[n % 5]; 2]))).unwrap();
         assert!(son.iter().all(|x| x.abs() <= 1.0));
+    }
+
+    /// `bombe.ogg` : `vorbis.ogg` avec plus de deux cents tables de 16 Mo, celle des essais du serveur.
+    #[test]
+    fn un_petit_fichier_ne_prend_pas_des_gigaoctets() {
+        let bombe = include_bytes!("../essais/bombe.ogg");
+        PLUS_GROS.set(0);
+        assert!(lire_fichier(bombe).is_err() && lire_opus(bombe).is_err());
+        println!("{} octets, {} Kio d'un coup", bombe.len(), PLUS_GROS.get() / 1024);
+        assert!(PLUS_GROS.get() < 1 << 20);
     }
 
     /// `decoder` directement : une panique n'est pas rattrapée ici.

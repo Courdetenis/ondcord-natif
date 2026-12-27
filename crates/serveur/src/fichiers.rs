@@ -4,7 +4,7 @@ use crate::{
     App, Etat,
     base::{Action, maintenant},
     comptes::Moi,
-    conversion::convertir,
+    conversion::convertir_a_part,
     echec::{Resultat, introuvable, refus},
     limites::{alea, hexa},
 };
@@ -113,14 +113,15 @@ fn controler(chemin: &Chemin, usage: Usage) -> anyhow::Result<Result<Controle, &
     }
     if let Usage::Son { debut_ms, fin_ms } = usage {
         let connu = ["audio/mpeg", "audio/wav", "audio/ogg", "audio/flac"].contains(&type_mime);
+        let sortie = Temporaire(chemin.with_extension("son"));
         let resultat = if connu {
-            convertir(File::open(chemin)?, debut_ms, fin_ms)
+            convertir_a_part(chemin, &sortie.0, debut_ms, fin_ms)
         } else {
             Err(anyhow::anyhow!("type {type_mime}"))
         };
         match resultat {
-            Ok((opus, duree)) => {
-                std::fs::write(chemin, opus)?;
+            Ok(duree) => {
+                std::fs::rename(&sortie.0, chemin)?;
                 (type_mime, duree_ms) = ("audio/ogg", Some(duree));
             }
             Err(erreur) => {

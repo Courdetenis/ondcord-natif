@@ -9,7 +9,11 @@ Mis à jour le 27 décembre 2026. L'historique des sessions précédentes est da
 - **Porte 1 : à passer par Alexis**, avec [porte-1.md](porte-1.md). La partie technique de la phase 2 attend ses quatre réponses.
 - **Design de l'application : construit en entier avant la partie technique**, à la demande d'Alexis. Les 20 maquettes et les écrans sans maquette existent dans `crates/interface/src/ecrans/`.
 - **Application branchée au vrai serveur** le 27 décembre 2026 : comptes, serveurs, salons écrits et vocaux, invitations, messages, fichiers, amis, vocal. Voir [branchement.md](branchement.md). Essayée ici de bout en bout en local ; **NAS réel, vrais micros et Windows 11 à essayer par Alexis**.
-- **En cours, nuit du 27 décembre 2026** : partage, webcam, soundboard, touche pour parler, notifications, photo de profil, GIF. Contrats dans [media-branchement.md](media-branchement.md), une branche par agent. Le travail reprend seul après chaque remise à zéro du quota.
+- **En cours, 27 décembre 2026, 6 h 40** : les sept fonctions de [media-branchement.md](media-branchement.md).
+  - Dans `main` : captures Linux et Windows ; côté serveur, photo de profil, soundboard et GIF. Relecture de sécurité faite, ses deux défauts corrigés (4163db0) : les sons se décodent dans un processus borné, l'ajout de son est limité.
+  - Dans des branches, à relire et fusionner dans cet ordre : `audio` (worktree-agent-a1dd3ab400cacc5e9), `video` et `rendu-video` (worktree-agent-ab8502771d2577cc1), `interface` (worktree-agent-a929d45ae5d96aab4 : photo, soundboard, partage et webcam branchés ; restent la touche pour parler, les notifications, les nouveaux GIF et dix défauts de design).
+  - Ensuite : essai de bout en bout, ajout d'un son contre la vraie image Docker (borne mémoire), phase 3, paquets.
+  - À trancher par Alexis : l'icône de l'application (onde sur fond rose, dessinée par capture-linux).
 - **Pas encore disponible** dans l'application : partage d'écran, webcam, soundboard, raccourcis, touche pour parler, notifications, photo de profil, recherche de GIF.
 
 ## L'application

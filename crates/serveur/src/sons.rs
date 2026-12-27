@@ -20,7 +20,9 @@ use protocole::{
 };
 use sqlx::SqliteConnection;
 use std::{sync::Arc, time::Duration};
+use tokio::time::timeout;
 
+const INFOS_DELAI: Duration = Duration::from_secs(5);
 const INFOS_MAX: usize = 4096;
 const ICONE_MAX: usize = 40;
 
@@ -76,14 +78,19 @@ pub async fn ajouter(
     Path(serveur): Path<i64>,
     envoi: Result<Multipart, MultipartRejection>,
 ) -> Resultat<Json<Son>> {
-    // Avant de recevoir quoi que ce soit.
+    // Avant de recevoir quoi que ce soit : lire un en-tête sans fin coûte cher au processeur.
+    etat.limites_membres.compter(
+        format!("ajout de son {}", moi.id),
+        30,
+        Duration::from_secs(60),
+    )?;
     {
         let mut cx = etat.base.lire().await?;
         exiger(&mut cx, serveur, moi, Role::Membre).await?;
         exiger_place(&mut cx, serveur).await?;
     }
     let mut envoi = envoi.map_err(envoi_illisible)?;
-    let infos = lire_infos(&mut envoi).await?;
+    let infos = timeout(INFOS_DELAI, lire_infos(&mut envoi)).await.map_err(envoi_illisible)??;
     let partie = envoi.next_field().await.map_err(envoi_illisible)?;
     let Some(partie) = partie.filter(|p| p.name() == Some("fichier")) else {
         return Err(envoi_illisible(()));
