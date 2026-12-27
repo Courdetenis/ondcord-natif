@@ -30,11 +30,15 @@ docker compose version >/dev/null 2>&1 || manque+=(docker.io docker-cli docker-c
 command -v curl >/dev/null || manque+=(curl ca-certificates)
 command -v ss >/dev/null || manque+=(iproute2)
 command -v openssl >/dev/null || manque+=(openssl)
-command -v cron >/dev/null || manque+=(cron)
 if ((${#manque[@]})); then
   echo "À installer : ${manque[*]}"
   apt-get update -q
   apt-get install -y -q "${manque[@]}"
+fi
+if ! command -v cron >/dev/null; then
+  apt-get update -q
+  # Sans les paquets recommandés : ils installeraient un serveur de courriel.
+  apt-get install -y -q --no-install-recommends cron
 fi
 docker info >/dev/null 2>&1 || arret "Docker ne tourne pas : systemctl status docker"
 
@@ -77,7 +81,7 @@ dire "Fichiers"
 install -d -m 755 "$cible"
 if [[ -f $cible/donnees/ondcord.db ]]; then
   # Avec l'ancienne version, avant de toucher à quoi que ce soit.
-  (cd "$cible" && docker compose run --rm -T --no-deps ondcord sauvegarder) ||
+  (cd "$cible" && docker compose run --rm -T --no-deps ondcord sauvegarder </dev/null) ||
     arret "la sauvegarde avant mise à jour a échoué, rien n'a été changé"
 fi
 image=$(gzip -dc "$source_/image.tar.gz" | docker load | sed -n 's/^Loaded image: //p' | tail -1)
@@ -143,7 +147,7 @@ done
 locale=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
 
 ondcord() { docker compose exec -T ondcord /ondcord-serveur "$@"; }
-nombre=$(ondcord admin nombre) || arret "la base ne répond pas : docker compose logs ondcord"
+nombre=$(ondcord admin nombre </dev/null) || arret "la base ne répond pas : docker compose logs ondcord"
 if [[ $nombre == 0 ]]; then
   dire "Ton compte"
   echo "Pseudo : 2 à 24 lettres ou chiffres. Mot de passe : 10 caractères au moins, il ne s'affiche pas."
