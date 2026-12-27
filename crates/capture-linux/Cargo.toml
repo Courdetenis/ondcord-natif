@@ -24,4 +24,6 @@ livekit.workspace = true
 media-api.workspace = true
 pipewire = { workspace = true, features = ["v0_3_65"] }
 tracing.workspace = true
+# La même que GPUI : les noms de touches des portails sont ceux de libxkbcommon.
+xkbcommon = { version = "0.9", default-features = false }
 zune-jpeg = "0.5"

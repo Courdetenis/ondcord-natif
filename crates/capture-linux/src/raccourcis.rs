@@ -10,6 +10,7 @@ use ashpd::{
 };
 use futures_lite::{StreamExt, future};
 use media_api::{EtatTouche, Raccourci, RaccourcisGlobaux, RecepteurTouches, Resultat};
+use xkbcommon::xkb::{self, Keysym};
 
 use crate::{erreur, identite, portail::traduire};
 
@@ -191,35 +192,34 @@ fn declencheur(touches: &str) -> Option<String> {
     }
     let mut signes = reste.chars();
     let touche = match (signes.next()?, signes.next()) {
-        (c, None) if c.is_ascii_alphanumeric() => c.to_ascii_lowercase().to_string(),
-        // Les autres signes par leur code : libxkbcommon l'accepte à la place d'un nom.
-        (c, None) => format!("U{:04X}", c as u32),
+        // GPUI nomme une touche sans lettre ASCII d'après sa place sur un clavier américain. Sur un
+        // clavier français, qui n'a ces signes qu'avec AltGr, ce sont `²`, `^`, `£` et `µ`.
+        ('`' | '~' | '[' | '{' | '}' | '|', None) => return None,
+        // `ù` ou l'apostrophe, GPUI ne le dit pas : ne pas ouvrir le micro à chaque apostrophe. Avec
+        // un modificateur, c'est l'application qui l'écrit, pour le quatrième son en AZERTY.
+        ('\'', None) if morceaux.is_empty() => return None,
+        (c, None) => xkb::utf32_to_keysym(c.into()),
+        _ if !reste.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') => return None,
         _ => match reste {
-            "enter" => "Return".into(),
-            "pageup" => "Page_Up".into(),
-            "pagedown" => "Page_Down".into(),
-            "backspace" => "BackSpace".into(),
-            "space" => "space".into(),
-            // `f13`, `scroll_lock` : la majuscule de chaque mot suffit. Les touches multimédia de
-            // XFree86 ne suivent pas cette règle.
-            nom if nom.starts_with("xf86") => return None,
-            nom => nom
-                .split('_')
-                .map(|mot| {
-                    let mut signes = mot.chars();
-                    let premier = signes.next().map(|c| c.to_ascii_uppercase());
-                    premier.into_iter().chain(signes).collect::<String>()
-                })
-                .collect::<Vec<_>>()
-                .join("_"),
+            "enter" => Keysym::Return,
+            "pageup" => Keysym::Page_Up,
+            "pagedown" => Keysym::Page_Down,
+            // GPUI met tout en minuscules : `eacute` l'était déjà, `f8` et `scroll_lock` non.
+            nom => xkb::keysym_from_name(nom, xkb::KEYSYM_CASE_INSENSITIVE),
         },
     };
+    if touche == Keysym::NoSymbol {
+        return None;
+    }
+    let touche = xkb::keysym_get_name(touche);
     morceaux.push(&touche);
     Some(morceaux.join("+"))
 }
 
 #[cfg(test)]
 mod tests {
+    use xkbcommon::xkb::Keycode;
+
     use super::*;
 
     #[test]
@@ -228,18 +228,56 @@ mod tests {
             ("alt-1", "ALT+1"),
             ("ctrl-shift-m", "CTRL+SHIFT+m"),
             ("cmd-enter", "LOGO+Return"),
-            ("ctrl--", "CTRL+U002D"),
-            ("-", "U002D"),
-            ("alt-é", "ALT+U00E9"),
-            ("f13", "F13"),
+            ("ctrl--", "CTRL+minus"),
+            ("-", "minus"),
+            ("alt-é", "ALT+eacute"),
+            ("f8", "F8"),
             ("scroll_lock", "Scroll_Lock"),
-            ("pagedown", "Page_Down"),
-            ("é__a", "é__A"),
+            ("backspace", "BackSpace"),
+            ("space", "space"),
+            ("up", "Up"),
+            ("pagedown", "Next"),
+            ("alt-xf86audioplay", "ALT+XF86AudioPlay"),
         ] {
             assert_eq!(declencheur(gpui).as_deref(), Some(portail), "{gpui}");
         }
-        for refuse in ["", "ctrl-", "fn-a", "alt-xf86audioplay"] {
+        for refuse in ["", "ctrl-", "fn-a", "copy", "é__a", "a\0b", "\0"] {
             assert_eq!(declencheur(refuse), None, "{refuse}");
+        }
+    }
+
+    /// Les noms que `keystroke_from_xkb` de GPUI 0.3.0 donne sur un clavier français, avec la touche
+    /// d'où ils viennent et le niveau, 1 avec Maj.
+    #[test]
+    fn retrouve_les_touches_d_un_clavier_francais() {
+        let contexte = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        let options = xkb::KEYMAP_COMPILE_NO_FLAGS;
+        let clavier =
+            xkb::Keymap::new_from_names(&contexte, "", "", "fr", "", None, options).unwrap();
+        for (gpui, touche, niveau) in [
+            ("&", 10, 0),
+            ("alt-1", 10, 1),
+            ("eacute", 11, 0),
+            ("alt-'", 13, 0),
+            ("egrave", 16, 0),
+            ("ccedilla", 18, 0),
+            ("agrave", 19, 0),
+            ("degree", 20, 1),
+            ("f8", 74, 0),
+            // Écrits par l'application, ou par un GPUI qui les nommerait mieux.
+            ("é", 11, 0),
+            ("ù", 48, 0),
+            ("²", 49, 0),
+        ] {
+            let nom = declencheur(gpui).unwrap();
+            let symbole =
+                xkb::keysym_from_name(nom.rsplit('+').next().unwrap(), xkb::KEYSYM_NO_FLAGS);
+            let attendus = clavier.key_get_syms_by_level(Keycode::new(touche), 0, niveau);
+            assert_eq!(attendus, [symbole], "{gpui}");
+        }
+        // `ù`, `²` et `^`, vus par GPUI.
+        for ambigu in ["'", "`", "["] {
+            assert_eq!(declencheur(ambigu), None, "{ambigu}");
         }
     }
 }
