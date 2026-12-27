@@ -30,7 +30,7 @@ struct Marque {
 pub struct Entree {
     donnees: Producer<f32>,
     marques: Producer<Marque>,
-    canaux: usize,
+    pub canaux: usize,
     total: u64,
 }
 

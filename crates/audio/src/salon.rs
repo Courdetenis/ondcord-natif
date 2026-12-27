@@ -1,22 +1,20 @@
-//! Le salon LiveKit : publie le micro, reçoit les voix, suit la connexion.
+//! Le salon LiveKit : publie le micro, reçoit les voix et le son des partages, suit la connexion.
 
-use crate::apm::{Apm, ReglagesApm};
-use crate::appareils::{self, Cibles};
-use crate::chaine::{BLOC, CADENCE, Chaine, Entree, file, maintenant};
+use crate::chaine::{BLOC, CADENCE, Entree, Sortie, file, maintenant};
 use crate::mixage::{Lecture, Mixage, Rampe};
-use crate::traitement::{self, Porte};
+use crate::traitement::{self, Ordres};
 use crate::{Commun, Personne, Signal};
 use futures_channel::mpsc::UnboundedSender;
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use livekit::options::AudioEncoding;
 use livekit::prelude::*;
+use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::{AudioSourceOptions, native::NativeAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use protocole::AccesVocal;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::mpsc::Receiver;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
@@ -26,10 +24,9 @@ const VOIX_MAX: usize = 10;
 /// Ce que l'interface confie au fil de l'appel.
 pub struct Depart {
     pub acces: AccesVocal,
-    pub apm: ReglagesApm,
-    pub cibles: Cibles,
-    pub ordres_apm: Receiver<ReglagesApm>,
-    pub ordres_cibles: Receiver<Cibles>,
+    pub ordres: Ordres,
+    /// Personne, et si on écoute le son de son partage.
+    pub ordres_partages: mpsc::UnboundedReceiver<(i64, bool)>,
     pub lecture: Lecture,
     pub commun: Arc<Commun>,
     pub signaux: UnboundedSender<Signal>,
@@ -46,57 +43,95 @@ pub fn tenir(depart: Depart) {
 }
 
 fn lancer(depart: Depart) -> Result<(), String> {
-    let Depart { acces, apm, cibles, ordres_apm, ordres_cibles, lecture, commun, signaux, fini } =
-        depart;
-    let panne = |_: std::io::Error| "Le vocal ne démarre pas.".to_owned();
-    let moteur =
-        tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(panne)?;
+    let Depart { acces, ordres, ordres_partages, lecture, commun, signaux, fini } = depart;
+    let moteur = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "Le vocal ne démarre pas.")?;
 
-    let (places, voix): (Vec<Entree>, Vec<_>) = (0..VOIX_MAX).map(|_| file(1, CADENCE / 2)).unzip();
-    let (entree_micro, micro) = file(1, CADENCE);
-    let (entree_reference, reference) = file(2, CADENCE);
-    let (Some(apm), Some(porte)) = (Apm::new(apm), Porte::new()) else {
-        return Err("Le traitement de la voix ne démarre pas.".into());
+    let files = |canaux| -> (Vec<Entree>, Vec<Sortie>) {
+        (0..VOIX_MAX).map(|_| file(canaux, CADENCE / 2)).unzip()
     };
-    let chaine = Chaine::new(apm, micro, reference);
+    let ((places_voix, voix), (places_partages, partages)) = (files(1), files(2));
+    let places = [places_voix, places_partages];
     let source = NativeAudioSource::new(AudioSourceOptions::default(), CADENCE as u32, 1, 0);
     let (absence, absences) = mpsc::unbounded_channel();
 
-    let nommer = |nom: &str| std::thread::Builder::new().name(nom.into());
-    let traitement = nommer("ondcord-traitement")
-        .spawn({
-            let (source, commun) = (source.clone(), commun.clone());
-            move || traitement::tourner(chaine, porte, source, &commun, &ordres_apm)
-        })
-        .map_err(panne)?;
-    let appareils = nommer("ondcord-appareils").spawn({
-        let mixage = Mixage::new(voix, lecture, commun.clone());
-        let (commun, reveil) = (commun.clone(), traitement.thread().clone());
-        let entrees = [entree_micro, entree_reference];
-        move || {
-            appareils::tourner(cibles, &ordres_cibles, mixage, entrees, reveil, &commun, &absence)
+    let mixage = Mixage::new(voix, partages, lecture, commun.clone());
+    let envoyer = {
+        let source = source.clone();
+        move |bloc: &[i16; BLOC]| {
+            let trame = AudioFrame {
+                data: bloc.as_slice().into(),
+                sample_rate: CADENCE as u32,
+                num_channels: 1,
+                samples_per_channel: BLOC as u32,
+            };
+            // File de taille nulle : la trame part tout de suite, il n'y a rien à attendre.
+            let _ = source.capture_frame(&trame).now_or_never();
         }
-    });
+    };
+    let fils = traitement::lancer(ordres, mixage, &commun, absence, envoyer)?;
 
-    let resultat =
-        moteur.block_on(suivre(acces, source, places, &commun, &signaux, absences, fini));
+    let suivi = suivre(acces, source, places, &commun, &signaux, absences, ordres_partages, fini);
+    let resultat = moteur.block_on(suivi);
     commun.termine.store(true, Relaxed);
     // Les appareils sont rendus avant que l'interface apprenne la coupure.
-    if let Ok(appareils) = appareils {
-        let _ = appareils.join();
+    for fil in fils {
+        let _ = fil.join();
     }
-    let _ = traitement.join();
     resultat
 }
 
+/// Rang de la réserve de files qui reçoit cette piste. `None` : la vidéo, affaire de `video`.
+fn reserve(source: TrackSource) -> Option<usize> {
+    match source {
+        TrackSource::Microphone => Some(0),
+        TrackSource::ScreenshareAudio => Some(1),
+        _ => None,
+    }
+}
+
+fn identifiant(participant: &RemoteParticipant) -> Option<i64> {
+    participant.identity().as_str().parse().ok()
+}
+
+/// Toutes les voix, et le son des partages qu'on regarde. Redemande ce qui n'est pas encore là.
+fn abonner(
+    participant: &RemoteParticipant,
+    publication: &RemoteTrackPublication,
+    ecoutes: &HashSet<i64>,
+) {
+    let Some(id) = identifiant(participant) else { return };
+    let voulue = match publication.source() {
+        TrackSource::Microphone => true,
+        TrackSource::ScreenshareAudio => ecoutes.contains(&id),
+        _ => return,
+    };
+    let fait = publication.is_desired() == voulue && (!voulue || publication.is_subscribed());
+    if !fait {
+        publication.set_subscribed(voulue);
+    }
+}
+
+fn abonner_tous(salon: &Room, ecoutes: &HashSet<i64>) {
+    for participant in salon.remote_participants().values() {
+        for publication in participant.track_publications().values() {
+            abonner(participant, publication, ecoutes);
+        }
+    }
+}
+
 /// Rend la raison si ce n'est pas l'interface qui raccroche.
+#[allow(clippy::too_many_arguments, reason = "un seul appelant, juste au-dessus")]
 async fn suivre(
     acces: AccesVocal,
     source: NativeAudioSource,
-    mut places: Vec<Entree>,
+    mut places: [Vec<Entree>; 2],
     commun: &Commun,
     signaux: &UnboundedSender<Signal>,
     mut absences: mpsc::UnboundedReceiver<Option<String>>,
+    mut ordres_partages: mpsc::UnboundedReceiver<(i64, bool)>,
     mut fini: oneshot::Receiver<()>,
 ) -> Result<(), String> {
     let piste = LocalAudioTrack::create_audio_track("voix", RtcAudioSource::Native(source));
@@ -108,6 +143,8 @@ async fn suivre(
         ..Default::default()
     };
     let mut options = RoomOptions::default();
+    // Sinon toutes les vidéos et tous les partages arrivent, même sans personne pour les regarder.
+    options.auto_subscribe = false;
     options.publish_tracks = vec![(LocalTrack::Audio(piste), publication)];
     let connexion = tokio::select! {
         connexion = Room::connect(&acces.url, &acces.jeton.0, options) => Some(connexion),
@@ -127,6 +164,9 @@ async fn suivre(
         }
     })?;
 
+    let salon = Arc::new(salon);
+    *commun.salon() = Some(salon.clone());
+
     let signaler = |signal| {
         let _ = signaux.unbounded_send(signal);
     };
@@ -139,6 +179,7 @@ async fn suivre(
     };
     en_ligne(&sans_micro);
     let mut receptions = HashMap::new();
+    let mut ecoutes = HashSet::new();
     let raison = loop {
         tokio::select! {
             _ = &mut fini => break None,
@@ -149,37 +190,60 @@ async fn suivre(
                     signaler(sans_micro.clone().map_or(Signal::Connecte, Signal::SansMicro));
                 }
             }
+            Some((id, actif)) = ordres_partages.recv() => {
+                if actif { ecoutes.insert(id) } else { ecoutes.remove(&id) };
+                abonner_tous(&salon, &ecoutes);
+            }
             evenement = evenements.recv() => match evenement {
                 None => break Some(DisconnectReason::UnknownReason),
                 Some(RoomEvent::Disconnected { reason }) => break Some(reason.into()),
                 Some(RoomEvent::Reconnecting) => signaler(Signal::Reconnexion),
-                Some(RoomEvent::Reconnected) => en_ligne(&sans_micro),
-                Some(RoomEvent::TrackSubscribed { track, publication, participant }) => {
-                    let id = participant.identity().as_str().parse::<i64>();
-                    match (track, publication.source(), id) {
-                        (RemoteTrack::Audio(piste), TrackSource::Microphone, Ok(id)) => {
-                            let Some(entree) = places.pop() else { continue };
-                            let (fin, arret) = oneshot::channel();
-                            let sid = piste.sid();
-                            let reception = recevoir(piste, entree, commun.personne(id), arret);
-                            receptions.insert(sid, (fin, tokio::spawn(reception)));
-                        }
-                        // shortcut: les partages et webcams ne sont pas reçus ici, à revoir avec
-                        // le partage d'écran
-                        _ => publication.set_subscribed(false),
+                Some(RoomEvent::Reconnected) => {
+                    // Après une reconnexion complète, le SDK annonce les pistes avant de pouvoir
+                    // s'y abonner : ces demandes-là sont perdues.
+                    abonner_tous(&salon, &ecoutes);
+                    en_ligne(&sans_micro);
+                }
+                // Les pistes déjà là à l'arrivée.
+                Some(RoomEvent::Connected { participants_with_tracks }) => {
+                    for (participant, publications) in &participants_with_tracks {
+                        publications.iter().for_each(|p| abonner(participant, p, &ecoutes));
                     }
+                }
+                Some(RoomEvent::TrackPublished { publication, participant }) => {
+                    abonner(&participant, &publication, &ecoutes);
+                }
+                Some(RoomEvent::TrackSubscribed { track, publication, participant }) => {
+                    let (RemoteTrack::Audio(piste), Some(rang), Some(id)) =
+                        (track, reserve(publication.source()), identifiant(&participant))
+                    else {
+                        continue;
+                    };
+                    // La piste peut arriver après qu'on a cessé d'écouter.
+                    if rang == 1 && !ecoutes.contains(&id) {
+                        publication.set_subscribed(false);
+                        continue;
+                    }
+                    let Some(entree) = places[rang].pop() else { continue };
+                    let (fin, arret) = oneshot::channel();
+                    let sid = piste.sid();
+                    let personne = (rang == 0).then(|| commun.personne(id));
+                    let reception = tokio::spawn(recevoir(piste, entree, personne, arret));
+                    receptions.insert(sid, (fin, rang, reception));
                 }
                 Some(RoomEvent::TrackUnsubscribed { track, .. }) => {
                     // Le flux du SDK ne se ferme pas au simple départ d'un participant.
-                    if let Some((fin, reception)) = receptions.remove(&track.sid()) {
+                    if let Some((fin, rang, reception)) = receptions.remove(&track.sid()) {
                         let _ = fin.send(());
-                        places.extend(reception.await);
+                        places[rang].extend(reception.await);
                     }
                 }
                 _ => {}
             },
         }
     };
+    // Rendu ici et non sur le fil de l'interface.
+    commun.salon().take();
     let _ = salon.close().await;
     raison.map_or(Ok(()), |raison| Err(expliquer(raison).to_owned()))
 }
@@ -194,29 +258,36 @@ fn expliquer(raison: DisconnectReason) -> &'static str {
     }
 }
 
-/// Une voix du réseau vers sa file, à son volume, jusqu'à `arret`. Rend la file.
+/// Une piste du réseau vers sa file, jusqu'à `arret`. Rend la file. `personne` : pour une voix, son
+/// volume et son niveau ; celui des partages se règle au mixage.
 async fn recevoir(
     piste: RemoteAudioTrack,
     mut entree: Entree,
-    personne: Arc<Personne>,
+    personne: Option<Arc<Personne>>,
     mut arret: oneshot::Receiver<()>,
 ) -> Entree {
-    let mut flux = NativeAudioStream::new(piste.rtc_track(), CADENCE as i32, 1);
-    let mut bloc = Vec::with_capacity(BLOC);
-    let mut gain = personne.volume.lire();
+    let canaux = entree.canaux;
+    let mut flux = NativeAudioStream::new(piste.rtc_track(), CADENCE as i32, canaux as i32);
+    let mut bloc = Vec::with_capacity(BLOC * canaux);
+    let volume = || personne.as_ref().map_or(1.0, |p| p.volume.lire());
+    let mut gain = volume();
     loop {
         let trame = tokio::select! {
             _ = &mut arret => break,
             Some(trame) = flux.next() => trame,
         };
-        // Avant le volume : une personne baissée à zéro parle quand même à l'écran.
-        let crete = trame.data.iter().fold(0, |c, x| x.unsigned_abs().max(c)) as f32 / 32768.0;
-        personne.niveau.ecrire(crete.max(0.8 * personne.niveau.lire()));
-        let rampe = Rampe::vers(&mut gain, personne.volume.lire(), trame.data.len());
+        if let Some(personne) = &personne {
+            // Avant le volume : une personne baissée à zéro parle quand même à l'écran.
+            let crete = trame.data.iter().fold(0, |c, x| x.unsigned_abs().max(c)) as f32 / 32768.0;
+            personne.niveau.ecrire(crete.max(0.8 * personne.niveau.lire()));
+        }
+        let rampe = Rampe::vers(&mut gain, volume(), trame.data.len());
         bloc.clear();
         bloc.extend(trame.data.iter().zip(rampe).map(|(x, g)| g * *x as f32 / 32768.0));
         entree.deposer(&bloc, maintenant());
     }
-    personne.niveau.ecrire(0.0);
+    if let Some(personne) = &personne {
+        personne.niveau.ecrire(0.0);
+    }
     entree
 }

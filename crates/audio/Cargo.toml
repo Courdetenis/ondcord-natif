@@ -16,6 +16,8 @@ livekit.workspace = true
 media-api.workspace = true
 protocole.workspace = true
 rtrb = "0.3.6"
+# Les mêmes formats que le serveur.
+symphonia = { version = "0.6.1", default-features = false, features = ["flac", "id3v2", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 tokio = { workspace = true, features = ["rt", "macros", "sync", "time"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -43,4 +45,5 @@ cc = "1"
 webrtc-sys-build = "=0.3.22"
 
 [dev-dependencies]
+futures-executor = "0.3.34"
 livekit-token = "0.6.3"
