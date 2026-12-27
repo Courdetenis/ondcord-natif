@@ -1,4 +1,5 @@
 //! Regarde le partage de la personne 1 dans une fenêtre, pour `essai-video.sh mesurer`.
+#![allow(clippy::expect_used)]
 
 use gpui_kit::{prelude::*, *};
 use livekit::prelude::*;

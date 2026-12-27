@@ -83,6 +83,7 @@ pub fn publier(commun: &Arc<Commun>, runtime: &Handle, camera: Option<String>, b
         let source = RtcVideoSource::Native(source);
         let piste = LocalVideoTrack::create_video_track("webcam", source);
         let options = TrackPublishOptions {
+            // Deux fois moins de calcul que VP8, qui se décode sans la carte graphique.
             video_codec: VideoCodec::H264,
             video_encoder: VideoEncoderBackend::Software,
             video_encoding: Some(VideoEncoding {
