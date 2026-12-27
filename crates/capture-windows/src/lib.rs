@@ -14,8 +14,11 @@ mod h264;
 mod son;
 mod systeme;
 mod touches;
+mod webcam;
 
-use media_api::{CaptureEcran, CaptureSonSysteme, Encodeur, RaccourcisGlobaux, Resultat};
+use media_api::{
+    CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, RaccourcisGlobaux, Resultat,
+};
 
 /// Écrans et fenêtres, par Windows Graphics Capture.
 pub fn capture_ecran() -> Box<dyn CaptureEcran> {
@@ -33,6 +36,11 @@ pub fn capture_son() -> Box<dyn CaptureSonSysteme> {
 /// taille demandée.
 pub fn encodeur() -> Resultat<Box<dyn Encodeur>> {
     Ok(Box::new(encodeur::Encodeur::nouveau().map_err(systeme::erreur)?))
+}
+
+/// Webcam en NV12, par Media Foundation.
+pub fn webcam() -> Box<dyn CaptureWebcam> {
+    Box::<webcam::Capture>::default()
 }
 
 /// Appui et relâchement, même quand OndCord n'est pas devant, par Raw Input.
