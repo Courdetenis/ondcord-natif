@@ -435,15 +435,28 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
                 .gap(e(1.))
                 .h(e(14.))
                 .pl(e(3.))
-                .child(avatar)
                 .child(
-                    div()
+                    Button::new("mon-statut")
+                        .accessibility_label("Mon statut")
+                        .flex()
                         .flex_1()
                         .min_w_0()
-                        .pl(e(1.5))
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .truncate()
-                        .child(nom),
+                        .items_center()
+                        .rounded(jetons::RAYON_LIGNE)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c.b3))
+                        .focus_visible(|s| s.shadow(c.focus()))
+                        .child(avatar)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .pl(e(1.5))
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .truncate()
+                                .child(nom),
+                        )
+                        .on_click(agir(|etat, cx| etat.ouvrir(Superposition::MonStatut, cx))),
                 )
                 .child(
                     BoutonIcone::new(

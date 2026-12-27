@@ -91,6 +91,7 @@ pub enum Superposition {
     CreerSalon,
     Inviter,
     Profil(IdUtilisateur),
+    MonStatut,
 }
 
 /// Une personne présente dans un salon vocal.

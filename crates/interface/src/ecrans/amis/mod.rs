@@ -4,15 +4,18 @@ mod carte;
 mod colonne;
 mod commun;
 mod exemple;
+mod flottante;
 mod page;
 mod prive;
 mod profil;
 mod relations;
+mod statut;
 
 pub use carte::CarteProfil;
 pub use page::Amis;
 pub use prive::Prive;
 pub(crate) use relations::oublier;
+pub use statut::MonStatut;
 
 use gpui_kit::Context;
 use protocole::Presence;
@@ -20,7 +23,7 @@ use protocole::Presence;
 use crate::{
     ecrans::Scene,
     etat::{Ecran, Etat, Superposition},
-    exemple::{LE_CANAPE, ZELIE},
+    exemple::{ALEXIS, GENERAL, LE_CANAPE, ZELIE},
 };
 
 fn ouvrir_amis(etat: &mut Etat, cx: &mut Context<Etat>) {
@@ -34,6 +37,17 @@ fn ouvrir_prive(etat: &mut Etat, cx: &mut Context<Etat>) {
 fn ouvrir_carte(etat: &mut Etat, cx: &mut Context<Etat>) {
     etat.aller(Ecran::Vocal(LE_CANAPE), cx);
     etat.ouvrir(Superposition::Profil(ZELIE), cx);
+}
+
+/// Le statut des maquettes 27 et 28.
+fn ouvrir_general(etat: &mut Etat, cx: &mut Context<Etat>) {
+    for (qui, statut) in [(ZELIE, "🏆 volant réparé, attention"), (ALEXIS, "🍕 Raclette en cours")]
+    {
+        if let Some(u) = etat.utilisateurs.iter_mut().find(|u| u.id == qui) {
+            u.statut = Some(statut.into());
+        }
+    }
+    etat.aller(Ecran::Texte(GENERAL), cx);
 }
 
 fn vider(etat: &mut Etat, cx: &mut Context<Etat>) {
@@ -61,5 +75,9 @@ pub fn scenes() -> Vec<Scene> {
         scene("06-amis-prive", false, ouvrir_prive, &[]),
         scene("06-amis-prive-clair", true, ouvrir_prive, &[]),
         scene("06-amis-carte", false, ouvrir_carte, &[]),
+        scene("27-carte", false, ouvrir_general, &[(1290., 300.)]),
+        scene("27-carte-clair", true, ouvrir_general, &[(1290., 300.)]),
+        scene("28-mon-statut", false, ouvrir_general, &[(130., 872.), (230., 632.), (460., 640.)]),
+        scene("28-mon-statut-clair", true, ouvrir_general, &[(130., 872.)]),
     ]
 }

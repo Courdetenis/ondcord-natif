@@ -67,7 +67,11 @@ pub(super) fn activite(etat: &Etat, qui: IdUtilisateur) -> SharedString {
             return format!("En vocal dans {}", salon.nom).into();
         }
     }
-    u.activite.clone().unwrap_or_else(|| nom_presence(u.presence).into()).into()
+    u.statut
+        .clone()
+        .or_else(|| u.activite.clone())
+        .unwrap_or_else(|| nom_presence(u.presence).into())
+        .into()
 }
 
 pub(super) fn nom_presence(presence: Presence) -> &'static str {
