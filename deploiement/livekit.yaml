@@ -21,7 +21,8 @@ rtc:
 room:
   auto_create: true
   empty_timeout: 60
-  max_participants: 12
+  # Une seule connexion par personne.
+  max_participants: 10
 webhook:
   api_key: ondcord
   urls: ["http://127.0.0.1:8080/webhooks/livekit"]

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rejoue une box, un NAS, un PC à la maison et un ami dehors, dans des réseaux isolés à l'intérieur
-# d'un seul conteneur sans accès à Internet. Le vrai LiveKit et le prototype tournent sur le « NAS »,
+# d'un seul conteneur sans accès à Internet. Le vrai LiveKit et le vrai serveur tournent sur le « NAS »,
 # la page de diagnostic s'ouvre dans Chromium sur les deux autres.
 #   echo : la box renvoie (oui) ou non vers la maison le trafic destiné à sa propre IP publique
 set -euo pipefail
@@ -9,6 +9,7 @@ cd /tmp
 export LIVEKIT_SECRET=secret-jetable-secret-jetable-secret LIVEKIT_CLE=ondcord
 export LIVEKIT_KEYS="$LIVEKIT_CLE: $LIVEKIT_SECRET"
 export ONDCORD_CODE_ACCES=code-jetable-code ONDCORD_ECOUTE=0.0.0.0:8080
+export ONDCORD_DONNEES=/tmp/donnees
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=cdn.jsdelivr.net \
   -keyout site.key -out site.crt 2>/dev/null
 
@@ -44,7 +45,7 @@ ip -n ami route add default via 10.0.0.1
 dans() { ip netns exec "$@"; }
 # Les ponts de Docker existent aussi sur le vrai NAS, et LiveKit les voit en réseau « host ».
 for pont in docker0:172.17.0.1/16 br-compose:172.18.0.1/16; do
-  ip -n nas link add "${pont%%:*}" type dummy
+  ip -n nas link add "${pont%%:*}" type bridge
   ip -n nas addr add "${pont#*:}" dev "${pont%%:*}"
   ip -n nas link set "${pont%%:*}" up
 done
@@ -80,12 +81,12 @@ regler_box() { # echo ports
 
 essayer() { # titre client adresse_du_nas
   echo "  -- $1"
-  LIVEKIT_URL_PUBLIQUE="ws://$3:7880" ip netns exec nas ondcord-serveur >>proto.log 2>&1 &
-  local proto=$!
+  LIVEKIT_URL_PUBLIQUE="ws://$3:7880" ip netns exec nas ondcord-serveur >>serveur.log 2>&1 &
+  local ondcord=$!
   until dans nas ondcord-serveur sante 2>/dev/null; do sleep 0.2; done
   dans "$2" timeout 150 python3 /essai/navigateur.py "http://$3:8080/" 2>&1 | sed 's/^/     /' || true
-  kill $proto
-  wait $proto 2>/dev/null || true
+  kill $ondcord
+  wait $ondcord 2>/dev/null || true
 }
 
 serie() { # titre fichier_config
@@ -119,5 +120,3 @@ grep -vE 'advertise_internal_ip|skip_external|^  ips:|excludes:' /essai/livekit.
 serie depart depart.yaml
 serie deploiement /essai/livekit.yaml
 kill $internet
-echo "== webhooks recus par le prototype"
-grep -oE 'webhook.*|genre="[a-z_]*"' proto.log | sort | uniq -c || true

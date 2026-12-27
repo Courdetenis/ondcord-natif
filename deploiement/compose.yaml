@@ -1,6 +1,6 @@
 # Reseau "host" : LiveKit annonce ainsi les bonnes adresses, et les services se
 # parlent par 127.0.0.1. Seuls 7881/tcp et 7882/udp sont a ouvrir sur la box.
-# Guide d'installation : prototypes/serveur/LISEZ-MOI.md
+# Guide d'installation : LISEZ-MOI.md
 name: ondcord
 
 x-commun: &commun
@@ -23,12 +23,13 @@ services:
     user: "10001:10001"
     environment:
       ONDCORD_ECOUTE: 127.0.0.1:8080
-      ONDCORD_URL_PUBLIQUE: https://${DOMAINE_API:?}
       ONDCORD_DONNEES: /donnees
       LIVEKIT_URL_PUBLIQUE: wss://${DOMAINE_VOIX:?}
       LIVEKIT_URL_INTERNE: http://127.0.0.1:7880
       LIVEKIT_CLE: ondcord
       LIVEKIT_SECRET: ${LIVEKIT_SECRET:?}
+      # Logiciel d'essais de la porte 1. Vide : ses salons n'existent pas.
+      ONDCORD_CODE_ACCES: ${ONDCORD_CODE_ACCES:-}
     volumes:
       # Le dossier doit exister et appartenir a 10001 : Docker le creerait pour root.
       - type: bind
