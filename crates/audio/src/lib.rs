@@ -55,6 +55,9 @@ pub enum Signal {
 
 impl Appel {
     /// Rend la main tout de suite ; la suite arrive par les signaux.
+    ///
+    /// Le canal se ferme quand le salon est quitté et les appareils rendus. Fermer l'application
+    /// avant laisse la personne affichée dans le salon jusqu'à ce que le serveur s'en aperçoive.
     pub fn rejoindre(
         acces: AccesVocal,
         reglages: ReglagesAudio,

@@ -314,6 +314,10 @@ fn appel_a_deux() {
     let depart = Instant::now();
     drop(a);
     let lache = depart.elapsed();
+    while !matches!(signaux_a.try_recv(), Err(e) if e.is_closed()) {
+        dormir(0.01);
+    }
+    println!("    parti du salon et appareils rendus en {:?}", depart.elapsed());
     dormir(1.0);
     let restes = noeuds_ondcord();
     println!("    rendu en {lache:?}, flux encore ouverts pour B : {restes}");
@@ -361,13 +365,39 @@ fn refus_et_coupures() {
     assert_eq!(noeuds_ondcord(), 0);
 }
 
-/// CPU et mémoire d'un appel seul dans son processus, l'autre personne dans un second.
+/// PipeWire redémarre pendant l'appel : le son revient tout seul.
+#[test]
+#[ignore = "demande essai-appel.sh"]
+fn pipewire_redemarre() {
+    verifier_isolement();
+    let appareils = || {
+        sortie_fictive("a-sortie", 1000);
+        (micro_fictif("a", 1000), parler("a-bouche", voix(5, 130.0, 60.0, -8.0)))
+    };
+    let _avant = appareils();
+    let (a, mut signaux) = Appel::rejoindre(jeton("1", "panne"), reglages("a"));
+    attendre(&mut signaux, 10, |s| *s == Signal::Connecte);
+    dormir(2.0);
+    assert!(a.niveaux_micro().capte > 0.1);
+    commande("kill", &[&std::env::var("ONDCORD_PIPEWIRE").unwrap()]);
+    attendre(&mut signaux, 10, |s| matches!(s, Signal::SansMicro(_)));
+    let _pipewire = Programme(Command::new("pipewire").spawn().unwrap());
+    dormir(1.0);
+    let politique = Command::new("wireplumber").args(["--profile", "policy"]).spawn();
+    let _politique = Programme(politique.unwrap());
+    dormir(1.0);
+    let _apres = appareils();
+    attendre(&mut signaux, 10, |s| *s == Signal::Connecte);
+    dormir(1.0);
+    assert!(a.niveaux_micro().capte > 0.1);
+}
+
+/// CPU et mémoire d'un appel à cinq, chacun dans son processus. Les quatre autres parlent.
 #[test]
 #[ignore = "demande essai-appel.sh"]
 fn cout() {
-    if std::env::var_os("ONDCORD_PAIR").is_some() {
-        let (_a, _signaux) = Appel::rejoindre(jeton("1", "cout"), reglages("a"));
-        let _parole = parler("a-bouche", voix(5, 130.0, 300.0, -8.0));
+    if let Ok(identite) = std::env::var("ONDCORD_PAIR") {
+        let (_a, _signaux) = Appel::rejoindre(jeton(&identite, "cout"), reglages("a"));
         return dormir(300.0);
     }
     verifier_isolement();
@@ -375,16 +405,19 @@ fn cout() {
         sortie_fictive(&format!("{nom}-sortie"), 1000);
     }
     let _micros = (micro_fictif("a", 1000), micro_fictif("b", 1000));
-    let pair = Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", "essai_appel::cout"])
-        .env("ONDCORD_PAIR", "1")
-        .stdout(Stdio::null())
-        .spawn();
-    let _pair = Programme(pair.unwrap());
+    let _parole = parler("a-bouche", voix(5, 130.0, 150.0, -20.0));
+    let _pairs = ["1", "3", "4", "5"].map(|identite| {
+        let pair = Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "essai_appel::cout"])
+            .env("ONDCORD_PAIR", identite)
+            .stdout(Stdio::null())
+            .spawn();
+        Programme(pair.unwrap())
+    });
     let depart = memoire();
     let (_b, mut signaux) = Appel::rejoindre(jeton("2", "cout"), reglages("b"));
     attendre(&mut signaux, 10, |s| *s == Signal::Connecte);
-    for _ in 0..4 {
+    for _ in 0..3 {
         dormir(10.0);
         let (cpu, instant) = (cpu(), Instant::now());
         dormir(20.0);

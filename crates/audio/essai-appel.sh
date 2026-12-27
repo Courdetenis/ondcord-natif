@@ -31,6 +31,7 @@ compilation="${RUSTC_WRAPPER:-}"
 isole=(env -u DBUS_SESSION_BUS_ADDRESS -u PIPEWIRE_REMOTE -u PULSE_SERVER XDG_RUNTIME_DIR="$bac"
   XDG_CONFIG_HOME="$bac/config" XDG_STATE_HOME="$bac/etat" RUSTC_WRAPPER="$compilation")
 "${isole[@]}" pipewire >"$bac/pipewire.log" 2>&1 & fils+=($!)
+export ONDCORD_PIPEWIRE=$!
 until [[ -S "$bac/pipewire-0" ]]; do sleep 0.1; done
 "${isole[@]}" wireplumber --profile policy >"$bac/wireplumber.log" 2>&1 & fils+=($!)
 until curl --silent --fail --max-time 1 http://127.0.0.1:17880 >/dev/null; do sleep 0.2; done
