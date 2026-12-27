@@ -15,6 +15,8 @@ pub struct Marque {
     pub gras: bool,
     pub italique: bool,
     pub code: bool,
+    /// Entre `||` : caché tant qu'on ne le révèle pas.
+    pub masque: bool,
     /// Toujours une adresse acceptée par [`lien_sur`].
     pub lien: Option<String>,
     pub mention: Option<Mention>,
@@ -137,7 +139,7 @@ fn en_ligne(source: &str, nom: &impl Fn(IdUtilisateur) -> Option<String>) -> Tex
     let mut texte = Texte::default();
     let mut marque = Marque::default();
     // Une fermeture introuvable le reste pour la suite : une seule recherche infructueuse par signe.
-    let mut sans_fermeture = [false; 3];
+    let mut sans_fermeture = [false; 4];
     let mut i = 0;
     let mut precedent: Option<char> = None;
 
@@ -163,6 +165,17 @@ fn en_ligne(source: &str, nom: &impl Fn(IdUtilisateur) -> Option<String>) -> Tex
                     pris = n;
                 }
             }
+        } else if let Some(cache) = reste.strip_prefix("||")
+            && !sans_fermeture[3]
+            && let Some(fin) = {
+                let fin = cache.find("||");
+                sans_fermeture[3] = fin.is_none();
+                fin.filter(|&fin| fin > 0)
+            }
+        {
+            // shortcut: pas de gras ni de lien à l'intérieur d'un passage caché.
+            texte.ajouter(&cache[..fin], &Marque { masque: true, ..marque.clone() });
+            pris = fin + 4;
         } else if let Some((qui, longueur)) = mention(reste) {
             // Les espaces fines tiennent lieu de marge au surlignage.
             let pseudo = match qui {
@@ -356,6 +369,7 @@ mod tests {
             "*a **b",
             "é*",
             "\\",
+            "||pas fermé",
         ] {
             let (texte, marques) = passages(source);
             assert_eq!(texte, source, "{source:?}");
@@ -426,6 +440,17 @@ mod tests {
     }
 
     #[test]
+    fn texte_masque() {
+        let (texte, marques) = passages("fin : ||il **meurt**|| et a || b");
+        assert_eq!(texte, "fin : il **meurt** et a || b");
+        assert_eq!(
+            marques,
+            [("il **meurt**".into(), Marque { masque: true, ..Default::default() })]
+        );
+        assert_eq!(passages("||||").0, "||||");
+    }
+
+    #[test]
     fn blocs() {
         let blocs = lire("salut\n\n> cité\n> encore\n- un\n  12. deux\n```rs\n**x**\n\n```\nfin");
         let texte = |t: &str| Texte { contenu: t.into(), marques: Vec::new() };
@@ -447,7 +472,7 @@ mod tests {
     #[test]
     fn quatre_mille_caracteres_hostiles() {
         for motif in
-            ["*", "**a ", "_a ", "`", "[", "](", "> ", "- ", "<@", "http://", "```\n", "\\"]
+            ["*", "**a ", "_a ", "`", "[", "](", "> ", "- ", "<@", "http://", "```\n", "\\", "||a"]
         {
             let source: String = motif.chars().cycle().take(4000).collect();
             let debut = std::time::Instant::now();

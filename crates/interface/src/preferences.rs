@@ -54,6 +54,8 @@ pub(crate) struct Preferences {
     /// Quand le partage ne peut prendre que tout le son du PC : éteint tant qu'on ne le veut pas.
     pub partage_son_pc: bool,
     pub gifs_recents: Vec<Gif>,
+    /// Les derniers émojis choisis, le plus récent d'abord.
+    pub emojis_recents: Vec<String>,
     /// Le micro s'ouvre avec une touche plutôt qu'à la voix.
     pub touche_parler: bool,
     /// Dans l'ordre de [`crate::bureau::ACTIONS`], avec l'écriture de GPUI : `alt-1`.
@@ -89,6 +91,7 @@ impl Default for Preferences {
             partage_son: true,
             partage_son_pc: false,
             gifs_recents: Vec::new(),
+            emojis_recents: Vec::new(),
             touche_parler: false,
             notifier_messages: true,
             notifier_mentions: true,

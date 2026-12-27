@@ -353,7 +353,9 @@ impl Discussion {
                 .flex_col()
                 .gap(e(2.))
                 .w(e(largeur))
-                .max_h(e(90.))
+                // Panneau étroit : le sélecteur garde ses marges.
+                .max_w(gpui_kit::relative(0.96))
+                .max_h(e(122.))
                 .overflow_y_scroll()
                 .p(e(3.))
                 .rounded(jetons::RAYON_CONTROLE)
@@ -361,6 +363,7 @@ impl Discussion {
                 .shadow(vec![ombre, contour(c.filet, px(1.))])
         };
         let reel = self.etat.read(cx).client.is_some();
+        let bord = if self.etroit { e(2.) } else { e(6.) };
         let titre = |texte: &'static str| {
             div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.discret).child(texte)
         };
@@ -414,7 +417,8 @@ impl Discussion {
                     .into_any_element()
             }
             Panneau::Gif if reel => boite(101.)
-                .right(e(6.))
+                .right(bord)
+                .child(self.onglets(panneau, cx))
                 .child(self.recherche_gifs(window, cx))
                 .child(ajouter("ajouter-gif", "Choisir un GIF sur ce PC", cx))
                 .into_any_element(),
@@ -432,73 +436,29 @@ impl Discussion {
                     })
                     .collect();
                 boite(101.)
-                    .right(e(6.))
+                    .right(bord)
+                    .child(self.onglets(panneau, cx))
                     .child(titre("Tes GIF récents"))
                     .child(grille().children(vignettes))
                     .child(ajouter("ajouter-gif", "Choisir un GIF sur ce PC", cx))
                     .into_any_element()
             }
-            Panneau::Autocollant if reel => boite(78.)
-                .right(e(6.))
-                .children(self.autocollants_recus(window, cx))
-                .into_any_element(),
+            // Les fournis, puis ceux du serveur.
             Panneau::Autocollant => {
-                let autocollants = self.depot.read(cx).autocollants.clone();
-                let vignettes: Vec<_> = autocollants
-                    .into_iter()
-                    .enumerate()
-                    .filter_map(|(i, a)| {
-                        let source = a.source.clone()?;
-                        Some(
-                            vignette(
-                                ("autocollant", i),
-                                a.nom.clone(),
-                                source,
-                                ObjectFit::Contain,
-                                cx,
-                            )
-                            .on_click(envoi(a, cx)),
-                        )
-                    })
-                    .collect();
-                boite(78.)
-                    .right(e(6.))
-                    .child(titre("Autocollants du serveur"))
-                    .child(grille().children(vignettes))
-                    .child(ajouter("ajouter-autocollant", "Ajouter un autocollant", cx))
+                let serveur: Vec<AnyElement> =
+                    if reel { self.autocollants_recus(window, cx) } else { Vec::new() };
+                boite(101.)
+                    .right(bord)
+                    .child(self.onglets(panneau, cx))
+                    .children(self.stickers(cx))
+                    .children(serveur)
                     .into_any_element()
             }
-            Panneau::Emoji => {
-                let emojis = exemple::EMOJIS.iter().enumerate().map(|(i, emoji)| {
-                    let vue = cx.entity();
-                    let halo = c.focus();
-                    Button::new(("emoji", i))
-                        .accessibility_label(*emoji)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(e(9.))
-                        .rounded(jetons::RAYON_LIGNE)
-                        .taille(jetons::TITRE_20)
-                        .cursor_pointer()
-                        .hover(|s| s.bg(c.b3))
-                        .focus_visible(|s| s.shadow(halo))
-                        .child(*emoji)
-                        .on_click(move |_, window, cx| {
-                            vue.update(cx, |vue, cx| {
-                                vue.saisie.update(cx, |s, cx| {
-                                    let texte = format!("{}{emoji}", s.texte(cx));
-                                    s.definir_texte(&texte, window, cx);
-                                });
-                            });
-                        })
-                });
-                boite(78.)
-                    .right(e(6.))
-                    .child(titre("Émojis"))
-                    .child(div().flex().flex_wrap().children(emojis))
-                    .into_any_element()
-            }
+            Panneau::Emoji => boite(101.)
+                .right(bord)
+                .child(self.onglets(panneau, cx))
+                .children(self.emojis(cx))
+                .into_any_element(),
         }
     }
 
@@ -577,7 +537,11 @@ impl Discussion {
     }
 
     /// Ceux du serveur ; en privé, ceux de tous mes serveurs.
-    fn autocollants_recus(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn autocollants_recus(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let c = couleurs(cx);
         let etat = self.etat.read(cx);
         let serveur = etat.salon(self.salon).map(|s| s.serveur);
@@ -960,6 +924,12 @@ impl Discussion {
                     .p(e(6.))
                     .child(div().titre(jetons::TITRE_20).child("Supprimer ce message ?"))
                     .child(div().text_color(c.secondaire).child("Personne ne pourra le relire."))
+                    .child(
+                        div()
+                            .taille(jetons::TEXTE_SECONDAIRE)
+                            .text_color(c.discret)
+                            .child("Maj au clic sur « Supprimer » évite cette question."),
+                    )
                     .child(
                         div()
                             .flex()

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::{Hsla, Image, ImageFormat, ImageSource, SharedString, rgb};
+use gpui_kit::{Image, ImageFormat, ImageSource, SharedString};
 use protocole::{IdSalon, IdUtilisateur};
 
 use super::fil::{Charge, Envoi, Fil, Genre, Message, Piece};
@@ -21,33 +21,6 @@ macro_rules! image {
         ImageSource::Image(IMAGE.clone())
     }};
 }
-
-/// Icônes proposées en réaction. La première colonne est ce que le serveur gardera.
-pub const REACTIONS: [(&str, &str); 8] = [
-    ("thumbs-up", "J'aime"),
-    ("heart", "Cœur"),
-    ("fire", "Feu"),
-    ("trophy", "Coupe"),
-    ("couch", "Canapé"),
-    ("confetti", "Fête"),
-    ("skull", "Mort de rire"),
-    ("smiley-wink", "Clin d'œil"),
-];
-
-/// Couleurs propres à deux réactions de la maquette : du contenu, pas de l'interface.
-pub fn teinte(symbole: &str) -> Option<Hsla> {
-    match symbole {
-        "fire" => Some(rgb(0xFF8A4C).into()),
-        "trophy" => Some(rgb(0xFFCB5C).into()),
-        _ => None,
-    }
-}
-
-pub const EMOJIS: [&str; 48] = [
-    "😀", "😂", "🤣", "😅", "😉", "😊", "😍", "😘", "😎", "🤓", "🤔", "🤨", "😐", "🙄", "😏", "😴",
-    "😭", "😤", "😡", "🤯", "😱", "🥶", "🥳", "🤡", "👍", "👎", "👏", "🙌", "🙏", "💪", "👀", "🤝",
-    "🔥", "✨", "🎉", "💯", "❤", "💔", "💀", "👻", "🎮", "🏎", "🏆", "⚽", "🍕", "🍿", "🍺", "🌙",
-];
 
 pub fn image(nom: &str, source: ImageSource, largeur: u32, hauteur: u32) -> Piece {
     Piece {
@@ -137,13 +110,29 @@ pub fn fils() -> HashMap<IdSalon, Fil> {
         message(3, NONO, "20:58", "le dépassement de l'année, je m'en remets pas"),
         message(4, KIWI, "21:02", "<@1> à toi de lancer, on t'attend"),
     ];
-    general[1].reactions = vec![("couch".into(), 3, true)];
+    general[1].reactions = vec![("🛋️".into(), 3, true)];
+    general[1].qui = HashMap::from([("🛋️".into(), vec![ZELIE, KIWI])]);
     general[2].pieces = vec![Piece {
         genre: Genre::Video,
         duree_ms: 14_000,
         ..image("depassement.mp4", image!(Png, "exemples/course.png"), 1612, 907)
     }];
-    general[2].reactions = vec![("fire".into(), 4, true), ("trophy".into(), 2, false)];
+    general[2].reactions = vec![("🔥".into(), 4, true), ("🏆".into(), 2, false)];
+    general[2].qui = HashMap::from([
+        ("🔥".into(), vec![ZELIE, BAPTOU, KIWI]),
+        ("🏆".into(), vec![ZELIE, BAPTOU]),
+    ]);
+
+    let types = [
+        (
+            17,
+            BAPTOU,
+            "19:40",
+            "la ligne que j'ai changée :\n```\nvolant = 540\nfrein = \"trop tard\"\n```",
+        ),
+        (18, BAPTOU, "19:41", "et la fin du film : ||le chien s'en sort|| <@tous>"),
+    ]
+    .map(|(id, auteur, heure, texte)| message(id, auteur, heure, texte));
 
     let mut clips = vec![
         hier(message(
@@ -165,8 +154,12 @@ pub fn fils() -> HashMap<IdSalon, Fil> {
     clips[3].epingle = true;
     clips[4].reponse_a = Some(14);
     clips[4].modifie = true;
-    clips[4].reactions = vec![("thumbs-up".into(), 1, false)];
+    clips[4].reactions = vec![("👍".into(), 1, false)];
+    clips[4].qui = HashMap::from([("👍".into(), vec![NONO])]);
     clips[5].envoi = Envoi::Echec;
+    let echec = clips.split_off(5);
+    clips.extend(types);
+    clips.extend(echec);
 
     let bons_plans = vec![hier(message(
         21,

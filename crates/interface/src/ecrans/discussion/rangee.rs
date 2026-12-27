@@ -7,14 +7,15 @@ use gpui_kit::{AnyElement, App, Context, ImageSource, SharedString, Window, div,
 use protocole::{IdMessage, Role};
 
 use super::{
-    Discussion, Fenetre, exemple,
+    Discussion, Fenetre,
     fil::{self, Depot, Genre, Piece},
     klipy::Place,
 };
 use crate::{
     composants::{self, *},
+    dates,
     jetons::{self, e},
-    theme::{contour, couleurs},
+    theme::couleurs,
 };
 
 /// Grand côté d'un autocollant dans le fil.
@@ -51,15 +52,20 @@ impl Discussion {
         let salon = self.salon;
         let Some(&id) = self.ids.get(rang) else { return div().into_any_element() };
         let etat = self.etat.clone();
-        let (message, jour_avant) = self.depot.update(cx, |d, cx| {
+        let premier_nouveau = self.premier_nouveau;
+        let (message, jour_avant, suite) = self.depot.update(cx, |d, cx| {
             let messages = &mut d.fil(salon).messages;
             let jour_avant = rang.checked_sub(1).map(|i| messages[i].jour());
+            let suite = rang
+                .checked_sub(1)
+                .and_then(|i| messages.get(i).zip(messages.get(rang)))
+                .is_some_and(|(avant, ici)| ici.suit(avant) && premier_nouveau != Some(ici.id));
             let etat = etat.read(cx);
             let message = messages.get_mut(rang).map(|m| {
                 Depot::analyser(m, |id| etat.utilisateur(id).map(|u| u.pseudo.clone()));
                 m.clone()
             });
-            (message, jour_avant)
+            (message, jour_avant, suite)
         });
         let Some(message) = message else { return div().into_any_element() };
         // Le message cité.
@@ -111,7 +117,14 @@ impl Discussion {
         .envoi(message.envoi)
         .refus(message.refus.clone())
         .modifie(message.modifie)
-        .cite(message.cite);
+        .cite(message.cite)
+        .groupe(suite)
+        .revele(self.reveles.contains(&id));
+        if message.modifie && message.modifie_le != 0 {
+            let quand = message.modifie_le;
+            let (jour, heure) = (dates::jour(quand), dates::heure(quand));
+            ligne = ligne.modifie_le(format!("Modifié : {jour} à {heure}"));
+        }
         if let Some((qui, extrait)) = cite {
             let etat = self.etat.read(cx);
             let couleur = qui
@@ -182,15 +195,12 @@ impl Discussion {
             };
             ligne = ligne.piece(composants::Piece::Gif { image, nom, taille });
         }
-        for (icone, nombre, mienne) in message.reactions.clone() {
-            let vue = cx.entity();
-            let teinte = exemple::teinte(&icone);
-            let mut reaction = Reaction::new(icone.clone(), icone.clone(), nombre, mienne)
-                .on_change(move |_, _, cx| vue.update(cx, |vue, cx| vue.reagir_a(id, &icone, cx)));
-            if let Some(teinte) = teinte {
-                reaction = reaction.teinte(teinte);
-            }
-            ligne = ligne.reaction(reaction);
+        for (i, reaction) in message.reactions.iter().enumerate() {
+            let qui = message.qui.get(&reaction.0).cloned().unwrap_or_default();
+            ligne = ligne.reaction(self.pastille(id, i, reaction.clone(), qui, cx));
+        }
+        if !message.reactions.is_empty() && id > 0 {
+            ligne = ligne.reaction(self.ajouter_reaction(id, cx));
         }
         let vue = cx.entity();
         ligne = ligne.on_action(move |action, window, cx| {
@@ -207,6 +217,11 @@ impl Discussion {
                 }
                 ActionMessage::Reessayer => vue.reessayer(id, cx),
                 ActionMessage::Abandonner => vue.supprimer(id, cx),
+                ActionMessage::Reveler => {
+                    vue.reveles.insert(id);
+                    vue.liste.remeasure();
+                    cx.notify();
+                }
             });
         });
 
@@ -219,8 +234,26 @@ impl Discussion {
         let montrer = self.survole == Some(id)
             || self.reagir == Some(id)
             || focus.contains_focused(window, cx);
-        let actions =
-            (montrer && id > 0).then(|| self.actions(id, auteur == moi, message.epingle, cx));
+        let actions = (montrer && id > 0).then(|| self.actions(id, cx));
+        let nouveaux = (self.premier_nouveau == Some(id)).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .mt(e(3.))
+                .px(e(6.))
+                .child(div().flex_1().h(px(2.)).bg(c.accent))
+                .child(
+                    div()
+                        .px(e(2.))
+                        .rounded(jetons::RAYON_LIGNE)
+                        .bg(c.accent)
+                        .text_color(c.sur_accent)
+                        .taille(jetons::TEXTE_SECONDAIRE)
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child("Nouveaux"),
+                )
+        });
+        let ici = focus.clone();
         let nom_lu = format!("Message de {}", self.etat.read(cx).nom(auteur));
         let jour = message.jour();
         let jour = (jour_avant.as_ref() != Some(&jour)).then(|| SeparateurDate::new(jour));
@@ -233,6 +266,7 @@ impl Discussion {
             .when(rang == 0, |d| d.pt(e(2.)))
             .when(dernier, |d| d.pb(e(5.)))
             .children(jour.map(|j| div().pt(e(3.)).child(j)))
+            .children(nouveaux)
             .child(
                 div()
                     .id(("rangee", id as usize))
@@ -253,6 +287,23 @@ impl Discussion {
                         }
                         cx.notify();
                     }))
+                    .on_key_down(cx.listener(
+                        move |vue, ev: &gpui_kit::KeyDownEvent, window, cx| {
+                            // Seulement le message lui-même, pas un de ses boutons.
+                            if ici.is_focused(window)
+                                && vue.touche_message(id, &ev.keystroke, window, cx)
+                            {
+                                cx.stop_propagation();
+                            }
+                        },
+                    ))
+                    .on_mouse_down(
+                        gpui_kit::MouseButton::Right,
+                        cx.listener(move |vue, ev: &gpui_kit::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            vue.ouvrir_menu(id, ev.position, window, cx);
+                        }),
+                    )
                     .child(ligne)
                     .children(cartes)
                     .children(actions),
@@ -320,7 +371,7 @@ impl Discussion {
             .into_any_element()
     }
 
-    fn telecharger(
+    pub(super) fn telecharger(
         &mut self,
         id: i64,
         i: usize,
@@ -364,91 +415,13 @@ impl Discussion {
         .detach();
     }
 
-    /// La petite barre qui apparaît au survol ou au focus clavier d'un message.
-    fn actions(
-        &self,
-        id: i64,
-        mien: bool,
-        epingle: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let c = couleurs(cx);
-        let bouton = |cle: &'static str,
-                      icone: &'static str,
-                      nom: &'static str,
-                      f: fn(&mut Self, i64, &mut Window, &mut Context<Self>)| {
-            let vue = cx.entity();
-            BoutonIcone::new(cle, icone, nom).on_click(move |_, window, cx| {
-                vue.update(cx, |vue, cx| f(vue, id, window, cx));
-            })
-        };
-        let barre = div()
-            .id(("actions", id as usize))
-            .absolute()
-            .top(-px(4.))
-            .right(e(6.))
-            .flex()
-            .gap(e(0.5))
-            .p(e(0.5))
-            .rounded(jetons::RAYON_CONTROLE)
-            .bg(c.b1)
-            .shadow(vec![contour(c.filet, px(1.))]);
-        if self.reagir == Some(id) {
-            return barre.children(exemple::REACTIONS.map(|(symbole, nom)| {
-                let vue = cx.entity();
-                BoutonIcone::new(symbole, symbole, nom).on_click(move |_, _, cx| {
-                    vue.update(cx, |vue, cx| vue.reagir_a(id, symbole, cx));
-                })
-            }));
-        }
-        barre
-            .child(bouton("reagir", "smiley", "Réagir", |vue, id, _, cx| {
-                vue.reagir = Some(id);
-                cx.notify();
-            }))
-            .child(bouton("repondre", "arrow-bend-up-left", "Répondre", Self::repondre))
-            .when(mien, |d| {
-                d.child(bouton("modifier", "pencil-simple", "Modifier", Self::modifier))
-            })
-            .when(self.tient_les_epingles(cx), |d| {
-                let nom = if epingle { "Désépingler" } else { "Épingler" };
-                d.child(bouton("epingler", "push-pin", nom, |vue, id, _, cx| vue.epingler(id, cx)))
-            })
-            .when(mien, |d| {
-                d.child(bouton("supprimer", "trash", "Supprimer", |vue, id, window, cx| {
-                    vue.ouvrir_fenetre(Fenetre::Supprimer(id), window, cx);
-                }))
-            })
-    }
-
-    fn reagir_a(&mut self, id: i64, icone: &str, cx: &mut Context<Self>) {
-        let salon = self.salon;
-        self.reagir = None;
-        if let Some(client) = self.etat.read(cx).client.clone() {
-            let mienne = self.depot.update(cx, |d, _| {
-                let message = d.message(salon, id);
-                message.is_some_and(|m| m.reactions.iter().any(|r| r.0 == icone && r.2))
-            });
-            self.demander(client.reagir(IdMessage(id), icone, !mienne), cx);
-            return cx.notify();
-        }
-        self.depot.update(cx, |d, cx| {
-            if let Some(m) = d.message(salon, id) {
-                m.reagir(icone);
-            }
-            cx.notify();
-        });
-        self.liste.remeasure();
-        cx.notify();
-    }
-
-    fn repondre(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn repondre(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         (self.reponse, self.edition) = (Some(id), None);
         window.focus(&gpui_kit::Focusable::focus_handle(&self.saisie, cx), cx);
         cx.notify();
     }
 
-    fn modifier(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn modifier(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let salon = self.salon;
         let Some(texte) =
             self.depot.update(cx, |d, _| d.message(salon, id).map(|m| m.texte.clone()))
@@ -475,7 +448,7 @@ impl Discussion {
             || serveur.is_some_and(|s| etat.role(s, etat.moi) >= Some(Role::Administrateur))
     }
 
-    fn epingler(&mut self, id: i64, cx: &mut Context<Self>) {
+    pub(super) fn epingler(&mut self, id: i64, cx: &mut Context<Self>) {
         let salon = self.salon;
         if let Some(client) = self.etat.read(cx).client.clone() {
             let epingle = self.depot.update(cx, |d, _| d.message(salon, id).map(|m| m.epingle));
@@ -509,7 +482,7 @@ impl Discussion {
         cx.notify();
     }
 
-    fn reessayer(&mut self, id: i64, cx: &mut Context<Self>) {
+    pub(super) fn reessayer(&mut self, id: i64, cx: &mut Context<Self>) {
         let salon = self.salon;
         let moi = self.etat.read(cx).moi;
         self.depot.update(cx, |d, cx| {

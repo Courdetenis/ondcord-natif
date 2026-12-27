@@ -1,14 +1,17 @@
 //! Salon texte (maquette 01).
 
+mod emojis;
 mod exemple;
 mod fil;
 mod gifs;
 mod klipy;
 mod panneaux;
 mod rangee;
+mod reactions;
+mod selecteur;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -18,8 +21,11 @@ use client_reseau::Reponse;
 use gpui_kit::{
     App, AppContext as _, ClipboardEntry, Context, Entity, EntityId, ExternalPaths, FocusHandle,
     Focusable as _, Global, ListAlignment, ListOffset, ListScrollEvent, ListState,
-    PathPromptOptions, SharedString, Task, Window,
-    base::input::{Enter, InputEvent, InputState, Paste},
+    PathPromptOptions, ScrollHandle, SharedString, Task, Window,
+    base::{
+        Button,
+        input::{Enter, InputEvent, InputState, Paste},
+    },
     div, list,
     prelude::*,
     px,
@@ -46,7 +52,7 @@ use crate::{
     },
     etat::{Ecran, Etat},
     exemple::GENERAL,
-    jetons::e,
+    jetons::{self, e},
     theme::couleurs,
 };
 #[cfg(test)]
@@ -79,7 +85,17 @@ pub struct Discussion {
     gifs: gifs::Gifs,
     /// `None` : les membres si la fenêtre est assez large.
     droite: Option<Droite>,
+    /// Message que vise le sélecteur d'émojis.
     reagir: Option<i64>,
+    /// Recherche du sélecteur, émoji survolé et défilement.
+    filtre: Entity<InputState>,
+    vise: Option<&'static emojis::Emoji>,
+    defile: ScrollHandle,
+    /// Messages dont le texte caché est montré.
+    reveles: HashSet<i64>,
+    /// Non lus à l'ouverture, puis le premier d'entre eux une fois chargé.
+    nouveaux: Option<u32>,
+    premier_nouveau: Option<i64>,
     reponse: Option<i64>,
     edition: Option<i64>,
     surligne: Option<i64>,
@@ -180,6 +196,24 @@ impl Discussion {
         });
         let recherche = cx.new(|cx| InputState::new(window, cx).placeholder("Chercher un mot"));
         let modale = cx.new(|cx| EtatModale::new(cx));
+        let filtre = cx.new(|cx| InputState::new(window, cx).placeholder("Chercher"));
+        cx.subscribe_in(&filtre, window, |vue, champ, evenement, window, cx| match evenement {
+            InputEvent::Change => {
+                vue.defile.scroll_to_top_of_item(0);
+                cx.notify();
+            }
+            // Entrée prend le premier émoji trouvé.
+            InputEvent::PressEnter { shift, .. } if vue.panneau == Some(Panneau::Emoji) => {
+                let mot = champ.read(cx).value();
+                if let Some(emoji) = emojis::chercher(&mot).first() {
+                    vue.choisir_emoji(emoji.car, *shift, window, cx);
+                }
+            }
+            _ => {}
+        })
+        .detach();
+        // Relevés avant que l'ouverture ne les marque lus.
+        let nouveaux = Some(etat.read(cx).non_lus(salon)).filter(|n| *n > 0);
         let gifs = gifs::Gifs::new(window, cx);
         cx.observe(&etat, |vue, _, cx| {
             vue.accorder_membres(cx);
@@ -238,6 +272,12 @@ impl Discussion {
             gifs,
             droite: None,
             reagir: None,
+            filtre,
+            vise: None,
+            defile: ScrollHandle::new(),
+            reveles: HashSet::new(),
+            nouveaux,
+            premier_nouveau: None,
             reponse: None,
             edition: None,
             surligne: None,
@@ -400,8 +440,10 @@ impl Discussion {
             .map(|f| f.messages.iter().map(|m| m.id).collect())
             .unwrap_or_default();
         if ids == self.ids {
-            return;
+            return self.placer_nouveaux(cx);
         }
+        // Un retrait change le regroupement du suivant.
+        let retrait = ids.len() < self.ids.len();
         let debut = self.ids.iter().zip(&ids).take_while(|(a, b)| a == b).count();
         let fin = self.ids[debut..]
             .iter()
@@ -420,6 +462,72 @@ impl Discussion {
         }
         self.liste.splice(debut..self.ids.len() - fin, ids.len() - fin - debut);
         self.ids = ids;
+        if retrait {
+            self.liste.remeasure();
+        }
+        self.placer_nouveaux(cx);
+    }
+
+    /// Le séparateur « Nouveaux » se pose une fois, sur les messages arrivés avant l'ouverture.
+    fn placer_nouveaux(&mut self, cx: &mut Context<Self>) {
+        if self.charge(cx) != Charge::Pret || self.ids.is_empty() {
+            return;
+        }
+        if let Some(n) = self.nouveaux.take() {
+            let partis = self.ids.iter().rev().filter(|id| **id > 0);
+            self.premier_nouveau = partis.take(n as usize).last().copied();
+        }
+    }
+
+    /// « 3 nouveaux messages depuis 21:02 », au-dessus du fil.
+    fn barre_nouveaux(&mut self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let premier = self.premier_nouveau?;
+        let salon = self.salon;
+        let heure =
+            self.depot.update(cx, |d, _| d.message(salon, premier).map(|m| m.heure.clone()))?;
+        let n = self.ids.iter().filter(|id| **id >= premier).count();
+        let pluriel = if n > 1 { "nouveaux messages" } else { "nouveau message" };
+        let c = couleurs(cx);
+        let halo = c.focus();
+        let aller = cx.entity();
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(e(2.))
+                .mx(e(6.))
+                .mt(e(2.))
+                .p(e(1.))
+                .rounded(jetons::RAYON_CONTROLE)
+                .bg(c.accent)
+                .text_color(c.sur_accent)
+                .child(
+                    Button::new("aller-nouveaux")
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .justify_start()
+                        .px(e(2.))
+                        .rounded(jetons::RAYON_LIGNE)
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .cursor_pointer()
+                        .focus_visible(|s| s.shadow(halo))
+                        .accessibility_label("Aller au premier nouveau message")
+                        .child(div().truncate().child(format!("{n} {pluriel} depuis {heure}")))
+                        .on_click(move |_, _, cx| {
+                            aller.update(cx, |vue, cx| vue.aller_au_message(premier, cx));
+                        }),
+                )
+                .child(Bouton::new("lu", "Marquer comme lu").icone("check").on_click(cx.listener(
+                    |vue, _, _, cx| {
+                        vue.premier_nouveau = None;
+                        vue.liste.remeasure();
+                        cx.notify();
+                    },
+                )))
+                .into_any_element(),
+        )
     }
 
     /// Imite la lecture des messages sur le serveur.
@@ -492,7 +600,7 @@ impl Discussion {
     fn valider(&mut self, texte: String, window: &mut Window, cx: &mut Context<Self>) {
         let salon = self.salon;
         let ecrit = texte;
-        let texte = self.avec_mentions(&ecrit, cx);
+        let texte = self.avec_mentions(&emojis::remplacer_noms(&ecrit), cx);
         if texte.chars().count() > MESSAGE_MAX {
             // Une mention est parfois plus longue que le pseudo tapé.
             self.erreur = Some(format!("Reste sous {MESSAGE_MAX} caractères.").into());
@@ -558,14 +666,11 @@ impl Discussion {
         match evenement {
             EvenementSaisie::Envoyer(texte) => self.valider(texte.clone(), window, cx),
             EvenementSaisie::Joindre => self.basculer(Panneau::Plus, cx),
-            EvenementSaisie::Gif => {
-                self.basculer(Panneau::Gif, cx);
-                if self.panneau.is_some() {
-                    self.ouvrir_gifs(window, cx);
-                }
+            EvenementSaisie::Gif => self.basculer_onglet(Panneau::Gif, window, cx),
+            EvenementSaisie::Autocollant => {
+                self.basculer_onglet(Panneau::Autocollant, window, cx);
             }
-            EvenementSaisie::Autocollant => self.basculer(Panneau::Autocollant, cx),
-            EvenementSaisie::Emoji => self.basculer(Panneau::Emoji, cx),
+            EvenementSaisie::Emoji => self.basculer_onglet(Panneau::Emoji, window, cx),
             EvenementSaisie::Ecrit => {
                 if self.signale.is_none_or(|quand| quand.elapsed() >= SIGNAL)
                     && let Some(client) = &self.etat.read(cx).client
@@ -574,6 +679,15 @@ impl Discussion {
                     self.signale = Some(Instant::now());
                 }
             }
+        }
+    }
+
+    fn basculer_onglet(&mut self, panneau: Panneau, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panneau == Some(panneau) {
+            self.fermer_panneau(cx);
+        } else {
+            self.reagir = None;
+            self.ouvrir_onglet(panneau, window, cx);
         }
     }
 
@@ -587,6 +701,7 @@ impl Discussion {
     /// Vrai s'il y en avait un.
     fn fermer_panneau(&mut self, cx: &mut Context<Self>) -> bool {
         self.gifs.vider();
+        (self.reagir, self.vise) = (None, None);
         cx.notify();
         self.panneau.take().is_some()
     }
@@ -735,10 +850,7 @@ impl Discussion {
         if self.fermer_panneau(cx) {
             // Le champ de recherche disparaît avec son panneau.
             window.focus(&self.saisie.focus_handle(cx), cx);
-        } else if self.reagir.take().is_some()
-            || self.reponse.take().is_some()
-            || self.erreur.take().is_some()
-        {
+        } else if self.reponse.take().is_some() || self.erreur.take().is_some() {
         } else if self.edition.take().is_some() {
             self.reprendre_brouillon(window, cx);
         } else if matches!(self.droite, Some(Droite::Recherche | Droite::Epingles)) {
@@ -884,6 +996,7 @@ impl Render for Discussion {
             .min_h_0()
             .on_any_mouse_down(fermer_panneau)
             .children((!self.privee && !self.etroit).then(|| self.entete(window, cx)))
+            .children(self.barre_nouveaux(cx))
             .child(div().flex_1().min_h_0().child(self.contenu(cx)));
 
         let bas = div()
@@ -940,8 +1053,14 @@ impl Render for Discussion {
                 vue.echapper(window, cx);
             }))
             .on_key_down(cx.listener(|vue, touche: &gpui_kit::KeyDownEvent, window, cx| {
-                if touche.keystroke.key == "escape" {
-                    vue.echapper(window, cx);
+                let commande = touche.keystroke.modifiers.secondary(cx);
+                match touche.keystroke.key.as_str() {
+                    "escape" => vue.echapper(window, cx),
+                    "e" if commande => vue.basculer_onglet(Panneau::Emoji, window, cx),
+                    "f" if commande && !vue.privee && !vue.etroit => {
+                        vue.montrer(Droite::Recherche, window, cx);
+                    }
+                    _ => {}
                 }
             }))
             .child(centre.when(demonstration, |d| d.flex_none().w(px(LARGEUR_PANNEAU))))
@@ -999,7 +1118,7 @@ pub fn scenes() -> Vec<Scene> {
         };
     }
     macro_rules! demonstration {
-        ($nom:literal, $clair:literal, $etroit:literal, $ecrit:literal) => {
+        ($nom:literal, $clair:literal, $etroit:literal, $ecrit:literal $(, $clic:expr)*) => {
             Scene {
                 nom: $nom,
                 clair: $clair,
@@ -1008,7 +1127,7 @@ pub fn scenes() -> Vec<Scene> {
                     cx.set_global(Demonstration { etat: id, etroit: $etroit, ecrit: $ecrit });
                     etat.aller(Ecran::Texte(GENERAL), cx);
                 },
-                clics: &[],
+                clics: &[$($clic),*],
             }
         };
     }
@@ -1018,6 +1137,24 @@ pub fn scenes() -> Vec<Scene> {
         demonstration!("25-mention", false, false, "mets ce setup la prochaine fois, demande à @z"),
         demonstration!("25-mention-clair", true, false, "@"),
         demonstration!("25-mention-etroit", false, true, "@"),
+        demonstration!("23-emojis-etroit", false, true, "", (1409., 852.)),
+        scene!("22-menu-message", GENERAL, false, &[(700., 334.), (1127., 292.)]),
+        scene!("22-barre-message", GENERAL, false, &[(700., 334.)]),
+        scene!("45-menu-message-clair", GENERAL, true, &[(700., 334.), (1127., 292.)]),
+        scene!("26-types", IdSalon(2), false, &[]),
+        scene!("26-types-clair", IdSalon(2), true, &[]),
+        Scene {
+            nom: "26-nouveaux",
+            clair: false,
+            preparer: |etat, cx| {
+                etat.aller(Ecran::Texte(GENERAL), cx);
+                etat.non_lus.push((GENERAL, 2));
+            },
+            clics: &[],
+        },
+        scene!("23-emojis", GENERAL, false, &[(1121., 852.)]),
+        scene!("23-emojis-clair", GENERAL, true, &[(1121., 852.)]),
+        scene!("24-stickers", GENERAL, false, &[(1091., 852.)]),
         scene!("01-chat", GENERAL, false, &[]),
         scene!("01-chat-clair", GENERAL, true, &[]),
         scene!("01-medias", IdSalon(2), false, &[]),
@@ -1030,10 +1167,6 @@ pub fn scenes() -> Vec<Scene> {
         scene!("01-plus", GENERAL, false, &[(368., 852.)]),
         scene!("01-gif", GENERAL, false, &[(1061., 852.)]),
         scene!("01-autocollants", GENERAL, false, &[(1091., 852.)]),
-        scene!("01-emojis", GENERAL, false, &[(1121., 852.)]),
-        scene!("01-emojis-clair", GENERAL, true, &[(1121., 852.)]),
-        scene!("01-actions", GENERAL, false, &[(700., 185.)]),
-        scene!("01-reactions", GENERAL, false, &[(700., 185.), (1030., 152.)]),
         scene!("01-recherche", GENERAL, false, &[(1090., 62.)]),
         scene!("01-epingles", IdSalon(2), false, &[(1042., 62.)]),
         scene!("01-image", GENERAL, false, &[(688., 530.)]),
@@ -1088,6 +1221,28 @@ mod tests {
         cx.simulate_input("@to");
         cx.simulate_keystrokes("escape enter");
         assert_eq!(vue.read_with(cx, champ), "");
+    }
+
+    #[gpui_kit::test]
+    fn raccourcis_d_un_message(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).unwrap());
+        let mut vue = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let etat = cx.new(|_| crate::exemple::etat());
+            let discussion = cx.new(|cx| Discussion::new(etat, GENERAL, window, cx));
+            vue = Some(discussion.clone());
+            Root::new(discussion, window, cx)
+        });
+        let vue = vue.unwrap();
+        let touche = |t: &'static str| gpui_kit::Keystroke::parse(t).unwrap();
+        vue.update_in(cx, |v, window, cx| {
+            // Le message 4 est de Kiwi : je ne le modifie pas, mais j'y réponds.
+            assert!(!v.touche_message(4, &touche("e"), window, cx));
+            assert!(v.touche_message(4, &touche("r"), window, cx));
+            assert_eq!(v.reponse, Some(4));
+            assert!(v.touche_message(4, &touche("delete"), window, cx));
+            assert!(v.fenetre.is_some(), "sans Maj, on demande confirmation");
+        });
     }
 
     #[gpui_kit::test]

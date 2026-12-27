@@ -184,10 +184,14 @@ pub struct Message {
     autocollant: Option<IdAutocollant>,
     /// Icône, nombre, la mienne.
     pub reactions: Vec<(SharedString, u32, bool)>,
+    /// Qui a réagi, par symbole ; la mienne n'y est pas, voir `reactions`.
+    pub qui: HashMap<SharedString, Vec<IdUtilisateur>>,
     pub envoi: Envoi,
     /// Pourquoi l'envoi a échoué.
     pub refus: Option<SharedString>,
     pub modifie: bool,
+    /// 0 si inconnu.
+    pub modifie_le: Horodatage,
     pub epingle: bool,
     /// Le serveur me compte parmi les personnes appelées.
     pub cite: bool,
@@ -215,6 +219,8 @@ impl Message {
             gif: None,
             autocollant: None,
             reactions: Vec::new(),
+            qui: HashMap::new(),
+            modifie_le: 0,
             envoi: Envoi::Recu,
             refus: None,
             modifie: false,
@@ -239,12 +245,21 @@ impl Message {
             m.pieces.push(Piece::autocollant(&a.nom, &a.fichier, (a.largeur, a.hauteur)));
         }
         m.gif = message.gif;
+        m.qui = message
+            .reactions
+            .iter()
+            .map(|r| {
+                let autres = r.par.iter().copied().filter(|q| *q != moi).collect();
+                (r.symbole.clone().into(), autres)
+            })
+            .collect();
         m.reactions = message
             .reactions
             .into_iter()
             .map(|r| (r.symbole.into(), r.par.len() as u32, r.par.contains(&moi)))
             .collect();
         m.modifie = message.modifie_le.is_some();
+        m.modifie_le = message.modifie_le.unwrap_or(0);
         m.epingle = message.epingle;
         m.cite = message.mentions.contains(&moi);
         m
@@ -258,6 +273,46 @@ impl Message {
     pub fn jour_exemple(mut self, jour: &'static str) -> Self {
         self.jour = jour.into();
         self
+    }
+
+    /// Minute d'envoi, pour regrouper les messages qui se suivent.
+    fn minute(&self) -> Option<i64> {
+        if self.envoye_le != 0 {
+            return Some(self.envoye_le / 60_000);
+        }
+        let (h, m) = self.heure.split_once(':')?;
+        Some(h.parse::<i64>().ok()? * 60 + m.parse::<i64>().ok()?)
+    }
+
+    /// Vrai si ce message se colle au précédent : même personne, moins de 5 minutes, sans citation.
+    pub fn suit(&self, avant: &Self) -> bool {
+        self.auteur == avant.auteur
+            && self.reponse_a.is_none()
+            && avant.envoi == Envoi::Recu
+            && self.jour() == avant.jour()
+            && self
+                .minute()
+                .zip(avant.minute())
+                .is_some_and(|(ici, la)| (0..5).contains(&(ici - la)))
+    }
+
+    /// Le texte complet, en une ligne, sans ce qui est caché.
+    fn en_clair(&self, nom: impl Fn(IdUtilisateur) -> Option<String>) -> String {
+        analyser(&self.texte, nom)
+            .iter()
+            .map(|bloc| match bloc {
+                Bloc::Paragraphe(t) | Bloc::Citation(t) | Bloc::Element { texte: t, .. } => {
+                    let mut ligne = t.contenu.clone();
+                    for (plage, _) in t.marques.iter().rev().filter(|(_, m)| m.masque) {
+                        ligne.replace_range(plage.clone(), "(texte masqué)");
+                    }
+                    ligne
+                }
+                Bloc::Code(code) => code.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace('\n', " ")
     }
 
     /// Ajoute ou retire ma réaction.
@@ -279,17 +334,7 @@ impl Message {
     pub fn extrait(&self, nom: impl Fn(IdUtilisateur) -> Option<String>) -> String {
         match (self.texte.is_empty(), self.pieces.first()) {
             // Sans les signes du Markdown, et les mentions avec leur pseudo.
-            (false, _) => analyser(&self.texte, nom)
-                .iter()
-                .map(|bloc| match bloc {
-                    Bloc::Paragraphe(t) | Bloc::Citation(t) | Bloc::Element { texte: t, .. } => {
-                        t.contenu.as_str()
-                    }
-                    Bloc::Code(code) => code,
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
-                .replace('\n', " "),
+            (false, _) => self.en_clair(nom),
             (true, Some(p)) if p.genre == Genre::Autocollant => format!("Autocollant {}", p.nom),
             (true, Some(p)) => p.nom.to_string(),
             (true, None) => match &self.gif {
@@ -845,5 +890,20 @@ mod tests {
         assert_eq!(m.reactions, [("fire".into(), 5, true)]);
         assert_eq!(m.extrait(|_| Some("Nono".into())), "Salut À \u{2009}@Nono\u{2009}");
         assert!(m.contient("à <@") && !m.contient("bonsoir"));
+        m.texte = "spoil : ||il meurt||".into();
+        assert_eq!(m.extrait(|_| None), "spoil : (texte masqué)");
+    }
+
+    #[test]
+    fn regroupement() {
+        let m = |auteur, heure| {
+            Message::new(1, IdUtilisateur(auteur), "Hier", String::from(heure), "a")
+        };
+        assert!(m(1, "20:45").suit(&m(1, "20:41")));
+        assert!(!m(1, "20:46").suit(&m(1, "20:41")));
+        assert!(!m(2, "20:42").suit(&m(1, "20:41")));
+        let mut cite = m(1, "20:42");
+        cite.reponse_a = Some(1);
+        assert!(!cite.suit(&m(1, "20:41")));
     }
 }

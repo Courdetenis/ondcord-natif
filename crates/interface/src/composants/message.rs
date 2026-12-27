@@ -3,13 +3,13 @@
 use std::{ops::Range, rc::Rc};
 
 use gpui_kit::{
-    AnyElement, App, ElementId, FontStyle, FontWeight, HighlightStyle, Hsla, ImageSource,
-    InteractiveElement as _, InteractiveText, ObjectFit, Pixels, Role, SharedString, StyledText,
-    UnderlineStyle, Window, base::Button, div, prelude::*, px,
+    AnyElement, App, ClipboardItem, ElementId, FontStyle, FontWeight, HighlightStyle, Hsla,
+    ImageSource, InteractiveElement as _, InteractiveText, ObjectFit, Pixels, Role, SharedString,
+    StyledText, UnderlineStyle, Window, base::Button, div, prelude::*, px,
 };
 use protocole::IdUtilisateur;
 
-use super::{Avatar, Bouton, Changement, ImageAnimee, Reaction, Typo, icone_pleine, infobulle};
+use super::{Avatar, Bouton, BoutonIcone, Changement, ImageAnimee, Typo, icone_pleine, infobulle};
 use crate::{
     jetons::{self, e},
     markdown::{Bloc, Mention, Texte, lien_sur},
@@ -103,6 +103,8 @@ pub enum ActionMessage {
     Reponse,
     Reessayer,
     Abandonner,
+    /// Montrer le texte caché.
+    Reveler,
 }
 
 /// Un message. Le corps vient de [`crate::markdown::analyser`], appelé une fois à la réception.
@@ -115,10 +117,13 @@ pub struct LigneMessage {
     moi: Option<IdUtilisateur>,
     reponse: Option<(SharedString, Hsla, SharedString)>,
     pieces: Vec<Piece>,
-    reactions: Vec<Reaction>,
+    reactions: Vec<AnyElement>,
     envoi: Envoi,
     refus: Option<SharedString>,
     modifie: bool,
+    modifie_le: Option<SharedString>,
+    groupe: bool,
+    revele: bool,
     cite: bool,
     action: Option<Changement<ActionMessage>>,
 }
@@ -142,6 +147,9 @@ impl LigneMessage {
             envoi: Envoi::Recu,
             refus: None,
             modifie: false,
+            modifie_le: None,
+            groupe: false,
+            revele: false,
             cite: false,
             action: None,
         }
@@ -169,8 +177,9 @@ impl LigneMessage {
         self
     }
 
-    pub fn reaction(mut self, reaction: Reaction) -> Self {
-        self.reactions.push(reaction);
+    /// Une [`Reaction`](super::Reaction), ou une pastille à soi.
+    pub fn reaction(mut self, reaction: impl IntoElement) -> Self {
+        self.reactions.push(reaction.into_any_element());
         self
     }
 
@@ -187,6 +196,24 @@ impl LigneMessage {
 
     pub fn modifie(mut self, modifie: bool) -> Self {
         self.modifie = modifie;
+        self
+    }
+
+    /// Quand, pour l'infobulle de « (modifié) ».
+    pub fn modifie_le(mut self, quand: impl Into<SharedString>) -> Self {
+        self.modifie_le = Some(quand.into());
+        self
+    }
+
+    /// Suite d'un message de la même personne : ni avatar ni nom, l'heure au survol.
+    pub fn groupe(mut self, groupe: bool) -> Self {
+        self.groupe = groupe;
+        self
+    }
+
+    /// Le texte caché a été demandé.
+    pub fn revele(mut self, revele: bool) -> Self {
+        self.revele = revele;
         self
     }
 
@@ -299,10 +326,9 @@ impl RenderOnce for LigneMessage {
                 .on_click(demander(ActionMessage::Reponse))
         });
 
-        let heure = match self.envoi {
+        let heure: SharedString = match self.envoi {
             Envoi::EnCours => "Envoi en cours".into(),
-            _ if self.modifie => format!("{}, modifié", self.heure).into(),
-            _ => self.heure,
+            _ => self.heure.clone(),
         };
         let entete = div()
             .flex()
@@ -319,12 +345,44 @@ impl RenderOnce for LigneMessage {
                     .child(heure),
             );
 
-        let corps = self
+        // « (modifié) » termine le dernier paragraphe, sinon prend sa ligne.
+        let modifie = self
+            .modifie
+            .then(|| self.modifie_le.clone().unwrap_or_else(|| "Message modifié".into()));
+        let en_ligne = matches!(self.corps.last(), Some(Bloc::Paragraphe(_)));
+        let dernier = self.corps.len().saturating_sub(1);
+        let lecture = Lecture { moi: self.moi, revele: self.revele, c };
+        let mut corps = self
             .corps
             .iter()
             .enumerate()
-            .map(|(i, bloc)| dessiner_bloc(i, bloc, self.moi, c, cx))
+            .map(|(i, bloc)| {
+                let suite = modifie.clone().filter(|_| en_ligne && i == dernier);
+                dessiner_bloc(i, bloc, suite, lecture, cx)
+            })
             .collect::<Vec<_>>();
+        if let Some(quand) = modifie.filter(|_| !en_ligne) {
+            corps.push(
+                div()
+                    .id("modifie")
+                    .taille(jetons::TEXTE_SECONDAIRE)
+                    .text_color(c.discret)
+                    .tooltip(infobulle(quand))
+                    .child("(modifié)")
+                    .into_any_element(),
+            );
+        }
+        if !self.revele && self.corps.iter().any(masque) {
+            corps.push(
+                div()
+                    .flex()
+                    .child(
+                        Bouton::new("reveler", "Révéler")
+                            .on_click(demander(ActionMessage::Reveler)),
+                    )
+                    .into_any_element(),
+            );
+        }
 
         let pieces = self.pieces.into_iter().enumerate().map(|(i, piece)| {
             let (source, nom, (largeur, hauteur), duree_ms) = match piece {
@@ -401,20 +459,40 @@ impl RenderOnce for LigneMessage {
                 )
         });
 
+        const SURVOL: &str = "message";
+        let groupe = self.groupe;
+        let marge = if groupe {
+            // La colonne de l'avatar : l'heure n'apparaît qu'au survol.
+            div()
+                .flex()
+                .flex_none()
+                .justify_center()
+                .w(e(10.))
+                .taille(jetons::TEXTE_PASTILLE)
+                .text_color(c.discret)
+                .invisible()
+                .group_hover(SURVOL, |s| s.visible())
+                .child(self.heure)
+                .into_any_element()
+        } else {
+            Avatar::new(e(10.), self.auteur.image).into_any_element()
+        };
+
         div()
             .id(self.id)
+            .group(SURVOL)
             .flex()
             .flex_none()
             .items_start()
             .gap(e(4.))
             .w_full()
             .px(e(6.))
-            .map(
-                |d| {
-                    if mentionne { d.mt(e(3.)).py(e(2.5)).bg(c.fond_mention) } else { d.mt(e(5.)) }
-                },
-            )
-            .child(Avatar::new(e(10.), self.auteur.image))
+            .map(|d| match (mentionne, groupe) {
+                (true, _) => d.mt(e(if groupe { 0.5 } else { 3. })).py(e(2.5)).bg(c.fond_mention),
+                (false, true) => d.mt(e(1.)),
+                (false, false) => d.mt(e(5.)),
+            })
+            .child(marge)
             .child(
                 div()
                     .flex()
@@ -423,7 +501,7 @@ impl RenderOnce for LigneMessage {
                     .flex_1()
                     .min_w_0()
                     .children(reponse)
-                    .child(entete)
+                    .children((!groupe).then_some(entete))
                     .child(
                         div()
                             .flex()
@@ -449,16 +527,34 @@ impl RenderOnce for LigneMessage {
     }
 }
 
+/// Comment lire le texte d'un message.
+#[derive(Clone, Copy)]
+struct Lecture {
+    moi: Option<IdUtilisateur>,
+    revele: bool,
+    c: Couleurs,
+}
+
+fn masque(bloc: &Bloc) -> bool {
+    match bloc {
+        Bloc::Paragraphe(t) | Bloc::Citation(t) | Bloc::Element { texte: t, .. } => {
+            t.marques.iter().any(|(_, m)| m.masque)
+        }
+        Bloc::Code(_) => false,
+    }
+}
+
 fn dessiner_bloc(
     i: usize,
     bloc: &Bloc,
-    moi: Option<IdUtilisateur>,
-    c: Couleurs,
+    suite: Option<SharedString>,
+    lecture: Lecture,
     cx: &App,
 ) -> AnyElement {
+    let c = lecture.c;
     match bloc {
         Bloc::Paragraphe(texte) => {
-            div().w_full().child(dessiner_texte(i, texte, moi, c, cx)).into_any_element()
+            div().w_full().child(dessiner_texte(i, texte, suite, lecture, cx)).into_any_element()
         }
         Bloc::Citation(texte) => div()
             .w_full()
@@ -466,7 +562,7 @@ fn dessiner_bloc(
             .border_l_2()
             .border_color(c.b4)
             .text_color(c.secondaire)
-            .child(dessiner_texte(i, texte, moi, c, cx))
+            .child(dessiner_texte(i, texte, None, lecture, cx))
             .into_any_element(),
         Bloc::Element { niveau, puce, texte } => div()
             .flex()
@@ -474,17 +570,26 @@ fn dessiner_bloc(
             .w_full()
             .pl(e(5. * f32::from(*niveau)))
             .child(div().flex_none().min_w(e(4.)).text_color(c.discret).child(puce.clone()))
-            .child(div().flex_1().min_w_0().child(dessiner_texte(i, texte, moi, c, cx)))
+            .child(div().flex_1().min_w_0().child(dessiner_texte(i, texte, None, lecture, cx)))
             .into_any_element(),
         Bloc::Code(code) => div()
+            .relative()
             .w_full()
-            .px(e(3.))
+            .min_h(e(10.))
+            .pl(e(3.))
+            .pr(e(12.))
             .py(e(2.))
             .rounded(jetons::RAYON_LIGNE)
             .bg(c.b1)
             .font_family(police_code(cx))
             .taille(jetons::TEXTE_SECONDAIRE)
             .child(code.clone())
+            .child(div().absolute().top(e(1.)).right(e(1.)).child({
+                let code = code.clone();
+                BoutonIcone::new(("copier", i), "copy", "Copier le code").on_click(
+                    move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(code.clone())),
+                )
+            }))
             .into_any_element(),
     }
 }
@@ -494,8 +599,8 @@ fn dessiner_bloc(
 fn dessiner_texte(
     i: usize,
     texte: &Texte,
-    moi: Option<IdUtilisateur>,
-    c: Couleurs,
+    modifie: Option<SharedString>,
+    Lecture { moi, revele, c }: Lecture,
     cx: &App,
 ) -> AnyElement {
     let mut styles = Vec::with_capacity(texte.marques.len());
@@ -529,19 +634,34 @@ fn dessiner_texte(
                 Some(UnderlineStyle { color: Some(couleur), thickness: px(1.), wavy: false });
             liens.push((plage.clone(), url.clone()));
         }
+        if marque.masque {
+            style.background_color = Some(c.b1);
+            // Caché : l'encre a la couleur du fond.
+            if !revele {
+                style.color = Some(c.b1);
+            }
+        }
         styles.push((plage.clone(), style));
     }
-    let styled = StyledText::new(texte.contenu.clone())
-        .with_highlights(styles)
-        .with_font_family_overrides(polices);
-    if liens.is_empty() {
+    let mut contenu = texte.contenu.clone();
+    let mut bulles: Vec<(Range<usize>, SharedString)> =
+        liens.iter().map(|(plage, url)| (plage.clone(), url.clone().into())).collect();
+    if let Some(quand) = modifie {
+        let debut = contenu.len();
+        contenu.push_str(" (modifié)");
+        let style = HighlightStyle { color: Some(c.discret), ..Default::default() };
+        styles.push((debut..contenu.len(), style));
+        bulles.push((debut..contenu.len(), quand));
+    }
+    let styled =
+        StyledText::new(contenu).with_highlights(styles).with_font_family_overrides(polices);
+    if bulles.is_empty() {
         return styled.into_any_element();
     }
     // shortcut: les liens s'ouvrent à la souris seulement ; au clavier, il faudra les proposer
     // dans les actions du message quand les écrans auront une sélection de message.
     let plages = liens.iter().map(|(plage, _)| plage.clone()).collect();
-    let adresses: Rc<[(Range<usize>, String)]> = liens.into();
-    let cibles = adresses.clone();
+    let cibles = liens;
     InteractiveText::new(("texte", i), styled)
         .on_click(plages, move |rang, _, cx| {
             if let Some((_, url)) = cibles.get(rang).filter(|(_, url)| lien_sur(url)) {
@@ -549,8 +669,8 @@ fn dessiner_texte(
             }
         })
         .tooltip(move |position, window, cx| {
-            let (_, url) = adresses.iter().find(|(plage, _)| plage.contains(&position))?;
-            Some(infobulle(url.clone())(window, cx))
+            let (_, texte) = bulles.iter().find(|(plage, _)| plage.contains(&position))?;
+            Some(infobulle(texte.clone())(window, cx))
         })
         .into_any_element()
 }

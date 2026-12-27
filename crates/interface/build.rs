@@ -1,12 +1,18 @@
-//! Intègre au binaire toutes les icônes Phosphor de `assets/icones`.
+//! Intègre au binaire les icônes Phosphor de `assets/icones`, les émojis et les stickers.
 
 use std::{env, fmt::Write as _, fs, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let icones = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?).join("../../assets/icones");
+    let actifs = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?).join("../../assets");
     let mut table = String::from("&[\n");
-    for genre in ["regular", "fill"] {
-        let dossier = icones.join(genre);
+    // Dossier de `assets`, et le chemin sous lequel l'application le demande.
+    for (source, chemin) in [
+        ("icones/regular", "icones/regular"),
+        ("icones/fill", "icones/fill"),
+        ("emojis", "emojis"),
+        ("stickers", "stickers"),
+    ] {
+        let dossier = actifs.join(source);
         println!("cargo::rerun-if-changed={}", dossier.display());
         let mut fichiers = fs::read_dir(&dossier)?
             .map(|entree| entree.map(|e| e.path()))
@@ -16,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let nom = fichier.file_name().and_then(|n| n.to_str()).ok_or("nom illisible")?;
             writeln!(
                 table,
-                "    (\"icones/{genre}/{nom}\", include_bytes!({:?}).as_slice()),",
+                "    (\"{chemin}/{nom}\", include_bytes!({:?}).as_slice()),",
                 fichier.display().to_string()
             )?;
         }
