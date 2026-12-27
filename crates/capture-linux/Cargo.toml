@@ -12,7 +12,7 @@ workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 anyhow.workspace = true
-ashpd = { workspace = true, features = ["screencast"] }
+ashpd = { workspace = true, features = ["global_shortcuts", "screencast"] }
 async-channel = "2.5"
 futures-lite = "2.7"
 glow = "0.18"

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Faux bureau pour essai.sh : répond au vrai xdg-desktop-portal à la place de la personne.
 
-`$XDG_RUNTIME_DIR/bureau` dit quoi répondre : « NŒUD GENRE » (1 écran, 2 fenêtre), « annuler », ou
-« fermer » pour arrêter le partage en cours.
+`$XDG_RUNTIME_DIR/bureau` dit quoi répondre : « NŒUD GENRE » (1 écran, 2 fenêtre) ou « annuler ».
+« fermer » arrête la session en cours, « Activated ID » et « Deactivated ID » jouent une touche ;
+ces ordres-là sont effacés une fois faits. Les raccourcis demandés sont écrits dans `raccourcis`.
 """
 import os
 
@@ -11,7 +12,8 @@ import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
 
-BUREAU = os.environ["XDG_RUNTIME_DIR"] + "/bureau"
+DOSSIER = os.environ["XDG_RUNTIME_DIR"]
+BUREAU = DOSSIER + "/bureau"
 IMPL = "org.freedesktop.impl.portal."
 
 
@@ -34,8 +36,40 @@ class Session(dbus.service.Object):
         pass
 
 
-class Portail(dbus.service.Object):
+class Raccourcis(dbus.service.Object):
+    @dbus.service.method(IMPL + "GlobalShortcuts", in_signature="oosa{sv}", out_signature="ua{sv}")
+    def CreateSession(self, poignee, session, app, options):
+        print("raccourcis demandés par", repr(str(app)), flush=True)
+        Portail.session = Session(self.connection, session)
+        Portail.chemin = session
+        return dbus.UInt32(0), {}
+
+    @dbus.service.method(IMPL + "GlobalShortcuts", in_signature="ooa(sa{sv})sa{sv}", out_signature="ua{sv}")
+    def BindShortcuts(self, poignee, session, raccourcis, fenetre, options):
+        if ordre() == "annuler":
+            return dbus.UInt32(1), {}
+        with open(DOSSIER + "/raccourcis", "w") as f:
+            for i, infos in raccourcis:
+                f.write(f"{i}|{infos['description']}|{infos.get('preferred_trigger', '')}\n")
+        lies = [
+            (i, dbus.Dictionary({"description": infos["description"], "trigger_description": "Alt+1"}, signature="sv"))
+            for i, infos in raccourcis
+        ]
+        return dbus.UInt32(0), {"shortcuts": dbus.Array(lies, signature="(sa{sv})")}
+
+    @dbus.service.signal(IMPL + "GlobalShortcuts", signature="osta{sv}")
+    def Activated(self, session, raccourci, instant, options):
+        pass
+
+    @dbus.service.signal(IMPL + "GlobalShortcuts", signature="osta{sv}")
+    def Deactivated(self, session, raccourci, instant, options):
+        pass
+
+
+# Deux classes : les deux portails ont une méthode `CreateSession`.
+class Portail(Raccourcis):
     session = None
+    chemin = None
 
     @dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="ss", out_signature="v")
     def Get(self, interface, nom):
@@ -71,7 +105,11 @@ class Portail(dbus.service.Object):
 
 
 def surveiller():
-    if ordre() == "fermer" and Portail.session:
+    mots = ordre().split()
+    if mots and mots[0] in ("Activated", "Deactivated"):
+        os.remove(BUREAU)
+        getattr(portail, mots[0])(Portail.chemin, mots[1], dbus.UInt64(0), dbus.Dictionary({}, signature="sv"))
+    elif mots == ["fermer"] and Portail.session:
         os.remove(BUREAU)
         Portail.session.Closed()
         Portail.session = None
@@ -81,6 +119,6 @@ def surveiller():
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 bus = dbus.SessionBus()
 nom = dbus.service.BusName(IMPL + "desktop.essai", bus)
-Portail(bus, "/org/freedesktop/portal/desktop")
+portail = Portail(bus, "/org/freedesktop/portal/desktop")
 GLib.timeout_add(50, surveiller)
 GLib.MainLoop().run()

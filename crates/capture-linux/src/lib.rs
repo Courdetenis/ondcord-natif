@@ -15,11 +15,14 @@ mod nvenc;
 mod nvenc_sys;
 mod portail;
 mod pw;
+mod raccourcis;
 mod son;
 mod va_sys;
 mod vaapi;
 
-use media_api::{CaptureEcran, CaptureSonSysteme, Encodeur, ErreurMedia, Resultat};
+use media_api::{
+    CaptureEcran, CaptureSonSysteme, Encodeur, ErreurMedia, RaccourcisGlobaux, Resultat,
+};
 
 pub fn capture_ecran() -> Box<dyn CaptureEcran> {
     Box::new(ecran::Ecran::default())
@@ -39,6 +42,10 @@ pub fn encodeur() -> Resultat<Box<dyn Encodeur>> {
         Ok(e) => Ok(Box::new(e)),
         Err(e) => Err(ErreurMedia::NonPrisEnCharge(format!("NVENC : {nvidia:#} ; VAAPI : {e:#}"))),
     }
+}
+
+pub fn raccourcis() -> Box<dyn RaccourcisGlobaux> {
+    Box::new(raccourcis::Raccourcis::default())
 }
 
 /// Une [`ErreurMedia`] glissée dans la chaîne d'erreurs garde son sens.

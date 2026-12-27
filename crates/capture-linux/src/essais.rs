@@ -12,8 +12,9 @@ use std::{
 
 use anyhow::{Result, ensure};
 use media_api::{
-    CaptureEcran, CaptureSonSysteme, ContenuImage, DmaBuf, ErreurMedia, EvenementCapture,
-    GenreSource, ImageVideo, ModeSon, Nv12, ReglagesCapture, ReglagesEncodage,
+    CaptureEcran, CaptureSonSysteme, ContenuImage, DmaBuf, ErreurMedia, EtatTouche,
+    EvenementCapture, GenreSource, ImageVideo, ModeSon, Nv12, Raccourci, RaccourcisGlobaux,
+    ReglagesCapture, ReglagesEncodage,
 };
 use pipewire::{
     self as pw,
@@ -688,4 +689,69 @@ fn son_sans_les_voix() {
     recu.try_iter().for_each(drop);
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(recu.try_recv().unwrap_err(), mpsc::TryRecvError::Disconnected);
+}
+
+#[test]
+#[ignore = "à lancer avec essai.sh"]
+fn raccourcis_par_le_portail() {
+    use EtatTouche::{Appuyee, Relachee};
+    verifier_bac();
+    let demandes = format!("{}/raccourcis", std::env::var("XDG_RUNTIME_DIR").unwrap());
+    let raccourci = |id: &str, touches: &str| Raccourci {
+        id: id.into(),
+        description: "Parler".into(),
+        touches: touches.into(),
+    };
+    let mut raccourcis = crate::raccourcis::Raccourcis::default();
+    let enregistrer = |r: &mut crate::raccourcis::Raccourcis, liste| {
+        let _ = std::fs::remove_file(&demandes);
+        let (tx, recu) = mpsc::channel();
+        r.enregistrer(liste, Box::new(move |id, etat| drop(tx.send((id.to_owned(), etat)))))
+            .unwrap();
+        // La liaison se fait en arrière-plan.
+        let fin = Instant::now() + Duration::from_secs(5);
+        while !std::fs::read_to_string(&demandes).is_ok_and(|t| t.ends_with('\n')) {
+            assert!(Instant::now() < fin, "aucune demande au bureau");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (std::fs::read_to_string(&demandes).unwrap(), recu)
+    };
+    let suivant = |recu: &Receiver<(String, EtatTouche)>| {
+        recu.recv_timeout(Duration::from_secs(3)).expect("aucune touche")
+    };
+    let jouer = |quoi: &str| {
+        bureau(quoi);
+        std::thread::sleep(Duration::from_millis(150));
+    };
+
+    bureau("");
+    let liste = vec![raccourci("parler", "alt-1"), raccourci("muet", "ctrl-shift-m")];
+    let (demande, recu) = enregistrer(&mut raccourcis, liste);
+    assert_eq!(demande, "parler|Parler|ALT+1\nmuet|Parler|CTRL+SHIFT+m\n");
+    jouer("Activated parler");
+    assert_eq!(suivant(&recu), ("parler".into(), Appuyee));
+    // Répétition du clavier.
+    jouer("Activated parler");
+    jouer("Deactivated parler");
+    assert_eq!(suivant(&recu), ("parler".into(), Relachee));
+
+    // Remplacer la liste touche enfoncée la relâche, et l'ancienne ne reçoit plus rien.
+    jouer("Activated muet");
+    assert_eq!(suivant(&recu), ("muet".into(), Appuyee));
+    let (demande, nouveau) = enregistrer(&mut raccourcis, vec![raccourci("sourd", "f13")]);
+    assert_eq!(demande, "sourd|Parler|F13\n");
+    assert_eq!(suivant(&recu), ("muet".into(), Relachee));
+    assert_eq!(recu.recv().unwrap_err(), mpsc::RecvError);
+
+    // Le bureau ferme la session touche enfoncée.
+    jouer("Activated sourd");
+    assert_eq!(suivant(&nouveau), ("sourd".into(), Appuyee));
+    let depart = cpu("ondcord-raccour");
+    std::thread::sleep(Duration::from_secs(2));
+    eprintln!("raccourcis : {:.1} % d'un cœur", (cpu("ondcord-raccour") - depart) / 0.02);
+    jouer("fermer");
+    assert_eq!(suivant(&nouveau), ("sourd".into(), Relachee));
+
+    // Une liste vide retire tout, sans rien demander au bureau.
+    raccourcis.enregistrer(vec![], Box::new(|_, _| {})).unwrap();
 }
