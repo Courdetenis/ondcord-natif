@@ -1166,6 +1166,7 @@ dependencies = [
  "glow",
  "khronos-egl",
  "libc",
+ "libloading",
  "livekit",
  "media-api",
  "pipewire",

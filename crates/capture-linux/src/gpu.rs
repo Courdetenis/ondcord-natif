@@ -465,6 +465,11 @@ impl Toile {
         self.image
     }
 
+    /// Numéro OpenGL de la texture, pour NVENC.
+    pub fn numero(&self) -> u32 {
+        self.image.texture.0.get()
+    }
+
     pub fn taille(&self) -> (u32, u32) {
         (self.image.largeur, self.image.hauteur)
     }

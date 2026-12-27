@@ -18,6 +18,7 @@ futures-lite = "2.7"
 glow = "0.18"
 khronos-egl = { version = "6.0", features = ["dynamic"] }
 libc = "0.2"
+libloading = "0.8"
 # Pour libwebrtc.a, dont les `pw_*` prennent la place de ceux de libpipewire : voir `pw.rs`.
 livekit.workspace = true
 media-api.workspace = true

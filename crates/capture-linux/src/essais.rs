@@ -13,7 +13,7 @@ use std::{
 use anyhow::{Result, ensure};
 use media_api::{
     CaptureEcran, ContenuImage, DmaBuf, ErreurMedia, EvenementCapture, GenreSource, ImageVideo,
-    Nv12, ReglagesCapture,
+    Nv12, ReglagesCapture, ReglagesEncodage,
 };
 use pipewire::{
     self as pw,
@@ -137,7 +137,7 @@ fn dessiner_mire(
             if param.is_some() && id == ParamType::Format.as_raw() {
                 let genre =
                     if dmabuf { spa::sys::SPA_DATA_DmaBuf } else { spa::sys::SPA_DATA_MemFd };
-                let mut choix = vec![tampons(4, 1 << genre).unwrap()];
+                let mut choix = [tampons(4, 1 << genre).unwrap()];
                 if !dmabuf {
                     choix[0] = objet(
                         SpaTypes::ObjectParamBuffers,
@@ -255,10 +255,17 @@ fn pixel(n: &Nv12, x: u32, y: u32) -> [u8; 3] {
 
 /// Numéro écrit dans la mire, après avoir vérifié le rouge en BT.709.
 fn numero(image: &ImageVideo) -> u32 {
+    numero_a_pres(image, 2)
+}
+
+fn numero_a_pres(image: &ImageVideo, tolerance: u8) -> u32 {
     let ContenuImage::Nv12(n) = &image.contenu else { panic!("image dans la carte") };
     let (l, h) = (image.largeur, image.hauteur);
     let rouge = pixel(n, l * 7 / 8, h * 7 / 8);
-    assert!(rouge.iter().zip([63, 102, 240]).all(|(a, b)| a.abs_diff(b) <= 2), "rouge : {rouge:?}");
+    assert!(
+        rouge.iter().zip([63, 102, 240]).all(|(a, b)| a.abs_diff(b) <= tolerance),
+        "rouge : {rouge:?}"
+    );
     (0..16).map(|b| u32::from(pixel(n, b * l / 32 + l / 64, h / 36)[0] > 128) << b).sum()
 }
 
@@ -396,4 +403,170 @@ fn derniere_image_d_un_ecran_immobile() {
     assert_eq!(vues.last(), Some(&99), "{vues:?}");
     let secondes = debut.elapsed().as_secs_f32();
     assert!(vues.len() as f32 <= 60.0 * secondes, "{} images en {secondes} s", vues.len());
+}
+
+/// Images d'un fichier H.264, décodées par ffmpeg, avec un décodeur qui n'est pas le nôtre.
+fn decoder(h264: &[u8], (largeur, hauteur): (u32, u32)) -> Vec<ImageVideo> {
+    let chemin = format!("{}/essai.h264", std::env::var("XDG_RUNTIME_DIR").unwrap());
+    std::fs::write(&chemin, h264).unwrap();
+    let sortie = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-i", &chemin, "-f", "rawvideo", "-pix_fmt", "nv12", "-"])
+        .output()
+        .unwrap();
+    assert!(sortie.status.success() && sortie.stderr.is_empty(), "{sortie:?}");
+    let (y, uv) = ((largeur * hauteur) as usize, (largeur * hauteur / 2) as usize);
+    assert_eq!(sortie.stdout.len() % (y + uv), 0, "taille décodée inattendue");
+    let nv12 = |c: &[u8]| Nv12 {
+        y: c[..y].to_vec(),
+        pas_y: largeur,
+        uv: c[y..].to_vec(),
+        pas_uv: largeur,
+    };
+    let image = |c| ImageVideo {
+        largeur,
+        hauteur,
+        horodatage_us: 0,
+        contenu: ContenuImage::Nv12(nv12(c).into()),
+        garde: None,
+    };
+    sortie.stdout.chunks_exact(y + uv).map(image).collect()
+}
+
+#[test]
+#[ignore = "à lancer avec essai.sh"]
+fn encode_et_se_decode() {
+    verifier_bac();
+    let mut encodeur = crate::encodeur().expect("aucun encodeur matériel sur cette machine");
+    eprintln!("encodeur : {:?}", encodeur.infos());
+    let mut ecran = Ecran::default();
+    let bureau_mire = mire((2560, 1440), 60, true, u32::MAX);
+    bureau(&format!("{} 1", bureau_mire.noeud));
+    let (_, recu) = demarrer(&mut ecran, reglages(false));
+    // La seconde taille est plus petite que l'image, comme le permet le contrat.
+    for (largeur, hauteur) in [(1920, 1080), (1280, 720)] {
+        let r =
+            ReglagesEncodage { largeur, hauteur, images_par_seconde: 60, debit_bits_s: 8_000_000 };
+        encodeur.configurer(r).unwrap();
+        let (mut flux, mut cles, mut attendus) = (Vec::new(), Vec::new(), Vec::new());
+        for n in 0..60 {
+            let i = image(&recu);
+            match n {
+                20 => encodeur.demander_image_cle(),
+                40 => encodeur.changer_debit(2_000_000).unwrap(),
+                _ => {}
+            }
+            let e = encodeur.encoder(&i).unwrap().unwrap();
+            assert_eq!(e.horodatage_us, i.horodatage_us);
+            // Aucun délimiteur : `video` les ajoute.
+            assert!(!e.donnees.windows(4).any(|o| o == [0, 0, 1, 9]));
+            if e.cle {
+                cles.push(n);
+                assert_eq!(e.donnees[..5], [0, 0, 0, 1, 0x67], "une image clé commence par le SPS");
+            }
+            flux.extend(e.donnees);
+            attendus.push(i.horodatage_us);
+        }
+        assert_eq!(cles, [0, 20]);
+        // La compression à 2 Mb/s déplace un peu les couleurs.
+        let lues: Vec<u32> =
+            decoder(&flux, (largeur, hauteur)).iter().map(|i| numero_a_pres(i, 8)).collect();
+        assert_eq!(lues.len(), attendus.len());
+        assert!(lues.windows(2).all(|p| p[1] > p[0]), "{lues:?}");
+    }
+}
+
+/// Temps de processeur d'un fil de ce processus, en secondes.
+fn cpu(nom: &str) -> f64 {
+    let fils = std::fs::read_dir("/proc/self/task").unwrap();
+    let tics: u64 = fils
+        .filter_map(|f| std::fs::read_to_string(f.ok()?.path().join("stat")).ok())
+        .filter(|s| s.contains(&format!("({nom})")))
+        .map(|s| {
+            let champs: Vec<_> = s.rsplit(')').next().unwrap().split_whitespace().collect();
+            champs[11].parse::<u64>().unwrap() + champs[12].parse::<u64>().unwrap()
+        })
+        .sum();
+    tics as f64 / 100.0
+}
+
+fn memoire() -> String {
+    let etat = std::fs::read_to_string("/proc/self/status").unwrap();
+    let lire = |cle: &str| {
+        let ligne = etat.lines().find(|l| l.starts_with(cle)).unwrap();
+        ligne.split_whitespace().nth(1).unwrap().parse::<u32>().unwrap() / 1024
+    };
+    format!("{} Mio dont {} propres", lire("VmRSS"), lire("RssAnon"))
+}
+
+/// Le bureau dans un autre processus, pour ne mesurer que nous.
+#[test]
+#[ignore = "lancé par `mesurer`"]
+fn bureau_a_part() {
+    verifier_bac();
+    if std::env::var_os("ONDCORD_BUREAU").is_none() {
+        return;
+    }
+    let mire = mire((2560, 1440), 60, true, u32::MAX);
+    bureau(&format!("{} 1", mire.noeud));
+    std::thread::sleep(Duration::from_secs(60));
+}
+
+#[test]
+#[ignore = "à lancer avec essai.sh"]
+fn mesurer() {
+    verifier_bac();
+    bureau("");
+    let mut autre = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["essais::bureau_a_part", "--exact", "--ignored"])
+        .env("ONDCORD_BUREAU", "1")
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    eprintln!("avant : {}", memoire());
+    let r = ReglagesEncodage {
+        largeur: 1920,
+        hauteur: 1080,
+        images_par_seconde: 60,
+        debit_bits_s: 8_000_000,
+    };
+    let mut ecran = Ecran::default();
+    for en_memoire in [false, true] {
+        let (_, recu) = demarrer(&mut ecran, reglages(en_memoire));
+        let fil = std::thread::Builder::new().name("essai-encodeur".into());
+        let fil = fil.spawn(move || {
+            let mut encodeur = (!en_memoire).then(|| crate::encodeur().unwrap());
+            if let Some(e) = &mut encodeur {
+                e.configurer(r).unwrap();
+            }
+            image(&recu);
+            let depart = (Instant::now(), cpu("ondcord-ecran"), cpu("essai-encodeur"));
+            let (mut images, mut octets, mut age) = (0, 0, 0);
+            while depart.0.elapsed() < Duration::from_secs(8) {
+                let i = image(&recu);
+                if let Some(e) = &mut encodeur {
+                    octets += e.encoder(&i).unwrap().unwrap().donnees.len();
+                }
+                images += 1;
+                age += crate::pw::maintenant_us() - i.horodatage_us;
+            }
+            let t = depart.0.elapsed().as_secs_f64();
+            let part = |nom, avant| (cpu(nom) - avant) * 100.0 / t;
+            eprintln!(
+                "{} : {:.1} i/s, {:.2} Mb/s, {:.1} ms de la capture au résultat, capture {:.1} % \
+                 et encodeur {:.1} % d'un cœur, {}",
+                if en_memoire { "mémoire centrale" } else { "carte graphique" },
+                f64::from(images) / t,
+                octets as f64 * 8e-6 / t,
+                age as f64 / f64::from(images) / 1000.0,
+                part("ondcord-ecran", depart.1),
+                part("essai-encodeur", depart.2),
+                memoire(),
+            );
+        });
+        fil.unwrap().join().unwrap();
+    }
+    ecran.arreter();
+    eprintln!("après : {}", memoire());
+    autre.kill().unwrap();
+    autre.wait().unwrap();
 }

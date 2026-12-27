@@ -10,13 +10,23 @@ mod ecran;
 mod essais;
 mod gpu;
 mod identite;
+mod nvenc;
+mod nvenc_sys;
 mod portail;
 mod pw;
 
-use media_api::{CaptureEcran, ErreurMedia};
+use media_api::{CaptureEcran, Encodeur, ErreurMedia, Resultat};
 
 pub fn capture_ecran() -> Box<dyn CaptureEcran> {
     Box::new(ecran::Ecran::default())
+}
+
+/// Matériel seulement. À créer et à utiliser sur un seul fil.
+pub fn encodeur() -> Resultat<Box<dyn Encodeur>> {
+    match nvenc::Nvenc::nouveau() {
+        Ok(e) => Ok(Box::new(e)),
+        Err(e) => Err(ErreurMedia::NonPrisEnCharge(format!("NVENC : {e:#}"))),
+    }
 }
 
 /// Une [`ErreurMedia`] glissée dans la chaîne d'erreurs garde son sens.
