@@ -9,21 +9,17 @@ Mis à jour le 26 décembre 2026. L'historique des sessions précédentes est da
 - **Porte 1 : à passer par Alexis**, avec [porte-1.md](porte-1.md). La partie technique de la phase 2 attend ses quatre réponses.
 - **Design de l'application : construit en entier avant la partie technique**, à la demande d'Alexis. Les 20 maquettes et les écrans sans maquette existent dans `crates/interface/src/ecrans/`, avec des données d'exemple. Rien n'est branché : ni réseau, ni son, ni vidéo.
 
-- **Étape en cours : brancher l'application au serveur**, voir [branchement.md](branchement.md).
-  **En pause depuis le 27 décembre 2026 vers 1 h 15**, à la demande d'Alexis. Rien de ceci n'a encore marché ensemble.
-  - Liaison (`client-reseau`) : finie et fusionnée. Jamais essayée contre le vrai serveur.
-  - Serveur : `worktree-agent-ac825603c0f1cf66f`, écrit avec installation et guide ; essais du vocal et parcours de bout en bout en cours. Conteneur `ondcord-test-nas` arrêté, à relancer ou à supprimer.
-  - Vocal : `worktree-agent-aa20f98ad33bbb957`, écrit ; essais d'appel et partie Windows en cours. Sa copie garde un branchement d'essai dans `crates/ondcord`, non enregistré exprès.
-  - Application : `worktree-agent-af9048bcf88f80d07`, connexion, serveurs, messages, vocal, comptes et réglages branchés ; parcours complet contre un vrai serveur à passer.
-  - Ensuite : finir ces trois branches, relire la sécurité du serveur, fusionner, tester de bout en bout, construire le paquet du NAS et les deux applications.
+- **Application branchée au vrai serveur** le 27 décembre 2026 : comptes, serveurs, salons écrits et vocaux, invitations, messages, fichiers, amis, vocal. Voir [branchement.md](branchement.md). Essayée ici de bout en bout en local ; **NAS réel, vrais micros et Windows 11 à essayer par Alexis**.
+- **Pas encore disponible** dans l'application : partage d'écran, webcam, soundboard, raccourcis, touche pour parler, notifications, photo de profil, recherche de GIF.
 
 ## L'application
 
-- Lancer : `./outils/compiler.sh run --release -p ondcord`. Elle s'ouvre sur la connexion ; « Se connecter » entre, « J'ai une invitation » suit tout le parcours d'arrivée.
+- Lancer : `./outils/compiler.sh run --release -p ondcord`. Elle demande l'adresse du serveur, un pseudo et un mot de passe ; « J'ai une invitation » crée un compte avec un code.
+- Parcours complet en local, sans fenêtre ni son : `crates/interface/essai-reel.sh <binaire ondcord-serveur>`. Vocal seul : `crates/audio/essai-appel.sh <essai>`.
 - Construire un écran, le photographier et le comparer : [ecrans.md](ecrans.md).
-- Données d'exemple : `src/exemple.rs` et un `exemple.rs` par groupe d'écrans. À retirer avec `client-reseau`.
-- État commun : `src/etat.rs`. Membres, invitations, sons, autocollants, demandes d'amis et blocages vivent encore dans leur groupe : à remonter dans `Etat` avec le serveur.
-- Les réglages ne sont pas gardés d'une ouverture à l'autre. Taille du texte, contraste et options de décor n'agissent pas encore.
+- Données d'exemple : pour les photos et les tests seulement. L'application lancée ne les montre jamais.
+- État commun : `src/etat.rs`, rempli par `client-reseau`.
+- Réglages locaux gardés dans le dossier de configuration du système. Taille du texte, contraste et options de décor : à vérifier.
 
 ## Niveaux de preuve
 
@@ -31,7 +27,8 @@ Mis à jour le 26 décembre 2026. L'historique des sessions précédentes est da
 |---|---|---|---|
 | interface | tests, 20 maquettes comparées une à une sur photos, petite fenêtre 960 × 600 | | souris, clavier, vraie fenêtre |
 | salon | 16 tests, jour et nuit comparés aux maquettes 02, 09, 18, 19 | | rien à cette porte |
-| serveur | 7 tests, box simulée | | NAS réel, box, 4G |
+| serveur | 28 tests, vrai client, vrai LiveKit, box simulée, Debian 13 jetable, relecture de sécurité | | NAS réel, DuckDNS, Caddy, Cloudflare, 4G |
+| client-reseau | 14 tests, 1 000 messages à travers une cinquantaine de coupures | | veille, passage Wi-Fi et câble, KWallet |
 | capture-linux | mire NVENC, PipeWire privé, chaîne complète avec LiveKit local | | portail, vrai jeu, raccourcis, VAAPI absent |
 | capture-windows | 15 tests de calcul ; envoi réseau sous Wine avec une vidéo déjà encodée | capture, encodeur, WASAPI, raccourcis | tout, sur un vrai Windows 11 |
 | rendu-video | trois pistes sous KDE Wayland, 4 tests | D3D11 | Windows 11 |
@@ -64,6 +61,14 @@ Ryzen 7 5700X, RTX 3060 Ti. CPU en part de la machine entière.
 - Le décodeur NVIDIA du SDK garde une image de retard. capture-linux ajoute deux délimiteurs H.264 pour l'éviter. **capture-windows ne le fait pas** : à reprendre en phase 2.
 - Le correctif de GPUI (`prototypes/rendu-video/correctif`) reste isolé dans le banc. L'intégrer à l'application demande l'accord d'Alexis, après l'essai sur Windows 11.
 
+## Vocal et serveur : à reprendre
+
+- En « Casque », l'anti-écho standard hache 27 % de la voix quand deux personnes parlent en même temps (simulation). À juger à l'oreille.
+- WebRTC charge le décodeur NVIDIA sans vidéo : environ 75 Mio de trop pendant un appel.
+- Protocole sans route pour : ajouter un ami à un serveur existant, messages épinglés, autocollants de serveur, appels privés, transfert de propriété côté écran.
+- Aucune commande ne supprime un compte ; 50 comptes au plus.
+- Cache local en clair sur le disque, sans limite de taille.
+
 ## Non expliqué
 
 - capture-windows : un essai du 25 décembre n'a reçu aucune image. Jamais reproduit.
@@ -80,5 +85,5 @@ La CI ouvre l'application et le logiciel d'essais sur Windows Server 2025, sans 
 - Docker, si le groupe n'est pas actif : `echo 'docker ps' | newgrp docker`.
 - Le zsh d'Alexis a des alias d'une lettre : écrire les scripts dans un fichier lancé avec `bash`.
 - Logiciel des essais : `prototypes/rendu-video/src/essais.rs` et `reception.rs`. Il lance `proto-audio` et `proto-capture-*` placés à côté de lui. `./outils/essais-linux.sh` pour Linux, la CI pour Windows.
-- Paquet du NAS : `./outils/paquet-nas.sh`, installé par `deploiement/installer.sh`. Essayé dans une Debian 13 jetable avec DuckDNS simulé ; ni le vrai DuckDNS, ni un certificat, ni Cloudflare n'ont été essayés.
+- Paquet du NAS : `./outils/paquet-nas.sh`, installé par `deploiement/installer.sh`, guide `deploiement/LISEZ-MOI.md`. Application Linux : `./outils/application-linux.sh`. Application Windows : artefact `ondcord-windows` de la CI.
 - `prototypes/jeton.sh` donne un jeton à un prototype lancé en ligne de commande.
