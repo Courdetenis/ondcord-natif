@@ -25,10 +25,11 @@ essais=$(./outils/compiler.sh test --release -p interface --lib --no-run --messa
   sed -n 's/.*"executable":"\([^"]*\/interface-[^"]*\)".*/\1/p' | tail -1)
 [[ -x "$essais" ]]
 
-nom=ondcord-test-interface
+nom=ondcord-test-interface-$$
+conteneur=
 reel=$(mktemp -d --suffix=-ondcord-reel)
 nettoyer() {
-  docker rm --force "$nom" >/dev/null 2>&1 || true
+  if [[ -n "$conteneur" ]]; then docker rm --force "$conteneur" >/dev/null 2>&1 || true; fi
   rm -rf "$reel"
 }
 trap nettoyer EXIT
@@ -52,11 +53,11 @@ for partie in "${@:-${toutes[@]}}"; do
   debut=$SECONDS
   export ONDCORD_DONNEES=$(mktemp -d -p "$reel")
   echo "$ONDCORD_ESSAI_SECRET" | "$ONDCORD_SERVEUR" admin creer Premier
-  docker rm --force "$nom" >/dev/null 2>&1 || true
+  if [[ -n "$conteneur" ]]; then docker rm --force "$conteneur" >/dev/null 2>&1 || true; fi
   # Réseau de la machine : LiveKit doit joindre le serveur pour annoncer les arrivées.
-  docker run --detach --name "$nom" --network host --volume "$reel/livekit.yaml:/livekit.yaml:ro" \
-    livekit/livekit-server:v1.14.1 --config /livekit.yaml >/dev/null
-  until curl --silent --fail --max-time 1 http://127.0.0.1:18880 >/dev/null; do sleep 0.2; done
+  conteneur=$(docker run --detach --name "$nom" --network host --volume "$reel/livekit.yaml:/livekit.yaml:ro" \
+    livekit/livekit-server:v1.14.1 --config /livekit.yaml)
+  curl --silent --fail --max-time 2 --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:18880 >/dev/null
   chemin="essai_reel::fonctions::$partie"
   [[ "$partie" == parcours ]] && chemin=essai_reel::parcours
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="$moi" ONDCORD_ESSAIS="$essais" ONDCORD_PARTIE="$chemin" \

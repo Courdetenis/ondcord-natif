@@ -27,7 +27,7 @@ trouve() { for p in /usr/lib /usr/libexec; do [[ -x "$p/$1" ]] && { echo "$p/$1"
 export PORTAIL_ESSAI PERMISSIONS_ESSAI
 PORTAIL_ESSAI=$(trouve xdg-desktop-portal) PERMISSIONS_ESSAI=$(trouve xdg-permission-store)
 env -u PIPEWIRE_REMOTE -u PULSE_SERVER -u WAYLAND_DISPLAY -u DISPLAY -u SESSION_MANAGER \
-  HOME="$bac" XDG_RUNTIME_DIR="$bac" XDG_CONFIG_HOME="$bac/config" XDG_DATA_HOME="$bac/donnees" \
+  HOME="$bac" PIPEWIRE_RUNTIME_DIR="$bac" XDG_RUNTIME_DIR="$bac" XDG_CONFIG_HOME="$bac/config" XDG_DATA_HOME="$bac/donnees" \
   XDG_STATE_HOME="$bac/etat" XDG_CACHE_HOME="$bac/cache" XDG_CURRENT_DESKTOP=essai \
   XDG_DESKTOP_PORTAL_DIR="$bac/portails" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
   RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
