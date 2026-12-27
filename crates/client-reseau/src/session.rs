@@ -1,6 +1,7 @@
 use crate::{
     Echec, Liaison, Nouvelle, Trousseau,
     cache::Cache,
+    gifs::{self, Klipy},
     http::{Appel, Http, adresse, hors_ligne, refus},
 };
 use futures::{
@@ -12,6 +13,7 @@ use reqwest::{Method, Upgraded, Url};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     convert::Infallible,
     fs,
     hash::{BuildHasher, Hasher, RandomState},
@@ -35,6 +37,7 @@ const PREFIXE_COMPTE: &str = "compte-";
 /// Le système peut demander à la personne d'ouvrir son trousseau.
 const DELAI_TROUSSEAU: Duration = Duration::from_secs(60);
 const ESSAIS_ENVOI: u32 = 3;
+const PAGES_GIFS_MAX: usize = 200;
 
 #[derive(Clone)]
 pub struct Delais {
@@ -73,6 +76,9 @@ pub struct Session {
     suivi: OnceLock<AbortHandle>,
     /// Nombre d'états reçus du serveur.
     etats: AtomicU64,
+    cle_gifs: OnceCell<Secret>,
+    /// Recherches déjà faites : KLIPY en accepte peu par heure.
+    gifs: Mutex<HashMap<(String, u32), PageGifs>>,
 }
 
 impl Session {
@@ -88,6 +94,8 @@ impl Session {
             signaux,
             suivi: OnceLock::new(),
             etats: AtomicU64::new(0),
+            cle_gifs: OnceCell::new(),
+            gifs: Mutex::default(),
         };
         (Arc::new(session), reception)
     }
@@ -102,6 +110,7 @@ pub struct Interieur {
     trousseau: Arc<dyn Trousseau>,
     delais: Delais,
     http: Http,
+    klipy: Klipy,
     nouvelles: UnboundedSender<Nouvelle>,
     courante: Mutex<Option<Arc<Session>>>,
     /// Une connexion à la fois.
@@ -142,6 +151,7 @@ impl Interieur {
         racine: PathBuf,
         trousseau: Arc<dyn Trousseau>,
         delais: Delais,
+        klipy: Klipy,
         nouvelles: UnboundedSender<Nouvelle>,
     ) -> Self {
         Self {
@@ -149,6 +159,7 @@ impl Interieur {
             trousseau,
             http: Http::new(delais.requete),
             delais,
+            klipy,
             nouvelles,
             courante: Mutex::new(None),
             connexion: tokio::sync::Mutex::new(()),
@@ -410,15 +421,32 @@ impl Interieur {
         }
     }
 
-    pub async fn apercu_gif(self: Arc<Self>, id: String) -> Result<Arc<[u8]>, Echec> {
+    pub async fn gifs(self: Arc<Self>, texte: String, page: u32) -> Result<PageGifs, Echec> {
         let session = self.session()?;
-        let appel = Appel::new(Method::GET, &[&"gifs", &id, &"apercu"]).telecharge();
-        let octets = self
-            .avec_jeton(&session, async |jeton| {
-                self.http.envoyer(&session.base, Some(jeton), appel).await
+        let recherche = (gifs::normaliser(&texte, page)?, page);
+        let connues = || session.gifs.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(connue) = connues().get(&recherche) {
+            return Ok(connue.clone());
+        }
+        let cle = session
+            .cle_gifs
+            .get_or_try_init(async || {
+                let appel = Appel::new(Method::GET, &[&"gifs", &"cle"]);
+                self.demander(&session, appel).await.map(|CleGifs { cle }| cle)
             })
             .await?;
-        Ok(octets.into())
+        let trouvee = self.klipy.chercher(cle, &recherche.0, page).await?;
+        let mut connues = connues();
+        // Quelques mégaoctets au plus.
+        if connues.len() >= PAGES_GIFS_MAX {
+            connues.clear();
+        }
+        connues.insert(recherche, trouvee.clone());
+        Ok(trouvee)
+    }
+
+    pub async fn image_gif(self: Arc<Self>, adresse: String) -> Result<Arc<[u8]>, Echec> {
+        self.klipy.image(&adresse).await
     }
 
     // shortcut: rien ne limite la taille des fichiers gardés, à borner si un cache dépasse 1 Go.

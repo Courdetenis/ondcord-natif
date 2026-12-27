@@ -1,6 +1,10 @@
 //! Un faux serveur derrière un relais TCP qui coupe, se tait ou s'éteint.
 
-use crate::{Client, Echec, Liaison, Nouvelle, Trousseau, session::Delais};
+use crate::{
+    Client, Echec, Liaison, Nouvelle, Trousseau,
+    gifs::{self, Klipy},
+    session::Delais,
+};
 use axum::{
     Json, Router,
     body::Bytes,
@@ -16,13 +20,14 @@ use axum::{
 use futures::{StreamExt, channel::mpsc::UnboundedReceiver};
 use protocole::*;
 use rand::RngExt;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
     net::SocketAddr,
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -47,6 +52,7 @@ struct Donnees {
     evenements: Vec<Evenement>,
     recus: Vec<MessageClient>,
     sessions_fermees: usize,
+    cles_demandees: usize,
 }
 
 struct Faux {
@@ -109,6 +115,7 @@ impl Faux {
             mentions: vec![],
             reponse_a: None,
             pieces_jointes: vec![],
+            gif: envoi.gif,
             reactions: vec![],
             envoye_le: 0,
             modifie_le: None,
@@ -255,6 +262,118 @@ async fn fichier(State(faux): Etat, Path(id): Path<String>) -> Vec<u8> {
     if abime { b"autre chose".to_vec() } else { faux.fichier.clone() }
 }
 
+async fn cle_gifs(State(faux): Etat, entetes: HeaderMap) -> Result<Json<CleGifs>, Response> {
+    faux.qui(&entetes)?;
+    faux.donnees.lock().unwrap().cles_demandees += 1;
+    Ok(Json(CleGifs { cle: Secret(CLE_KLIPY.into()) }))
+}
+
+// ---------- Faux KLIPY ----------
+
+const CLE_KLIPY: &str = "cle-secrete-de-klipy";
+
+/// Adresse et en-têtes de chaque demande.
+type Recues = Arc<Mutex<Vec<(String, String)>>>;
+
+fn chiffrement(noms: &[&str]) -> (rustls::ServerConfig, rcgen::Certificate) {
+    let noms: Vec<String> = noms.iter().map(ToString::to_string).collect();
+    let certificat = rcgen::generate_simple_self_signed(noms).unwrap();
+    let cle = certificat.signing_key.serialize_der().try_into().unwrap();
+    #[expect(deprecated, reason = "le même chiffrement que reqwest suffit à l'essai")]
+    let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(vec![certificat.cert.der().clone()], cle)
+    .unwrap();
+    (tls, certificat.cert)
+}
+
+struct EcouteTls(TcpListener, tokio_rustls::TlsAcceptor);
+
+impl axum::serve::Listener for EcouteTls {
+    type Io = tokio_rustls::server::TlsStream<TcpStream>;
+    type Addr = SocketAddr;
+    async fn accept(&mut self) -> (Self::Io, SocketAddr) {
+        loop {
+            let (flux, adresse) = self.0.accept().await.unwrap();
+            if let Ok(flux) = self.1.accept(flux).await {
+                return (flux, adresse);
+            }
+        }
+    }
+    fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.0.local_addr()
+    }
+}
+
+/// 4 × 4 pixels ; seul le début compte ici.
+fn petit_gif() -> Vec<u8> {
+    b"GIF89a\x04\0\x04\0reste".to_vec()
+}
+
+/// Au format de sa documentation, derrière les vraies adresses : seuls le DNS et le certificat
+/// changent, les contrôles du client restent ceux de l'application.
+async fn faux_klipy() -> (reqwest::Client, Recues) {
+    let recues = Recues::default();
+    let note = recues.clone();
+    let repondre = async move |requete: axum::extract::Request| {
+        let entetes = format!("{:?}", requete.headers()).to_lowercase();
+        note.lock().unwrap().push((requete.uri().to_string(), entetes));
+        let question = requete.uri().query().unwrap_or_default().to_owned();
+        let media = |hote: &str, nom: &str| json!({"gif": {"url": format!("https://{hote}/{nom}"), "width": 220, "height": 120, "size": 1}});
+        let gif = |titre: &str, md: Value, sm: Value| json!({"id": 1, "slug": "x", "title": titre, "type": "gif", "file": {"md": md, "sm": sm}, "tags": [], "blur_preview": "data:"});
+        match requete.uri().path().rsplit('/').next().unwrap() {
+            "search" if question.contains("q=panne") => StatusCode::BAD_GATEWAY.into_response(),
+            // La vraie réponse de KLIPY à une clé inconnue.
+            "search" if question.contains("q=cle") => StatusCode::NOT_FOUND.into_response(),
+            "search" if question.contains("q=vite") => {
+                StatusCode::TOO_MANY_REQUESTS.into_response()
+            }
+            "search" if question.contains("q=html") => "<html>".into_response(),
+            "search" | "trending" => {
+                let bon = media("static.klipy.com", "bon.gif?a=1&b=%20");
+                let petit = media("static2.klipy.com", "petit.gif");
+                let ailleurs = media("exemple.fr", "a.gif");
+                let resultats = json!([
+                    gif("Chat\u{7} qui danse", bon.clone(), petit.clone()),
+                    {"type": "ad", "content": "<script>", "width": 1, "height": 1},
+                    gif("Ailleurs", ailleurs.clone(), ailleurs),
+                    gif("", bon, petit),
+                ]);
+                Json(json!({"result": true, "data": {"data": resultats, "current_page": 1, "per_page": 24, "has_next": true}})).into_response()
+            }
+            "bon.gif" => petit_gif().into_response(),
+            "faux.gif" => "<script>alert(1)</script>".into_response(),
+            "large.gif" => b"GIF89a\xff\xff\x04\0reste".into_response(),
+            "detour.gif" => axum::response::Redirect::temporary("/bon.gif").into_response(),
+            "absent.gif" => StatusCode::NOT_FOUND.into_response(),
+            "sans-fin.gif" => {
+                let morceaux = futures::stream::repeat_with(|| {
+                    Ok::<_, std::io::Error>(Bytes::from(vec![b' '; 1 << 20]))
+                });
+                axum::body::Body::from_stream(morceaux).into_response()
+            }
+            autre => panic!("{autre}"),
+        }
+    };
+    let hotes = ["api.klipy.com", "static.klipy.com", "static2.klipy.com"];
+    let (tls, certificat) = chiffrement(&hotes);
+    let (ecoute, adresse) = ecouter().await;
+    let ecoute = EcouteTls(ecoute, Arc::new(tls).into());
+    tokio::spawn(async { axum::serve(ecoute, Router::new().fallback(repondre)).await.unwrap() });
+    let racine = reqwest::Certificate::from_der(certificat.der()).unwrap();
+    let client = hotes
+        .iter()
+        .fold(gifs::reglages(), |client, hote| client.resolve(hote, adresse))
+        .add_root_certificate(racine)
+        .build()
+        .unwrap();
+    (client, recues)
+}
+
 // ---------- Relais ----------
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -335,6 +454,7 @@ struct Banc {
     adresse: String,
     dossier: PathBuf,
     trousseau: Arc<TrousseauMemoire>,
+    klipy: OnceLock<reqwest::Client>,
 }
 
 impl Drop for Banc {
@@ -365,6 +485,7 @@ impl Banc {
             .route("/ws", get(ws))
             .route("/salons/{id}/messages", get(lire_messages).post(poster))
             .route("/fichiers/{id}", get(fichier))
+            .route("/gifs/cle", get(cle_gifs))
             // Des réponses anormales, demandées comme des aperçus d'invitation.
             .route("/invitations/illisible", get(async || "<html>Bonjour</html>"))
             .route("/invitations/geante", get(async || Bytes::from(vec![b' '; 17 << 20])))
@@ -399,6 +520,7 @@ impl Banc {
             dossier: std::env::temp_dir()
                 .join(format!("ondcord-reseau-{:016x}", rand::rng().random::<u64>())),
             trousseau: Arc::default(),
+            klipy: OnceLock::new(),
         }
     }
 
@@ -411,7 +533,8 @@ impl Banc {
             reponse_ping: Duration::from_millis(150),
             version: Duration::from_millis(100),
         };
-        Client::demarrer_regle(self.dossier.clone(), self.trousseau.clone(), delais).unwrap()
+        let klipy = Klipy { client: self.klipy.clone() };
+        Client::demarrer_regle(self.dossier.clone(), self.trousseau.clone(), delais, klipy).unwrap()
     }
 
     async fn connecte(&self, id: i64) -> (Client, UnboundedReceiver<Nouvelle>) {
@@ -436,6 +559,7 @@ fn envoi(n: usize) -> EnvoiMessage {
         texte: format!("message {n}"),
         reponse_a: None,
         pieces_jointes: vec![],
+        gif: None,
     }
 }
 
@@ -769,6 +893,151 @@ async fn fichiers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn gifs_en_direct() {
+    let mut banc = Banc::new().await;
+    let (klipy, recues) = faux_klipy().await;
+    banc.klipy = klipy.into();
+    let (client, _nouvelles) = banc.connecte(1).await;
+
+    // La publicité et l'adresse étrangère disparaissent, l'ordre et les adresses restent.
+    let page = client.gifs(" Chat  DANSE", 1).await.unwrap();
+    let gif = |description: &str| Gif {
+        adresse: "https://static.klipy.com/bon.gif?a=1&b=%20".into(),
+        apercu: "https://static2.klipy.com/petit.gif".into(),
+        description: description.into(),
+        largeur: 220,
+        hauteur: 120,
+    };
+    assert_eq!(page.gifs, [gif("Chat qui danse"), gif("")]);
+    assert!(page.reste_apres);
+    // Déjà connue, jusqu'à la fin de la session.
+    assert_eq!(client.gifs("chat danse", 1).await.unwrap(), page);
+    assert_eq!(recues.lock().unwrap().len(), 1);
+    client.gifs("chat danse", 2).await.unwrap();
+    client.gifs("", 1).await.unwrap();
+    assert_eq!(
+        client.gifs(&"x".repeat(101), 1).await.unwrap_err().code,
+        Some(CodeErreur::Invalide)
+    );
+    assert_eq!(&*client.image_gif(&page.gifs[0].adresse).await.unwrap(), petit_gif());
+    assert_eq!(banc.faux.donnees.lock().unwrap().cles_demandees, 1);
+
+    let recues = recues.lock().unwrap().clone();
+    assert_eq!(recues.len(), 4);
+    assert!(recues[0].0.starts_with(&format!("/api/v1/{CLE_KLIPY}/gifs/search?")));
+    for attendu in ["q=chat+danse", "locale=fr_FR", "content_filter=medium", "page=1"] {
+        assert!(recues[0].0.contains(attendu), "{}", recues[0].0);
+    }
+    assert!(recues[2].0.contains("/gifs/trending?") && !recues[2].0.contains("q="));
+    assert_eq!(recues[3].0, "/bon.gif?a=1&b=%20");
+    // Rien d'une personne ni de son ordinateur.
+    for (adresse, entetes) in &recues {
+        let tout = format!("{adresse}{entetes}").to_lowercase();
+        for interdit in [
+            "customer",
+            "personne1",
+            "jeton",
+            "authorization",
+            "cookie",
+            "referer",
+            "linux",
+            "windows",
+        ] {
+            assert!(!tout.contains(interdit), "{interdit} : {tout}");
+        }
+    }
+
+    // Rien sur le disque : ni image, ni recherche, ni clé.
+    let mut dossiers = vec![banc.dossier.clone()];
+    while let Some(dossier) = dossiers.pop() {
+        for entree in std::fs::read_dir(dossier).unwrap() {
+            let chemin = entree.unwrap().path();
+            if chemin.is_dir() {
+                dossiers.push(chemin);
+                continue;
+            }
+            let octets = std::fs::read(&chemin).unwrap();
+            for interdit in [&b"GIF89a"[..], CLE_KLIPY.as_bytes(), b"klipy.com"] {
+                assert!(!octets.windows(interdit.len()).any(|o| o == interdit), "{chemin:?}");
+            }
+        }
+    }
+}
+
+/// Garde tout ce qui s'écrit dans le journal.
+#[derive(Clone, Default)]
+struct Journal(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Journal {
+    fn write(&mut self, octets: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(octets);
+        Ok(octets.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Sur un seul fil : le journal de l'essai ne suit que le sien.
+#[tokio::test]
+async fn gifs_refuses_sans_montrer_la_cle() {
+    let journal = Journal::default();
+    let ecrit = journal.clone();
+    let abonne = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || ecrit.clone())
+        .finish();
+    let _journal = tracing::subscriber::set_default(abonne);
+    let (client, recues) = faux_klipy().await;
+    let klipy = Klipy { client: client.into() };
+    let cle = Secret(CLE_KLIPY.into());
+
+    for (texte, code) in [
+        ("panne", None),
+        ("html", None),
+        ("cle", Some(CodeErreur::PasDisponible)),
+        ("vite", Some(CodeErreur::TropRapide)),
+    ] {
+        let echec = klipy.chercher(&cle, texte, 1).await.unwrap_err();
+        assert_eq!(echec.code, code, "{echec}");
+        assert!(!format!("{echec:?}").contains(CLE_KLIPY));
+    }
+    for (nom, code) in [
+        ("faux.gif", None),
+        ("large.gif", None),
+        ("detour.gif", None),
+        ("sans-fin.gif", None),
+        ("absent.gif", Some(CodeErreur::Introuvable)),
+    ] {
+        let echec = klipy.image(&format!("https://static.klipy.com/{nom}")).await.unwrap_err();
+        assert_eq!(echec.code, code, "{nom} : {echec}");
+    }
+    let avant = recues.lock().unwrap().len();
+    for ailleurs in ["https://exemple.fr/a.gif", "http://static.klipy.com/bon.gif", "file:///a"] {
+        let echec = klipy.image(ailleurs).await.unwrap_err();
+        assert_eq!(echec.code, Some(CodeErreur::Invalide));
+    }
+    assert_eq!(recues.lock().unwrap().len(), avant);
+
+    // Injoignable, puis un certificat que personne n'a signé.
+    let (ecoute, libre) = ecouter().await;
+    drop(ecoute);
+    let (tls, _) = chiffrement(&["api.klipy.com"]);
+    let (ecoute, faussaire) = ecouter().await;
+    let ecoute = EcouteTls(ecoute, Arc::new(tls).into());
+    tokio::spawn(async { axum::serve(ecoute, Router::new()).await.unwrap() });
+    for adresse in [libre, faussaire] {
+        let client = gifs::reglages().resolve("api.klipy.com", adresse).build().unwrap();
+        let klipy = Klipy { client: client.into() };
+        let echec = klipy.chercher(&cle, "confidentiel", 1).await.unwrap_err();
+        assert!(echec.code.is_none() && !format!("{echec:?}").contains(CLE_KLIPY), "{echec}");
+    }
+    let journal = String::from_utf8(journal.0.lock().unwrap().clone()).unwrap();
+    assert!(journal.contains("KLIPY : error sending request"), "{journal}");
+    assert!(!journal.contains(CLE_KLIPY) && !journal.contains("confidentiel"), "{journal}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn pannes_expliquees() {
     let banc = Banc::new().await;
     let (client, _nouvelles) = banc.client();
@@ -800,17 +1069,7 @@ async fn pannes_expliquees() {
     assert!(refuse.message.contains("éteint") || lent, "{refuse}");
 
     // Un certificat que personne n'a signé.
-    let certificat = rcgen::generate_simple_self_signed(["localhost".into()]).unwrap();
-    let cle = certificat.signing_key.serialize_der().try_into().unwrap();
-    #[expect(deprecated, reason = "le même chiffrement que reqwest suffit à l'essai")]
-    let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(vec![certificat.cert.der().clone()], cle)
-    .unwrap();
+    let (tls, _) = chiffrement(&["localhost"]);
     let (ecoute, adresse) = ecouter().await;
     tokio::spawn(async move {
         let accepteur = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
