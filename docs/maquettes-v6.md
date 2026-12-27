@@ -2,44 +2,27 @@
 
 Reçues le 27 décembre 2026. Les 48 images ont changé. Source exacte : `maquettes/html/style.css` (jetons en haut) et le HTML de chaque écran. Cocher au fur et à mesure.
 
-## Commun (thème, jetons, composants)
+Les 48 images ont été comparées une par une à l'application, en sombre et en clair (`cargo` exemple `ecrans`). Le thème, les jetons et les composants communs sont en place ; la palette d'un pad tombe au code près sur l'image.
 
-- [ ] Ambiance `Reglisse` dans le protocole et le thème, par défaut en sombre. Lait fraise en mode sombre prend Réglisse. La migration 0007 passe les serveurs « Cassis » à Réglisse, et les préférences repartent de Réglisse.
-- [ ] Valeurs de tous les jetons, jeton `pop` (menus, cartes flottantes), voix en clair `#E3A500`, succès, danger `#D93A41`, texte d'erreur, voile `#050307a6`, ombres.
-- [ ] Rayons : lignes 8, boutons, champs et pads 10, images, cartes et menus 12, fenêtres 16. Lignes de menu 34 px, rayon 7.
-- [ ] Accent seulement sur : bouton principal, interrupteur, curseur, champ actif, ligne de menu survolée, pastille de non-lus, icône du salon actif. Segments, onglets, ligne active et sous-menu ouvert en `b4`. Un seul bouton en accent par zone (« Écrire » d'un profil devient rose, « Ajouter » en pointillé).
-- [ ] Boutons et champs : filet intérieur de 1 px, plus de contour blanc. Champ actif : anneau de 2 px. Bouton secondaire en `b4` dans une fenêtre ou un menu. Bouton `bad` rouge et texte blanc.
-- [ ] Pads : 20 % de la couleur sur `b2` et filet à 16 % ; en clair 55 % sur blanc. « Ajouter » : fond vide, pointillé.
-- [ ] Titres : h1 20/28, h2 17/24, h3 15/22, bienvenue 34/40. Grandes icônes de rail 46 px, rayon 14, repère de 4 px en accent.
-- [ ] Étiquettes de nom : 28 px, rayon 9, fond `#17121A`, contour blanc de 2 px. Barre d'appel : `#17121AF2`, filet `#ffffff26`, bouton actif `#ffffff24` avec icône rose, plus de contour blanc épais.
-- [ ] Présence : point hors ligne creux (anneau). Curseur : bouton de 16 px.
-- [ ] Mention de soi : 9 % de voix sur `b2` et trait de 3 px à gauche. Réaction à soi : 20 % d'accent et filet à 65 %.
-- [ ] Infobulle claire en sombre, foncée en clair, avec sa flèche.
+## Fait
 
-## Colonne, rail, en-têtes
+- [x] Réglisse par défaut, Cassis, Caramel, Bleu nuit et Lait fraise au choix ; contrastes de 4,5 vérifiés par un test sur les cinq. La migration 0007 passe les serveurs « Cassis » à Réglisse, et les préférences repartent de Réglisse.
+- [x] Accent réservé aux actions ; segments, onglets, lignes actives et sous-menus ouverts en gris ; filets d'un pixel ; rayons ; pastilles ; présence creuse hors ligne ; mention avec son trait ; infobulles claires.
+- [x] « 5 sur 10 », présence sous le pseudo, onglets de la page Amis, étiquettes et barre d'appel, pads, étiquette « Direct », quatre cartes de couleur dans Apparence.
 
-- [ ] Nom du serveur suivi d'un filet ; « 5 sur 10 » à droite d'un salon vocal occupé ; salon privé avec un cadenas ; salon muet grisé.
-- [ ] Bas de colonne sur fond à part, avec la présence écrite sous le pseudo (« En ligne »).
-- [ ] En-tête d'un salon texte : cloche, épingle, recherche, boîte de réception avec point, membres.
-- [ ] Carte du vocal (panneau de droite) : « 5 en vocal, 1 h 12 ».
-- [ ] « Zélie écrit » avec trois points.
+## Écarts restants
 
-## Écrans
+- [ ] 31 : tuiles de la vue Grille en couleur vive avec le bonhomme en grand ; spectateurs et définition sur chaque partage ; image dans l'image.
+- [ ] 01 : cloche et boîte de réception dans l'en-tête (la boîte est l'image 34, vague E) ; durée du vocal sur la carte de droite ; cadenas d'un salon privé.
+- [ ] 25 : réponse et pièces jointes dans le même cadre que le texte ; @tous et @ici avec le nombre de personnes.
+- [ ] 26 : bandeau « 3 nouveaux messages » : vérifier le texte et « Marquer comme lu » ; lignes « message épinglé ».
+- [ ] 27, 28 : carte flottante du profil et statut avec durée (en cours).
+- [ ] 33, 48 : champ de recherche dans l'en-tête et recherches récentes ; aujourd'hui, tout est dans le panneau de droite.
+- [ ] 22, 30 : « Marquer comme non lu », « Copier le lien », « Garder pour plus tard », « Déplacer vers », « Couper son micro pour tous ».
+- [ ] 39 : date d'arrivée de chaque membre ; « Journal » et « Sauvegarde ».
+- [ ] Champs de l'accueil et du parcours en `b2` ; boutons secondaires en `b4` dans les fenêtres.
 
-- [ ] 03, 04, 08 : fenêtres sur `b2`, cinq ambiances en pastilles « onde », cases à cocher.
-- [ ] 05 : barre sous l'image, sans cadre ; « Direct », définition et spectateurs en haut à droite.
-- [ ] 06 : onglets Tous, En ligne, En attente, Bloqués ; profil avec « Écrire » en accent.
-- [ ] 07 : courbes dans une carte `b0`, curseurs alignés.
-- [ ] 11 à 17 : étapes en trait de 4 px, choix et cartes en `b2` avec filet, e-mail avant le mot de passe.
-- [ ] 20 : « Couleur du mode sombre » en quatre cartes (Réglisse, Cassis, Caramel, Bleu nuit).
-- [ ] 21, 22, 36 : sous-menu ouvert en `b4`, choix en accent, « Appuyer pour parler » en case.
-- [ ] 25 : réponse, pièces jointes et texte dans un seul cadre ; @tous et @ici avec le nombre de personnes.
-- [ ] 26 : bandeau « 3 nouveaux messages depuis 21:02 » et « Marquer comme lu ».
-- [ ] 27, 28 : carte de profil et statut.
-- [ ] 31 : partage en grand, étiquettes en haut, commandes en bas à droite, bande de tuiles colorées.
-- [ ] 33, 48 : champ de recherche dans l'en-tête, filtres en menu dessous, recherches récentes, résultats avec portrait et aperçu.
-- [ ] 39 : page Membres avec colonnes Arrivée, Vu, Rôle, menu « ⋮ » et rail de réglages coloré.
-- [ ] 44 : planche des états : vérifier chaque état un par un.
+Gardé en plus de la maquette : le bouton pour ajouter une réaction, la croix des réglages, le volume avant l'ajout d'un son, la page Confidentialité.
 
 Restent aux phases prévues dans [06-plan.md](06-plan.md) : 32, 34, 35, 41, 42, 43, 47, sondages, messages vocaux.
 
