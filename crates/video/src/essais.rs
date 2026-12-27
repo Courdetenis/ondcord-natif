@@ -224,37 +224,6 @@ fn appel_filme() {
     c.sortir();
 }
 
-/// Partage la mire en 1080p60 pendant qu'un autre programme la regarde, pour `essai-video.sh mesurer`.
-#[test]
-#[ignore = "demande essai-video.sh"]
-fn banc_envoi() {
-    let Some(duree) = std::env::var("ONDCORD_DUREE").ok().and_then(|d| d.parse().ok()) else {
-        return;
-    };
-    let mut a = Personne::entrer(1);
-    a.videos().partager(DemandePartage { son: None, ..demande(60) });
-    a.attendre(|s| matches!(s, SignalVideo::PartageDemarre { .. }));
-    let depart = Instant::now();
-    while depart.elapsed().as_secs() < duree {
-        std::thread::sleep(Duration::from_secs(10));
-        if let Some(m) = a.videos().mesures().partage {
-            println!(
-                "envoie {}x{} {:.0} capturées/s, {:.0} envoyées/s, {:.0} perdues/s, encodage {:.1} ms, \
-                 {:.1} Mb/s par « {} »",
-                m.largeur,
-                m.hauteur,
-                m.capturees_s,
-                m.envoyees_s,
-                m.perdues_s,
-                m.encodage_ms,
-                m.debit_bits_s as f64 / 1e6,
-                m.encodeur.nom
-            );
-        }
-    }
-    a.sortir();
-}
-
 /// Le SDK bloque tous les partages suivants si une négociation est abandonnée en route.
 #[test]
 #[ignore = "demande essai-video.sh"]

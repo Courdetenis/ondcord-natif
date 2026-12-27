@@ -14,7 +14,10 @@ futures-util = "0.3.34"
 livekit.workspace = true
 media-api.workspace = true
 rtrb = "0.3.6"
-tokio = { workspace = true, features = ["rt", "macros", "sync", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+capture-linux.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 capture-windows.workspace = true

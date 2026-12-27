@@ -418,6 +418,12 @@ impl Envoi<'_> {
     }
 
     fn publier_son(&self, mode: ModeSon) -> Result<Son, String> {
+        // Sous Wayland, la personne choisit dans la fenêtre du système, qui ne dit pas quel
+        // programme possède la source.
+        let mode = match self.choisie.genre {
+            GenreSource::Fenetre { processus: Some(_) } => mode,
+            _ => ModeSon::ToutSaufOndCord,
+        };
         let source = son::source();
         let son = Son::demarrer(systeme::capture_son(), mode, source.clone())
             .map_err(|erreur| format!("Le son du partage ne démarre pas : {erreur}."))?;

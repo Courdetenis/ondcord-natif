@@ -1,4 +1,4 @@
-//! Regarde le partage de la personne 1 dans une fenêtre, pour `essai-video.sh mesurer`.
+//! Regarde le partage ou la webcam de la personne 1 dans une fenêtre, pour `essai-video.sh mesurer`.
 #![allow(clippy::expect_used)]
 
 use gpui_kit::{prelude::*, *};
@@ -38,7 +38,12 @@ impl Attentes {
 }
 
 fn main() {
-    let duree = std::env::args().nth(1).and_then(|s| s.parse().ok()).expect("durée en secondes");
+    let mut mots = std::env::args().skip(1);
+    let duree = mots.next().and_then(|s| s.parse().ok()).expect("durée en secondes");
+    let genre = match mots.next().as_deref() {
+        Some("webcam") => GenreVideo::Webcam,
+        _ => GenreVideo::Partage,
+    };
     let moteur = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
@@ -59,7 +64,7 @@ fn main() {
         Arc::new(salon)
     });
     let (videos, _signaux) = Videos::new(salon);
-    videos.regarder(1, GenreVideo::Partage, true);
+    videos.regarder(1, genre, true);
     let (reveil, prete) = (Arc::new(Notify::new()), Arc::new(Mutex::new(Instant::now())));
     videos.sur_image(Box::new({
         let (reveil, prete) = (reveil.clone(), prete.clone());
@@ -88,7 +93,7 @@ fn main() {
                 reveil.notified().await;
                 let prete = *prete.lock().expect("verrou");
                 let _ = fenetre.update(cx, |vue: &mut Vue, window, cx| {
-                    let Some(image) = videos.image(1, GenreVideo::Partage) else { return };
+                    let Some(image) = videos.image(1, genre) else { return };
                     vue.0.presenter(image, window, cx);
                     cx.notify();
                     let attentes = attentes.clone();
