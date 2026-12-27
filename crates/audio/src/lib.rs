@@ -12,8 +12,10 @@
 mod apm;
 mod appareils;
 mod chaine;
+mod decodage;
 #[cfg(test)]
 mod essai_appel;
+mod essai_micro;
 #[cfg(test)]
 mod essais;
 mod mixage;
@@ -23,6 +25,8 @@ mod traitement;
 
 use apm::ReglagesApm;
 use appareils::Cibles;
+pub use decodage::{lire_fichier, lire_opus};
+pub use essai_micro::{EssaiMicro, jouer_hors_appel};
 use futures_channel::mpsc::{UnboundedReceiver, unbounded};
 use media_api::*;
 use mixage::Sons;
@@ -86,6 +90,14 @@ impl Appel {
         }
         (Appel { commun, apm, cibles, sons, _fin: fin }, recus)
     }
+
+    /// Présent une fois connecté. `video` y publie et s'y abonne, avec `Room::subscribe`.
+    pub fn salon(&self) -> Option<Arc<livekit::Room>> {
+        None
+    }
+
+    /// Écoute ou non le son du partage de cette personne, au volume de `Canal::Partages`.
+    pub fn ecouter_partage(&self, _utilisateur: i64, _actif: bool) {}
 }
 
 impl MoteurAudio for Appel {
