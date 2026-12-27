@@ -449,6 +449,7 @@ impl Etat {
             salon,
             niveau: avant.map_or(0., |p| p.niveau),
             micro_coupe: etat.micro_coupe,
+            sourdine: etat.sourdine,
             enceintes: etat.sur_enceintes,
             partage: etat.partage,
             camera: etat.camera,

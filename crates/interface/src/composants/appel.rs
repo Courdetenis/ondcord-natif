@@ -325,7 +325,7 @@ impl RenderOnce for BarreAppel {
             .child(bouton(
                 ActionAppel::Casque,
                 if s.casque_coupe { "Réactiver le son" } else { "Couper le son" },
-                "headphones",
+                if s.casque_coupe { "headphones-slash" } else { "headphones" },
                 false,
                 s.casque_coupe,
             ))

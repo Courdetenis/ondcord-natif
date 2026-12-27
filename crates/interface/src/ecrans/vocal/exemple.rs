@@ -55,6 +55,7 @@ fn present(id: IdUtilisateur) -> Present {
         salon: LE_CANAPE,
         niveau: 0.,
         micro_coupe: false,
+        sourdine: false,
         enceintes: false,
         partage: false,
         camera: false,

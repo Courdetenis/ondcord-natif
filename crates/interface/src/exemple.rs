@@ -153,6 +153,7 @@ pub(crate) fn etat() -> Etat {
         salon,
         niveau,
         micro_coupe,
+        sourdine: false,
         enceintes,
         partage,
         camera: false,

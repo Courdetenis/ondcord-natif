@@ -371,7 +371,7 @@ impl Spectateur {
                 simple(
                     "casque",
                     if appel.casque_coupe { "Réactiver le son" } else { "Couper le son" },
-                    "headphones",
+                    if appel.casque_coupe { "headphones-slash" } else { "headphones" },
                     teinte(appel.casque_coupe),
                 )
                 .on_click(agir(Etat::couper_casque)),

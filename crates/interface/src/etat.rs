@@ -96,6 +96,7 @@ pub struct Present {
     /// De 0 à 1.
     pub niveau: f32,
     pub micro_coupe: bool,
+    pub sourdine: bool,
     pub enceintes: bool,
     pub partage: bool,
     pub camera: bool,
@@ -280,6 +281,7 @@ impl Etat {
                 salon: id,
                 niveau: 0.,
                 micro_coupe: self.appel.micro_coupe,
+                sourdine: self.appel.casque_coupe,
                 enceintes: false,
                 partage: false,
                 camera: false,
@@ -321,7 +323,7 @@ impl Etat {
         (self.appel.micro_coupe, self.appel.casque_coupe) = (micro, casque);
         let moi = self.moi;
         for p in self.presents.iter_mut().filter(|p| p.id == moi) {
-            (p.micro_coupe, p.niveau) = (micro, 0.);
+            (p.micro_coupe, p.sourdine, p.niveau) = (micro, casque, 0.);
         }
         self.accorder_micro();
         self.annoncer(cx);

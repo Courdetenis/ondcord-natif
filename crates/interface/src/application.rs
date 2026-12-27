@@ -289,6 +289,7 @@ impl Application {
                         .when(p.partage, |l| l.etat("screencast"))
                         .when(p.camera, |l| l.etat("video-camera"))
                         .when(p.enceintes, |l| l.etat("speaker-hifi"))
+                        .when(p.sourdine, |l| l.etat("headphones-slash"))
                         .when(p.micro_coupe, |l| l.etat("microphone-slash"))
                         .on_click(move |_, _, cx| {
                             etat.update(cx, |e, cx| e.ouvrir(Superposition::Profil(p.id), cx));
@@ -450,7 +451,7 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
                 .child(
                     BoutonIcone::new(
                         "casque",
-                        "headphones",
+                        if appel.casque_coupe { "headphones-slash" } else { "headphones" },
                         if appel.casque_coupe { "Réactiver le son" } else { "Couper le son" },
                     )
                     .actif(appel.casque_coupe)

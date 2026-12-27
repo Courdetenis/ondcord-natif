@@ -109,6 +109,7 @@ impl Vocal {
         // Une seule icône : la plus utile d'abord.
         if let Some(icone) = [
             (muet, "speaker-simple-slash"),
+            (p.sourdine, "headphones-slash"),
             (p.micro_coupe, "microphone-slash"),
             (p.camera, "video-camera"),
             (p.enceintes, "speaker-hifi"),
