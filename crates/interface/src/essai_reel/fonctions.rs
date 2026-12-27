@@ -8,7 +8,9 @@ use std::{
 };
 
 use gpui_kit::{ElementId, test::TestWindowExt as _};
-use protocole::{CodeErreur, Gif, IdSalon, IdUtilisateur, ModificationProfil, PageGifs, Presence};
+use protocole::{
+    CodeErreur, Gif, IdMessage, IdSalon, IdUtilisateur, ModificationProfil, PageGifs, Presence,
+};
 use video::GenreVideo;
 
 use super::*;
@@ -582,6 +584,7 @@ fn notifications(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
             reponse_a: None,
             pieces_jointes: Vec::new(),
             gif: None,
+            autocollant: None,
         };
         drop(client_b.envoyer_message(salon, envoi));
     };
@@ -611,6 +614,17 @@ fn notifications(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     envoyer(prive, "fenêtre derrière");
     banc.jusqu_a("fenêtre derrière", 5, |_| bulles().len() == avant + 1);
 
+    // Un clic ramène la fenêtre sur le bon salon.
+    envoyer(general, &format!("reviens <@{}>", a.0));
+    banc.jusqu_a("mention derrière", 5, |_| bulles().len() == avant + 2);
+    let numero = bulles()[avant + 1].split('|').nth(1).unwrap().to_owned();
+    assert!(!banc.a.lire(|e| e.fenetre_active));
+    banc.bureau(&format!("cliquer {numero}"));
+    banc.jusqu_a("clic suivi", 5, |banc| {
+        banc.a.lire(|e| e.ecran == Ecran::Texte(general) && e.fenetre_active)
+    });
+    banc.a.aller(Ecran::Prive(b));
+
     let presence = Some(Presence::NePasDeranger);
     drop(client_a.modifier_profil(ModificationProfil { presence, ..Default::default() }));
     banc.jusqu_a("ne pas déranger", 5, |banc| {
@@ -618,7 +632,8 @@ fn notifications(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     });
     let avant = bulles().len();
     envoyer(prive, "chut");
-    envoyer(general, &mention);
+    // Une autre clé que la première : le serveur ne range pas deux fois le même message.
+    envoyer(general, &format!("chut <@{}>", a.0));
     banc.jusqu_a("compté sans bruit", 5, |banc| banc.a.lire(|e| e.non_lus(general) >= 1));
     banc.pendant(500);
     assert_eq!(bulles().len(), avant, "{:?}", bulles());
@@ -678,4 +693,84 @@ fn gif(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
         })
     });
     assert!(demandees.lock().unwrap().contains("B https://static.klipy.com/danse.gif"));
+}
+
+#[gpui_kit::test]
+#[ignore = "demande essai-reel.sh"]
+fn autocollants(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
+    let mut banc = Banc::new(cx_a, cx_b);
+    let (general, serveur) = (banc.general, banc.a.lire(|e| e.serveur));
+    let images = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/discussion");
+    banc.a.aller(Ecran::Texte(general));
+    banc.b.aller(Ecran::Texte(general));
+
+    // B, simple membre, en ajoute deux depuis le panneau ; A les reçoit.
+    for (nombre, image) in ["autocollant-joie.png", "gif-danse.gif"].iter().enumerate() {
+        if nombre == 0 {
+            banc.b.cliquer("Envoyer un autocollant");
+        }
+        banc.jusqu_a("bouton d'ajout", 5, |banc| banc.b.montre("ajouter-autocollant"));
+        banc.b.cliquer("ajouter-autocollant");
+        banc.b.choisir(images.join(image));
+        banc.jusqu_a("ajouté", 10, |banc| banc.a.lire(|e| e.autocollants.len() == nombre + 1));
+    }
+    let colles = banc.a.lire(|e| e.autocollants.clone());
+    assert_eq!(colles[1].nom, "gif-danse");
+
+    // A envoie l'animé ; B l'affiche, décodé depuis le serveur.
+    banc.a.cliquer("Envoyer un autocollant");
+    let vignette = ("autocollant", colles[1].id.0 as usize);
+    banc.jusqu_a("vignette", 5, |banc| banc.a.montre(vignette));
+    banc.a.cliquer(vignette);
+    let etat = banc.b.etat.clone();
+    let affiche = move |banc: &mut Banc| {
+        banc.b.cx.update(|window, cx| {
+            window.render_frame(cx);
+            let depot = Depot::de(&etat, cx);
+            let recu = depot.read(cx).fils.get(&general).and_then(|f| f.messages.last().cloned());
+            let piece = recu.and_then(|m| m.pieces.first().cloned());
+            piece.is_some_and(|p| {
+                p.nom == "gif-danse"
+                    && depot.update(cx, |d, cx| matches!(d.joint(&p, 160, cx), Ok(Some(_))))
+            })
+        })
+    };
+    banc.jusqu_a("B affiche l'autocollant", 10, &affiche);
+
+    // A, propriétaire, le supprime : plus dans le panneau, toujours dans le fil.
+    banc.a.aller(Ecran::ReglagesServeur(serveur));
+    banc.a.cliquer("Autocollants");
+    let cle = colles[1].id.0 as usize;
+    banc.jusqu_a("page des autocollants", 5, |banc| banc.a.montre(("collant", cle)));
+    banc.a.cliquer(("collant", cle));
+    banc.a.cliquer(("oui-collant", cle));
+    banc.jusqu_a("supprimé", 5, |banc| banc.b.lire(|e| e.autocollants.len() == 1));
+    banc.jusqu_a("toujours dans le fil", 5, &affiche);
+}
+
+#[gpui_kit::test]
+#[ignore = "demande essai-reel.sh"]
+fn epingles(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
+    let mut banc = Banc::new(cx_a, cx_b);
+    let general = banc.general;
+    banc.a.aller(Ecran::Texte(general));
+    banc.b.aller(Ecran::Texte(general));
+    ecrire(banc.b.cx, "le code du portail");
+    banc.jusqu_a("reçu", 5, |banc| textes(&banc.a.etat, banc.a.cx, general).len() == 1);
+    let id = banc.a.cx.update(|_, cx| {
+        let depot = Depot::de(&banc.a.etat, cx);
+        depot.read(cx).fils[&general].messages[0].id
+    });
+    // B regarde la liste, vide, avant qu'A n'épingle.
+    banc.b.cliquer("Messages épinglés");
+    banc.pendant(300);
+    let carte = ("trouve", id as usize);
+    assert!(!banc.b.montre(carte));
+    drop(banc.a.client().epingler(IdMessage(id), true));
+    banc.jusqu_a("épinglé chez B", 5, |banc| banc.b.montre(carte));
+    // Ouverte après coup, la liste vient du serveur.
+    banc.a.cliquer("Messages épinglés");
+    banc.jusqu_a("liste chez A", 5, |banc| banc.a.montre(carte));
+    drop(banc.a.client().epingler(IdMessage(id), false));
+    banc.jusqu_a("retiré partout", 5, |banc| !banc.a.montre(carte) && !banc.b.montre(carte));
 }

@@ -88,6 +88,10 @@ SELECT m.id, m.salon, json_object(
         FROM pieces_jointes p JOIN fichiers f ON f.empreinte = p.fichier WHERE p.message = m.id
     )),
     'gif', json(m.gif),
+    'autocollant', json((
+        SELECT json_object('nom', m.autocollant_nom, 'fichier', empreinte, 'largeur', largeur, 'hauteur', hauteur)
+        FROM fichiers WHERE empreinte = m.autocollant_fichier
+    )),
     'reactions', json((
         SELECT json_group_array(json_object('symbole', symbole, 'par', json(par)) ORDER BY rang)
         FROM (
@@ -95,7 +99,8 @@ SELECT m.id, m.salon, json_object(
             FROM reactions WHERE message = m.id GROUP BY symbole
         )
     )),
-    'envoye_le', m.envoye_le, 'modifie_le', m.modifie_le, 'cle', m.cle
+    'envoye_le', m.envoye_le, 'modifie_le', m.modifie_le, 'cle', m.cle,
+    'epingle', json(iif(m.epingle, 'true', 'false'))
 ) AS json
 FROM messages m;
 
@@ -122,6 +127,13 @@ SELECT id, serveur, position, json_object(
     'position', position, 'duree_ms', duree_ms, 'fichier', fichier, 'ajoute_par', ajoute_par
 ) AS json
 FROM sons;
+
+CREATE TEMP VIEW autocollants_json AS
+SELECT a.id, a.serveur, json_object(
+    'id', a.id, 'serveur', a.serveur, 'nom', a.nom, 'fichier', a.fichier,
+    'largeur', f.largeur, 'hauteur', f.hauteur, 'ajoute_par', a.ajoute_par
+) AS json
+FROM autocollants a JOIN fichiers f ON f.empreinte = a.fichier;
 
 CREATE TEMP VIEW vocaux_json AS
 SELECT v.utilisateur, v.salon, s.serveur, json_object(

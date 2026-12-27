@@ -114,6 +114,13 @@ pub enum ContenuEvenement {
         serveur: IdServeur,
         son: IdSon,
     },
+    AutocollantChange {
+        autocollant: Autocollant,
+    },
+    AutocollantSupprime {
+        serveur: IdServeur,
+        autocollant: IdAutocollant,
+    },
 
     VocalRejoint {
         presence: PresenceVocale,
@@ -157,6 +164,8 @@ pub struct EtatComplet {
     pub conversations: Vec<ConversationPrivee>,
     pub lectures: Vec<Lecture>,
     pub sons: Vec<Son>,
+    #[serde(default)]
+    pub autocollants: Vec<Autocollant>,
     pub vocaux: Vec<PresenceVocale>,
 }
 

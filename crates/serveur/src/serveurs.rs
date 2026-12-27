@@ -124,6 +124,13 @@ async fn ajouter_membre(a: &mut Action, serveur: i64, id: i64, role: Role) -> Re
     );
     let sons = "SELECT json FROM sons_json WHERE serveur = ? ORDER BY position, id";
     contenus.extend(liste(a, sons, &[serveur]).await?.into_iter().map(|son| C::SonChange { son }));
+    let autocollants = "SELECT json FROM autocollants_json WHERE serveur = ? ORDER BY id";
+    contenus.extend(
+        liste(a, autocollants, &[serveur])
+            .await?
+            .into_iter()
+            .map(|autocollant| C::AutocollantChange { autocollant }),
+    );
     let vocaux = "SELECT json FROM vocaux_json WHERE serveur = ?";
     contenus.extend(
         liste(a, vocaux, &[serveur])

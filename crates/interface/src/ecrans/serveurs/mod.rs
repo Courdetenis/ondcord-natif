@@ -11,6 +11,7 @@ mod reglages;
 pub use invitation::Inviter;
 pub use nouveau_salon::CreerSalon;
 pub use nouveau_serveur::CreerServeur;
+pub(crate) use operations::{lire_autocollant, nom_autocollant};
 pub use reglages::ReglagesServeur;
 
 use crate::{

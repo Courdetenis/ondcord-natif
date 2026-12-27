@@ -114,6 +114,7 @@ pub(super) fn champ_etat(
 ) -> impl IntoElement + use<> {
     let c = couleurs(cx);
     etat.update(cx, |etat, _| {
+        crate::composants::nommer(etat);
         etat.set_editor_style(InputEditorStyle {
             foreground: c.texte,
             muted_foreground: c.discret,

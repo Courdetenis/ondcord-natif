@@ -1,6 +1,6 @@
 use gpui_kit::{
-    App, Entity, Focusable as _, SharedString, Window,
-    base::input::{Input, InputEditorStyle, InputState},
+    App, Entity, Focusable as _, Role, SharedString, Window,
+    base::input::{Input, InputAccessibility, InputEditorStyle, InputState},
     div,
     prelude::*,
     px,
@@ -11,6 +11,16 @@ use crate::{
     jetons::{self, e},
     theme::{contour, couleurs},
 };
+
+/// Le texte indicatif sert de nom aux lecteurs d'écran, qui ne lisent jamais un mot de passe.
+pub(crate) fn nommer(etat: &mut InputState) {
+    let vu = etat.presentation();
+    etat.set_accessibility(
+        InputAccessibility::new(Some(Role::TextInput))
+            .with_label(Some(vu.placeholder().clone()))
+            .with_value_exposed(!vu.is_masked()),
+    );
+}
 
 /// Champ de texte sur une ligne. L'état (`InputState`) porte la valeur et le texte indicatif.
 #[derive(IntoElement)]
@@ -41,6 +51,7 @@ impl RenderOnce for Champ {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
         self.etat.update(cx, |etat, _| {
+            nommer(etat);
             etat.set_editor_style(InputEditorStyle {
                 foreground: c.texte,
                 muted_foreground: c.discret,

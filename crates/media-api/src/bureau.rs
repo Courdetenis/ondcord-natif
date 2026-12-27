@@ -1,3 +1,5 @@
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+
 use crate::Resultat;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +39,30 @@ pub struct Notification {
     pub corps: String,
 }
 
+/// La personne a cliqué sur une notification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clic {
+    /// Celle de [`Notification::cle`].
+    pub cle: String,
+    /// L'autorisation de passer devant, pour [`Notifications::mettre_devant`].
+    pub jeton: Option<String>,
+}
+
+pub type RecepteurClics = Box<dyn FnMut(Clic) + Send>;
+
+/// La fenêtre de l'application, vue par le système.
+pub trait Fenetre: HasWindowHandle + HasDisplayHandle {}
+
+impl<T: HasWindowHandle + HasDisplayHandle + ?Sized> Fenetre for T {}
+
 pub trait Notifications: Send {
+    /// À appeler avant la première notification. Appelé depuis un fil du système.
+    fn sur_clic(&mut self, recepteur: RecepteurClics);
     fn afficher(&mut self, notification: Notification) -> Resultat<()>;
     fn retirer(&mut self, cle: &str);
+    /// Met la fenêtre devant avec le jeton d'un clic. Faux si ce système n'en a pas besoin, ou n'a pas
+    /// pu : demander alors à la fenêtre de s'activer elle-même. À appeler du fil de la fenêtre.
+    fn mettre_devant(&self, _fenetre: &dyn Fenetre, _jeton: &str) -> bool {
+        false
+    }
 }

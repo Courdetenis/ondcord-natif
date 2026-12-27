@@ -277,6 +277,69 @@ mod tests {
 
     #[test]
     #[ignore = "photographie le panneau, à regarder"]
+    fn photo_autocollants() {
+        // Le client vérifie l'empreinte de ce qu'il reçoit.
+        const FICHIERS: [&str; 4] = [
+            "aa6ddf2757dabc401a97abd2b5f1560539464a3bc1da9e5490a696489c1094e4",
+            "417e05916fb36c3d33ccf66411c06386fe5fb6599932d63ccc6f2ac76105055b",
+            "c02b6e350183ddcd1b2d283eaa27a4e9ef6d4d3ae7f482a650b3e7a507565022",
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        ];
+        let images: [&[u8]; 3] = [
+            include_bytes!("../../../../../assets/discussion/autocollant-salut.png"),
+            DANSE,
+            include_bytes!("../../../../../assets/discussion/autocollant-joie.png"),
+        ];
+        let faux = FauxServeur::connecte(personne(1), move |demande, _| {
+            let numero = FICHIERS.iter().position(|f| demande == format!("GET /fichiers/{f}"));
+            match numero.and_then(|n| images.get(n)) {
+                Some(image) => (200, image.to_vec()),
+                None => refuser(CodeErreur::Introuvable, "Fichier introuvable."),
+            }
+        });
+        let colle = |n: i64, serveur| protocole::Autocollant {
+            id: protocole::IdAutocollant(n),
+            serveur,
+            nom: ["Salut", "Danse", "Joie", "Perdu"][n as usize].into(),
+            fichier: protocole::IdFichier(FICHIERS[n as usize].into()),
+            largeur: 320,
+            hauteur: 320,
+            ajoute_par: IdUtilisateur(1 + n % 2),
+        };
+        let salon = move |ecran: fn(protocole::IdServeur) -> Ecran, nombre: i64| {
+            move |etat: &mut crate::etat::Etat, cx: &mut Context<_>| {
+                let serveur = etat.serveur;
+                etat.autocollants = (0..nombre).map(|n| colle(n, serveur)).collect();
+                let etat_partage = cx.entity();
+                cx.defer(move |cx| {
+                    let depot = crate::ecrans::discussion::fil::Depot::de(&etat_partage, cx);
+                    depot.update(cx, |d, cx| {
+                        d.fil(GENERAL).charge = Charge::Pret;
+                        for n in [0, 3, 1] {
+                            let autocollant = Some(colle(n, serveur));
+                            let joint = Joint { autocollant, ..Joint::default() };
+                            d.envoyer(GENERAL, IdUtilisateur(2 + n % 2), "", joint, cx);
+                        }
+                        for m in &mut d.fil(GENERAL).messages {
+                            m.envoi = crate::ecrans::discussion::fil::Envoi::Recu;
+                        }
+                    });
+                });
+                etat.aller(ecran(serveur), cx)
+            }
+        };
+        let (fil, reglages) = (|_| Ecran::Texte(GENERAL), Ecran::ReglagesServeur);
+        let bouton = [(1091., 852.)];
+        for (nom, clair) in [("autocollants", false), ("autocollants-clair", true)] {
+            photographier(&faux, nom, clair, salon(fil, 4), &bouton);
+        }
+        photographier(&faux, "autocollants-aucun", false, salon(fil, 0), &bouton);
+        photographier(&faux, "autocollants-page", false, salon(reglages, 4), &[(124., 307.)]);
+        photographier(&faux, "autocollants-page-aucun", true, salon(reglages, 0), &[(124., 307.)]);
+    }
+
+    #[test]
+    #[ignore = "photographie le panneau, à regarder"]
     fn photo_gifs() {
         let images = |adresse: &str| {
             let gifs: [&[u8]; 4] = [

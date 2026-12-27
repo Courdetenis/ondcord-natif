@@ -194,6 +194,12 @@ impl Essai {
         (statut, serde_json::from_slice(&octets).unwrap())
     }
 
+    async fn coller(&self, qui: &Personne, serveur: i64, nom: &str, image: Vec<u8>) -> Reponse {
+        let chemin = format!("/serveurs/{serveur}/autocollants?nom={nom}");
+        let (statut, corps) = self.brut(Method::POST, &chemin, &qui.jeton, image).await;
+        (statut, serde_json::from_slice(&corps).unwrap())
+    }
+
     async fn ecrire(&self, qui: &Personne, salon: i64, cle: &str, texte: &str) -> Reponse {
         let demande = json!({"cle": cle, "texte": texte, "reponse_a": null, "pieces_jointes": []});
         self.faire(qui, "POST", &format!("/salons/{salon}/messages"), demande).await
@@ -356,6 +362,10 @@ async fn droits_de_chaque_route() {
     let son: Son = lu(e.ajouter_son(&alice, serveur, infos_son(), SON.into()).await);
     let (son, son_fichier) = (son.id.0, son.fichier.0);
 
+    let colle: Autocollant =
+        lu(e.coller(&alice, serveur, "Joie", image(image::ImageFormat::Png)).await);
+    let (colle, colle_fichier) = (colle.id.0, colle.fichier.0);
+
     let envoi = json!({"cle": "x", "texte": "x", "reponse_a": null, "pieces_jointes": []});
     let salon = json!({"nom": "x", "genre": {"type": "texte"}});
     let invit = json!({"utilisations": null, "duree_s": null});
@@ -386,6 +396,11 @@ async fn droits_de_chaque_route() {
         ("DELETE", format!("/messages/{mot}"), Value::Null),
         ("PUT", format!("/messages/{m}/reactions/x"), Value::Null),
         ("DELETE", format!("/messages/{m}/reactions/x"), Value::Null),
+        ("PUT", format!("/messages/{m}/epingle"), Value::Null),
+        ("DELETE", format!("/messages/{m}/epingle"), Value::Null),
+        ("PUT", format!("/messages/{mot}/epingle"), Value::Null),
+        ("GET", format!("/salons/{texte}/epingles"), Value::Null),
+        ("GET", format!("/salons/{p}/epingles"), Value::Null),
         ("PUT", format!("/salons/{texte}/lecture/{m}"), Value::Null),
         ("PUT", format!("/salons/{p}/lecture/{mot}"), Value::Null),
         ("GET", format!("/fichiers/{fichier}"), Value::Null),
@@ -393,6 +408,9 @@ async fn droits_de_chaque_route() {
         ("POST", format!("/serveurs/{serveur}/sons"), Value::Null),
         ("DELETE", format!("/sons/{son}"), Value::Null),
         ("GET", format!("/fichiers/{son_fichier}"), Value::Null),
+        ("POST", format!("/serveurs/{serveur}/autocollants?nom=x"), Value::Null),
+        ("DELETE", format!("/autocollants/{colle}"), Value::Null),
+        ("GET", format!("/fichiers/{colle_fichier}"), Value::Null),
     ];
     let sans_objet = [
         ("DELETE", "/session".into(), Value::Null),
@@ -424,7 +442,7 @@ async fn droits_de_chaque_route() {
     let etat = e.etat_de(&mallory).await;
     assert_eq!(etat.utilisateurs.len(), 1);
     assert!(etat.serveurs.is_empty() && etat.membres.is_empty() && etat.salons.is_empty());
-    assert!(etat.sons.is_empty());
+    assert!(etat.sons.is_empty() && etat.autocollants.is_empty());
     assert!(etat.conversations.is_empty() && etat.lectures.is_empty() && etat.relations.is_empty());
 
     // Le membre, lui, lit tout, sauf la conversation des autres.
@@ -508,6 +526,10 @@ async fn evenements_reserves_aux_membres() {
     reussi(e.faire(&alice, "DELETE", &format!("/messages/{m}"), Value::Null).await);
     let son: Son = lu(e.ajouter_son(&alice, serveur, infos_son(), SON.into()).await);
     reussi(e.faire(&alice, "DELETE", &format!("/sons/{}", son.id.0), Value::Null).await);
+    let colle: Autocollant =
+        lu(e.coller(&alice, serveur, "Joie", image(image::ImageFormat::Png)).await);
+    let chemin = format!("/autocollants/{}", colle.id.0);
+    reussi(e.faire(&alice, "DELETE", &chemin, Value::Null).await);
     let prive: ConversationPrivee =
         lu(e.faire(&alice, "PUT", &format!("/conversations/{}", bob.id), Value::Null).await);
     reussi(e.ecrire(&alice, prive.salon.0, "2", "entre nous").await);
@@ -542,6 +564,8 @@ async fn evenements_reserves_aux_membres() {
         "salon_supprime",
         "son_change",
         "son_supprime",
+        "autocollant_change",
+        "autocollant_supprime",
         "vocal_rejoint",
         "vocal_change",
         "vocal_quitte",
@@ -1527,6 +1551,165 @@ async fn soundboard() {
 }
 
 #[tokio::test]
+async fn messages_epingles() {
+    let e = Essai::nouveau().await;
+    let (alice, bob) = (e.personne("alice").await, e.personne("bob").await);
+    let (serveur, texte, _) = e.serveur(&alice).await;
+    e.inviter(&alice, serveur, &bob).await;
+    let un: Message = lu(e.ecrire(&alice, texte, "1", "le code du portail").await);
+    let deux: Message = lu(e.ecrire(&bob, texte, "2", "la date").await);
+    assert!(!un.epingle);
+    let changer = async |qui: &Personne, methode, m: &Message| {
+        e.faire(qui, methode, &format!("/messages/{}/epingle", m.id.0), Value::Null).await
+    };
+    let liste = format!("/salons/{texte}/epingles");
+
+    // Un membre lit la liste, un administrateur la tient. Recommencer ne change rien.
+    refuse(changer(&bob, "PUT", &un).await, CodeErreur::Interdit);
+    for message in [&deux, &un, &un] {
+        reussi(changer(&alice, "PUT", message).await);
+    }
+    refuse(changer(&bob, "DELETE", &deux).await, CodeErreur::Interdit);
+    let page: PageMessages = e.lire(&bob, &liste).await;
+    let ids: Vec<_> = page.messages.iter().map(|m| (m.id, m.epingle)).collect();
+    assert_eq!(ids, [(un.id, true), (deux.id, true)]);
+    reussi(changer(&alice, "DELETE", &deux).await);
+    let page: PageMessages = e.lire(&bob, &liste).await;
+    assert_eq!(page.messages.len(), 1);
+
+    // Pas dans une conversation privée.
+    let prive: ConversationPrivee =
+        lu(e.faire(&alice, "PUT", &format!("/conversations/{}", bob.id), Value::Null).await);
+    let mot: Message = lu(e.ecrire(&alice, prive.salon.0, "3", "entre nous").await);
+    refuse(changer(&alice, "PUT", &mot).await, CodeErreur::Interdit);
+
+    // Cinquante au plus.
+    let mut a = e.etat.base.ecrire().await.unwrap();
+    for n in 0..49 {
+        sqlx::query(
+            "INSERT INTO messages (salon, auteur, texte, cherchable, envoye_le, cle, epingle)
+             VALUES (?, ?, 'x', 'x', 1, ?, 1)",
+        )
+        .bind(texte)
+        .bind(alice.id)
+        .bind(format!("p{n}"))
+        .execute(&mut *a)
+        .await
+        .unwrap();
+    }
+    a.valider().await.unwrap();
+    refuse(changer(&alice, "PUT", &deux).await, CodeErreur::Invalide);
+    reussi(changer(&alice, "DELETE", &un).await);
+    reussi(changer(&alice, "PUT", &deux).await);
+}
+
+#[tokio::test]
+async fn autocollants() {
+    let e = Essai::nouveau().await;
+    let (alice, bob, chloe, zoe) = (
+        e.personne("alice").await,
+        e.personne("bob").await,
+        e.personne("chloe").await,
+        e.personne("zoe").await,
+    );
+    let (serveur, texte, _) = e.serveur(&alice).await;
+    for qui in [&bob, &chloe] {
+        e.inviter(&alice, serveur, qui).await;
+    }
+    let png = || image(image::ImageFormat::Png);
+    let effacer = async |qui: &Personne, a: &Autocollant| {
+        e.faire(qui, "DELETE", &format!("/autocollants/{}", a.id.0), Value::Null).await
+    };
+    let relire = async |qui: &Personne, fichier: &IdFichier| {
+        e.brut(Method::GET, &format!("/fichiers/{}", fichier.0), &qui.jeton, vec![]).await.0
+    };
+
+    // Un simple membre ajoute ; ceux qui arrivent ensuite l'ont aussi.
+    let colle: Autocollant = lu(e.coller(&bob, serveur, "Joie", png()).await);
+    assert_eq!((colle.nom.as_str(), colle.largeur, colle.hauteur), ("Joie", 40, 20));
+    assert_eq!(colle.ajoute_par.0, bob.id);
+    assert_eq!(e.etat_de(&chloe).await.autocollants, std::slice::from_ref(&colle));
+    assert_eq!(relire(&chloe, &colle.fichier).await, StatusCode::OK);
+    assert_eq!(relire(&zoe, &colle.fichier).await, StatusCode::NOT_FOUND);
+
+    // PNG, WebP ou GIF, 512 pixels et 1 Mo au plus, avec un nom.
+    refuse(e.coller(&bob, serveur, "%20", png()).await, CodeErreur::Invalide);
+    let jpeg = image(image::ImageFormat::Jpeg);
+    for faux in [jpeg, b"du texte".to_vec(), b"\x89PNG\r\n\x1a\nrien".to_vec()] {
+        refuse(e.coller(&bob, serveur, "x", faux).await, CodeErreur::FormatRefuse);
+    }
+    let taille = |l, h| {
+        let mut octets = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(l, h).write_to(&mut octets, image::ImageFormat::Png).unwrap();
+        octets.into_inner()
+    };
+    refuse(e.coller(&bob, serveur, "x", taille(513, 1)).await, CodeErreur::FormatRefuse);
+    let limite: Autocollant = lu(e.coller(&bob, serveur, "x", taille(1, 512)).await);
+    reussi(effacer(&bob, &limite).await);
+    let lourd = vec![0; 1024 * 1024 + 1];
+    refuse(e.coller(&bob, serveur, "x", lourd).await, CodeErreur::TropGros);
+
+    // Envoyé sans texte. Seulement dans son serveur, ou en privé par un de ses membres.
+    let envoi = |cle: &str, id: i64| json!({"cle": cle, "texte": "", "reponse_a": null, "pieces_jointes": [], "autocollant": id});
+    let ici = format!("/salons/{texte}/messages");
+    let envoye: Message = lu(e.faire(&chloe, "POST", &ici, envoi("1", colle.id.0)).await);
+    let montre = envoye.autocollant.clone().unwrap();
+    assert_eq!((&montre.nom, &montre.fichier, montre.largeur), (&colle.nom, &colle.fichier, 40));
+    refuse(e.faire(&chloe, "POST", &ici, envoi("2", 999)).await, CodeErreur::Invalide);
+    let (_, ailleurs, _) = e.serveur(&bob).await;
+    let ailleurs = format!("/salons/{ailleurs}/messages");
+    refuse(e.faire(&bob, "POST", &ailleurs, envoi("3", colle.id.0)).await, CodeErreur::Invalide);
+    e.amis(&zoe, &bob, "bob").await;
+    let prive: ConversationPrivee =
+        lu(e.faire(&bob, "PUT", &format!("/conversations/{}", zoe.id), Value::Null).await);
+    let prive = format!("/salons/{}/messages", prive.salon.0);
+    refuse(e.faire(&zoe, "POST", &prive, envoi("4", colle.id.0)).await, CodeErreur::Invalide);
+    reussi(e.faire(&bob, "POST", &prive, envoi("5", colle.id.0)).await);
+    assert_eq!(relire(&zoe, &colle.fichier).await, StatusCode::OK);
+
+    // L'auteur ou un administrateur supprime, pas un autre membre.
+    refuse(effacer(&chloe, &colle).await, CodeErreur::Interdit);
+    reussi(effacer(&alice, &colle).await);
+    refuse(effacer(&alice, &colle).await, CodeErreur::Introuvable);
+    assert!(e.etat_de(&chloe).await.autocollants.is_empty());
+    refuse(e.faire(&bob, "POST", &ici, envoi("6", colle.id.0)).await, CodeErreur::Invalide);
+
+    // Les anciens messages le montrent toujours, même après le ménage, et se modifient sans texte.
+    e.vieillir().await;
+    let page: PageMessages = e.lire(&alice, &ici).await;
+    assert_eq!(page.messages[0].autocollant.as_ref(), Some(&montre));
+    assert_eq!(relire(&alice, &colle.fichier).await, StatusCode::OK);
+    let chemin = format!("/messages/{}", envoye.id.0);
+    reussi(e.faire(&chloe, "PATCH", &chemin, json!({"texte": ""})).await);
+
+    // Cinquante au plus.
+    lu::<Autocollant>(e.coller(&bob, serveur, "x", png()).await);
+    let mut a = e.etat.base.ecrire().await.unwrap();
+    for _ in 1..50 {
+        sqlx::query(
+            "INSERT INTO autocollants (serveur, nom, fichier, ajoute_par)
+             SELECT serveur, nom, fichier, ajoute_par FROM autocollants LIMIT 1",
+        )
+        .execute(&mut *a)
+        .await
+        .unwrap();
+    }
+    a.valider().await.unwrap();
+    refuse(e.coller(&bob, serveur, "x", png()).await, CodeErreur::Invalide);
+
+    // Plus rien ne le montre : le fichier part. Les deux copies vivent dans deux messages.
+    let suppression = json!({"nom": "Raclette"});
+    reussi(e.faire(&alice, "DELETE", &format!("/serveurs/{serveur}"), suppression).await);
+    e.vieillir().await;
+    assert_eq!(e.ranges(), [colle.fichier.0.as_str()]);
+    let page: PageMessages = e.lire(&zoe, &prive).await;
+    let dernier = page.messages[0].id.0;
+    reussi(e.faire(&bob, "DELETE", &format!("/messages/{dernier}"), Value::Null).await);
+    e.vieillir().await;
+    assert!(e.ranges().is_empty());
+}
+
+#[tokio::test]
 async fn gifs_de_klipy() {
     let mut e = Essai::nouveau().await;
     let (alice, bob, zoe) =
@@ -1956,6 +2139,7 @@ async fn de_bout_en_bout_avec_le_vrai_client() {
         reponse_a: None,
         pieces_jointes: vec![],
         gif: None,
+        autocollant: None,
     };
     let debut = std::time::Instant::now();
     let message = alice.client.envoyer_message(texte, envoi("1", "coucou")).await.unwrap();

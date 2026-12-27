@@ -305,6 +305,16 @@ impl Client {
         self.appeler(Appel::new(methode, &[&"messages", &message.0, &"reactions", &symbole]))
     }
 
+    /// Épingle le message, ou le retire des épinglés si `epingle` est faux.
+    pub fn epingler(&self, message: IdMessage, epingle: bool) -> Reponse<()> {
+        let methode = if epingle { Method::PUT } else { Method::DELETE };
+        self.appeler(Appel::new(methode, &[&"messages", &message.0, &"epingle"]))
+    }
+
+    pub fn epingles(&self, salon: IdSalon) -> Reponse<PageMessages> {
+        self.appeler(Appel::new(Method::GET, &[&"salons", &salon.0, &"epingles"]))
+    }
+
     /// Tout est lu jusqu'à ce message compris.
     pub fn lire(&self, salon: IdSalon, message: IdMessage) -> Reponse<()> {
         self.appeler(Appel::new(Method::PUT, &[&"salons", &salon.0, &"lecture", &message.0]))
@@ -416,6 +426,23 @@ impl Client {
 
     pub fn supprimer_son(&self, id: IdSon) -> Reponse<()> {
         self.appeler(Appel::new(Method::DELETE, &[&"sons", &id.0]))
+    }
+
+    pub fn ajouter_autocollant(
+        &self,
+        serveur: IdServeur,
+        nom: &str,
+        image: Vec<u8>,
+    ) -> Reponse<Autocollant> {
+        self.appeler(
+            Appel::new(Method::POST, &[&"serveurs", &serveur.0, &"autocollants"])
+                .parametre("nom", Some(nom))
+                .octets(image),
+        )
+    }
+
+    pub fn supprimer_autocollant(&self, id: IdAutocollant) -> Reponse<()> {
+        self.appeler(Appel::new(Method::DELETE, &[&"autocollants", &id.0]))
     }
 
     /// Par le WebSocket, sans réponse. Hors ligne, seuls le dernier état vocal et la dernière

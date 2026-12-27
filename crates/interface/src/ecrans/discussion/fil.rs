@@ -14,8 +14,8 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, EntityId, Global, Image, ImageSource, SharedString, Task,
 };
 use protocole::{
-    EnvoiMessage, Gif, Horodatage, IdFichier, IdMessage, IdSalon, IdUtilisateur, PieceJointe,
-    limites::PIECE_JOINTE_MAX_OCTETS,
+    Autocollant, EnvoiMessage, Gif, Horodatage, IdAutocollant, IdFichier, IdMessage, IdSalon,
+    IdUtilisateur, PieceJointe, limites::PIECE_JOINTE_MAX_OCTETS,
 };
 
 use super::klipy::Klipy;
@@ -119,6 +119,21 @@ impl Piece {
             duree_ms: piece.duree_ms.unwrap_or(0),
         }
     }
+
+    pub(crate) fn autocollant(nom: &str, fichier: &IdFichier, (l, h): (u32, u32)) -> Self {
+        Self {
+            nom: SharedString::new(nom),
+            genre: Genre::Autocollant,
+            source: None,
+            chemin: None,
+            image: None,
+            fichier: Some(fichier.clone()),
+            octets: 0,
+            largeur: l,
+            hauteur: h,
+            duree_ms: 0,
+        }
+    }
 }
 
 /// Ce que dit un message, en une ligne, pour une notification.
@@ -165,6 +180,8 @@ pub struct Message {
     pub reponse_a: Option<i64>,
     pub pieces: Vec<Piece>,
     pub gif: Option<Gif>,
+    /// Celui à envoyer ; reçu, il n'est plus que dans `pieces`.
+    autocollant: Option<IdAutocollant>,
     /// Icône, nombre, la mienne.
     pub reactions: Vec<(SharedString, u32, bool)>,
     pub envoi: Envoi,
@@ -194,6 +211,7 @@ impl Message {
             reponse_a: None,
             pieces: Vec::new(),
             gif: None,
+            autocollant: None,
             reactions: Vec::new(),
             envoi: Envoi::Recu,
             refus: None,
@@ -214,6 +232,9 @@ impl Message {
         m.cle = message.cle;
         m.reponse_a = message.reponse_a.map(|r| r.0);
         m.pieces = message.pieces_jointes.into_iter().map(Piece::recue).collect();
+        if let Some(a) = message.autocollant {
+            m.pieces.push(Piece::autocollant(&a.nom, &a.fichier, (a.largeur, a.hauteur)));
+        }
         m.gif = message.gif;
         m.reactions = message
             .reactions
@@ -221,6 +242,7 @@ impl Message {
             .map(|r| (r.symbole.into(), r.par.len() as u32, r.par.contains(&moi)))
             .collect();
         m.modifie = message.modifie_le.is_some();
+        m.epingle = message.epingle;
         m
     }
 
@@ -299,6 +321,7 @@ pub struct Joint {
     pub reponse_a: Option<i64>,
     pub pieces: Vec<Piece>,
     pub gif: Option<Gif>,
+    pub autocollant: Option<Autocollant>,
 }
 
 /// Un salon : ses messages et ce que j'y préparais.
@@ -323,6 +346,13 @@ impl Fil {
     }
 }
 
+/// Les messages épinglés d'un salon, une fois demandés.
+pub struct Epingles {
+    /// Rien tant qu'ils chargent ; sinon la liste, ou pourquoi elle manque.
+    pub recus: Option<Result<Vec<Message>, SharedString>>,
+    _demande: Task<()>,
+}
+
 /// Survit au changement de salon, qui recrée la vue.
 pub struct Depot {
     pub fils: HashMap<IdSalon, Fil>,
@@ -334,6 +364,7 @@ pub struct Depot {
     pub(super) klipy: Klipy,
     /// Images reçues ; vide pendant le téléchargement ou après un échec.
     images: HashMap<IdFichier, Option<ImageSource>>,
+    pub epingles: HashMap<IdSalon, Epingles>,
 }
 
 struct Courant(EntityId, Entity<Depot>);
@@ -360,6 +391,7 @@ impl Depot {
             client,
             klipy: Klipy::default(),
             images: HashMap::new(),
+            epingles: HashMap::new(),
         });
         cx.set_global(Courant(etat.entity_id(), depot.clone()));
         depot
@@ -397,7 +429,7 @@ impl Depot {
         salon: IdSalon,
         moi: IdUtilisateur,
         texte: &str,
-        Joint { reponse_a, pieces, gif }: Joint,
+        Joint { reponse_a, mut pieces, gif, autocollant }: Joint,
         cx: &mut Context<Self>,
     ) -> i64 {
         self.suivant += 1;
@@ -414,6 +446,9 @@ impl Depot {
                 p.gifs_recents.truncate(GIFS_RECENTS);
             });
         }
+        if let Some(a) = &autocollant {
+            pieces.push(Piece::autocollant(&a.nom, &a.fichier, (a.largeur, a.hauteur)));
+        }
         let reel = self.client.is_some();
         let id = if reel { -self.suivant } else { self.suivant };
         let mut message = Message::new(id, moi, "Aujourd'hui", "21:03", texte);
@@ -424,6 +459,7 @@ impl Depot {
         }
         (message.reponse_a, message.pieces, message.envoi) = (reponse_a, pieces, Envoi::EnCours);
         message.gif = gif;
+        message.autocollant = autocollant.map(|a| a.id);
         self.fil(salon).messages.push(message);
         self.expedier(salon, id, moi, cx);
         cx.notify();
@@ -452,7 +488,8 @@ impl Depot {
         cx.spawn(async move |depot, cx| {
             let envoi = async {
                 let mut pieces_jointes = Vec::with_capacity(message.pieces.len());
-                for (rang, piece) in message.pieces.iter().enumerate() {
+                let pieces = message.pieces.iter().enumerate();
+                for (rang, piece) in pieces.filter(|(_, p)| p.genre != Genre::Autocollant) {
                     let fichier = match &piece.fichier {
                         Some(fichier) => fichier.clone(),
                         None => {
@@ -478,6 +515,7 @@ impl Depot {
                     reponse_a: message.reponse_a.map(IdMessage),
                     pieces_jointes,
                     gif: message.gif.clone(),
+                    autocollant: message.autocollant,
                 };
                 client.envoyer_message(salon, demande).await
             };
@@ -539,6 +577,7 @@ impl Depot {
         moi: IdUtilisateur,
         cx: &mut Context<Self>,
     ) {
+        self.suivre_epingle(&message, moi, cx);
         let connu = |f: &Fil| f.messages.iter().any(|m| m.id == message.id.0);
         // Pas chargé : la page le rendra à jour.
         if self.fils.get(&message.salon).is_some_and(connu) {
@@ -546,7 +585,52 @@ impl Depot {
         }
     }
 
+    pub fn lire_epingles(&mut self, salon: IdSalon, moi: IdUtilisateur, cx: &mut Context<Self>) {
+        let Some(client) = &self.client else { return };
+        let demande = client.epingles(salon);
+        let _demande = cx.spawn(async move |depot, cx| {
+            let page = demande.await;
+            let recus = page
+                .map(|p| p.messages.into_iter().map(|m| Message::recu(m, moi)).collect())
+                .map_err(|echec| echec.message.into());
+            let _ = depot.update(cx, |d, cx| {
+                if let Some(epingles) = d.epingles.get_mut(&salon) {
+                    epingles.recus = Some(recus);
+                }
+                cx.notify();
+            });
+        });
+        self.epingles.insert(salon, Epingles { recus: None, _demande });
+    }
+
+    /// Même pour un message trop ancien pour être dans le fil.
+    fn suivre_epingle(
+        &mut self,
+        message: &protocole::Message,
+        moi: IdUtilisateur,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(epingles) = self.epingles.get_mut(&message.salon) else { return };
+        match &mut epingles.recus {
+            Some(Ok(liste)) => {
+                liste.retain(|m| m.id != message.id.0);
+                if message.epingle {
+                    let place = liste.partition_point(|m| m.id < message.id.0);
+                    liste.insert(place, Message::recu(message.clone(), moi));
+                }
+                cx.notify();
+            }
+            // La réponse en route date peut-être d'avant.
+            None => self.lire_epingles(message.salon, moi, cx),
+            Some(Err(_)) => {}
+        }
+    }
+
     pub fn retirer(&mut self, salon: IdSalon, id: i64, cx: &mut Context<Self>) {
+        if let Some(Epingles { recus: Some(Ok(liste)), .. }) = self.epingles.get_mut(&salon) {
+            liste.retain(|m| m.id != id);
+            cx.notify();
+        }
         if let Some(fil) = self.fils.get_mut(&salon) {
             fil.messages.retain(|m| m.id != id);
             cx.notify();
@@ -567,6 +651,7 @@ impl Depot {
                 fil.ecrivent.clear();
             }
             self.images.retain(|_, image| image.is_some());
+            self.epingles.clear();
             cx.notify();
         }
     }
@@ -599,6 +684,10 @@ impl Depot {
             (Some(ligne), _) if !ligne.is_empty() => ligne.to_string().into(),
             _ if m.gif.is_some() && m.auteur == moi => "Tu as envoyé un GIF".into(),
             _ if m.gif.is_some() => "GIF reçu".into(),
+            (_, Some(p)) if p.genre == Genre::Autocollant => match m.auteur == moi {
+                true => "Tu as envoyé un autocollant".into(),
+                false => "Autocollant reçu".into(),
+            },
             (_, Some(_)) if m.auteur == moi => "Tu as envoyé un fichier".into(),
             _ => "Fichier reçu".into(),
         };

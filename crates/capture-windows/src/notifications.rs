@@ -3,16 +3,21 @@
 
 use crate::systeme::texte;
 use anyhow::{Context, Result};
-use media_api::{ErreurMedia, Notification, Resultat};
+use media_api::{Clic, ErreurMedia, Notification, RecepteurClics, Resultat};
 use std::{
+    collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     mem::ManuallyDrop,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Arc, Mutex, PoisonError,
+        mpsc::{self, Receiver, Sender},
+    },
     thread,
 };
 use windows::{
     Data::Xml::Dom::XmlDocument,
+    Foundation::TypedEventHandler,
     UI::Notifications::{ToastNotification, ToastNotificationManager, ToastNotifier},
     Win32::{
         Foundation::MAX_PATH,
@@ -53,13 +58,23 @@ enum Demande {
 /// Les appels à Windows ont leur propre fil : pendant leur attente, celui de l'interface traiterait
 /// ses messages au milieu d'une mise à jour.
 #[derive(Default)]
-pub struct Notifications(Option<Sender<Demande>>);
+pub struct Notifications {
+    demandes: Option<Sender<Demande>>,
+    clics: Clics,
+}
+
+type Clics = Arc<Mutex<Option<RecepteurClics>>>;
 
 impl media_api::Notifications for Notifications {
+    fn sur_clic(&mut self, recepteur: RecepteurClics) {
+        *self.clics.lock().unwrap_or_else(PoisonError::into_inner) = Some(recepteur);
+    }
+
     fn afficher(&mut self, notification: Notification) -> Resultat<()> {
-        let envoi = self.0.get_or_insert_with(|| {
+        let envoi = self.demandes.get_or_insert_with(|| {
             let (envoi, reception) = mpsc::channel();
-            thread::spawn(move || traiter(&reception));
+            let clics = self.clics.clone();
+            thread::spawn(move || traiter(&reception, &clics));
             envoi
         });
         envoi
@@ -68,35 +83,46 @@ impl media_api::Notifications for Notifications {
     }
 
     fn retirer(&mut self, cle: &str) {
-        if let Some(envoi) = &self.0 {
+        if let Some(envoi) = &self.demandes {
             let _ = envoi.send(Demande::Retirer(cle.into()));
         }
     }
 }
 
 /// Jusqu'à la destruction de [`Notifications`]. Le contenu ne va jamais dans le journal.
-fn traiter(reception: &Receiver<Demande>) {
+fn traiter(reception: &Receiver<Demande>, clics: &Clics) {
     // SAFETY: fil neuf, sans réglage COM. Le menu Démarrer demande un appartement à fil unique.
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     if let Err(e) = poser_identite() {
         tracing::warn!("identité de l'application : {e:#}");
     }
     let mut notifieur = None;
+    // Lâchée, une notification ne raconterait plus son clic.
+    let mut montrees = HashMap::new();
     for demande in reception {
         let resultat = match demande {
-            Demande::Afficher(n) => afficher(&mut notifieur, &n),
-            Demande::Retirer(cle) => retirer(&cle),
+            Demande::Afficher(n) => afficher(&mut notifieur, &n, clics).map(|toast| {
+                montrees.insert(n.cle, toast);
+            }),
+            Demande::Retirer(cle) => {
+                montrees.remove(&cle);
+                retirer(&cle)
+            }
         };
         if let Err(e) = resultat {
             tracing::warn!("notification : {e:#}");
         }
     }
-    drop(notifieur);
+    drop((notifieur, montrees));
     // SAFETY: équilibre l'ouverture, sans objet COM restant.
     unsafe { CoUninitialize() };
 }
 
-fn afficher(notifieur: &mut Option<ToastNotifier>, n: &Notification) -> Result<()> {
+fn afficher(
+    notifieur: &mut Option<ToastNotifier>,
+    n: &Notification,
+    clics: &Clics,
+) -> Result<ToastNotification> {
     let notifieur = match notifieur {
         Some(notifieur) => notifieur,
         vide => vide.insert(
@@ -115,7 +141,18 @@ fn afficher(notifieur: &mut Option<ToastNotifier>, n: &Notification) -> Result<(
         ToastNotification::CreateToastNotification(&document).context("CreateToastNotification")?;
     toast.SetTag(&etiquette(&n.cle)).context("SetTag")?;
     toast.SetGroup(GROUPE).context("SetGroup")?;
-    notifieur.Show(&toast).context("Show")
+    let (cle, clics) = (n.cle.clone(), clics.clone());
+    // Appelé sur un fil de Windows, sans passer par celui-ci. Le corps du toast est le seul endroit où
+    // cliquer.
+    let clic = TypedEventHandler::new(move |_, _| {
+        if let Some(recepteur) = &mut *clics.lock().unwrap_or_else(PoisonError::into_inner) {
+            recepteur(Clic { cle: cle.clone(), jeton: None });
+        }
+        Ok(())
+    });
+    toast.Activated(&clic).context("Activated")?;
+    notifieur.Show(&toast).context("Show")?;
+    Ok(toast)
 }
 
 fn retirer(cle: &str) -> Result<()> {
@@ -282,7 +319,7 @@ mod tests {
         let mut notifieur = None;
         for corps in ["premier <message> & suite", "second"] {
             let n = Notification { cle: "a".into(), titre: "Kiwi".into(), corps: corps.into() };
-            if let Err(e) = afficher(&mut notifieur, &n) {
+            if let Err(e) = afficher(&mut notifieur, &n, &Clics::default()) {
                 return eprintln!("SAUTÉ, notifications : {e:#}");
             }
         }

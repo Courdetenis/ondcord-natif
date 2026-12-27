@@ -6,11 +6,14 @@ use gpui_kit::{
     AnyElement, App, Context, Div, ExternalPaths, Focusable as _, FontWeight, ImageSource,
     ObjectFit, SharedString, Stateful, Window, base::Button, div, img, prelude::*, px,
 };
-use protocole::{Decor, GenreSalon, Gif, limites::MESSAGE_MAX};
+use protocole::{
+    Autocollant, Decor, GenreSalon, Gif,
+    limites::{AUTOCOLLANTS_PAR_SERVEUR, MESSAGE_MAX},
+};
 
 use super::{
     Discussion, exemple,
-    fil::{self, GIFS_RECENTS, Genre, Piece},
+    fil::{self, GIFS_RECENTS, Genre, Joint, Piece},
     gifs::Refus,
     klipy::Place,
 };
@@ -165,6 +168,7 @@ fn vignette(
     id: (&'static str, usize),
     nom: SharedString,
     source: impl Into<Option<ImageSource>>,
+    pose: ObjectFit,
     cx: &App,
 ) -> Button {
     let c = couleurs(cx);
@@ -182,11 +186,7 @@ fn vignette(
         .focus_visible(|s| s.shadow(halo))
         .tooltip(infobulle(nom))
         .children(source.into().map(|source| {
-            div().size(e(20.)).child(ImageAnimee::new(
-                source,
-                jetons::RAYON_LIGNE,
-                ObjectFit::Cover,
-            ))
+            div().size(e(20.)).child(ImageAnimee::new(source, jetons::RAYON_LIGNE, pose))
         }))
 }
 
@@ -426,7 +426,7 @@ impl Discussion {
                     .filter_map(|(i, gif)| {
                         let source = gif.source.clone()?;
                         Some(
-                            vignette(("gif", i), gif.nom.clone(), source, cx)
+                            vignette(("gif", i), gif.nom.clone(), source, ObjectFit::Cover, cx)
                                 .on_click(envoi(gif, cx)),
                         )
                     })
@@ -440,8 +440,7 @@ impl Discussion {
             }
             Panneau::Autocollant if reel => boite(78.)
                 .right(e(6.))
-                .child(titre("Autocollants du serveur"))
-                .child(INDISPONIBLE)
+                .children(self.autocollants_recus(window, cx))
                 .into_any_element(),
             Panneau::Autocollant => {
                 let autocollants = self.depot.read(cx).autocollants.clone();
@@ -451,8 +450,14 @@ impl Discussion {
                     .filter_map(|(i, a)| {
                         let source = a.source.clone()?;
                         Some(
-                            vignette(("autocollant", i), a.nom.clone(), source, cx)
-                                .on_click(envoi(a, cx)),
+                            vignette(
+                                ("autocollant", i),
+                                a.nom.clone(),
+                                source,
+                                ObjectFit::Contain,
+                                cx,
+                            )
+                            .on_click(envoi(a, cx)),
                         )
                     })
                     .collect();
@@ -571,6 +576,72 @@ impl Discussion {
             .into_any_element()
     }
 
+    /// Ceux du serveur ; en privé, ceux de tous mes serveurs.
+    fn autocollants_recus(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let c = couleurs(cx);
+        let etat = self.etat.read(cx);
+        let serveur = etat.salon(self.salon).map(|s| s.serveur);
+        let autocollants: Vec<Autocollant> = etat
+            .autocollants
+            .iter()
+            .filter(|a| serveur.is_none_or(|s| s == a.serveur))
+            .cloned()
+            .collect();
+        let titre = if serveur.is_some() { "Autocollants du serveur" } else { "Tes autocollants" };
+        let mut contenu = vec![
+            div()
+                .taille(jetons::TEXTE_SECONDAIRE)
+                .text_color(c.discret)
+                .child(titre)
+                .into_any_element(),
+        ];
+        let nombre = autocollants.len();
+        if nombre == 0 {
+            contenu.push(
+                div()
+                    .text_color(c.secondaire)
+                    .child(if serveur.is_some() {
+                        "Aucun autocollant. Ajoute un PNG, un WebP ou un GIF."
+                    } else {
+                        "Aucun autocollant dans tes serveurs."
+                    })
+                    .into_any_element(),
+            );
+        }
+        let cote = (f32::from(e(20.)) * window.scale_factor()).ceil() as u32;
+        // shortcut: toutes les vignettes sont décodées, même sous le pli ; à trier si cinquante GIF
+        // lourds remplissent la mémoire réservée aux images.
+        let vignettes: Vec<_> = autocollants
+            .into_iter()
+            .map(|a| {
+                let piece = Piece::autocollant(&a.nom, &a.fichier, (a.largeur, a.hauteur));
+                let source = self.depot.update(cx, |d, cx| d.joint(&piece, cote, cx));
+                let (id, vue) = (("autocollant", a.id.0 as usize), cx.entity());
+                vignette(id, piece.nom, source.ok().flatten(), ObjectFit::Contain, cx).on_click(
+                    move |_, _, cx| {
+                        vue.update(cx, |vue, cx| {
+                            vue.fermer_panneau(cx);
+                            let joint = Joint { autocollant: Some(a.clone()), ..Joint::default() };
+                            vue.envoyer_avec("", joint, cx);
+                        });
+                    },
+                )
+            })
+            .collect();
+        contenu.push(div().flex().flex_wrap().gap(e(2.)).children(vignettes).into_any_element());
+        if serveur.is_some() {
+            contenu.push(
+                Bouton::new("ajouter-autocollant", "Ajouter un autocollant")
+                    .desactive(nombre >= AUTOCOLLANTS_PAR_SERVEUR)
+                    .on_click(cx.listener(|vue, _, window, cx| {
+                        vue.choisir(Panneau::Autocollant, window, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        contenu
+    }
+
     fn vignette_klipy(
         &mut self,
         id: (&'static str, usize),
@@ -591,7 +662,7 @@ impl Discussion {
             Place::Attente | Place::Perdue(_) => None,
         };
         let vue = cx.entity();
-        vignette(id, nom, source, cx).on_click(move |_, _, cx| {
+        vignette(id, nom, source, ObjectFit::Cover, cx).on_click(move |_, _, cx| {
             vue.update(cx, |vue, cx| vue.envoyer_gif(gif.clone(), cx));
         })
     }
@@ -611,14 +682,13 @@ impl Discussion {
                 let cote = f32::from(e(20.)) * window.scale_factor();
                 let source = self.depot.update(cx, |d, cx| d.joint(&gif, cote as u32, cx));
                 let vue = cx.entity();
-                vignette(("gif", i), gif.nom.clone(), source.ok().flatten(), cx).on_click(
-                    move |_, _, cx| {
+                vignette(("gif", i), gif.nom.clone(), source.ok().flatten(), ObjectFit::Cover, cx)
+                    .on_click(move |_, _, cx| {
                         vue.update(cx, |vue, cx| {
                             vue.fermer_panneau(cx);
                             vue.envoyer("", vec![gif.clone()], cx);
                         });
-                    },
-                )
+                    })
             })
             .collect::<Vec<_>>();
         recents.extend(fichiers);
@@ -766,7 +836,13 @@ impl Discussion {
         let ici = self.depot.read(cx).fils.get(&self.salon);
         // Avec un serveur, c'est lui qui cherche dans tout l'historique.
         let reel = etat.client.is_some();
-        let source = if reel { &self.trouves } else { ici.map_or(&self.trouves, |f| &f.messages) };
+        let epingles = self.depot.read(cx).epingles.get(&self.salon).map(|e| &e.recus);
+        let source = match (reel, recherche, epingles) {
+            (false, ..) => ici.map_or(&self.trouves, |f| &f.messages),
+            (true, false, Some(Some(Ok(liste)))) => liste,
+            (true, false, _) => &Vec::new(),
+            (true, true, _) => &self.trouves,
+        };
         let trouves: Vec<_> = source
             .iter()
             .filter(|m| match recherche {
@@ -782,7 +858,14 @@ impl Discussion {
             (true, true) => format!("Tape un mot pour chercher dans {}.", self.nom),
             (true, false) if self.cherche.is_some() => "Recherche…".into(),
             (true, false) => "Rien trouvé. Essaie un autre mot.".into(),
-            _ => "Rien d'épinglé ici. Survole un message pour l'épingler.".into(),
+            _ if reel && !matches!(epingles, Some(Some(_))) => "Chargement…".into(),
+            _ => match epingles {
+                Some(Some(Err(raison))) => raison.to_string(),
+                _ if self.tient_les_epingles(cx) => {
+                    "Rien d'épinglé ici. Survole un message pour l'épingler.".into()
+                }
+                _ => "Rien d'épinglé ici.".into(),
+            },
         });
         let cartes: Vec<_> = trouves
             .into_iter()

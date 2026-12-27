@@ -11,7 +11,7 @@ use std::{
 
 use futures::{StreamExt as _, channel::mpsc::unbounded};
 use gpui_kit::{App, Context, Keystroke, Modifiers, OperatingSystem, SharedString, Task};
-use media_api::{EtatTouche, Notification, Notifications, Raccourci, RaccourcisGlobaux};
+use media_api::{Clic, EtatTouche, Notification, Notifications, Raccourci, RaccourcisGlobaux};
 use protocole::{EtatRelation, IdSalon, IdUtilisateur, Message, MessageClient, Presence};
 
 use crate::{
@@ -349,6 +349,7 @@ const CORPS_MAX: usize = 200;
 pub(crate) struct Bulles {
     bureau: Option<Box<dyn Notifications>>,
     montrees: HashSet<String>,
+    clics: Option<Task<()>>,
 }
 
 fn cle_salon(salon: IdSalon) -> String {
@@ -397,7 +398,7 @@ impl Etat {
         if corps.len() < extrait.len() {
             corps.push('…');
         }
-        self.notifier(cle_salon(salon), titre, corps);
+        self.notifier(cle_salon(salon), titre, corps, cx);
     }
 
     /// Un ami entre dans un salon vocal pendant que je fais autre chose.
@@ -413,16 +414,66 @@ impl Etat {
         }
         let Some(ou) = self.salon(salon).map(|s| s.nom.clone()) else { return };
         let titre = format!("{} est en vocal", self.nom(qui));
-        self.notifier(cle_vocal(qui), titre, format!("Dans {ou}"));
+        self.notifier(cle_vocal(qui), titre, format!("Dans {ou}"), cx);
     }
 
-    fn notifier(&mut self, cle: String, titre: String, corps: String) {
-        let bureau = self.bulles.bureau.get_or_insert_with(notifications);
+    fn notifier(&mut self, cle: String, titre: String, corps: String, cx: &mut Context<Self>) {
+        let bureau = self.bulles.bureau.get_or_insert_with(|| {
+            let (envoi, mut clics) = unbounded();
+            let mut bureau = notifications();
+            bureau.sur_clic(Box::new(move |clic| _ = envoi.unbounded_send(clic)));
+            self.bulles.clics = Some(cx.spawn(async move |etat, cx| {
+                while let Some(clic) = clics.next().await {
+                    if etat.update(cx, |etat, cx| etat.suivre_clic(clic, cx)).is_err() {
+                        return;
+                    }
+                }
+            }));
+            bureau
+        });
         match bureau.afficher(Notification { cle: cle.clone(), titre, corps }) {
             Ok(()) => _ = self.bulles.montrees.insert(cle),
             // Rien à faire de plus : le message reste compté comme non lu.
             Err(erreur) => eprintln!("notification impossible : {erreur}"),
         }
+    }
+
+    /// Va là d'où vient la notification et ramène la fenêtre. Si le bureau refuse de la mettre devant,
+    /// elle montre au moins le bon salon.
+    fn suivre_clic(&mut self, clic: Clic, cx: &mut Context<Self>) {
+        if let Some(ecran) = self.source(&clic.cle) {
+            self.fermer(cx);
+            self.aller(ecran, cx);
+        }
+        self.retirer_bulle(&clic.cle);
+        let etat = cx.weak_entity();
+        // Chaque fenêtre a besoin de l'état, occupé ici.
+        cx.defer(move |cx| {
+            for fenetre in cx.windows() {
+                let _ = fenetre.update(cx, |_, window, cx| {
+                    let etat = etat.upgrade();
+                    let bureau = etat.as_ref().and_then(|e| e.read(cx).bulles.bureau.as_ref());
+                    let devant = bureau
+                        .zip(clic.jeton.as_deref())
+                        .is_some_and(|(bureau, jeton)| bureau.mettre_devant(window, jeton));
+                    if !devant {
+                        window.activate_window();
+                    }
+                });
+            }
+        });
+    }
+
+    /// Rien si le salon a disparu, ou si l'ami est reparti.
+    fn source(&self, cle: &str) -> Option<Ecran> {
+        let (genre, id) = cle.split_once('-')?;
+        let id = id.parse().ok()?;
+        if genre == "vocal" {
+            return self.presents.iter().find(|p| p.id.0 == id).map(|p| Ecran::Vocal(p.salon));
+        }
+        let prive = self.conversations.iter().find(|c| c.salon.0 == id);
+        let salon = || self.salon(IdSalon(id)).map(|s| Ecran::Texte(s.id));
+        prive.map(|c| Ecran::Prive(c.avec)).or_else(salon)
     }
 
     fn retirer_bulle(&mut self, cle: &str) {
@@ -456,7 +507,7 @@ impl Etat {
 pub(crate) mod essais {
     use std::cell::RefCell;
 
-    use media_api::{ErreurMedia, RecepteurTouches, Resultat};
+    use media_api::{ErreurMedia, RecepteurClics, RecepteurTouches, Resultat};
 
     use super::*;
 
@@ -467,6 +518,7 @@ pub(crate) mod essais {
         pub recepteur: Option<RecepteurTouches>,
         /// Clé, titre et corps.
         pub bulles: Vec<[String; 3]>,
+        pub clics: Option<RecepteurClics>,
     }
 
     thread_local! {
@@ -489,6 +541,9 @@ pub(crate) mod essais {
     }
 
     impl Notifications for Faux {
+        fn sur_clic(&mut self, recepteur: RecepteurClics) {
+            BUREAU.with_borrow_mut(|b| b.clics = Some(recepteur));
+        }
         fn afficher(&mut self, n: Notification) -> Resultat<()> {
             self.retirer(&n.cle);
             BUREAU.with_borrow_mut(|b| b.bulles.push([n.cle, n.titre, n.corps]));
@@ -514,6 +569,11 @@ pub(crate) mod essais {
             return capture_linux::raccourcis();
         }
         Box::new(Faux)
+    }
+
+    pub fn cliquer(cle: &str) {
+        let clic = Clic { cle: cle.into(), jeton: None };
+        BUREAU.with_borrow_mut(|b| b.clics.as_mut().unwrap()(clic));
     }
 
     pub fn toucher(id: &str, etat: EtatTouche) {

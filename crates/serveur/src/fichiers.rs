@@ -20,7 +20,10 @@ use futures_util::{Stream, StreamExt};
 use image::{
     ImageDecoder, ImageFormat, ImageReader, codecs::webp::WebPDecoder, imageops::FilterType,
 };
-use protocole::{CodeErreur, IdFichier, PieceJointe, limites::PIECE_JOINTE_MAX_OCTETS};
+use protocole::{
+    CodeErreur, IdFichier, PieceJointe,
+    limites::{AUTOCOLLANT_COTE_MAX, AUTOCOLLANT_MAX_OCTETS, PIECE_JOINTE_MAX_OCTETS},
+};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -88,6 +91,8 @@ pub enum Usage {
     PieceJointe,
     /// Une image fixe, recoupée en carré.
     Photo,
+    /// Une petite image, animée si c'est un GIF.
+    Autocollant,
     /// Un son découpé, ramené au volume commun et réécrit en Opus.
     Son {
         debut_ms: u32,
@@ -111,6 +116,10 @@ fn controler(chemin: &Chemin, usage: Usage) -> anyhow::Result<Result<Controle, &
     let (mut taille, mut duree_ms) = (None, None);
     if usage == Usage::Photo && !matches!(type_mime, "image/png" | "image/jpeg" | "image/webp") {
         return Ok(Err("Choisis une image fixe : JPEG, PNG ou WebP."));
+    }
+    if usage == Usage::Autocollant && !matches!(type_mime, "image/png" | "image/gif" | "image/webp")
+    {
+        return Ok(Err("Un autocollant est un PNG, un WebP ou un GIF."));
     }
     if let Usage::Son { debut_ms, fin_ms } = usage {
         let connu = ["audio/mpeg", "audio/wav", "audio/ogg", "audio/flac"].contains(&type_mime);
@@ -139,6 +148,11 @@ fn controler(chemin: &Chemin, usage: Usage) -> anyhow::Result<Result<Controle, &
             _ => reecrire_image(chemin, &sortie.0, type_mime, usage),
         };
         match resultat {
+            Ok((_, (largeur, hauteur)))
+                if usage == Usage::Autocollant && largeur.max(hauteur) > AUTOCOLLANT_COTE_MAX =>
+            {
+                return Ok(Err("Un autocollant fait 512 pixels de côté au plus."));
+            }
             Ok((nouveau, dimensions)) => (type_mime, taille) = (nouveau, Some(dimensions)),
             Err(erreur) => {
                 tracing::info!("image refusée : {erreur:#}");
@@ -280,14 +294,18 @@ pub async fn recevoir<E>(
     }
     let recu = Temporaire(dossier.join(format!("envoi-{}.tmp", hexa(&alea::<16>()?))));
     let mut fichier = tokio::fs::File::create_new(&recu.0).await?;
+    let (max, trop_gros) = match usage {
+        Usage::Autocollant => (AUTOCOLLANT_MAX_OCTETS, "Un autocollant pèse 1 Mo au plus."),
+        _ => (PIECE_JOINTE_MAX_OCTETS, "Fichier trop gros : 25 Mo au plus."),
+    };
     let mut octets = 0;
     while let Some(morceau) = flux.next().await {
         let Ok(morceau) = morceau else {
             return refus(CodeErreur::Invalide, "L'envoi a été coupé. Réessaie.");
         };
         octets += morceau.len() as u64;
-        if octets > PIECE_JOINTE_MAX_OCTETS {
-            return refus(CodeErreur::TropGros, "Fichier trop gros : 25 Mo au plus.");
+        if octets > max {
+            return refus(CodeErreur::TropGros, trop_gros);
         }
         fichier.write_all(&morceau).await?;
     }
@@ -374,8 +392,9 @@ pub async fn ranger(
 }
 
 pub async fn lire(State(etat): App, moi: Moi, Path(empreinte): Path<String>) -> Resultat<Response> {
-    // Ce que la personne a envoyé, ce qui est joint dans un salon qu'elle lit, l'image ou un son
-    // d'un de ses serveurs, la photo d'une personne dont elle voit le profil. L'empreinte vient de la base : jamais un chemin choisi par le client.
+    // Ce que la personne a envoyé, ce qui est joint ou collé dans un salon qu'elle lit, l'image, un
+    // son ou un autocollant d'un de ses serveurs, la photo d'une personne dont elle voit le profil.
+    // L'empreinte vient de la base : jamais un chemin choisi par le client.
     let fichier: Option<(String, String, i64)> = sqlx::query_as(
         "SELECT empreinte, type_mime, octets FROM fichiers WHERE empreinte = ?1 AND (
             EXISTS (SELECT 1 FROM envois WHERE fichier = ?1 AND utilisateur = ?2)
@@ -385,6 +404,10 @@ pub async fn lire(State(etat): App, moi: Moi, Path(empreinte): Path<String>) -> 
                 WHERE s.fichier = ?1 AND m.utilisateur = ?2)
             OR EXISTS (SELECT 1 FROM sons s JOIN membres m ON m.serveur = s.serveur
                 WHERE s.fichier = ?1 AND m.utilisateur = ?2)
+            OR EXISTS (SELECT 1 FROM autocollants s JOIN membres m ON m.serveur = s.serveur
+                WHERE s.fichier = ?1 AND m.utilisateur = ?2)
+            OR EXISTS (SELECT 1 FROM messages m JOIN acces a ON a.salon = m.salon
+                WHERE m.autocollant_fichier = ?1 AND a.utilisateur = ?2)
             OR EXISTS (SELECT 1 FROM utilisateurs u JOIN connus c ON c.autre = u.id
                 WHERE u.photo = ?1 AND c.moi = ?2))",
     )
@@ -432,6 +455,10 @@ pub async fn nettoyer(etat: &Etat) -> Resultat<()> {
         "DELETE FROM fichiers WHERE empreinte NOT IN (SELECT fichier FROM pieces_jointes)
          AND empreinte NOT IN (SELECT fichier FROM serveurs WHERE fichier IS NOT NULL)
          AND empreinte NOT IN (SELECT fichier FROM sons)
+         AND empreinte NOT IN (SELECT fichier FROM autocollants)
+         AND empreinte NOT IN (
+            SELECT autocollant_fichier FROM messages WHERE autocollant_fichier IS NOT NULL
+         )
          AND empreinte NOT IN (SELECT photo FROM utilisateurs WHERE photo IS NOT NULL)
          AND empreinte NOT IN (SELECT fichier FROM envois WHERE envoye_le > ?)",
     )

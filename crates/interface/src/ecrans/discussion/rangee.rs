@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{AnyElement, Context, ImageSource, SharedString, Window, div, prelude::*, px};
-use protocole::IdMessage;
+use gpui_kit::{AnyElement, App, Context, ImageSource, SharedString, Window, div, prelude::*, px};
+use protocole::{IdMessage, Role};
 
 use super::{
     Discussion, Fenetre, exemple,
@@ -15,6 +15,9 @@ use crate::{
     jetons::{self, e},
     theme::{contour, couleurs},
 };
+
+/// Grand côté d'un autocollant dans le fil.
+const AUTOCOLLANT: f32 = 160.;
 
 impl Discussion {
     pub(super) fn rangee(
@@ -98,6 +101,18 @@ impl Discussion {
         let mut fichiers = Vec::new();
         for (i, piece) in message.pieces.iter().enumerate() {
             let piece = piece.clone();
+            if piece.genre == Genre::Autocollant {
+                let grand = piece.largeur.max(piece.hauteur).max(1) as f32;
+                let echelle = (AUTOCOLLANT / grand).min(1.);
+                let taille =
+                    [piece.largeur, piece.hauteur].map(|c| (c as f32 * echelle).ceil() as u32);
+                let cote = taille[0].min(taille[1]) as f32 * window.scale_factor();
+                let image = self.depot.update(cx, |d, cx| d.joint(&piece, cote as u32, cx));
+                let (nom, taille) = (format!("Autocollant {}", piece.nom).into(), taille.into());
+                ligne = ligne.piece(composants::Piece::Autocollant { image, nom, taille });
+                visuels.push(piece);
+                continue;
+            }
             let (largeur, hauteur) = fil::ajuster(piece.largeur, piece.hauteur, place);
             let cote = largeur.min(hauteur) as f32 * window.scale_factor();
             let source = match self.depot.update(cx, |d, cx| d.joint(&piece, cote as u32, cx)) {
@@ -182,6 +197,7 @@ impl Discussion {
             || focus.contains_focused(window, cx);
         let actions =
             (montrer && id > 0).then(|| self.actions(id, auteur == moi, message.epingle, cx));
+        let nom_lu = format!("Message de {}", self.etat.read(cx).nom(auteur));
         let jour = message.jour();
         let jour = (jour_avant.as_ref() != Some(&jour)).then(|| SeparateurDate::new(jour));
         let dernier = rang + 1 == self.ids.len();
@@ -196,6 +212,8 @@ impl Discussion {
             .child(
                 div()
                     .id(("rangee", id as usize))
+                    .role(gpui_kit::Role::ListItem)
+                    .aria_label(nom_lu)
                     .relative()
                     .flex()
                     .flex_col()
@@ -368,15 +386,10 @@ impl Discussion {
             .when(mien, |d| {
                 d.child(bouton("modifier", "pencil-simple", "Modifier", Self::modifier))
             })
-            .child(
-                bouton(
-                    "epingler",
-                    "push-pin",
-                    if epingle { "Désépingler" } else { "Épingler" },
-                    |vue, id, _, cx| vue.epingler(id, cx),
-                )
-                .indisponible(self.etat.read(cx).client.is_some()),
-            )
+            .when(self.tient_les_epingles(cx), |d| {
+                let nom = if epingle { "Désépingler" } else { "Épingler" };
+                d.child(bouton("epingler", "push-pin", nom, |vue, id, _, cx| vue.epingler(id, cx)))
+            })
             .when(mien, |d| {
                 d.child(bouton("supprimer", "trash", "Supprimer", |vue, id, window, cx| {
                     vue.ouvrir_fenetre(Fenetre::Supprimer(id), window, cx);
@@ -430,8 +443,23 @@ impl Discussion {
         cx.notify();
     }
 
+    /// L'administration du serveur. Une conversation privée n'a pas d'épinglés.
+    pub(super) fn tient_les_epingles(&self, cx: &App) -> bool {
+        let etat = self.etat.read(cx);
+        let serveur = etat.salon(self.salon).map(|s| s.serveur);
+        etat.client.is_none()
+            || serveur.is_some_and(|s| etat.role(s, etat.moi) >= Some(Role::Administrateur))
+    }
+
     fn epingler(&mut self, id: i64, cx: &mut Context<Self>) {
         let salon = self.salon;
+        if let Some(client) = self.etat.read(cx).client.clone() {
+            let epingle = self.depot.update(cx, |d, _| d.message(salon, id).map(|m| m.epingle));
+            if let Some(epingle) = epingle {
+                self.demander(client.epingler(IdMessage(id), !epingle), cx);
+            }
+            return;
+        }
         self.depot.update(cx, |d, cx| {
             if let Some(m) = d.message(salon, id) {
                 m.epingle = !m.epingle;

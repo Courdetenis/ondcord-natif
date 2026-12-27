@@ -104,6 +104,7 @@ impl RenderOnce for Bouton {
         };
         let halo = c.focus();
         Button::new(self.id)
+            .accessibility_label(self.texte.clone())
             .disabled(self.desactive)
             .flex()
             .flex_none()

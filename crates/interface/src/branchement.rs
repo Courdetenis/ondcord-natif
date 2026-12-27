@@ -281,6 +281,7 @@ impl Etat {
         self.membres = complet.membres;
         self.salons = complet.salons;
         self.sons = complet.sons;
+        self.autocollants = complet.autocollants;
         self.conversations = complet.conversations;
         self.non_lus = complet
             .lectures
@@ -354,6 +355,12 @@ impl Etat {
             }
             C::SonChange { son } => self.ajouter_son(son),
             C::SonSupprime { son, .. } => self.sons.retain(|s| s.id != son),
+            C::AutocollantChange { autocollant } => {
+                poser(&mut self.autocollants, autocollant, |a| a.id);
+            }
+            C::AutocollantSupprime { autocollant, .. } => {
+                self.autocollants.retain(|a| a.id != autocollant);
+            }
             // Traités par `appliquer`.
             C::MessageCree { .. }
             | C::MessageModifie { .. }
@@ -405,6 +412,7 @@ impl Etat {
         self.membres.retain(|m| m.serveur != id);
         self.salons.retain(|s| s.serveur != id);
         self.sons.retain(|s| s.serveur != id);
+        self.autocollants.retain(|a| a.serveur != id);
     }
 
     /// Une personne n'est que dans un salon vocal à la fois.
@@ -536,9 +544,11 @@ mod tests {
             reponse_a: None,
             pieces_jointes: Vec::new(),
             gif: None,
+            autocollant: None,
             reactions: Vec::new(),
             envoye_le: 1,
             modifie_le: None,
+            epingle: false,
             cle: format!("c{id}"),
         }
     }
@@ -559,6 +569,7 @@ mod tests {
             conversations: Vec::new(),
             lectures: Vec::new(),
             sons: Vec::new(),
+            autocollants: Vec::new(),
             vocaux: Vec::new(),
         }
     }
@@ -774,7 +785,10 @@ mod tests {
 
     #[gpui_kit::test]
     fn notifie_seulement_ce_que_je_ne_vois_pas(cx: &mut TestAppContext) {
-        use crate::{bureau::essais::BUREAU, preferences::modifier};
+        use crate::{
+            bureau::essais::{BUREAU, cliquer},
+            preferences::modifier,
+        };
         let etat = rempli(complet(), cx);
         let faux = crate::faux_serveur::FauxServeur::connecte(personne(MOI, "Moi"), |_, _| {
             crate::faux_serveur::refuser(protocole::CodeErreur::Introuvable, "Rien ici.")
@@ -829,6 +843,21 @@ mod tests {
         });
         suivre(&etat, ContenuEvenement::VocalRejoint { presence: presence(ZOE, VOCAL) }, cx);
         assert_eq!(bulles()[2][1], "Zoé est en vocal");
+
+        // Un clic mène au salon, à la conversation ou au vocal, et ferme ce qui les cacherait.
+        etat.update(cx, |e, cx| e.ouvrir(Superposition::CreerSalon, cx));
+        for (cle, ecran) in [
+            ("salon-11", Ecran::Texte(CLIPS)),
+            ("salon-30", Ecran::Prive(ZOE)),
+            ("vocal-2", Ecran::Vocal(VOCAL)),
+            ("salon-99", Ecran::Vocal(VOCAL)),
+        ] {
+            cliquer(cle);
+            cx.run_until_parked();
+            let ici = etat.read_with(cx, |e, _| (e.ecran, e.superposition));
+            assert_eq!(ici, (ecran, None), "{cle}");
+        }
+        assert_eq!(bulles().len(), 1, "suivies, elles disparaissent");
         etat.update(cx, |e, cx| e.oublier(None, cx));
         assert!(bulles().is_empty());
     }

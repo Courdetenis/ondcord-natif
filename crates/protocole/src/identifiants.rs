@@ -17,6 +17,7 @@ identifiant!(
     /// Croissant : trier par identifiant revient à trier par date.
     IdMessage,
     IdSon,
+    IdAutocollant,
 );
 
 /// Empreinte SHA-256 du contenu, en hexadécimal. Sert aussi de nom de fichier sur le serveur.

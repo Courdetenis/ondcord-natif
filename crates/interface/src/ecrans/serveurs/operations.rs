@@ -11,7 +11,7 @@ use client_reseau::{Client, Echec};
 use gpui_kit::{ImageSource, RenderImage};
 use protocole::{
     Ambiance, Decor, GenreSalon, IdSalon, IdServeur, ImageServeur, Membre, Role, Salon, Serveur,
-    limites::PIECE_JOINTE_MAX_OCTETS,
+    limites::{AUTOCOLLANT_MAX_OCTETS, PIECE_JOINTE_MAX_OCTETS},
 };
 
 use crate::{
@@ -142,6 +142,22 @@ fn est_un_son(octets: &[u8]) -> bool {
 }
 
 /// Lit un fichier choisi, sans dépasser la taille d'une pièce jointe. Hors du fil d'affichage.
+/// Le nom du fichier, qui devient celui de l'autocollant.
+pub(crate) fn nom_autocollant(chemin: &Path) -> String {
+    let nom = chemin.file_stem().unwrap_or_default().to_string_lossy();
+    let nom: String = nom.trim().chars().filter(|c| !c.is_control()).take(NOM_MAX).collect();
+    if nom.is_empty() { "Autocollant".into() } else { nom }
+}
+
+/// Le serveur vérifie l'image ; ceci évite d'envoyer 25 Mo pour rien.
+pub(crate) fn lire_autocollant(chemin: &Path) -> Result<Vec<u8>, &'static str> {
+    let octets = lire(chemin)?;
+    if octets.len() as u64 > AUTOCOLLANT_MAX_OCTETS {
+        return Err("Un autocollant pèse 1 Mo au plus. Choisis une image plus petite.");
+    }
+    Ok(octets)
+}
+
 fn lire(chemin: &Path) -> Result<Vec<u8>, &'static str> {
     let illisible = "Impossible de lire ce fichier. Choisis-en un autre.";
     let infos = fs::metadata(chemin).map_err(|_| illisible)?;

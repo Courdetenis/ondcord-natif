@@ -29,17 +29,20 @@ use protocole::{
 };
 
 use self::{
-    fil::{Charge, Envoi, Genre, Joint, Piece},
+    fil::{Charge, Envoi, Genre, Joint},
     panneaux::{Droite, Fenetre, Panneau},
 };
 pub(crate) use self::{
-    fil::{Depot, cle, extrait},
+    fil::{Depot, Piece, cle, extrait},
     panneaux::{actions, annonce},
 };
 use crate::{
     branchement::{attendre, marquer_lu},
     composants::*,
-    ecrans::Scene,
+    ecrans::{
+        Scene,
+        serveurs::{lire_autocollant, nom_autocollant},
+    },
     etat::{Ecran, Etat},
     exemple::GENERAL,
     theme::couleurs,
@@ -224,6 +227,7 @@ impl Discussion {
         if self.etat.read(cx).client.is_some() {
             let (salon, moi) = (self.salon, self.etat.read(cx).moi);
             self.depot.update(cx, |d, cx| d.preparer(salon, moi, cx));
+            self.accorder_epingles(cx);
             let noms = {
                 let etat = self.etat.read(cx);
                 self.depot.read(cx).ecrivent(salon).map(|qui| etat.nom(qui)).collect()
@@ -536,9 +540,39 @@ impl Discussion {
         cx.notify();
     }
 
+    /// L'événement du serveur le fera apparaître dans le panneau.
+    fn ajouter_autocollant(&mut self, chemin: PathBuf, cx: &mut Context<Self>) {
+        let etat = self.etat.read(cx);
+        let Some(client) = etat.client.clone() else { return };
+        let Some(serveur) = etat.salon(self.salon).map(|s| s.serveur) else { return };
+        self.erreur = None;
+        self.panneau = Some(Panneau::Autocollant);
+        cx.spawn(async move |vue, cx| {
+            let nom = nom_autocollant(&chemin);
+            let lu = cx.background_executor().spawn(async move { lire_autocollant(&chemin) }).await;
+            let ajoute = match lu {
+                Ok(image) => client
+                    .ajouter_autocollant(serveur, &nom, image)
+                    .await
+                    .map_err(|echec| echec.message.into()),
+                Err(raison) => Err(SharedString::from(raison)),
+            };
+            // Changer de salon n'annule pas l'ajout.
+            let _ = vue.update(cx, |vue, cx| {
+                vue.erreur = ajoute.err();
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn choisis(&mut self, pour: Panneau, chemins: &[PathBuf], cx: &mut Context<Self>) {
         match (pour, chemins.first().map(|c| Piece::depuis(c.clone()))) {
             (Panneau::Plus, _) => self.joindre(chemins, cx),
+            (Panneau::Autocollant, Some(_)) if self.etat.read(cx).client.is_some() => {
+                self.ajouter_autocollant(chemins[0].clone(), cx);
+            }
             (Panneau::Autocollant, Some(Ok(mut piece))) if piece.genre == Genre::Image => {
                 piece.genre = Genre::Autocollant;
                 (piece.largeur, piece.hauteur) = (160, 160);
@@ -640,7 +674,27 @@ impl Discussion {
         if !ouvert && droite == Droite::Recherche {
             window.focus(&self.recherche.focus_handle(cx), cx);
         }
+        if !ouvert && droite == Droite::Epingles {
+            // Un échec se réessaie en rouvrant.
+            let salon = self.salon;
+            self.depot.update(cx, |d, _| {
+                if d.epingles.get(&salon).is_some_and(|e| matches!(e.recus, Some(Err(_)))) {
+                    d.epingles.remove(&salon);
+                }
+            });
+            self.accorder_epingles(cx);
+        }
         cx.notify();
+    }
+
+    /// Demande la liste ouverte si elle manque, aussi après une resynchronisation.
+    fn accorder_epingles(&mut self, cx: &mut Context<Self>) {
+        let (salon, moi) = (self.salon, self.etat.read(cx).moi);
+        if self.droite == Some(Droite::Epingles)
+            && !self.depot.read(cx).epingles.contains_key(&salon)
+        {
+            self.depot.update(cx, |d, cx| d.lire_epingles(salon, moi, cx));
+        }
     }
 
     fn aller_au_message(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -669,10 +723,7 @@ impl Discussion {
             )
         };
         EnTete::new(Some("hash"), self.nom.clone())
-            .child(
-                bouton(Droite::Epingles, "push-pin", "Messages épinglés")
-                    .indisponible(self.etat.read(cx).client.is_some()),
-            )
+            .child(bouton(Droite::Epingles, "push-pin", "Messages épinglés"))
             .child(bouton(Droite::Recherche, "magnifying-glass", "Rechercher"))
             .child(bouton(Droite::Membres, "users-three", "Membres"))
     }

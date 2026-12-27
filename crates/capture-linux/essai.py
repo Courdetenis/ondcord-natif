@@ -2,8 +2,8 @@
 """Faux bureau pour essai.sh : répond au vrai xdg-desktop-portal à la place de la personne.
 
 `$XDG_RUNTIME_DIR/bureau` dit quoi répondre : « NŒUD GENRE » (1 écran, 2 fenêtre) ou « annuler ».
-« fermer » arrête la session en cours, « Activated ID » et « Deactivated ID » jouent une touche ;
-ces ordres-là sont effacés une fois faits. Les raccourcis demandés sont écrits dans `raccourcis`.
+« fermer » arrête la session en cours, « Activated ID » et « Deactivated ID » jouent une touche,
+« cliquer NUMÉRO » clique sur une notification ; ces ordres-là sont effacés une fois faits. Les raccourcis demandés sont écrits dans `raccourcis`.
 """
 import os
 
@@ -130,12 +130,24 @@ class Bulles(dbus.service.Object):
     def CloseNotification(self, numero):
         self.noter("ferme", numero)
 
+    @dbus.service.signal(NOM, signature="us")
+    def ActivationToken(self, numero, jeton):
+        pass
+
+    @dbus.service.signal(NOM, signature="us")
+    def ActionInvoked(self, numero, action):
+        pass
+
 
 def surveiller():
     mots = ordre().split()
     if mots and mots[0] in ("Activated", "Deactivated"):
         os.remove(BUREAU)
         getattr(portail, mots[0])(Portail.chemin, mots[1], dbus.UInt64(0), dbus.Dictionary({}, signature="sv"))
+    elif mots and mots[0] == "cliquer":
+        os.remove(BUREAU)
+        bulles.ActivationToken(dbus.UInt32(mots[1]), "jeton-d-essai")
+        bulles.ActionInvoked(dbus.UInt32(mots[1]), "default")
     elif mots == ["fermer"] and Portail.session:
         os.remove(BUREAU)
         Portail.session.Closed()
@@ -148,6 +160,6 @@ bus = dbus.SessionBus()
 nom = dbus.service.BusName(IMPL + "desktop.essai", bus)
 portail = Portail(bus, "/org/freedesktop/portal/desktop")
 nom_bulles = dbus.service.BusName(Bulles.NOM, bus)
-Bulles(bus, "/org/freedesktop/Notifications")
+bulles = Bulles(bus, "/org/freedesktop/Notifications")
 GLib.timeout_add(50, surveiller)
 GLib.MainLoop().run()

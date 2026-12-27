@@ -510,10 +510,12 @@ impl Soundboard {
         let etat = self.etat.read(cx);
         let reel = etat.client.is_some();
         // Avec un serveur : ni renommer, ni changer l'icône, il n'a pas de quoi.
-        let retirer = !reel || etat.sons.iter().any(|s| s.id.0 == id && etat.peut_retirer(s));
+        let retirer = !reel
+            || etat.sons.iter().any(|s| s.id.0 == id && etat.peut_retirer(s.serveur, s.ajoute_par));
         let ligne = |cle: &'static str, texte: &'static str, dessin, couleur, supprimer| {
             let vue = cx.entity();
             Button::new(cle)
+                .accessibility_label(texte)
                 .justify_start()
                 .gap(e(2.5))
                 .h(jetons::CONTROLE)
