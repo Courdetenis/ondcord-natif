@@ -419,7 +419,7 @@ fn entrees_son(
         })
         .coche(parler);
         if let Some(touche) = touche {
-            ligne = ligne.raccourci(touche);
+            ligne = ligne.raccourci(crate::bureau::lisible(&touche));
         }
         entrees.push(ligne);
         entrees.push(Entree::action("Tester mon micro", reglages()).icone("waveform"));

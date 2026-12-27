@@ -27,7 +27,7 @@ pub struct Scene {
     pub clair: bool,
     /// Choisit l'écran et prépare l'état commun.
     pub preparer: fn(&mut Etat, &mut Context<Etat>),
-    /// Clics successifs, en points dans une fenêtre de 1440 × 900.
+    /// Clics successifs, en points dans une fenêtre de 1440 × 900. Un x négatif : clic droit.
     pub clics: &'static [(f32, f32)],
 }
 

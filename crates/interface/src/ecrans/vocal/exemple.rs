@@ -109,6 +109,21 @@ pub(super) fn partages(etat: &mut Etat, cx: &mut Context<Etat>) {
     }
 }
 
+pub(super) fn appel_entrant(etat: &mut Etat, cx: &mut Context<Etat>) {
+    etat.aller(crate::etat::Ecran::Prive(NONO), cx);
+    etat.appel_entrant(protocole::IdSalon(-9), ZELIE, cx);
+}
+
+pub(super) fn appel_sonne(etat: &mut Etat, cx: &mut Context<Etat>) {
+    etat.aller(crate::etat::Ecran::Prive(ZELIE), cx);
+    etat.appeler_ami(ZELIE, cx);
+}
+
+pub(super) fn appel_refuse(etat: &mut Etat, cx: &mut Context<Etat>) {
+    appel_sonne(etat, cx);
+    etat.appel_refuse(protocole::IdSalon(-ZELIE.0), cx);
+}
+
 /// Les appareils des menus du micro et du casque, sans toucher à ceux de la machine.
 pub(super) fn appareils(sortie: bool) -> Vec<media_api::Peripherique> {
     let noms = match sortie {

@@ -340,9 +340,13 @@ impl Vocal {
             .overflow_hidden()
             .child(contenu)
             .children(carte.map(|carte| centre().absolute().top_0().left_0().child(carte)))
-            .children(inviter.map(|b| b.into_any_element()).into_iter().chain(direct).take(1).map(
-                |b| div().absolute().top(e(4.)).left_0().w_full().flex().justify_center().child(b),
-            ))
+            .children(inviter.map(|b| {
+                div().absolute().top(e(4.)).left_0().w_full().flex().justify_center().child(b)
+            }))
+            // Juste au-dessus de la barre d'appel : en haut, elle cacherait les noms.
+            .children(direct.map(|b| {
+                div().absolute().bottom(e(19.)).left_0().w_full().flex().justify_center().child(b)
+            }))
             .children(barre.map(|b| {
                 div().absolute().bottom(e(4.)).left_0().w_full().flex().justify_center().child(b)
             }))
@@ -461,7 +465,8 @@ impl Render for Vocal {
 pub fn scenes() -> Vec<Scene> {
     let scene = |nom, clair, preparer, clics| Scene { nom, clair, preparer, clics };
     // Segment « Grille » de l'en-tête, puis bouton de discussion.
-    const TOUS: &[(f32, f32)] = &[(826., 115.)];
+    const CLAIR: &[(f32, f32)] = &[(1285., 62.), (-880., 200.)];
+    const TOUS: &[(f32, f32)] = &[(1035., 798.)];
     const GRILLE: &[(f32, f32)] = &[(1285., 62.)];
     const MENU: &[(f32, f32)] = &[(1285., 62.), (880., 200.)];
     const DISCUSSION: &[(f32, f32)] = &[(1361., 62.)];
@@ -480,6 +485,13 @@ pub fn scenes() -> Vec<Scene> {
         scene("vocal-perdue", false, exemple::perdue, &[]),
         scene("vocal-discussion", false, exemple::canape, DISCUSSION),
         scene("vocal-sourd", false, exemple::sourd, &[]),
-        scene("vocal-partages", false, exemple::partages, TOUS),
+        scene("31-partages", false, exemple::partages, TOUS),
+        scene("31-partages-clair", true, exemple::partages, TOUS),
+        scene("29-menu-micro", false, exemple::canape, &[(-753., 562.)]),
+        scene("29-menu-casque", false, exemple::canape, &[(-801., 562.)]),
+        scene("30-menu-personne-clair", true, exemple::canape, CLAIR),
+        scene("appel-entrant", false, exemple::appel_entrant, &[]),
+        scene("appel-sonne", false, exemple::appel_sonne, &[]),
+        scene("appel-refuse-clair", true, exemple::appel_refuse, &[]),
     ]
 }

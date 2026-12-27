@@ -7,8 +7,8 @@
 use std::{path::PathBuf, time::Duration};
 
 use gpui_kit::{
-    HeadlessAppContext, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, base::Root,
-    point, prelude::*, px, size,
+    HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
+    base::Root, point, prelude::*, px, size,
 };
 use interface::{Ressources, application::Application, ecrans, theme};
 use protocole::Ambiance;
@@ -64,16 +64,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dessiner(&mut cx, 5)?;
         let mut reste = scene.clics.len();
         for (x, y) in scene.clics {
-            let position = point(px(*x), px(*y));
+            // Un x négatif : clic droit.
+            let button = if *x < 0. { MouseButton::Right } else { MouseButton::Left };
+            let position = point(px(x.abs()), px(*y));
             cx.update_window(fenetre, |_, window, cx| {
                 let evenements = [
                     PlatformInput::MouseMove(MouseMoveEvent { position, ..Default::default() }),
                     PlatformInput::MouseDown(MouseDownEvent {
+                        button,
                         position,
                         click_count: 1,
                         ..Default::default()
                     }),
                     PlatformInput::MouseUp(MouseUpEvent {
+                        button,
                         position,
                         click_count: 1,
                         ..Default::default()
