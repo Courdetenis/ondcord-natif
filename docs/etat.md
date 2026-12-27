@@ -10,12 +10,14 @@ Mis à jour le 27 décembre 2026. L'historique des sessions précédentes est da
 - **Design de l'application : construit en entier avant la partie technique**, à la demande d'Alexis. Les 20 maquettes et les écrans sans maquette existent dans `crates/interface/src/ecrans/`.
 - **Application branchée au vrai serveur** le 27 décembre 2026 : comptes, serveurs, salons écrits et vocaux, invitations, messages, fichiers, amis, vocal. Voir [branchement.md](branchement.md). Essayée ici de bout en bout en local ; **NAS réel, vrais micros et Windows 11 à essayer par Alexis**.
 - **Les sept fonctions du 27 décembre 2026 sont dans `main`** : partage d'écran, webcam, soundboard, touche pour parler, notifications, photo de profil, GIF. Contrats dans [media-branchement.md](media-branchement.md). Essayées avec mires, faux bureau et fausse caméra ; **vrai matériel à essayer par Alexis**.
-  - Les défauts des deux relectures sont corrigés. Parcours réel complet, sept fonctions comprises : `crates/interface/essai-reel.sh <binaire ondcord-serveur> [partie…]`, 8 parties sur 8.
+  - **Ajoutés ensuite dans `main`** : autocollants par serveur, messages épinglés, clic sur une notification, parcours au clavier et noms pour les lecteurs d'écran. Parcours réel : 10 parties. Les paquets de `06ff16f` ne les ont pas ; les migrations 0005 et 0006 s'appliquent au démarrage du serveur.
+  - Clavier, il reste : un lien dans un message ne s'ouvre qu'à la souris ; Tab passe par chaque message avant le champ d'écriture. Focus visible et vrai lecteur d'écran jamais vérifiés.
+  - Les défauts des deux relectures sont corrigés. Parcours réel complet, sept fonctions comprises : `crates/interface/essai-reel.sh <binaire ondcord-serveur> [partie…]`.
   - Paquets : NAS par `outils/paquet-nas.sh` (soundboard essayée dans la vraie image) ; Linux et Windows par la CI de `main`, artefacts `ondcord-linux`, `ondcord-windows-installeur` et `ondcord-windows`, avec le son des partages en stéréo. À déposer dans `essais/`.
   - Reste de la phase 3 : performances (mémoire au-dessus de l'objectif en regardant un partage), accessibilité et clavier, mise à jour intégrée, Flatpak.
   - À trancher par Alexis : la vidéo s'arrête quand OndCord n'est pas la fenêtre active, donc pas de partage regardé sur un second écran pendant un jeu.
   - À trancher par Alexis : l'icône de l'application (onde sur fond rose), et F8 au lieu de « Verr. maj » pour la touche pour parler, que Windows ne sait pas réserver.
-- **Pas encore disponible** dans l'application : décors d'Apparence, autocollants, messages épinglés, appels privés, discussion du salon vocal, clic sur une notification.
+- **Pas encore disponible** dans l'application : décors d'Apparence, appels privés, discussion du salon vocal.
 
 ## L'application
 
@@ -70,7 +72,7 @@ Ryzen 7 5700X, RTX 3060 Ti. CPU en part de la machine entière.
 
 - En « Casque », l'anti-écho standard hache 27 % de la voix quand deux personnes parlent en même temps (simulation). À juger à l'oreille.
 - WebRTC charge le décodeur NVIDIA sans vidéo : environ 75 Mio de trop pendant un appel.
-- Protocole sans route pour : ajouter un ami à un serveur existant, messages épinglés, autocollants de serveur, appels privés, transfert de propriété côté écran.
+- Protocole sans route pour : ajouter un ami à un serveur existant, appels privés, transfert de propriété côté écran.
 - Aucune commande ne supprime un compte ; 50 comptes au plus.
 - Cache local en clair sur le disque, sans limite de taille.
 
