@@ -135,7 +135,13 @@ Le correctif de GPUI reste dans son banc : l'essai sur Windows 11 n'est pas fait
 
 ## GIF
 
-Le service est KLIPY : clé gratuite de 100 recherches par heure, sans publicité obligatoire. Tenor est fermé depuis juin 2026 ; GIPHY interdit de passer par un serveur. Le champ de recherche affiche « Rechercher sur KLIPY », mention exigée. Seul le NAS parle à KLIPY : il ne voit ni les pseudos ni les adresses des personnes. Clé dans `KLIPY_CLE` du `.env`, facultative ; sans elle, `pas_disponible`.
+Le service est KLIPY. Tenor est fermé depuis juin 2026. Les règles de KLIPY (https://docs.klipy.com/integration-requirements) imposent que les demandes partent de l'application et interdisent de relayer, copier ou garder ses GIF. Donc :
+
+- le serveur garde la clé (`KLIPY_CLE` du `.env`, facultative) et la donne aux personnes connectées par `GET /gifs/cle`, sinon `pas_disponible` ;
+- `client-reseau` interroge KLIPY et charge les images, en mémoire seulement ;
+- un message porte `gif: Option<Gif>` avec les adresses de KLIPY. Le serveur n'accepte que `https://static*.klipy.com`, sinon un membre ferait charger n'importe quelle adresse aux autres ;
+- aucun pseudo ni identifiant n'est envoyé, mais KLIPY voit l'adresse IP ;
+- le champ affiche « Rechercher sur KLIPY », mention exigée.
 
 ## Sons
 
