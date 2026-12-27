@@ -1,6 +1,6 @@
 //! De vrais salons LiveKit, à lancer par `essai-video.sh`. La capture est une mire.
 
-use crate::factices::{IMMOBILE, LARGEUR, OUVERTES, PANNE, Panne};
+use crate::factices::{IMMOBILE, LARGEUR, LENTEUR, OUVERTES, PANNE, Panne};
 use crate::*;
 use livekit_token::{AccessToken, VideoGrants};
 use std::sync::atomic::Ordering::Relaxed;
@@ -291,6 +291,44 @@ fn encodeur_en_panne() {
         a.videos().arreter_partage();
         a.attendre(|s| *s == SignalVideo::PartageArrete(None));
     }
+    a.sortir();
+    b.sortir();
+}
+
+/// L'ancienne caméra finit d'être retirée avant que la nouvelle s'annonce, même sur un réseau lent.
+#[test]
+#[ignore = "demande essai-video.sh"]
+fn changer_de_camera() {
+    use SignalVideo::{WebcamArretee, WebcamDemarree};
+    let (mut a, b) = (Personne::entrer(1), Personne::entrer(2));
+    b.videos().regarder(1, GenreVideo::Webcam, true);
+    LENTEUR.store(500, Relaxed);
+    a.videos().webcam(Some(None));
+    a.attendre(|s| *s == WebcamDemarree);
+    for tour in 0..6 {
+        println!("tour {tour}");
+        a.videos().webcam(Some(None));
+        for attendu in [WebcamArretee(None), WebcamDemarree] {
+            a.attendre(|s| {
+                assert_eq!(*s, attendu);
+                true
+            });
+        }
+    }
+    // Trois changements sans attendre : la dernière caméra filme encore après le calme.
+    let mut allumee = true;
+    for _ in 0..3 {
+        a.videos().webcam(Some(None));
+    }
+    b.lire(1, GenreVideo::Webcam, 4);
+    while let Ok(signal) = a.signaux.try_recv() {
+        println!("    {signal:?}");
+        allumee = signal == WebcamDemarree;
+    }
+    assert!(allumee, "le dernier signal annonce la caméra éteinte");
+    assert_eq!(OUVERTES.load(Relaxed), 1);
+    assert!(b.lire(1, GenreVideo::Webcam, 2) > 25.0);
+    LENTEUR.store(0, Relaxed);
     a.sortir();
     b.sortir();
 }
