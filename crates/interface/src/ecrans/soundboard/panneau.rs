@@ -24,6 +24,7 @@ use super::{Banque, COULEURS, Chargement, ICONES, Son, accorder, ajout, banque, 
 use crate::{
     appel::{Phase, SonJoue},
     branchement::attendre_dans,
+    bureau::rang_du_son,
     composants::*,
     etat::{Etat, Superposition},
     exemple::KIWI,
@@ -67,15 +68,6 @@ struct Modification {
     _abonnement: Subscription,
 }
 
-/// Rang du pad visé par une touche, chiffres du haut d'un clavier AZERTY compris.
-fn rang(touche: &str) -> Option<usize> {
-    let azerty = ["&", "é", "\"", "'", "(", "-", "è", "_", "ç"];
-    match touche.parse::<usize>() {
-        Ok(n @ 1..=9) => Some(n - 1),
-        _ => azerty.iter().position(|t| *t == touche),
-    }
-}
-
 fn colonnes(largeur: Pixels) -> u16 {
     ((f32::from(largeur) + 8.) / (PAD_MIN + 8.)).floor().max(1.) as u16
 }
@@ -89,11 +81,13 @@ impl Soundboard {
         banque.update(cx, |b, _| b.volume = depart);
         let volume = cx.new(|_| SliderState::new().max(100.).default_value(depart));
         let modale = cx.new(|cx| EtatModale::new(cx));
-        let touches = cx.observe_keystrokes(|v, ev: &KeystrokeEvent, _, cx| {
+        let touches = cx.observe_keystrokes(move |v, ev: &KeystrokeEvent, _, cx| {
             let k = &ev.keystroke;
-            if k.modifiers.alt
+            // Avec un serveur, `bureau` s'en charge, que le panneau soit ouvert ou non.
+            if !reel
+                && k.modifiers.alt
                 && !k.modifiers.control
-                && let Some(n) = rang(&k.key)
+                && let Some(n) = rang_du_son(&k.key)
                 && let Some(id) = v.banque.read(cx).sons.get(n).map(|s| s.id)
             {
                 v.jouer(id, cx);
@@ -715,12 +709,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn colonnes_et_raccourcis() {
+    fn colonnes_selon_la_largeur() {
         assert_eq!(colonnes(px(1072.)), 8);
         assert_eq!(colonnes(px(592.)), 4);
         assert_eq!(colonnes(px(10.)), 1);
-        assert_eq!(rang("1"), Some(0));
-        assert_eq!(rang("ç"), Some(8));
-        assert_eq!(rang("0"), None);
     }
 }

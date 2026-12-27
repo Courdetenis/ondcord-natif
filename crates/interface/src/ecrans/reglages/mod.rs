@@ -133,7 +133,8 @@ pub struct Reglages {
     _releve: Option<Task<()>>,
 
     // Raccourcis
-    raccourcis: Vec<(&'static str, Option<SharedString>)>,
+    /// Dans l'ordre de [`crate::bureau::ACTIONS`].
+    raccourcis: [Option<String>; 5],
     /// Ligne en cours d'enregistrement, et l'écoute du clavier.
     enregistre: Option<(usize, Subscription)>,
     conflit: Option<SharedString>,
@@ -169,7 +170,7 @@ impl Reglages {
         let curseur = |valeur: f32, cx: &mut Context<Self>| {
             let s = cx.new(|_| SliderState::new().max(100.).step(1.).default_value(valeur));
             cx.observe(&s, |v: &mut Self, _, cx| {
-                v.garder_voix(cx);
+                v.garder(cx);
                 cx.notify();
             })
             .detach();
@@ -224,7 +225,7 @@ impl Reglages {
             volumes,
             enceintes: usize::from(!reel || gardees.enceintes),
             bruit: gardees.bruit.min(2),
-            ouverture: 0,
+            ouverture: usize::from(gardees.touche_parler),
             gain_auto: gardees.gain_automatique,
             test: !reel,
             lecture,
@@ -252,10 +253,10 @@ impl Reglages {
             releve: performances::Releve::default(),
             _releve: None,
             sans_voix: true,
-            raccourcis: exemple::RACCOURCIS
-                .iter()
-                .map(|(nom, touches)| (*nom, touches.map(SharedString::from)))
-                .collect(),
+            raccourcis: match reel {
+                true => gardees.raccourcis,
+                false => exemple::RACCOURCIS.map(|t| t.map(str::to_owned)),
+            },
             enregistre: None,
             conflit: None,
             notifier_messages: true,
@@ -369,28 +370,29 @@ impl Reglages {
         }
     }
 
-    /// Enregistre ce que la page « Voix et son » vient de changer et l'applique à l'appel.
-    fn garder_voix(&mut self, cx: &mut Context<Self>) {
+    /// Enregistre ce que la page vient de changer et l'applique à l'appel.
+    fn garder(&mut self, cx: &mut Context<Self>) {
         if !self.reel {
             return;
         }
-        // shortcut: les raccourcis globaux ne sont pas branchés, le micro s'ouvre à la voix.
-        self.ouverture = 0;
         let avant = preferences(cx);
         let [niveau, voix, sons, partages] =
             self.volumes.each_ref().map(|v| v.read(cx).value().end());
         let (enceintes, bruit, gain) = (self.enceintes == 1, self.bruit, self.gain_auto);
+        let (touche, raccourcis) = (self.ouverture == 1, self.raccourcis.clone());
         let camera_coupee = self.camera_coupee;
         let partage = (self.definition == 1, self.cadence == 1, self.son_du_jeu);
         modifier(cx, |p| {
             (p.enceintes, p.bruit, p.gain_automatique) = (enceintes, bruit, gain);
             (p.niveau_micro, p.volumes) = (niveau, [voix, sons, partages]);
+            (p.touche_parler, p.raccourcis) = (touche, raccourcis);
             p.camera_coupee = camera_coupee;
             (p.partage_haut, p.partage_fluide, p.partage_son) = partage;
         });
         if preferences(cx) != avant {
             self.etat.update(cx, |etat, cx| {
                 etat.regler_son(cx);
+                etat.accorder_touches(cx);
                 if enceintes != avant.enceintes {
                     etat.annoncer(cx);
                 }
@@ -482,7 +484,6 @@ impl Render for Reglages {
         let page = self.page(cx);
         self.accorder_page(page, window, cx);
         let contenu = match page {
-            Some(P::Raccourcis) if self.reel => self.indisponible("Raccourcis", cx),
             Some(P::Notifications) if self.reel => self.indisponible("Notifications", cx),
             Some(P::Profil) => self.profil(window, cx),
             Some(P::Bonhomme) => self.bonhomme(window, cx),

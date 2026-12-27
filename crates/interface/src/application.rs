@@ -1,8 +1,8 @@
 //! La fenêtre : barre de titre, rail, colonne des salons, écran courant et fenêtre superposée.
 
 use gpui_kit::{
-    AnyView, App, Context, Entity, QuitMode, SharedString, TitlebarOptions, Window, WindowBounds,
-    WindowDecorations, WindowOptions, base::Button, div, prelude::*, px, size,
+    AnyView, App, Context, Entity, KeystrokeEvent, QuitMode, SharedString, TitlebarOptions, Window,
+    WindowBounds, WindowDecorations, WindowOptions, base::Button, div, prelude::*, px, size,
 };
 use protocole::{GenreSalon, IdSalon};
 
@@ -114,6 +114,10 @@ impl Application {
             branchement::marquer_lu(&vue.etat, cx);
         };
         cx.observe_window_activation(window, devant).detach();
+        cx.observe_keystrokes(|vue, ev: &KeystrokeEvent, _, cx| {
+            vue.etat.update(cx, |etat, cx| etat.touche_fenetre(&ev.keystroke, cx));
+        })
+        .detach();
         Self::avec(etat, cx)
     }
 

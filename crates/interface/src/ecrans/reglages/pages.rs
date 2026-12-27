@@ -1,7 +1,7 @@
 //! Les pages sans maquette.
 
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, KeystrokeEvent, Modifiers, SharedString, Window, div,
+    AnyElement, Context, Div, FontWeight, Keystroke, KeystrokeEvent, SharedString, Window, div,
     prelude::*,
 };
 use protocole::{
@@ -19,6 +19,7 @@ use super::{
 };
 use crate::{
     branchement::{agir, attendre, attendre_dans},
+    bureau::{ACTIONS, SONS, ecriture, lisible},
     composants::*,
     etat::{Ecran, Superposition},
     jetons::{self, e},
@@ -49,43 +50,10 @@ fn avis(avis: &Option<Result<SharedString, SharedString>>, cx: &Context<Reglages
     })
 }
 
-/// « Ctrl+Maj+M ».
-fn combinaison(mods: Modifiers, touche: &str) -> SharedString {
-    let touche = match touche {
-        "space" => "Espace".to_string(),
-        "enter" => "Entrée".to_string(),
-        "tab" => "Tab".to_string(),
-        "up" => "Haut".to_string(),
-        "down" => "Bas".to_string(),
-        "left" => "Gauche".to_string(),
-        "right" => "Droite".to_string(),
-        autre => autre.to_uppercase(),
-    };
-    [
-        (mods.control, "Ctrl"),
-        (mods.alt, "Alt"),
-        (mods.shift, "Maj"),
-        (mods.platform, if cfg!(windows) { "Win" } else { "Super" }),
-    ]
-    .into_iter()
-    .filter_map(|(actif, nom)| actif.then_some(nom))
-    .chain([touche.as_str()])
-    .collect::<Vec<_>>()
-    .join("+")
-    .into()
-}
-
 /// L'action qui utilise déjà ces touches, hors la ligne `rang`.
-fn conflit<'a>(
-    raccourcis: &[(&'a str, Option<SharedString>)],
-    rang: usize,
-    touches: &str,
-) -> Option<&'a str> {
-    raccourcis
-        .iter()
-        .enumerate()
-        .find(|(i, (_, t))| *i != rang && t.as_ref().is_some_and(|t| t.as_ref() == touches))
-        .map(|(_, (nom, _))| *nom)
+fn conflit(raccourcis: &[Option<String>], rang: usize, touches: &str) -> Option<&'static str> {
+    let deja = |(i, t): (usize, &Option<String>)| i != rang && t.as_deref() == Some(touches);
+    raccourcis.iter().enumerate().position(deja).map(|i| ACTIONS[i].1)
 }
 
 impl Reglages {
@@ -445,7 +413,14 @@ impl Reglages {
         page.child(
             ligne(
                 nombre,
-                "Alt+1 à Alt+9 jouent les neuf premiers",
+                match &self.raccourcis[SONS] {
+                    Some(t) if t.ends_with("-1") => {
+                        let t = lisible(t);
+                        format!("{t} à {}9 jouent les neuf premiers", t.trim_end_matches('1'))
+                    }
+                    Some(t) => format!("{} joue le premier", lisible(t)),
+                    None => "Leur touche se choisit dans Raccourcis".into(),
+                },
                 Bouton::new("ajouter-son", "Ajouter un son").principal().on_click(
                     move |_, _, cx| {
                         etat.update(cx, |e, cx| e.ouvrir(Superposition::AjoutSon, cx));
@@ -465,25 +440,29 @@ impl Reglages {
             cx.stop_propagation();
             let touche = ev.keystroke.clone();
             // La vue a pu disparaître : il n'y a alors rien à enregistrer.
-            let _ = vue.update(cx, |v, cx| v.saisir(touche.modifiers, &touche.key, cx));
+            let _ = vue.update(cx, |v, cx| v.saisir(&touche, cx));
         });
         self.enregistre = Some((rang, ecoute));
         self.conflit = None;
         cx.notify();
     }
 
-    fn saisir(&mut self, mods: Modifiers, touche: &str, cx: &mut Context<Self>) {
+    fn saisir(&mut self, touche: &Keystroke, cx: &mut Context<Self>) {
         let Some((rang, _)) = self.enregistre.take() else { return };
-        if touche != "escape" {
-            let touches = combinaison(mods, touche);
+        if touche.key != "escape" {
+            let touches = ecriture(touche);
             match conflit(&self.raccourcis, rang, &touches) {
                 Some(autre) => {
+                    let touches = lisible(&touches);
                     self.conflit = Some(
                         format!("{touches} sert déjà à « {autre} ». Choisis d'autres touches.")
                             .into(),
                     );
                 }
-                None => self.raccourcis[rang].1 = Some(touches),
+                None => {
+                    self.raccourcis[rang] = Some(touches);
+                    self.garder(cx);
+                }
             }
         }
         cx.notify();
@@ -492,46 +471,69 @@ impl Reglages {
     pub(super) fn raccourcis(&self, cx: &Context<Self>) -> AnyElement {
         let c = couleurs(cx);
         let en_cours = self.enregistre.as_ref().map(|(rang, _)| *rang);
-        let lignes = self.raccourcis.iter().enumerate().map(|(i, (nom, touches))| {
-            let (vue, effacer) = (cx.entity(), cx.entity());
-            let texte = match touches {
-                _ if en_cours == Some(i) => "Appuie sur les touches…".into(),
-                Some(touches) => touches.clone(),
-                None => "Aucun".into(),
-            };
-            div()
-                .flex()
-                .items_center()
-                .gap(e(2.))
-                .h(e(13.))
-                .border_b_1()
-                .border_color(c.filet)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(*nom),
-                )
-                .child(Bouton::new(("raccourci", i), texte).on_click(move |_, _, cx| {
-                    vue.update(cx, |v, cx| v.enregistrer(i, cx));
-                }))
-                .child(BoutonIcone::new(("effacer", i), "x", format!("Effacer : {nom}")).on_click(
-                    move |_, _, cx| {
-                        effacer.update(cx, |v, cx| {
-                            v.raccourcis[i].1 = None;
-                            (v.enregistre, v.conflit) = (None, None);
-                            cx.notify();
-                        });
-                    },
-                ))
-        });
+        let lignes =
+            ACTIONS.iter().zip(&self.raccourcis).enumerate().map(|(i, ((_, nom), touches))| {
+                let (vue, effacer) = (cx.entity(), cx.entity());
+                let texte = match touches {
+                    _ if en_cours == Some(i) => "Appuie sur les touches…".into(),
+                    Some(touches) => lisible(touches),
+                    None => "Aucun".into(),
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(e(2.))
+                    .h(e(13.))
+                    .border_b_1()
+                    .border_color(c.filet)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(*nom),
+                    )
+                    .child(Bouton::new(("raccourci", i), texte).on_click(move |_, _, cx| {
+                        vue.update(cx, |v, cx| v.enregistrer(i, cx));
+                    }))
+                    .child(
+                        BoutonIcone::new(("effacer", i), "x", format!("Effacer : {nom}")).on_click(
+                            move |_, _, cx| {
+                                effacer.update(cx, |v, cx| {
+                                    v.raccourcis[i] = None;
+                                    (v.enregistre, v.conflit) = (None, None);
+                                    v.garder(cx);
+                                    cx.notify();
+                                });
+                            },
+                        ),
+                    )
+            });
         page("Raccourcis")
             .children(lignes)
             .child(explication("Échap annule l'enregistrement", cx).mt(e(3.)))
             .children(avis(&self.conflit.clone().map(Err), cx))
+            .children(self.reel.then(|| self.aide_raccourcis(cx)))
             .into_any_element()
+    }
+
+    /// Qui écoute le clavier, et ce qui marche encore quand le bureau refuse.
+    fn aide_raccourcis(&self, cx: &Context<Self>) -> Div {
+        let texte = match &self.etat.read(cx).touches.refus {
+            Some(raison) => format!(
+                "Ton bureau n'écoute pas ces touches : {raison}. Elles marchent quand OndCord est \
+                 devant, et ton micro s'ouvre quand tu parles."
+            ),
+            None if cfg!(windows) => {
+                "Elles marchent aussi derrière un jeu, à partir de ton premier appel.".into()
+            }
+            None => "Elles marchent aussi derrière un jeu. Au premier appel, ton bureau demande \
+                     ton accord ; ensuite, une touche changée ici se change aussi dans ses \
+                     réglages."
+                .into(),
+        };
+        explication(texte, cx).mt(e(3.))
     }
 
     pub(super) fn notifications(&self, cx: &Context<Self>) -> AnyElement {
@@ -646,13 +648,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn raccourcis_libelles_et_conflits() {
-        let mods = Modifiers { control: true, shift: true, ..Default::default() };
-        assert_eq!(combinaison(mods, "m").as_ref(), "Ctrl+Maj+M");
-        assert_eq!(combinaison(Modifiers::default(), "space").as_ref(), "Espace");
-        let liste = [("a", Some("Alt+1".into())), ("b", None)];
-        assert_eq!(conflit(&liste, 1, "Alt+1"), Some("a"));
-        assert_eq!(conflit(&liste, 0, "Alt+1"), None);
-        assert_eq!(conflit(&liste, 1, "Alt+2"), None);
+    fn une_touche_ne_sert_qu_une_fois() {
+        let liste = [Some("alt-1".into()), None];
+        assert_eq!(conflit(&liste, 1, "alt-1"), Some("Couper le micro"));
+        assert_eq!(conflit(&liste, 0, "alt-1"), None);
+        assert_eq!(conflit(&liste, 1, "alt-2"), None);
     }
 }

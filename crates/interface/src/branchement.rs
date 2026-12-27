@@ -251,6 +251,7 @@ impl Etat {
 
     /// Vide tout et revient à l'écran de connexion.
     pub(crate) fn oublier(&mut self, avis: Option<SharedString>, cx: &mut Context<Self>) {
+        self.rendre_touches(cx);
         let (client, fenetre_active) = (self.client.take(), self.fenetre_active);
         *self = Self { client, avis, fenetre_active, ..Self::new(IdUtilisateur(0), IdServeur(0)) };
         Depot::oublier(cx);

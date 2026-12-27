@@ -14,7 +14,10 @@ use media_api::{OuvertureMicro, ProfilEcoute, ReductionBruit, ReglagesAudio};
 use protocole::{Ambiance, Gif};
 use serde::{Deserialize, Serialize};
 
-use crate::theme::{self, Mode};
+use crate::{
+    bureau::PARLER,
+    theme::{self, Mode},
+};
 
 /// Un champ ajouté plus tard prend sa valeur par défaut dans un ancien fichier.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -48,6 +51,10 @@ pub(crate) struct Preferences {
     pub partage_fluide: bool,
     pub partage_son: bool,
     pub gifs_recents: Vec<Gif>,
+    /// Le micro s'ouvre avec une touche plutôt qu'à la voix.
+    pub touche_parler: bool,
+    /// Dans l'ordre de [`crate::bureau::ACTIONS`], avec l'écriture de GPUI : `alt-1`.
+    pub raccourcis: [Option<String>; 5],
 }
 
 impl Default for Preferences {
@@ -72,6 +79,17 @@ impl Default for Preferences {
             partage_fluide: true,
             partage_son: true,
             gifs_recents: Vec::new(),
+            touche_parler: false,
+            // Verr. maj, comme sur la maquette, n'existe pas dans les raccourcis de Windows et
+            // changerait la casse à chaque phrase.
+            raccourcis: [
+                Some("ctrl-shift-m"),
+                Some("ctrl-shift-d"),
+                Some("f8"),
+                Some("alt-1"),
+                None,
+            ]
+            .map(|t| t.map(str::to_owned)),
         }
     }
 }
@@ -87,8 +105,12 @@ impl Preferences {
                 1 => ReductionBruit::Douce,
                 _ => ReductionBruit::Forte,
             },
-            // shortcut: pas de touche pour parler tant que les raccourcis globaux ne sont pas branchés.
-            ouverture: OuvertureMicro::Voix,
+            // Sans touche choisie, le micro ne s'ouvrirait jamais.
+            ouverture: if self.touche_parler && self.raccourcis[PARLER].is_some() {
+                OuvertureMicro::Touche
+            } else {
+                OuvertureMicro::Voix
+            },
             gain_automatique: self.gain_automatique,
             niveau_micro: self.niveau_micro / 100.,
         }

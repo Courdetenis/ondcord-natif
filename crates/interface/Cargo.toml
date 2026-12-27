@@ -27,5 +27,11 @@ serde_json.workspace = true
 sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
 video.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+capture-linux.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+capture-windows.workspace = true
+
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

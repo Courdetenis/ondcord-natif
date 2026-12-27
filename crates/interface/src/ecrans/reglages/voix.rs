@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     appel::Phase,
+    bureau::{PARLER, lisible},
     composants::*,
     jetons::{self, e},
     theme::{CouleurPad, couleurs},
@@ -187,12 +188,21 @@ impl Reglages {
                 self.ouverture,
                 cx,
             ))
-            .when(self.reel, |d| {
-                let texte = "Avec une touche : pas encore disponible";
-                d.child(explication(texte, cx).mt(e(2.)))
-            })
             .when(self.ouverture == 1, |d| {
-                d.child(explication("La touche se choisit dans Raccourcis", cx).mt(e(2.)))
+                let refus = self.etat.read(cx).touches.refus.is_some();
+                let texte = match &self.raccourcis[PARLER] {
+                    _ if !self.reel => "La touche se choisit dans Raccourcis".into(),
+                    _ if refus => {
+                        "Ton bureau refuse la touche : ton micro s'ouvre quand tu parles".into()
+                    }
+                    Some(touche) => {
+                        format!("Maintiens {}. Elle se change dans Raccourcis", lisible(touche))
+                    }
+                    None => "Choisis d'abord ta touche dans Raccourcis : en attendant, ton micro \
+                             s'ouvre quand tu parles"
+                        .into(),
+                };
+                d.child(explication(texte, cx).mt(e(2.)))
             });
         let ecoute = div()
             .flex_1()

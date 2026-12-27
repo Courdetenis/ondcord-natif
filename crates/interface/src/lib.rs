@@ -6,6 +6,7 @@
 mod appel;
 pub mod application;
 mod branchement;
+mod bureau;
 pub mod composants;
 mod dates;
 pub mod ecrans;

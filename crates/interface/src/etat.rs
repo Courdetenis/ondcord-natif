@@ -18,6 +18,7 @@ use protocole::{
 
 use crate::{
     appel::{Ligne, Phase},
+    bureau::Touches,
     composants::{EtatAppel, Statut},
     images::{Cle, VueVideo},
     photos::Photo,
@@ -146,6 +147,7 @@ pub struct Etat {
     pub(crate) petit: Option<(IdSalon, IdUtilisateur)>,
     /// Celui de mon partage en cours.
     pub(crate) encodeur: Option<InfosEncodeur>,
+    pub(crate) touches: Touches,
 }
 
 impl Etat {
@@ -181,6 +183,7 @@ impl Etat {
             partages_muets: HashSet::new(),
             petit: None,
             encodeur: None,
+            touches: Touches::default(),
         }
     }
 

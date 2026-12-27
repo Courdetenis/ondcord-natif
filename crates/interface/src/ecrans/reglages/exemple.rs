@@ -16,13 +16,8 @@ pub(super) const MESURES: [(&str, &str); 5] = [
     ("Latence", "18 ms"),
     ("Encodeur actif", "Carte graphique, H.264"),
 ];
-pub(super) const RACCOURCIS: [(&str, Option<&str>); 5] = [
-    ("Couper le micro", Some("Ctrl+Maj+M")),
-    ("Couper le son", Some("Ctrl+Maj+D")),
-    ("Parler (appui maintenu)", Some("Verr. maj")),
-    ("Jouer le premier son", Some("Alt+1")),
-    ("Partager l'écran", None),
-];
+pub(super) const RACCOURCIS: [Option<&str>; 5] =
+    [Some("ctrl-shift-m"), Some("ctrl-shift-d"), Some("caps_lock"), Some("alt-1"), None];
 
 /// Nombre de barres des courbes de la maquette 07.
 pub(super) const BARRES: usize = 155;

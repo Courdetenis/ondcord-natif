@@ -1,0 +1,427 @@
+//! Ce que le bureau fait pour l'application : la touche pour parler et les raccourcis qui marchent
+//! même derrière un jeu.
+
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicU64, Ordering::SeqCst},
+};
+
+use futures::{StreamExt as _, channel::mpsc::unbounded};
+use gpui_kit::{Context, Keystroke, Modifiers, OperatingSystem, SharedString, Task};
+use media_api::{EtatTouche, OuvertureMicro, Raccourci, RaccourcisGlobaux, ReglagesAudio};
+use protocole::MessageClient;
+
+use crate::{
+    etat::{Etat, Superposition},
+    preferences::{Preferences, preferences},
+};
+
+#[cfg(all(target_os = "linux", not(test)))]
+use capture_linux::raccourcis;
+#[cfg(all(windows, not(test)))]
+use capture_windows::raccourcis;
+#[cfg(test)]
+use essais::raccourcis;
+
+/// Identifiant et nom, dans l'ordre de la page « Raccourcis » et de [`Preferences::raccourcis`].
+pub(crate) const ACTIONS: [(&str, &str); 5] = [
+    ("micro", "Couper le micro"),
+    ("son", "Couper le son"),
+    ("parler", "Parler (appui maintenu)"),
+    ("sons", "Jouer le premier son"),
+    ("partage", "Partager l'écran"),
+];
+pub(crate) const PARLER: usize = 2;
+pub(crate) const SONS: usize = 3;
+
+const SYSTEME: OperatingSystem =
+    if cfg!(windows) { OperatingSystem::Windows } else { OperatingSystem::Linux };
+
+/// Chiffres du haut d'un clavier français, sans Maj.
+const AZERTY: [&str; 9] = ["&", "é", "\"", "'", "(", "-", "è", "_", "ç"];
+
+/// Rang du son visé par une touche.
+pub(crate) fn rang_du_son(touche: &str) -> Option<usize> {
+    match touche.parse::<usize>() {
+        Ok(n @ 1..=9) => Some(n - 1),
+        _ => AZERTY.iter().position(|t| *t == touche),
+    }
+}
+
+/// « Ctrl+Maj+M ».
+pub(crate) fn combinaison(mods: Modifiers, touche: &str) -> SharedString {
+    let touche = match touche {
+        "space" => "Espace".to_string(),
+        "enter" => "Entrée".to_string(),
+        "tab" => "Tab".to_string(),
+        "up" => "Haut".to_string(),
+        "down" => "Bas".to_string(),
+        "left" => "Gauche".to_string(),
+        "right" => "Droite".to_string(),
+        "caps_lock" => "Verr. maj".to_string(),
+        autre => autre.to_uppercase(),
+    };
+    [
+        (mods.control, "Ctrl"),
+        (mods.alt, "Alt"),
+        (mods.shift, "Maj"),
+        (mods.platform, if cfg!(windows) { "Win" } else { "Super" }),
+    ]
+    .into_iter()
+    .filter_map(|(actif, nom)| actif.then_some(nom))
+    .chain([touche.as_str()])
+    .collect::<Vec<_>>()
+    .join("+")
+    .into()
+}
+
+/// La même chose, depuis l'écriture gardée : `ctrl-shift-m`.
+pub(crate) fn lisible(touches: &str) -> SharedString {
+    match Keystroke::parse_with_os(touches, SYSTEME) {
+        Ok(k) => combinaison(k.modifiers, &k.key),
+        Err(_) => touches.to_owned().into(),
+    }
+}
+
+/// L'écriture à garder.
+pub(crate) fn ecriture(touche: &Keystroke) -> String {
+    touche.unparse(SYSTEME)
+}
+
+/// « Alt+1 » donne aussi « Alt+2 » à « Alt+9 » aux sons suivants. Une autre touche ne sert qu'au
+/// premier.
+fn touches_des_sons(premiere: &str) -> Vec<String> {
+    let (avant, touche) = premiere.split_at(premiere.len() - 1);
+    let serie = avant.is_empty() || avant.ends_with('-');
+    match touche {
+        "1" if serie => (1..=9).map(|n| format!("{avant}{n}")).collect(),
+        "&" if serie => AZERTY.iter().map(|t| format!("{avant}{t}")).collect(),
+        _ => vec![premiere.to_owned()],
+    }
+}
+
+/// Ce que le bureau doit écouter. La touche pour parler n'est prise que si elle sert.
+fn voulus(p: &Preferences) -> Vec<Raccourci> {
+    let mut voulus = Vec::new();
+    for (rang, ((id, nom), touches)) in ACTIONS.iter().zip(&p.raccourcis).enumerate() {
+        let Some(touches) = touches else { continue };
+        if rang == SONS || rang == PARLER && !p.touche_parler {
+            continue;
+        }
+        voulus.push(Raccourci {
+            id: (*id).into(),
+            description: (*nom).into(),
+            touches: touches.clone(),
+        });
+    }
+    let sons = p.raccourcis[SONS].iter().filter(|t| !t.is_empty());
+    for (i, touches) in sons.flat_map(|t| touches_des_sons(t)).enumerate() {
+        if !p.raccourcis.iter().flatten().any(|t| i > 0 && *t == touches) {
+            voulus.push(Raccourci {
+                id: format!("sons-{}", i + 1),
+                description: format!("Jouer le son {}", i + 1),
+                touches,
+            });
+        }
+    }
+    voulus
+}
+
+/// L'écoute des raccourcis par le bureau.
+#[derive(Default)]
+pub(crate) struct Touches {
+    bureau: Arc<Mutex<Option<Box<dyn RaccourcisGlobaux>>>>,
+    /// Numéro de la dernière demande : une ancienne, en retard, ne la remplace pas.
+    tour: Arc<AtomicU64>,
+    demandes: Vec<Raccourci>,
+    ecoute: Option<Task<()>>,
+    /// Pourquoi le bureau n'écoute pas. Les raccourcis marchent alors fenêtre devant, et le micro
+    /// s'ouvre à la voix.
+    pub refus: Option<SharedString>,
+}
+
+impl Etat {
+    /// Demande au bureau les raccourcis choisis. Pas avant le premier appel : ils ne servent que là,
+    /// et le bureau peut demander l'accord de la personne. Ils restent ensuite, pour ne pas le
+    /// redemander à chaque appel.
+    pub(crate) fn accorder_touches(&mut self, cx: &mut Context<Self>) {
+        let deja = !self.touches.demandes.is_empty();
+        if self.client.is_none() || self.ligne.is_none() && !deja {
+            return;
+        }
+        let voulus = voulus(&preferences(cx));
+        if voulus == self.touches.demandes {
+            return;
+        }
+        self.demander_touches(voulus, cx);
+        if self.touches.refus.take().is_some() {
+            self.regler_son(cx);
+        }
+    }
+
+    fn demander_touches(&mut self, voulus: Vec<Raccourci>, cx: &mut Context<Self>) {
+        // Tenue pendant le changement, elle ne donnerait jamais son relâchement.
+        self.parler(false);
+        self.touches.demandes.clone_from(&voulus);
+        let (bureau, tour) = (self.touches.bureau.clone(), self.touches.tour.clone());
+        let numero = tour.fetch_add(1, SeqCst) + 1;
+        let (envoi, mut recues) = unbounded();
+        let rien = voulus.is_empty();
+        // Le bureau peut mettre plusieurs secondes à répondre.
+        let demande = cx.background_executor().spawn(async move {
+            let mut bureau = bureau.lock().unwrap_or_else(PoisonError::into_inner);
+            if tour.load(SeqCst) != numero {
+                return Ok(());
+            }
+            let recepteur = Box::new(move |id: &str, etat| {
+                let _ = envoi.unbounded_send((id.to_owned(), etat));
+            });
+            bureau.get_or_insert_with(raccourcis).enregistrer(voulus, recepteur)
+        });
+        self.touches.ecoute = Some(cx.spawn(async move |etat, cx| {
+            let raison = match demande.await {
+                Ok(()) if rien => return,
+                Ok(()) => {
+                    while let Some((id, touche)) = recues.next().await {
+                        let appuyee = touche == EtatTouche::Appuyee;
+                        if etat.update(cx, |etat, cx| etat.touche(&id, appuyee, cx)).is_err() {
+                            return;
+                        }
+                    }
+                    // Le bureau n'écoute plus : refusés par la personne, ou retirés ensuite.
+                    "les raccourcis ont été refusés ou retirés".to_owned()
+                }
+                Err(erreur) => erreur.to_string(),
+            };
+            let _ = etat.update(cx, |etat, cx| etat.sans_touches(raison, cx));
+        }));
+    }
+
+    fn sans_touches(&mut self, raison: String, cx: &mut Context<Self>) {
+        self.touches.refus = Some(raison.into());
+        if preferences(cx).touche_parler {
+            self.avis = Some(
+                "Ton bureau refuse la touche pour parler : ton micro s'ouvre quand tu parles."
+                    .into(),
+            );
+        }
+        self.regler_son(cx);
+    }
+
+    /// Rend les touches au bureau, à la fin de la session.
+    pub(crate) fn rendre_touches(&mut self, cx: &mut Context<Self>) {
+        if !self.touches.demandes.is_empty() {
+            let touches = std::mem::take(&mut self.touches);
+            touches.tour.fetch_add(1, SeqCst);
+            // La fermeture attend le fil du bureau.
+            cx.background_executor().spawn(async move { drop(touches.bureau) }).detach();
+        }
+    }
+
+    /// Le micro ne suit la touche que si elle est écoutée.
+    pub(crate) fn reglages_audio(&self, cx: &gpui_kit::App) -> ReglagesAudio {
+        let mut reglages = preferences(cx).audio();
+        if self.touches.refus.is_some() {
+            reglages.ouverture = OuvertureMicro::Voix;
+        }
+        reglages
+    }
+
+    fn parler(&mut self, appuyee: bool) {
+        if let Some(moteur) = self.ligne.as_mut().and_then(|l| l.moteur.as_mut()) {
+            moteur.touche_parler(appuyee);
+        }
+    }
+
+    fn touche(&mut self, id: &str, appuyee: bool, cx: &mut Context<Self>) {
+        if id == "parler" {
+            return self.parler(appuyee);
+        }
+        if !appuyee {
+            return;
+        }
+        match id {
+            "micro" => self.couper_micro(cx),
+            "son" => self.couper_casque(cx),
+            "partage" if self.ligne.is_none() => {}
+            "partage" if self.appel.partage => self.arreter_partage(cx),
+            "partage" => self.ouvrir(Superposition::LancerPartage, cx),
+            _ => {
+                let rang = id.strip_prefix("sons-").and_then(|n| n.parse::<usize>().ok());
+                let son = rang.and_then(|n| self.sons_de(self.serveur_des_sons()).nth(n - 1));
+                if let (Some(client), Some(son), true) = (&self.client, son, self.ligne.is_some()) {
+                    client.signaler(MessageClient::JouerSon { son: son.id });
+                }
+            }
+        }
+    }
+
+    /// Une touche reçue fenêtre devant, quand le bureau n'écoute pas pour nous. Une lettre seule
+    /// reste au texte.
+    pub(crate) fn touche_fenetre(&mut self, touche: &Keystroke, cx: &mut Context<Self>) {
+        let mods = touche.modifiers;
+        let texte = touche.key_char.is_some() && !(mods.control || mods.alt || mods.platform);
+        if self.touches.refus.is_none() || texte {
+            return;
+        }
+        // Le même chiffre s'écrit « 1 » ou « & » selon le clavier.
+        let meme = |voulue: &str| {
+            Keystroke::parse_with_os(voulue, SYSTEME).is_ok_and(|v| {
+                let chiffre = rang_du_son(&v.key);
+                v.modifiers == mods
+                    && (v.key == touche.key
+                        || chiffre.is_some() && chiffre == rang_du_son(&touche.key))
+            })
+        };
+        let trouvee = self.touches.demandes.iter().find(|r| meme(&r.touches));
+        if let Some(id) = trouvee.map(|r| r.id.clone()).filter(|id| id != "parler") {
+            self.touche(&id, true, cx);
+        }
+    }
+}
+
+/// Un bureau d'essai, propre à chaque test : tout y tourne sur un seul fil.
+#[cfg(test)]
+pub(crate) mod essais {
+    use std::cell::RefCell;
+
+    use media_api::{ErreurMedia, RecepteurTouches, Resultat};
+
+    use super::*;
+
+    #[derive(Default)]
+    pub struct Bureau {
+        pub refuse: bool,
+        pub demandes: Vec<Vec<String>>,
+        pub recepteur: Option<RecepteurTouches>,
+    }
+
+    thread_local! {
+        pub static BUREAU: RefCell<Bureau> = RefCell::default();
+    }
+
+    struct Faux;
+
+    impl RaccourcisGlobaux for Faux {
+        fn enregistrer(&mut self, voulus: Vec<Raccourci>, r: RecepteurTouches) -> Resultat<()> {
+            BUREAU.with_borrow_mut(|b| {
+                b.demandes.push(voulus.into_iter().map(|r| r.id).collect());
+                if b.refuse {
+                    return Err(ErreurMedia::NonPrisEnCharge("pas de portail".into()));
+                }
+                b.recepteur = Some(r);
+                Ok(())
+            })
+        }
+    }
+
+    pub fn raccourcis() -> Box<dyn RaccourcisGlobaux> {
+        Box::new(Faux)
+    }
+
+    pub fn toucher(id: &str, etat: EtatTouche) {
+        BUREAU.with_borrow_mut(|b| b.recepteur.as_mut().unwrap()(id, etat));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use media_api::EtatTouche::{Appuyee, Relachee};
+
+    use super::{
+        essais::{BUREAU, toucher},
+        *,
+    };
+    use crate::{
+        exemple::LE_CANAPE,
+        faux_serveur::{FauxServeur, personne, refuser},
+        images::essais::Media,
+        preferences::modifier,
+    };
+
+    #[test]
+    fn les_touches_se_lisent_et_se_suivent() {
+        assert_eq!(lisible("ctrl-shift-m").as_ref(), "Ctrl+Maj+M");
+        assert_eq!(lisible("caps_lock").as_ref(), "Verr. maj");
+        assert_eq!(lisible("alt--").as_ref(), "Alt+-");
+        assert_eq!(rang_du_son("ç"), Some(8));
+        assert_eq!(rang_du_son("0"), None);
+        assert_eq!(touches_des_sons("alt-1")[8], "alt-9");
+        assert_eq!(touches_des_sons("alt-&")[5], "alt--");
+        assert_eq!(touches_des_sons("f1"), ["f1"]);
+
+        let mut p = Preferences::default();
+        let ids = |p: &Preferences| voulus(p).into_iter().map(|r| r.id).collect::<Vec<_>>();
+        assert!(!ids(&p).contains(&"parler".into()), "prise seulement si elle sert");
+        p.touche_parler = true;
+        p.raccourcis[4] = Some("alt-2".into());
+        let ids = ids(&p);
+        assert!(ids.contains(&"parler".into()) && ids.contains(&"partage".into()));
+        assert!(!ids.contains(&"sons-2".into()), "la touche choisie passe devant");
+    }
+
+    #[gpui_kit::test]
+    fn la_touche_ouvre_le_micro_puis_le_bureau_la_retire(cx: &mut TestAppContext) {
+        let faux = FauxServeur::connecte(personne(1), |_, _| {
+            refuser(protocole::CodeErreur::Introuvable, "Rien ici.")
+        });
+        cx.executor().allow_parking();
+        let media = Media::default();
+        let tenue = || media.0.lock().unwrap().touche;
+        let etat = cx.new(|_| crate::exemple::etat());
+        etat.update(cx, |e, cx| {
+            modifier(cx, |p| p.touche_parler = true);
+            e.client = Some(faux.client.clone());
+            e.accorder_touches(cx);
+            assert!(e.touches.demandes.is_empty(), "rien avant le premier appel");
+            e.vocal = Some(LE_CANAPE);
+            e.ligne_d_essai(media.clone(), cx);
+            e.accorder_touches(cx);
+            assert_eq!(e.reglages_audio(cx).ouverture, OuvertureMicro::Touche);
+        });
+        cx.run_until_parked();
+        toucher("parler", Appuyee);
+        cx.run_until_parked();
+        assert!(tenue());
+        toucher("parler", Relachee);
+        toucher("micro", Appuyee);
+        toucher("micro", Relachee);
+        cx.run_until_parked();
+        assert!(!tenue());
+        etat.read_with(cx, |e, _| assert!(e.appel.micro_coupe, "une bascule par appui"));
+
+        // Changer la touche pendant qu'elle est tenue ne laisse pas le micro ouvert.
+        toucher("parler", Appuyee);
+        cx.run_until_parked();
+        etat.update(cx, |e, cx| {
+            modifier(cx, |p| p.raccourcis[PARLER] = Some("f9".into()));
+            e.accorder_touches(cx);
+        });
+        assert!(!tenue());
+        cx.run_until_parked();
+        assert_eq!(BUREAU.with_borrow(|b| b.demandes.len()), 2);
+
+        // Le bureau ferme l'écoute : retour à la voix, et la fenêtre reprend les autres touches.
+        BUREAU.with_borrow_mut(|b| b.recepteur = None);
+        cx.run_until_parked();
+        etat.update(cx, |e, cx| {
+            assert!(e.touches.refus.is_some() && e.avis.is_some());
+            assert_eq!(e.reglages_audio(cx).ouverture, OuvertureMicro::Voix);
+            e.touche_fenetre(&Keystroke::parse("ctrl-shift-m").unwrap(), cx);
+            assert!(!e.appel.micro_coupe);
+        });
+
+        // Un refus net au changement suivant se dit aussi.
+        BUREAU.with_borrow_mut(|b| b.refuse = true);
+        etat.update(cx, |e, cx| {
+            modifier(cx, |p| p.raccourcis[PARLER] = Some("f10".into()));
+            e.accorder_touches(cx);
+            assert!(e.touches.refus.is_none(), "nouvel essai");
+        });
+        cx.run_until_parked();
+        etat.read_with(cx, |e, _| {
+            assert!(e.touches.refus.as_ref().unwrap().contains("pas de portail"));
+        });
+    }
+}

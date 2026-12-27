@@ -4505,6 +4505,8 @@ name = "interface"
 version = "0.1.0"
 dependencies = [
  "audio",
+ "capture-linux",
+ "capture-windows",
  "client-reseau",
  "futures",
  "gpui-kit",
