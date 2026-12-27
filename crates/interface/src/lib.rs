@@ -9,6 +9,8 @@ mod branchement;
 pub mod composants;
 mod dates;
 pub mod ecrans;
+#[cfg(test)]
+mod essai_reel;
 pub mod etat;
 mod exemple;
 pub mod jetons;

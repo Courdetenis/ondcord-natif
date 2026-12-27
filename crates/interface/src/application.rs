@@ -76,7 +76,7 @@ pub fn lancer() {
 
 impl Application {
     /// Reliée au serveur : chaque nouvelle passe par [`branchement::recevoir`].
-    fn reelle(
+    pub(crate) fn reelle(
         client: Client,
         mut nouvelles: UnboundedReceiver<Nouvelle>,
         window: &mut Window,
