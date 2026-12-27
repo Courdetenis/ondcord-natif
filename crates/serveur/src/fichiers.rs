@@ -4,18 +4,19 @@ use crate::{
     App, Etat,
     base::{Action, maintenant},
     comptes::Moi,
+    conversion::convertir,
     echec::{Resultat, introuvable, refus},
     limites::{alea, hexa},
 };
 use anyhow::Context;
 use axum::{
     Json,
-    body::Body,
+    body::{Body, Bytes},
     extract::{Path, Query, State},
     http::header,
     response::{IntoResponse, Response},
 };
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use image::{
     ImageDecoder, ImageFormat, ImageReader, codecs::webp::WebPDecoder, imageops::FilterType,
 };
@@ -86,6 +87,11 @@ pub enum Usage {
     PieceJointe,
     /// Une image fixe, recoupée en carré.
     Photo,
+    /// Un son découpé, ramené au volume commun et réécrit en Opus.
+    Son {
+        debut_ms: u32,
+        fin_ms: u32,
+    },
 }
 
 pub struct Controle {
@@ -93,6 +99,7 @@ pub struct Controle {
     type_mime: &'static str,
     octets: u64,
     taille: Option<(u32, u32)>,
+    duree_ms: Option<u32>,
 }
 
 /// Une image est décodée puis réécrite : ni position GPS, ni charge cachée, ni fichier piégé.
@@ -100,11 +107,30 @@ fn controler(chemin: &Chemin, usage: Usage) -> anyhow::Result<Result<Controle, &
     let mut debut = Vec::new();
     File::open(chemin)?.take(64).read_to_end(&mut debut)?;
     let mut type_mime = type_reel(&debut);
-    let mut taille = None;
+    let (mut taille, mut duree_ms) = (None, None);
     if usage == Usage::Photo && !matches!(type_mime, "image/png" | "image/jpeg" | "image/webp") {
         return Ok(Err("Choisis une image fixe : JPEG, PNG ou WebP."));
     }
-    if type_mime.starts_with("image/") {
+    if let Usage::Son { debut_ms, fin_ms } = usage {
+        let connu = ["audio/mpeg", "audio/wav", "audio/ogg", "audio/flac"].contains(&type_mime);
+        let resultat = if connu {
+            convertir(File::open(chemin)?, debut_ms, fin_ms)
+        } else {
+            Err(anyhow::anyhow!("type {type_mime}"))
+        };
+        match resultat {
+            Ok((opus, duree)) => {
+                std::fs::write(chemin, opus)?;
+                (type_mime, duree_ms) = ("audio/ogg", Some(duree));
+            }
+            Err(erreur) => {
+                tracing::info!("son refusé : {erreur:#}");
+                return Ok(Err(
+                    "Ce son est abîmé, silencieux, ou n'est pas un MP3, WAV, OGG ou FLAC.",
+                ));
+            }
+        }
+    } else if type_mime.starts_with("image/") {
         let sortie = Temporaire(chemin.with_extension("image"));
         let resultat = match type_mime {
             "image/gif" => reecrire_gif(chemin, &sortie.0).map(|t| ("image/gif", t)),
@@ -130,7 +156,7 @@ fn controler(chemin: &Chemin, usage: Usage) -> anyhow::Result<Result<Controle, &
         empreinte.update(&tampon[..lus]);
         octets += lus as u64;
     }
-    Ok(Ok(Controle { empreinte: hexa(&empreinte.finalize()), type_mime, octets, taille }))
+    Ok(Ok(Controle { empreinte: hexa(&empreinte.finalize()), type_mime, octets, taille, duree_ms }))
 }
 
 fn reecrire_image(
@@ -227,7 +253,8 @@ pub async fn envoyer(
     Query(q): Query<DemandeEnvoi>,
     corps: Body,
 ) -> Resultat<Json<PieceJointe>> {
-    let (recu, controle) = recevoir(&etat, moi, corps, Usage::PieceJointe).await?;
+    let (recu, controle) =
+        recevoir(&etat, moi, corps.into_data_stream(), Usage::PieceJointe).await?;
     let mut a = etat.base.ecrire().await?;
     let piece = ranger(&etat, &mut a, moi, recu, controle, nom_affiche(&q.nom)).await?;
     a.valider().await?;
@@ -235,10 +262,10 @@ pub async fn envoyer(
 }
 
 /// Reçoit sur disque, puis contrôle. Rien n'est encore dans la base.
-pub async fn recevoir(
+pub async fn recevoir<E>(
     etat: &Etat,
     moi: Moi,
-    corps: Body,
+    mut flux: impl Stream<Item = Result<Bytes, E>> + Unpin,
     usage: Usage,
 ) -> Resultat<(Temporaire, Controle)> {
     etat.limites_membres.compter(format!("fichier {}", moi.id), 30, Duration::from_secs(60))?;
@@ -251,7 +278,7 @@ pub async fn recevoir(
     }
     let recu = Temporaire(dossier.join(format!("envoi-{}.tmp", hexa(&alea::<16>()?))));
     let mut fichier = tokio::fs::File::create_new(&recu.0).await?;
-    let (mut flux, mut octets) = (corps.into_data_stream(), 0);
+    let mut octets = 0;
     while let Some(morceau) = flux.next().await {
         let Ok(morceau) = morceau else {
             return refus(CodeErreur::Invalide, "L'envoi a été coupé. Réessaie.");
@@ -275,7 +302,10 @@ pub async fn recevoir(
         let _place = place;
         controler(&chemin, usage)
     });
-    match controle.await?? {
+    let Ok(controle) = controle.await else {
+        return refus(CodeErreur::FormatRefuse, "Ce fichier est illisible.");
+    };
+    match controle? {
         Ok(controle) => Ok((recu, controle)),
         Err(raison) => refus(CodeErreur::FormatRefuse, raison),
     }
@@ -290,7 +320,7 @@ pub async fn ranger(
     controle: Controle,
     nom: String,
 ) -> Resultat<PieceJointe> {
-    let Controle { empreinte, type_mime, octets, taille } = controle;
+    let Controle { empreinte, type_mime, octets, taille, duree_ms } = controle;
     let (largeur, hauteur) = taille.unzip();
     let dossier = etat.reglages.donnees.join(DOSSIER);
     let deja: i64 = sqlx::query_scalar(
@@ -337,19 +367,21 @@ pub async fn ranger(
         octets,
         largeur,
         hauteur,
-        duree_ms: None,
+        duree_ms,
     })
 }
 
 pub async fn lire(State(etat): App, moi: Moi, Path(empreinte): Path<String>) -> Resultat<Response> {
-    // Ce que la personne a envoyé, ce qui est joint dans un salon qu'elle lit, l'image d'un de ses
-    // serveurs, la photo d'une personne dont elle voit le profil. L'empreinte vient de la base : jamais un chemin choisi par le client.
+    // Ce que la personne a envoyé, ce qui est joint dans un salon qu'elle lit, l'image ou un son
+    // d'un de ses serveurs, la photo d'une personne dont elle voit le profil. L'empreinte vient de la base : jamais un chemin choisi par le client.
     let fichier: Option<(String, String, i64)> = sqlx::query_as(
         "SELECT empreinte, type_mime, octets FROM fichiers WHERE empreinte = ?1 AND (
             EXISTS (SELECT 1 FROM envois WHERE fichier = ?1 AND utilisateur = ?2)
             OR EXISTS (SELECT 1 FROM pieces_jointes p JOIN messages m ON m.id = p.message
                 JOIN acces a ON a.salon = m.salon WHERE p.fichier = ?1 AND a.utilisateur = ?2)
             OR EXISTS (SELECT 1 FROM serveurs s JOIN membres m ON m.serveur = s.id
+                WHERE s.fichier = ?1 AND m.utilisateur = ?2)
+            OR EXISTS (SELECT 1 FROM sons s JOIN membres m ON m.serveur = s.serveur
                 WHERE s.fichier = ?1 AND m.utilisateur = ?2)
             OR EXISTS (SELECT 1 FROM utilisateurs u JOIN connus c ON c.autre = u.id
                 WHERE u.photo = ?1 AND c.moi = ?2))",
@@ -393,6 +425,7 @@ pub async fn nettoyer(etat: &Etat) -> Resultat<()> {
     sqlx::query(
         "DELETE FROM fichiers WHERE empreinte NOT IN (SELECT fichier FROM pieces_jointes)
          AND empreinte NOT IN (SELECT fichier FROM serveurs WHERE fichier IS NOT NULL)
+         AND empreinte NOT IN (SELECT fichier FROM sons)
          AND empreinte NOT IN (SELECT photo FROM utilisateurs WHERE photo IS NOT NULL)
          AND empreinte NOT IN (SELECT fichier FROM envois WHERE envoye_le > ?)",
     )

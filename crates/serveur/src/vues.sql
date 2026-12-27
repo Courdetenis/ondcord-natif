@@ -115,6 +115,13 @@ FROM acces a
 JOIN salons s ON s.id = a.salon AND json_extract(s.genre, '$.type') = 'texte'
 LEFT JOIN lectures l ON l.salon = a.salon AND l.utilisateur = a.utilisateur;
 
+CREATE TEMP VIEW sons_json AS
+SELECT id, serveur, position, json_object(
+    'id', id, 'serveur', serveur, 'nom', nom, 'icone', icone, 'couleur', couleur,
+    'position', position, 'duree_ms', duree_ms, 'fichier', fichier, 'ajoute_par', ajoute_par
+) AS json
+FROM sons;
+
 CREATE TEMP VIEW vocaux_json AS
 SELECT v.utilisateur, v.salon, s.serveur, json_object(
     'salon', v.salon, 'utilisateur', v.utilisateur, 'depuis', v.depuis, 'etat', json(u.etat_vocal)

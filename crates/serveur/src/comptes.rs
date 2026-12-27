@@ -369,7 +369,8 @@ pub async fn modifier_profil(
 }
 
 pub async fn changer_photo(State(etat): App, moi: Moi, corps: Body) -> Resultat<Json<Utilisateur>> {
-    let (recu, controle) = fichiers::recevoir(&etat, moi, corps, fichiers::Usage::Photo).await?;
+    let (recu, controle) =
+        fichiers::recevoir(&etat, moi, corps.into_data_stream(), fichiers::Usage::Photo).await?;
     let mut a = etat.base.ecrire().await?;
     let avant = a.vues().await?;
     let photo = fichiers::ranger(&etat, &mut a, moi, recu, controle, "photo".into()).await?;
@@ -427,7 +428,11 @@ pub async fn etat_complet(State(etat): App, moi: Moi) -> Resultat<Json<EtatCompl
         ),
         conversations: lire!("SELECT json FROM conversations_json WHERE moi = ?"),
         lectures: lire!("SELECT json FROM lectures_json WHERE utilisateur = ?"),
-        sons: Vec::new(),
+        sons: lire!(
+            "SELECT json FROM sons_json
+             WHERE serveur IN (SELECT serveur FROM membres WHERE utilisateur = ?)
+             ORDER BY serveur, position, id"
+        ),
         vocaux: lire!(
             "SELECT json FROM vocaux_json
              WHERE serveur IN (SELECT serveur FROM membres WHERE utilisateur = ?)"

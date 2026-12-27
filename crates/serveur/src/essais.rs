@@ -68,6 +68,13 @@ struct Personne {
 
 type Reponse = (StatusCode, Value);
 
+/// Une seconde de note tenue.
+const SON: &[u8] = include_bytes!("../essais/son.mp3");
+
+fn infos_son() -> Value {
+    json!({"nom": "Fanfare", "icone": "music-note", "couleur": "ciel", "debut_ms": 0, "fin_ms": 500})
+}
+
 fn lu<T: DeserializeOwned>(reponse: Reponse) -> T {
     assert!(reponse.0.is_success(), "{reponse:?}");
     serde_json::from_value(reponse.1).unwrap()
@@ -162,6 +169,29 @@ impl Essai {
         let invitation: Invitation = lu(self.faire(par, "POST", &chemin, demande).await);
         let chemin = format!("/invitations/{}", invitation.code);
         reussi(self.faire(qui, "POST", &chemin, Value::Null).await);
+    }
+
+    async fn ajouter_son(
+        &self,
+        qui: &Personne,
+        serveur: i64,
+        infos: Value,
+        fichier: Vec<u8>,
+    ) -> Reponse {
+        let mut corps =
+            format!("--limite\r\nContent-Disposition: form-data; name=\"infos\"\r\n\r\n{infos}\r\n--limite\r\nContent-Disposition: form-data; name=\"fichier\"; filename=\"son\"\r\n\r\n")
+                .into_bytes();
+        corps.extend(fichier);
+        corps.extend(b"\r\n--limite--\r\n");
+        let requete = Request::post(format!("/api/v1/serveurs/{serveur}/sons"))
+            .header(header::AUTHORIZATION, format!("Bearer {}", qui.jeton))
+            .header(header::CONTENT_TYPE, "multipart/form-data; boundary=limite")
+            .body(Body::from(corps))
+            .unwrap();
+        let reponse = self.routes.clone().oneshot(requete).await.unwrap();
+        let statut = reponse.status();
+        let octets = axum::body::to_bytes(reponse.into_body(), usize::MAX).await.unwrap();
+        (statut, serde_json::from_slice(&octets).unwrap())
     }
 
     async fn ecrire(&self, qui: &Personne, salon: i64, cle: &str, texte: &str) -> Reponse {
@@ -322,6 +352,8 @@ async fn droits_de_chaque_route() {
     let mot: Message = lu(e.ecrire(&alice, p, "3", "entre nous").await);
     let mot = mot.id.0;
     let (a, b) = (alice.id, bob.id);
+    let son: Son = lu(e.ajouter_son(&alice, serveur, infos_son(), SON.into()).await);
+    let (son, son_fichier) = (son.id.0, son.fichier.0);
 
     let envoi = json!({"cle": "x", "texte": "x", "reponse_a": null, "pieces_jointes": []});
     let salon = json!({"nom": "x", "genre": {"type": "texte"}});
@@ -357,6 +389,9 @@ async fn droits_de_chaque_route() {
         ("PUT", format!("/salons/{p}/lecture/{mot}"), Value::Null),
         ("GET", format!("/fichiers/{fichier}"), Value::Null),
         ("POST", format!("/salons/{vocal}/vocal"), Value::Null),
+        ("POST", format!("/serveurs/{serveur}/sons"), Value::Null),
+        ("DELETE", format!("/sons/{son}"), Value::Null),
+        ("GET", format!("/fichiers/{son_fichier}"), Value::Null),
     ];
     let sans_objet = [
         ("DELETE", "/session".into(), Value::Null),
@@ -371,8 +406,6 @@ async fn droits_de_chaque_route() {
         ("POST", format!("/invitations/{}", invitation.code), Value::Null),
         ("GET", "/recherche?texte=secret".into(), Value::Null),
         ("POST", "/fichiers?nom=x".into(), Value::Null),
-        ("POST", format!("/serveurs/{serveur}/sons"), Value::Null),
-        ("DELETE", "/sons/1".into(), Value::Null),
     ];
     for (methode, chemin, corps) in interdites.iter().chain(&sans_objet) {
         for jeton in ["", "faux", &"0".repeat(64)] {
@@ -384,16 +417,12 @@ async fn droits_de_chaque_route() {
         let reponse = e.faire(&mallory, methode, &chemin, corps).await;
         assert_eq!(reponse.0, StatusCode::NOT_FOUND, "{methode} {chemin} {reponse:?}");
     }
-    for (methode, chemin) in
-        [("POST", format!("/serveurs/{serveur}/sons")), ("DELETE", "/sons/1".into())]
-    {
-        refuse(e.faire(&mallory, methode, &chemin, Value::Null).await, CodeErreur::Interdit);
-    }
     let trouve: PageMessages = e.lire(&mallory, "/recherche?texte=secret").await;
     assert!(trouve.messages.is_empty());
     let etat = e.etat_de(&mallory).await;
     assert_eq!(etat.utilisateurs.len(), 1);
     assert!(etat.serveurs.is_empty() && etat.membres.is_empty() && etat.salons.is_empty());
+    assert!(etat.sons.is_empty());
     assert!(etat.conversations.is_empty() && etat.lectures.is_empty() && etat.relations.is_empty());
 
     // Le membre, lui, lit tout, sauf la conversation des autres.
@@ -475,6 +504,8 @@ async fn evenements_reserves_aux_membres() {
         e.faire(&alice, "PATCH", &format!("/serveurs/{serveur}/membres/{}", bob.id), role).await,
     );
     reussi(e.faire(&alice, "DELETE", &format!("/messages/{m}"), Value::Null).await);
+    let son: Son = lu(e.ajouter_son(&alice, serveur, infos_son(), SON.into()).await);
+    reussi(e.faire(&alice, "DELETE", &format!("/sons/{}", son.id.0), Value::Null).await);
     let prive: ConversationPrivee =
         lu(e.faire(&alice, "PUT", &format!("/conversations/{}", bob.id), Value::Null).await);
     reussi(e.ecrire(&alice, prive.salon.0, "2", "entre nous").await);
@@ -507,6 +538,8 @@ async fn evenements_reserves_aux_membres() {
         "membre_change",
         "salon_change",
         "salon_supprime",
+        "son_change",
+        "son_supprime",
         "vocal_rejoint",
         "vocal_change",
         "vocal_quitte",
@@ -1364,6 +1397,131 @@ async fn photo_de_profil() {
     assert_eq!(relire(&bob, &petite).await.0, StatusCode::NOT_FOUND);
     e.vieillir().await;
     assert!(e.ranges().is_empty());
+}
+
+#[tokio::test]
+async fn soundboard() {
+    let e = Essai::nouveau().await;
+    let (alice, bob, chloe) =
+        (e.personne("alice").await, e.personne("bob").await, e.personne("chloe").await);
+    let (serveur, _, vocal) = e.serveur(&alice).await;
+    for qui in [&bob, &chloe] {
+        e.inviter(&alice, serveur, qui).await;
+    }
+    let effacer = async |qui: &Personne, son: &Son| {
+        e.faire(qui, "DELETE", &format!("/sons/{}", son.id.0), Value::Null).await
+    };
+
+    // Un simple membre ajoute. Le son est converti, et chacun peut le lire.
+    let son: Son = lu(e.ajouter_son(&bob, serveur, infos_son(), SON.into()).await);
+    assert_eq!((son.nom.as_str(), son.duree_ms, son.position), ("Fanfare", 500, 0));
+    assert_eq!(son.ajoute_par.0, bob.id);
+    let chemin = format!("/fichiers/{}", son.fichier.0);
+    let (statut, octets) = e.brut(Method::GET, &chemin, &chloe.jeton, vec![]).await;
+    assert_eq!((statut, &octets[..4]), (StatusCode::OK, &b"OggS"[..]));
+    assert_eq!(e.etat_de(&chloe).await.sons, std::slice::from_ref(&son));
+
+    for (champ, valeur) in [
+        ("nom", json!(" ")),
+        ("icone", json!("../x")),
+        ("couleur", json!("rose")),
+        ("fin_ms", json!(0)),
+        ("fin_ms", json!(10_001)),
+        ("debut_ms", json!(600)),
+    ] {
+        let mut infos = infos_son();
+        infos[champ] = valeur;
+        let reponse = e.ajouter_son(&bob, serveur, infos, SON.into()).await;
+        refuse(reponse, CodeErreur::Invalide);
+    }
+    let loin = json!({"nom": "x", "icone": "x", "couleur": "ciel", "debut_ms": 700_000, "fin_ms": 700_100});
+    refuse(e.ajouter_son(&bob, serveur, loin, SON.into()).await, CodeErreur::Invalide);
+    for faux in [&b"du texte"[..], b"\x89PNG\r\n\x1a\n", b"ID3", &[0xFF, 0xFB, 0, 0]] {
+        let reponse = e.ajouter_son(&bob, serveur, infos_son(), faux.into()).await;
+        refuse(reponse, CodeErreur::FormatRefuse);
+    }
+
+    // L'auteur ou un administrateur supprime, pas un autre membre.
+    let autre: Son = lu(e.ajouter_son(&chloe, serveur, infos_son(), SON.into()).await);
+    assert_eq!((autre.position, &autre.fichier), (1, &son.fichier));
+    refuse(effacer(&chloe, &son).await, CodeErreur::Interdit);
+    reussi(effacer(&chloe, &autre).await);
+    refuse(effacer(&chloe, &autre).await, CodeErreur::Introuvable);
+    let autre: Son = lu(e.ajouter_son(&chloe, serveur, infos_son(), SON.into()).await);
+    reussi(effacer(&alice, &autre).await);
+    e.vieillir().await;
+    assert_eq!(e.ranges(), [son.fichier.0.as_str()]);
+
+    // Trente-deux au plus.
+    let mut a = e.etat.base.ecrire().await.unwrap();
+    for _ in 1..32 {
+        sqlx::query("INSERT INTO sons (serveur, nom, icone, couleur, position, duree_ms, fichier, ajoute_par)
+            SELECT serveur, nom, icone, couleur, position, duree_ms, fichier, ajoute_par FROM sons LIMIT 1")
+            .execute(&mut *a).await.unwrap();
+    }
+    a.valider().await.unwrap();
+    let reponse = e.ajouter_son(&alice, serveur, infos_son(), SON.into()).await;
+    refuse(reponse, CodeErreur::SoundboardPleine);
+
+    // Jouer : seulement dans un salon vocal de ce serveur, une fois par seconde, aux présents.
+    let (ailleurs, _, vocal_ailleurs) = e.serveur(&bob).await;
+    let etranger: Son = lu(e.ajouter_son(&bob, ailleurs, infos_son(), SON.into()).await);
+    let adresse = e.adresse().await;
+    let mut chez = Vec::new();
+    for qui in [&alice, &bob, &chloe] {
+        let mut direct = Direct::ouvrir(&adresse, &qui.jeton, None).await;
+        direct.evenements().await;
+        chez.push(direct);
+    }
+    let [chez_alice, chez_bob, chez_chloe] = &mut chez[..] else { panic!() };
+    let entrer = async |qui: &Personne, salon: i64, sid: &str| {
+        reussi(e.faire(qui, "POST", &format!("/salons/{salon}/vocal"), Value::Null).await);
+        let quand = maintenant();
+        e.webhook("participant_joined", &format!("salon-{salon}"), qui.id, sid, quand).await;
+    };
+    async fn suite(direct: &mut Direct) -> Vec<MessageServeur> {
+        let mut recus = Vec::new();
+        while let Some(message) = direct.recevoir().await {
+            if !matches!(message, MessageServeur::Evenement(_)) {
+                recus.push(message);
+            }
+        }
+        recus
+    }
+    let code = |recus: Vec<MessageServeur>| match &recus[..] {
+        [MessageServeur::Erreur { erreur }] => erreur.code,
+        autre => panic!("{autre:?}"),
+    };
+    let jouer = |son: &Son| json!({"type": "jouer_son", "son": son.id});
+    chez_bob.envoyer(jouer(&son)).await;
+    assert_eq!(code(suite(chez_bob).await), CodeErreur::Interdit);
+    entrer(&bob, vocal_ailleurs, "PA_1").await;
+    chez_bob.envoyer(jouer(&son)).await;
+    assert_eq!(code(suite(chez_bob).await), CodeErreur::Interdit);
+    chez_chloe.envoyer(jouer(&etranger)).await;
+    assert_eq!(code(suite(chez_chloe).await), CodeErreur::Introuvable);
+    entrer(&bob, vocal, "PA_2").await;
+    entrer(&alice, vocal, "PA_3").await;
+    suite(chez_alice).await;
+    suite(chez_bob).await;
+    suite(chez_chloe).await;
+    chez_bob.envoyer(jouer(&son)).await;
+    chez_bob.envoyer(jouer(&son)).await;
+    let joue = MessageServeur::Ephemere {
+        contenu: Ephemere::SonJoue {
+            salon: IdSalon(vocal),
+            son: son.id,
+            par: IdUtilisateur(bob.id),
+        },
+    };
+    let recus = suite(chez_bob).await;
+    assert_eq!(recus.iter().filter(|m| **m == joue).count(), 1);
+    let refus = recus.into_iter().filter(|m| *m != joue).collect();
+    assert_eq!(code(refus), CodeErreur::TropRapide);
+    assert_eq!(suite(chez_alice).await, std::slice::from_ref(&joue));
+    assert!(suite(chez_chloe).await.is_empty());
+    chez_bob.envoyer(jouer(&son)).await;
+    assert_eq!(suite(chez_bob).await, [joue]);
 }
 
 #[tokio::test]
