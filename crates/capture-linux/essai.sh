@@ -49,6 +49,7 @@ env -u PIPEWIRE_REMOTE -u PULSE_SERVER -u WAYLAND_DISPLAY -u DISPLAY -u SESSION_
   lancer bureau python3 crates/capture-linux/essai.py
   sleep 0.5
   lancer portail "$PORTAIL_ESSAI" --verbose
+  export ONDCORD_PORTAIL=$!
   sleep 1
   code=0
   ./outils/compiler.sh test --release -p capture-linux "$1" -- --ignored --nocapture --test-threads 1 || code=$?
