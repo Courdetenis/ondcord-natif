@@ -166,6 +166,9 @@ pub(crate) fn appliquer(etat: &Entity<Etat>, contenu: ContenuEvenement, cx: &mut
                 depot.update(cx, |d, _| _ = d.fils.remove(salon));
             }
             etat.update(cx, |etat, cx| {
+                if let Some(son) = etat.son_du_vocal(&autre) {
+                    crate::sons::jouer(son, cx);
+                }
                 if let ContenuEvenement::VocalRejoint { presence } = &autre {
                     etat.notifier_arrivee(presence.utilisateur, presence.salon, cx);
                 }
@@ -324,9 +327,13 @@ impl Etat {
             self.serveur = self.serveurs.first().map_or(IdServeur(0), |s| s.id);
         }
         let arrivee = match self.ecran {
-            Ecran::Connexion | Ecran::Ouverture => Some(self.accueil()),
+            Ecran::Connexion | Ecran::Ouverture => {
+                Some(crate::ecrans::suite_inscription(cx).unwrap_or(self.accueil()))
+            }
             // Le compte vient d'être créé : place au bonhomme.
-            Ecran::Bienvenue(Etape::Compte) => Some(Ecran::Bienvenue(Etape::Couleur)),
+            Ecran::Bienvenue(Etape::Compte | Etape::Courriel) => {
+                Some(Ecran::Bienvenue(Etape::Couleur))
+            }
             _ => None,
         };
         if let Some(ecran) = arrivee {
@@ -876,6 +883,14 @@ mod tests {
         };
         active(true, cx);
         recu(1, GENERAL, "coucou <@1>", &[MOI], cx);
+        let serveur = etat.read_with(cx, |e, _| e.salon(CLIPS).unwrap().serveur);
+        let mentions = ReglageNotification {
+            cible: Cible::Serveur(serveur),
+            niveau: Some(NiveauNotification::Mentions),
+            silence_jusqu_a: None,
+            ignorer_tous: false,
+        };
+        etat.update(cx, |e, _| e.reglages.push(mentions));
         recu(2, CLIPS, "sans mention", &[], cx);
         assert!(bulles().is_empty(), "sous les yeux, ou sans mention");
         recu(3, CLIPS, "viens **vite** <@1>", &[MOI], cx);
@@ -927,6 +942,93 @@ mod tests {
         assert_eq!(bulles().len(), 1, "suivies, elles disparaissent");
         etat.update(cx, |e, cx| e.oublier(None, cx));
         assert!(bulles().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn les_reglages_du_salon_passent_avant_ceux_du_serveur(cx: &mut TestAppContext) {
+        use crate::{bureau::essais::BUREAU, sons::essais::joues};
+        use NiveauNotification::{Mentions, Rien, Tout};
+        use audio::SonApplication::{Mention, Message as Simple};
+        let etat = rempli(complet(), cx);
+        let faux = crate::faux_serveur::FauxServeur::connecte(personne(MOI, "Moi"), |_, _| {
+            crate::faux_serveur::refuser(protocole::CodeErreur::Introuvable, "Rien ici.")
+        });
+        cx.executor().allow_parking();
+        etat.update(cx, |e, _| e.client = Some(faux.client.clone()));
+        let serveur = etat.read_with(cx, |e, _| e.salon(CLIPS).unwrap().serveur);
+        let regle = |cible, niveau, silence_jusqu_a, ignorer_tous| ReglageNotification {
+            cible,
+            niveau,
+            silence_jusqu_a,
+            ignorer_tous,
+        };
+        let (ici, salon) = (Cible::Serveur(serveur), Cible::Salon(CLIPS));
+        let mut id = 0;
+        // Pour chaque jeu de réglages : un message simple, un qui m'appelle, un « tous ».
+        for (reglages, attendus) in [
+            // Sans réglage : les mentions seulement.
+            (vec![], [None, Some(Mention), Some(Mention)]),
+            (vec![regle(ici, Some(Mentions), None, false)], [None, Some(Mention), Some(Mention)]),
+            (vec![regle(ici, Some(Mentions), None, true)], [None, Some(Mention), None]),
+            (vec![regle(ici, Some(Tout), None, true)], [Some(Simple), Some(Mention), None]),
+            (vec![regle(ici, Some(Rien), None, false)], [None; 3]),
+            (
+                vec![regle(ici, Some(Rien), None, false), regle(salon, Some(Tout), None, false)],
+                [Some(Simple), Some(Mention), Some(Mention)],
+            ),
+            // Sans avis propre, le salon suit son serveur.
+            (
+                vec![regle(ici, Some(Mentions), None, false), regle(salon, None, None, false)],
+                [None, Some(Mention), Some(Mention)],
+            ),
+            (vec![regle(ici, None, Some(i64::MAX), false)], [None; 3]),
+            (vec![regle(salon, Some(Tout), Some(i64::MAX), false)], [None; 3]),
+            // Un silence passé ne compte plus.
+            (
+                vec![regle(salon, Some(Tout), Some(1), false)],
+                [Some(Simple), Some(Mention), Some(Mention)],
+            ),
+        ] {
+            etat.update(cx, |e, _| e.reglages = reglages.clone());
+            for (texte, vise, attendu) in [
+                ("salut", false, attendus[0]),
+                ("salut <@1>", true, attendus[1]),
+                ("salut <@tous>", true, attendus[2]),
+            ] {
+                id += 1;
+                joues();
+                BUREAU.with_borrow_mut(|b| b.bulles.clear());
+                let mentions = if vise { vec![MOI] } else { vec![] };
+                let message = Message { mentions, ..message(id, CLIPS, ZOE, texte) };
+                suivre(&etat, ContenuEvenement::MessageCree { message }, cx);
+                assert_eq!(joues(), Vec::from_iter(attendu), "{texte} : {reglages:?}");
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn mon_salon_vocal_s_entend(cx: &mut TestAppContext) {
+        use crate::sons::essais::joues;
+        use audio::SonApplication::{Arrivee, Depart, Partage};
+        let etat = rempli(complet(), cx);
+        etat.update(cx, |e, _| e.presents.clear());
+        let rejoint = |qui| ContenuEvenement::VocalRejoint { presence: presence(qui, VOCAL) };
+        let quitte = |qui| ContenuEvenement::VocalQuitte { salon: VOCAL, utilisateur: qui };
+        let partage = || {
+            let mut presence = presence(ZOE, VOCAL);
+            presence.etat.partage = true;
+            ContenuEvenement::VocalChange { presence }
+        };
+        joues();
+        suivre(&etat, rejoint(ZOE), cx);
+        suivre(&etat, quitte(ZOE), cx);
+        assert!(joues().is_empty(), "je n'y suis pas");
+        etat.update(cx, |e, _| e.vocal = Some(VOCAL));
+        for contenu in [rejoint(MOI), rejoint(ZOE), partage(), partage(), quitte(ZOE), quitte(MOI)]
+        {
+            suivre(&etat, contenu, cx);
+        }
+        assert_eq!(joues(), [Arrivee, Partage, Depart]);
     }
 
     #[gpui_kit::test]

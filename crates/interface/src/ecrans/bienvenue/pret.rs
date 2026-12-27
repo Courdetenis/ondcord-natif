@@ -43,7 +43,11 @@ impl Bienvenue {
             .map(|p| etat.nom(p.id))
             .collect();
         let phrase = salon.map_or_else(
-            || "Il n'y a pas encore de salon vocal.".to_string(),
+            || match etat.serveurs.is_empty() {
+                true => "Ensuite, crée un serveur pour tes amis, ou rejoins le leur avec un code."
+                    .to_string(),
+                false => "Il n'y a pas encore de salon vocal.".to_string(),
+            },
             |s| qui_attend(&noms, &s.nom),
         );
         let titre = format!("Ta place est prête, {}", etat.nom(etat.moi));

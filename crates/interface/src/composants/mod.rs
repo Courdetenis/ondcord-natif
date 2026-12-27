@@ -39,7 +39,9 @@ pub use saisie::*;
 /// Rappel d'un composant quand la personne change sa valeur.
 pub(crate) type Changement<T> = std::rc::Rc<dyn Fn(T, &mut gpui_kit::Window, &mut App)>;
 
-use gpui_kit::{App, Div, FontFeatures, FontWeight, Hsla, Pixels, Styled as _, Svg, div, svg};
+use gpui_kit::{
+    App, Div, FontFeatures, FontWeight, Hsla, Pixels, Rems, Styled as _, Svg, div, rems, svg,
+};
 
 use crate::{jetons, ressources, theme::couleurs};
 
@@ -47,7 +49,7 @@ use crate::{jetons, ressources, theme::couleurs};
 pub trait Typo: gpui_kit::Styled + Sized {
     /// Taille et interligne, par exemple [`jetons::TEXTE_SECONDAIRE`].
     fn taille(self, (taille, ligne): (Pixels, Pixels)) -> Self {
-        self.text_size(taille).line_height(ligne)
+        self.text_size(a_l_echelle(taille)).line_height(a_l_echelle(ligne))
     }
 
     /// Bricolage Grotesque 600 : titres, pseudos, noms de serveur.
@@ -57,6 +59,12 @@ pub trait Typo: gpui_kit::Styled + Sized {
 }
 
 impl<T: gpui_kit::Styled> Typo for T {}
+
+/// Une hauteur de texte des maquettes, suivie de la taille choisie dans les réglages : la fenêtre
+/// donne au `rem` 16 px, plus ou moins ce choix.
+pub fn a_l_echelle(hauteur: Pixels) -> Rems {
+    rems(hauteur / jetons::REM)
+}
 
 /// Racine d'un écran : police, taille, couleur et chiffres à largeur fixe.
 pub fn racine(cx: &App) -> Div {

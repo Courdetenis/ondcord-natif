@@ -16,6 +16,7 @@ use protocole::{
     ImageServeur, Membre, ModificationProfil, Presence, ReglageNotification, Relation, Role, Salon,
     Serveur, Son, Utilisateur,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
     appel::{AppelPrive, Ligne, Phase, Sonnerie},
@@ -48,10 +49,14 @@ pub enum Ecran {
     ReglagesServeur(IdServeur),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Dans l'ordre du parcours. Gardée dans les préférences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Etape {
     #[default]
     Compte,
+    /// Le code reçu par courriel, si le serveur en envoie.
+    Courriel,
     Couleur,
     Visage,
     Accessoires,
@@ -318,6 +323,9 @@ impl Etat {
     }
 
     pub fn raccrocher(&mut self, cx: &mut Context<Self>) {
+        if self.ligne.is_some() {
+            crate::sons::jouer(audio::SonApplication::Depart, cx);
+        }
         self.quitter_ligne();
         (self.vocal, self.petit) = (None, None);
         if matches!(self.ecran, Ecran::Vocal(_) | Ecran::Partage(..)) {
@@ -344,6 +352,18 @@ impl Etat {
     }
 
     fn regler_coupures(&mut self, micro: bool, casque: bool, cx: &mut Context<Self>) {
+        if self.client.is_some() {
+            use audio::SonApplication as Son;
+            crate::sons::jouer(
+                match (casque != self.appel.casque_coupe, casque, micro) {
+                    (true, true, _) => Son::CasqueCoupe,
+                    (true, false, _) => Son::CasqueRetabli,
+                    (false, _, true) => Son::MicroCoupe,
+                    (false, _, false) => Son::MicroRetabli,
+                },
+                cx,
+            );
+        }
         (self.appel.micro_coupe, self.appel.casque_coupe) = (micro, casque);
         let moi = self.moi;
         for p in self.presents.iter_mut().filter(|p| p.id == moi) {

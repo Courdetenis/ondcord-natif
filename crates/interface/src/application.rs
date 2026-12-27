@@ -1,5 +1,7 @@
 //! La fenêtre : barre de titre, rail, colonne des salons, écran courant et fenêtre superposée.
 
+use std::sync::Arc;
+
 use crate::composants::mouvement;
 use gpui_kit::{
     AnyView, App, Context, Div, Entity, KeystrokeEvent, QuitMode, SharedString, TitlebarOptions,
@@ -43,6 +45,7 @@ pub fn lancer() {
         }
         let (config, cache) = branchement::dossiers();
         preferences::charger(config.join("reglages.json"), cx);
+        ecrans::ranger_inscription(Arc::new(client_reseau::TrousseauSysteme), cx);
         let (client, nouvelles) = match Client::demarrer(cache) {
             Ok(pret) => pret,
             Err(erreur) => {
@@ -97,6 +100,8 @@ impl Application {
             etat.fenetre_active = window.is_window_active();
             etat.fenetre_visible = window.is_visible();
         });
+        crate::sons::brancher(etat.downgrade(), cx);
+        ecrans::brancher_inscription(&etat, cx);
         let suivi = etat.clone();
         cx.spawn(async move |_, cx| {
             while let Some(nouvelle) = nouvelles.next().await {
@@ -296,6 +301,7 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
                                 div()
                                     .taille(jetons::TEXTE_SECONDAIRE)
                                     .text_color(c.discret)
+                                    .truncate()
                                     .child(detail),
                             ),
                     )
@@ -467,6 +473,7 @@ fn bords(_: &Window) -> Vec<gpui_kit::Div> {
 
 impl Render for Application {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        window.set_rem_size(jetons::REM * theme::echelle_du_texte(cx));
         let ecran = self.etat.read(cx).ecran;
         let c = couleurs(cx);
         // La vue qui part vit jusqu'au bout : celle qui arrive reprend sa vidéo sans trou.

@@ -90,11 +90,15 @@ impl Etat {
 
     /// `None` : pas de bulle. Sinon, vrai pour une mention.
     pub(crate) fn previent(&self, message: &Message) -> Option<bool> {
+        // En silence : la pastille garde les mentions, mais ni son ni bulle.
+        if self.silencieux(message.salon) {
+            return None;
+        }
         let mention = self.mentionne(message);
         match self.niveau(message.salon) {
             Niveau::Rien => None,
             _ if mention => Some(true),
-            Niveau::Tout if !self.silencieux(message.salon) => Some(false),
+            Niveau::Tout if !message.mentions.contains(&self.moi) => Some(false),
             _ => None,
         }
     }
@@ -194,6 +198,8 @@ mod tests {
         etat.reglages.push(r);
         assert!(etat.silencieux(GENERAL));
         assert_eq!(etat.pastille(GENERAL), 1, "seules les mentions restent");
+        assert_eq!(etat.previent(&message("<@1> viens")), None, "ni son ni bulle en silence");
+        etat.reglages.last_mut().unwrap().silence_jusqu_a = None;
         assert_eq!(etat.previent(&message("<@1> viens")), Some(true));
         assert_eq!(etat.previent(&message("<@tous> viens")), None);
         let mut r = etat.reglage(salon);

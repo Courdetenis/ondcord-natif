@@ -97,6 +97,15 @@ pub(super) fn volume(
     etat: &Entity<SliderState>,
     cx: &Context<Reglages>,
 ) -> AnyElement {
+    curseur(nom, etat, "%", cx)
+}
+
+pub(super) fn curseur(
+    nom: &'static str,
+    etat: &Entity<SliderState>,
+    unite: &'static str,
+    cx: &Context<Reglages>,
+) -> AnyElement {
     let valeur = etat.read(cx).value().end().round();
     div()
         .flex()
@@ -111,7 +120,7 @@ pub(super) fn volume(
                 .w(e(11.))
                 .text_right()
                 .text_color(couleurs(cx).secondaire)
-                .child(format!("{valeur} %")),
+                .child(format!("{valeur} {unite}")),
         )
         .into_any_element()
 }

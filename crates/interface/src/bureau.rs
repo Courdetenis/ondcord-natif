@@ -9,6 +9,7 @@ use std::{
     },
 };
 
+use audio::SonApplication;
 use futures::{StreamExt as _, channel::mpsc::unbounded};
 use gpui_kit::{App, Context, Keystroke, Modifiers, OperatingSystem, SharedString, Task};
 use media_api::{Clic, EtatTouche, Notification, Notifications, Raccourci, RaccourcisGlobaux};
@@ -375,7 +376,7 @@ impl Etat {
             && self.utilisateur(self.moi).map(|u| u.presence) != Some(Presence::NePasDeranger)
     }
 
-    /// Un message privé, ou qui me mentionne, sauf dans le salon déjà sous mes yeux.
+    /// Un message que les réglages laissent passer, sauf dans le salon déjà sous mes yeux.
     pub(crate) fn notifier_message(&mut self, message: &Message, cx: &mut Context<Self>) {
         let (salon, auteur) = (message.salon, message.auteur);
         let sous_les_yeux = self.fenetre_active && self.salon_montre() == Some(salon);
@@ -384,21 +385,22 @@ impl Etat {
         if !self.derangeable() || sous_les_yeux || bloque {
             return;
         }
+        // Un message privé compte toujours ; ailleurs, silence, niveau choisi et « @tous » ignoré.
+        let prive = self.conversations.iter().any(|c| c.salon == salon);
+        let Some(appele) = self.previent(message).or(prive.then_some(false)) else { return };
+        let son = if appele { SonApplication::Mention } else { SonApplication::Message };
+        crate::sons::jouer(son, cx);
         let p = preferences(cx);
+        if !(if appele { p.notifier_mentions } else { p.notifier_messages }) {
+            return;
+        }
         let nom = self.nom(auteur);
-        let titre = if self.conversations.iter().any(|c| c.salon == salon) {
-            p.notifier_messages.then(|| nom.to_string())
+        let titre = if prive {
+            nom.to_string()
         } else {
-            let ici = self.salon(salon).map(|s| format!("{nom} dans #{}", s.nom));
-            // Silence, niveau choisi et « @tous » ignoré.
-            ici.filter(|_| {
-                self.previent(message).is_some_and(|mention| match mention {
-                    true => p.notifier_mentions,
-                    false => p.notifier_messages,
-                })
-            })
+            let Some(ici) = self.salon(salon) else { return };
+            format!("{nom} dans #{}", ici.nom)
         };
-        let Some(titre) = titre else { return };
         let extrait = discussion::extrait(message, self.moi, |id| Some(self.nom(id).to_string()));
         let mut corps: String = extrait.chars().take(CORPS_MAX).collect();
         if corps.len() < extrait.len() {
@@ -415,7 +417,8 @@ impl Etat {
         cx: &mut Context<Self>,
     ) {
         let voulue = preferences(cx).notifier_arrivees && !self.fenetre_active;
-        if !voulue || !self.derangeable() || !self.amis.contains(&qui) {
+        let silence = self.silencieux(salon);
+        if !voulue || silence || !self.derangeable() || !self.amis.contains(&qui) {
             return;
         }
         let Some(ou) = self.salon(salon).map(|s| s.nom.clone()) else { return };

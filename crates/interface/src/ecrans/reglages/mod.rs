@@ -33,7 +33,7 @@ use crate::{
     images::{ApercuWebcam, VueVideo, lister_cameras, noms_des_cameras, regarder, systeme},
     jetons::e,
     preferences::{modifier, preferences},
-    theme::{CouleurPad, couleurs},
+    theme::{self, CouleurPad, LECTURE, TAILLES, couleurs},
 };
 
 /// Une entrée de la colonne. La soundboard n'a pas de [`PageReglages`] : la vue s'en souvient.
@@ -150,6 +150,9 @@ pub struct Reglages {
     notifier_mentions: bool,
     notifier_arrivees: bool,
     sons: bool,
+    /// Dans l'ordre de [`crate::sons::FAMILLES`].
+    sons_familles: [bool; 6],
+    volume_application: Entity<SliderState>,
 
     bloques: Vec<protocole::IdUtilisateur>,
 }
@@ -195,7 +198,18 @@ impl Reglages {
             false => [78., 82., 55., 70.],
         }
         .map(|v| curseur(v, cx));
-        let lecture = [50., 60.].map(|v| curseur(v, cx));
+        let volume_application = curseur(gardees.volume_application, cx);
+        let [taille, contraste] = if reel { gardees.lecture } else { LECTURE };
+        let taille = cx.new(|_| {
+            let [min, max] = TAILLES;
+            SliderState::new().min(min).max(max).step(1.).default_value(taille)
+        });
+        cx.observe(&taille, |v: &mut Self, _, cx| {
+            v.garder(cx);
+            cx.notify();
+        })
+        .detach();
+        let lecture = [taille, curseur(contraste, cx)];
 
         let (pseudo, description) = {
             let etat = etat.read(cx);
@@ -279,7 +293,9 @@ impl Reglages {
             notifier_messages: gardees.notifier_messages,
             notifier_mentions: gardees.notifier_mentions,
             notifier_arrivees: gardees.notifier_arrivees,
-            sons: true,
+            sons: gardees.sons,
+            sons_familles: gardees.sons_familles,
+            volume_application,
             bloques: exemple::BLOQUES.to_vec(),
         }
     }
@@ -428,6 +444,9 @@ impl Reglages {
         let (enceintes, bruit, gain) = (self.enceintes == 1, self.bruit, self.gain_auto);
         let (touche, raccourcis) = (self.ouverture == 1, self.raccourcis.clone());
         let notifier = (self.notifier_messages, self.notifier_mentions, self.notifier_arrivees);
+        let (sonner, familles) = (self.sons, self.sons_familles);
+        let volume_application = self.volume_application.read(cx).value().end();
+        let lecture = self.lecture.each_ref().map(|v| v.read(cx).value().end());
         let camera_coupee = self.camera_coupee;
         let decors = (self.decors_animes, self.pause_en_jeu);
         let partage = (self.definition == 1, self.cadence == 1);
@@ -437,11 +456,19 @@ impl Reglages {
             (p.niveau_micro, p.volumes) = (niveau, [voix, sons, partages]);
             (p.touche_parler, p.raccourcis) = (touche, raccourcis);
             (p.notifier_messages, p.notifier_mentions, p.notifier_arrivees) = notifier;
+            (p.sons, p.sons_familles) = (sonner, familles);
+            p.volume_application = volume_application;
+            p.lecture = lecture;
             p.camera_coupee = camera_coupee;
             (p.decors_animes, p.decors_en_pause) = decors;
             (p.partage_haut, p.partage_fluide) = partage;
             *(if son_du_pc { &mut p.partage_son_pc } else { &mut p.partage_son }) = son;
         });
+        theme::choisir_lecture(lecture, cx);
+        if volume_application != avant.volume_application {
+            // Un volume se règle à l'oreille.
+            crate::sons::jouer(audio::SonApplication::Message, cx);
+        }
         if preferences(cx) != avant {
             // Le test reprend avec les nouveaux réglages au prochain dessin.
             self.essai = None;
@@ -666,6 +693,41 @@ mod tests {
         // Échap quitte les réglages et rend l'écran d'avant.
         cx.simulate_keystrokes("escape");
         assert_eq!(etat.read_with(cx, |e, _| e.ecran), Ecran::Amis);
+    }
+
+    #[gpui_kit::test]
+    fn taille_et_contraste_agissent_et_se_gardent(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).expect("initialisation"));
+        let faux =
+            crate::faux_serveur::FauxServeur::connecte(crate::faux_serveur::personne(1), |_, _| {
+                crate::faux_serveur::refuser(protocole::CodeErreur::Introuvable, "Rien ici.")
+            });
+        cx.executor().allow_parking();
+        let mut vue = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let application = cx.new(Application::exemple);
+            let etat = application.read(cx).etat.clone();
+            etat.update(cx, |etat, cx| {
+                etat.client = Some(faux.client.clone());
+                etat.aller(Ecran::Reglages(PageReglages::Apparence), cx);
+            });
+            vue = Some(cx.new(|cx| Reglages::new(etat, window, cx)));
+            Root::new(application, window, cx)
+        });
+        let vue = vue.expect("vue");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|window, _| window.rem_size()), crate::jetons::REM);
+        let avant = cx.update(|_, cx| couleurs(cx).secondaire);
+        vue.update_in(cx, |v, window, cx| {
+            v.lecture[0].update(cx, |s, cx| s.set_value(18., window, cx));
+            v.lecture[1].update(cx, |s, cx| s.set_value(100., window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert_eq!(window.rem_size(), crate::jetons::REM * 1.2);
+            assert_ne!(couleurs(cx).secondaire, avant);
+            assert_eq!(preferences(cx).lecture, [18., 100.]);
+        });
     }
 
     #[gpui_kit::test]

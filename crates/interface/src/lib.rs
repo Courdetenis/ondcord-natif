@@ -25,6 +25,7 @@ pub mod markdown;
 mod photos;
 mod preferences;
 mod ressources;
+mod sons;
 pub mod theme;
 
 pub use ressources::{Ressources, charger_polices};

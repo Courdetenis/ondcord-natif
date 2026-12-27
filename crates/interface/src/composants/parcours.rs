@@ -117,7 +117,7 @@ impl RenderOnce for CartesOption {
                     .when(!choisie, |r| r.focus_visible(|s| s.shadow(focus)))
                     // GPUI ne découpe pas les enfants selon les coins du parent.
                     .child(img(image).size(largeur).rounded_t(jetons::RAYON_IMAGE))
-                    .child(div().pt(e(1.5)).pb(e(2.)).child(nom))
+                    .child(div().w_full().truncate().pt(e(1.5)).pb(e(2.)).child(nom))
                     .when_some(f, |r, f| r.on_change(move |_, _, w, cx| f(i, w, cx)))
             }),
         )

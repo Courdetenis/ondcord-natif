@@ -7,6 +7,8 @@
 mod boite;
 mod calcul;
 #[cfg(test)]
+mod essai_voix;
+#[cfg(test)]
 mod essais;
 #[cfg(test)]
 mod factices;

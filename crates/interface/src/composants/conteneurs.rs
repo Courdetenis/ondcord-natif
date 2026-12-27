@@ -67,7 +67,7 @@ impl RenderOnce for BarreTitre {
                             }
                         })
                     })
-                    .child(logo(e(4.5), c.voix))
+                    .child(logo(e(4.5), if c.clair { c.accent_fort() } else { c.voix }))
                     .child(div().titre((px(14.), jetons::TEXTE.1)).child("OndCord")),
             )
             .child(bouton("Réduire", "minus", WindowControlArea::Min))

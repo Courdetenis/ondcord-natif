@@ -14,17 +14,24 @@ use media_api::{OuvertureMicro, ProfilEcoute, ReductionBruit, ReglagesAudio};
 use protocole::{Ambiance, Gif};
 use serde::{Deserialize, Serialize};
 
-use crate::theme::{self, Mode};
+use crate::{
+    ecrans::InscriptionEnCours,
+    theme::{self, Mode},
+};
 
 /// Un champ ajouté plus tard prend sa valeur par défaut dans un ancien fichier.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Preferences {
     pub adresse: String,
+    /// Tant que le parcours d'arrivée n'est pas fini.
+    pub inscription: Option<InscriptionEnCours>,
     /// Nom changé avec les maquettes V6 : tout le monde repart de Réglisse une fois.
     #[serde(rename = "couleur")]
     pub ambiance: Ambiance,
     pub mode: Mode,
+    /// Taille du texte et contraste : voir [`theme::LECTURE`].
+    pub lecture: [f32; 2],
     /// Identifiant du périphérique ; absent : celui du système.
     pub micro: Option<String>,
     pub sortie: Option<String>,
@@ -73,14 +80,21 @@ pub(crate) struct Preferences {
     pub replies: BTreeSet<i64>,
     /// Les salons en silence quittent la colonne.
     pub masquer_muets: bool,
+    /// Les sons de l'application, puis chaque famille de [`crate::sons::FAMILLES`].
+    pub sons: bool,
+    pub sons_familles: [bool; 6],
+    /// En pourcentage.
+    pub volume_application: f32,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             adresse: String::new(),
+            inscription: None,
             ambiance: Ambiance::default(),
             mode: Mode::default(),
+            lecture: theme::LECTURE,
             micro: None,
             sortie: None,
             enceintes: false,
@@ -110,6 +124,9 @@ impl Default for Preferences {
             notifier_arrivees: false,
             replies: BTreeSet::new(),
             masquer_muets: false,
+            sons: true,
+            sons_familles: [true; 6],
+            volume_application: 70.,
             // Verr. maj, comme sur la maquette, n'existe pas dans les raccourcis de Windows et
             // changerait la casse à chaque phrase.
             raccourcis: [
@@ -186,6 +203,7 @@ fn ecrire(chemin: &Path, preferences: &Preferences) -> io::Result<()> {
 pub(crate) fn charger(chemin: PathBuf, cx: &mut App) {
     let preferences = lire(&chemin);
     theme::choisir(preferences.ambiance, preferences.mode, cx);
+    theme::choisir_lecture(preferences.lecture, cx);
     if let Some(reduites) = preferences.animations_reduites {
         reduire_animations(reduites, cx);
     }

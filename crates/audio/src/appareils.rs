@@ -2,6 +2,7 @@
 //! dans les réglages, ou nouveau périphérique par défaut.
 
 use crate::Commun;
+use crate::apm::ReglagesApm;
 use crate::chaine::{Entree, maintenant};
 use crate::mixage::Mixage;
 use crate::natif::{self, Flux, Role};
@@ -18,11 +19,17 @@ use tokio::sync::mpsc::UnboundedSender;
 pub struct Cibles {
     micro: Option<String>,
     sortie: Option<String>,
+    /// Écouter tout ce que joue la sortie : inutile au casque.
+    systeme_entier: bool,
 }
 
 impl From<&ReglagesAudio> for Cibles {
     fn from(r: &ReglagesAudio) -> Self {
-        Self { micro: r.micro.clone(), sortie: r.sortie.clone() }
+        Self {
+            micro: r.micro.clone(),
+            sortie: r.sortie.clone(),
+            systeme_entier: ReglagesApm::from(r).systeme_entier(),
+        }
     }
 }
 
@@ -114,7 +121,11 @@ pub fn tourner(
         // Un échec se retente au tour suivant.
         let cible = natif::resoudre(true, &cibles.sortie);
         let _ = sortie.suivre(cible.clone());
-        let _ = reference.suivre(cible);
+        if cibles.systeme_entier {
+            let _ = reference.suivre(cible);
+        } else {
+            reference.flux = None;
+        }
         let etat = match micro.suivre(natif::resoudre(false, &cibles.micro)) {
             Err(erreur) if natif::refus(&erreur) => Some(
                 "Windows refuse l'accès au micro. L'autoriser dans Paramètres, Confidentialité et \

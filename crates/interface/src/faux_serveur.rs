@@ -47,6 +47,8 @@ type Reponses = dyn Fn(&str, &[u8]) -> (u16, Vec<u8>) + Send + Sync;
 
 pub(crate) struct FauxServeur {
     pub client: Client,
+    pub adresse: String,
+    trousseau: Arc<EnMemoire>,
     dossier: PathBuf,
 }
 
@@ -108,10 +110,15 @@ impl FauxServeur {
         let dossier = env::temp_dir().join(format!("ondcord-faux-{}-{numero}", std::process::id()));
         let trousseau = Arc::new(EnMemoire::default());
         // Rien n'écoute les nouvelles : l'état d'exemple reste en place.
-        let (client, _) = Client::demarrer_avec(dossier.clone(), trousseau).unwrap();
+        let (client, _) = Client::demarrer_avec(dossier.clone(), trousseau.clone()).unwrap();
         let demande = Connexion { pseudo: "essai".into(), mot_de_passe: Secret("essai".into()) };
         futures::executor::block_on(client.connexion(&adresse, demande)).unwrap();
-        Self { client, dossier }
+        Self { client, adresse, trousseau, dossier }
+    }
+
+    /// Si le client a rangé ce jeton de session.
+    pub fn jeton_garde(&self, jeton: &str) -> bool {
+        self.trousseau.0.lock().unwrap().values().any(|j| j == jeton)
     }
 }
 

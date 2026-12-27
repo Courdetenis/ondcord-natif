@@ -77,6 +77,8 @@ pub fn webcam() -> Box<dyn CaptureWebcam> {
 
 /// Largeur de la fenêtre partagée, en 16/9. Zéro : elle est fermée.
 pub static LARGEUR: AtomicU32 = AtomicU32::new(1920);
+/// Des images impossibles à compresser : l'encodeur prend tout le débit qu'on lui laisse.
+pub static BRUIT: AtomicBool = AtomicBool::new(false);
 pub static IMMOBILE: AtomicBool = AtomicBool::new(false);
 /// Millisecondes de plus pour retirer une piste, comme sur un réseau lent.
 pub static LENTEUR: AtomicU64 = AtomicU64::new(0);
@@ -111,6 +113,9 @@ impl Mire {
                     }
                     if l != taille {
                         images = (0..60).map(|i| image_test(l, l * 9 / 16, i * 4, 0)).collect();
+                        if BRUIT.load(Relaxed) {
+                            images.iter_mut().enumerate().for_each(|(i, m)| brouiller(m, i as u32));
+                        }
                         taille = l;
                     }
                     if tour == 0 || !IMMOBILE.load(Relaxed) {
@@ -132,6 +137,20 @@ impl Mire {
             OUVERTES.fetch_sub(1, Relaxed);
         }
     }
+}
+
+fn brouiller(image: &mut ImageVideo, graine: u32) {
+    let ContenuImage::Nv12(nv12) = &image.contenu else { return };
+    let mut nv12 =
+        Nv12 { y: nv12.y.clone(), pas_y: nv12.pas_y, uv: nv12.uv.clone(), pas_uv: nv12.pas_uv };
+    let mut x = 0x9E37_79B9 ^ (graine + 1);
+    for octet in nv12.y.iter_mut() {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        *octet = (*octet / 2).wrapping_add((x >> 26) as u8);
+    }
+    image.contenu = ContenuImage::Nv12(Arc::new(nv12));
 }
 
 impl CaptureEcran for Mire {
