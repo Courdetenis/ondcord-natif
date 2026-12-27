@@ -83,6 +83,8 @@ impl Application {
         cx: &mut Context<Self>,
     ) -> Self {
         let etat = cx.new(|_| Etat::reel(client));
+        // Selon le système, la fenêtre naît déjà devant et rien ne le signale ensuite.
+        etat.update(cx, |etat, _| etat.fenetre_active = window.is_window_active());
         let suivi = etat.clone();
         cx.spawn(async move |_, cx| {
             while let Some(nouvelle) = nouvelles.next().await {

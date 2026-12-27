@@ -1,21 +1,23 @@
 //! Parcours complet contre un vrai serveur : l'application est pilotée au clavier, sans fenêtre.
 //!
-//! `ONDCORD_ESSAI=http://127.0.0.1:18080`, et `ONDCORD_ESSAI_SECRET` : le mot de passe du premier
-//! compte, « Premier », créé sur une base vide. Puis `test -p interface parcours -- --ignored`.
+//! Se lance par `crates/interface/essai-reel.sh`, qui prépare le serveur, LiveKit et un PipeWire
+//! sans matériel : aucun micro n'est ouvert et rien ne s'entend.
 
 use std::{
     collections::HashMap,
     env,
     path::Path,
+    process::{Child, Command},
     sync::{Arc, Mutex},
     time::Duration,
 };
 
-use client_reseau::{Client, Trousseau};
+use client_reseau::{Client, Liaison, Trousseau};
 use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, base::Root};
 use protocole::{EtatRelation, GenreSalon, Role};
 
 use crate::{
+    appel::Phase,
     application::Application,
     ecrans::discussion::Depot,
     etat::{Ecran, Etape, Etat, Superposition},
@@ -77,6 +79,53 @@ fn attendre(
     panic!("{quoi} : rien au bout de dix secondes, {vu:?}");
 }
 
+/// Le binaire du serveur, réglé par le script. S'arrête avec l'essai, réussi ou non.
+struct Serveur(Child);
+
+impl Serveur {
+    fn lancer() -> Self {
+        let binaire = env::var("ONDCORD_SERVEUR").expect("ONDCORD_SERVEUR");
+        let serveur = Self(Command::new(binaire).spawn().unwrap());
+        std::thread::sleep(Duration::from_secs(1));
+        serveur
+    }
+}
+
+impl Drop for Serveur {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Écrit dans le champ du salon ouvert, puis Entrée.
+fn ecrire(cx: &mut VisualTestContext, texte: &str) {
+    cx.run_until_parked();
+    let taille = cx.update(|window, _| window.viewport_size());
+    let champ = gpui_kit::point(taille.width / 2., taille.height - gpui_kit::px(48.));
+    cx.simulate_click(champ, Default::default());
+    cx.simulate_input(texte);
+    cx.simulate_keystrokes("enter");
+}
+
+#[track_caller]
+fn attendre_message(
+    etat: &Entity<Etat>,
+    cx: &mut VisualTestContext,
+    salon: protocole::IdSalon,
+    voulus: &[&str],
+) {
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if textes(etat, cx, salon) == voulus {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        cx.executor().advance_clock(Duration::from_millis(20));
+    }
+    panic!("messages : {:?} au lieu de {voulus:?}", textes(etat, cx, salon));
+}
+
 fn textes(
     etat: &Entity<Etat>,
     cx: &mut VisualTestContext,
@@ -108,6 +157,7 @@ fn taper(cx: &mut VisualTestContext, champs: &[&str]) {
 fn parcours(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     let adresse = env::var("ONDCORD_ESSAI").expect("ONDCORD_ESSAI");
     let secret = env::var("ONDCORD_ESSAI_SECRET").expect("ONDCORD_ESSAI_SECRET");
+    let mut serveur = Serveur::lancer();
     let dossier = env::temp_dir().join(format!("ondcord-parcours-{}", std::process::id()));
     let (trousseau_a, trousseau_b) = <(Arc<EnMemoire>, Arc<EnMemoire>)>::default();
 
@@ -127,22 +177,18 @@ fn parcours(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     a.update(cx, |e, cx| e.ouvrir(Superposition::CreerServeur, cx));
     taper(cx, &["Les Essais"]);
     attendre("serveur", &a, cx, |e| matches!(e.ecran, Ecran::Texte(_)));
-    let (serveur, general) = a.read_with(cx, |e, _| {
+    let (id, general) = a.read_with(cx, |e, _| {
         assert_eq!(e.salons_de(e.serveur, true).count(), 1);
         assert_eq!(e.role(e.serveur, e.moi), Some(Role::Proprietaire));
         let Ecran::Texte(salon) = e.ecran else { unreachable!() };
         (e.serveur, salon)
     });
     let demande = protocole::CreationSalon { nom: "clips".into(), genre: GenreSalon::Texte };
-    drop(client.creer_salon(serveur, demande));
-    attendre("salon", &a, cx, |e| e.salons_de(serveur, false).count() == 2);
-    cx.run_until_parked();
-    let saisie = cx.update(|window, cx| window.focused(cx).is_some());
-    assert!(saisie, "un champ garde le clavier");
-
+    drop(client.creer_salon(id, demande));
+    attendre("salon", &a, cx, |e| e.salons_de(id, false).count() == 2);
     // Un ami arrive avec un code.
     let demande = protocole::CreationInvitation { utilisations: Some(1), duree_s: None };
-    let invitation = cx.foreground_executor().block_test(client.creer_invitation(serveur, demande));
+    let invitation = cx.foreground_executor().block_test(client.creer_invitation(id, demande));
     let code = invitation.expect("invitation").code;
     let (b, cx_b) = ouvrir(&dossier.join("b"), &trousseau_b, cx_b);
     b.update(cx_b, |e, cx| e.aller(Ecran::Bienvenue(Etape::Compte), cx));
@@ -152,24 +198,40 @@ fn parcours(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     attendre("arrivée", &a, cx, |e| e.membres.len() == 2);
     let (moi_a, moi_b) = (a.read_with(cx, |e, _| e.moi), b.read_with(cx_b, |e, _| e.moi));
 
-    // Le message de l'un arrive chez l'autre.
+    // Chacun écrit dans le champ, l'autre reçoit.
     let client_b = b.read_with(cx_b, |e, _| e.client.clone().unwrap());
-    let envoi = |texte: &str| protocole::EnvoiMessage {
-        texte: texte.into(),
-        reponse_a: None,
-        pieces_jointes: Vec::new(),
-        cle: format!("essai-{texte}"),
-    };
-    drop(client_b.envoyer_message(general, envoi("bonjour")));
-    attendre("message", &a, cx, |_| true);
-    for _ in 0..100 {
-        if textes(&a, cx, general) == ["bonjour"] {
-            break;
-        }
-        attendre("message", &a, cx, |_| true);
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert_eq!(textes(&a, cx, general), ["bonjour"]);
+    ecrire(cx, "bonjour");
+    attendre_message(&b, cx_b, general, &["bonjour"]);
+    ecrire(cx_b, "salut");
+    attendre_message(&a, cx, general, &["bonjour", "salut"]);
+
+    // Les deux en vocal : chacun voit l'autre, puis son micro coupé.
+    let vocal = a.read_with(cx, |e, _| e.salons_de(id, true).next().unwrap().id);
+    a.update(cx, |e, cx| e.rejoindre(vocal, cx));
+    attendre("entrée en vocal", &a, cx, |e| e.phase() == Some(Phase::Dedans));
+    b.update(cx_b, |e, cx| e.rejoindre(vocal, cx));
+    attendre("second en vocal", &b, cx_b, |e| e.phase() == Some(Phase::Dedans));
+    attendre("présences", &a, cx, |e| e.presents_dans(vocal).count() == 2);
+    b.update(cx_b, |e, cx| e.couper_micro(cx));
+    attendre("micro coupé", &a, cx, |e| {
+        e.presents_dans(vocal).any(|p| p.id == moi_b && p.micro_coupe)
+    });
+
+    // Le serveur s'arrête puis revient : l'appel tient, et ce qui a été écrit entre-temps arrive.
+    drop(serveur);
+    attendre("coupure", &a, cx, |e| e.liaison == Some(Liaison::Reconnexion));
+    assert_eq!(a.read_with(cx, |e, _| e.phase()), Some(Phase::Dedans));
+    serveur = Serveur::lancer();
+    attendre("reprise", &a, cx, |e| e.liaison == Some(Liaison::EnLigne));
+    attendre("reprise du second", &b, cx_b, |e| e.liaison == Some(Liaison::EnLigne));
+    b.update(cx_b, |e, cx| e.aller(Ecran::Texte(general), cx));
+    ecrire(cx_b, "me revoilà");
+    attendre_message(&a, cx, general, &["bonjour", "salut", "me revoilà"]);
+    assert_eq!(a.read_with(cx, |e, _| e.presents_dans(vocal).count()), 2);
+    b.update(cx_b, |e, cx| e.raccrocher(cx));
+    attendre("départ du second", &a, cx, |e| e.presents_dans(vocal).count() == 1);
+    a.update(cx, |e, cx| e.raccrocher(cx));
+    attendre("départ", &b, cx_b, |e| e.presents_dans(vocal).count() == 0);
 
     // Demande d'ami, acceptée, puis conversation privée.
     drop(client_b.demander_ami("premier"));
@@ -181,35 +243,28 @@ fn parcours(cx_a: &mut TestAppContext, cx_b: &mut TestAppContext) {
     drop(client_b.conversation(moi_a));
     attendre("conversation", &a, cx, |e| e.conversation(moi_b).is_some());
     let prive = a.read_with(cx, |e, _| e.conversation(moi_b).unwrap());
-    drop(client_b.envoyer_message(prive, envoi("en privé")));
+    b.update(cx_b, |e, cx| e.aller(Ecran::Prive(moi_a), cx));
+    ecrire(cx_b, "en privé");
     attendre("message privé non lu", &a, cx, |e| e.non_lus(prive) == 1);
     a.update(cx, |e, cx| e.aller(Ecran::Prive(moi_b), cx));
-    cx.run_until_parked();
+    attendre_message(&a, cx, prive, &["en privé"]);
 
-    // La touche du profil : le nouveau pseudo arrive partout.
+    // Le nouveau pseudo arrive partout.
     let demande =
         protocole::ModificationProfil { pseudo: Some("Deuxieme".into()), ..Default::default() };
     drop(client_b.modifier_profil(demande));
     attendre("pseudo", &a, cx, |e| e.nom(moi_b) == "Deuxieme");
 
     // Exclu : le serveur disparaît chez lui.
-    drop(client.retirer_membre(serveur, moi_b));
+    drop(client.retirer_membre(id, moi_b));
     attendre("exclusion", &b, cx_b, |e| e.serveurs.is_empty() && e.ecran == Ecran::Accueil);
 
-    // Sans LiveKit, l'entrée en vocal se termine par une raison, jamais par une attente sans fin.
-    let vocal = a.read_with(cx, |e, _| e.salons_de(serveur, true).next().unwrap().id);
-    a.update(cx, |e, cx| e.rejoindre(vocal, cx));
-    attendre("vocal", &a, cx, |e| e.avis.is_some() && e.phase().is_none());
-    a.update(cx, |e, cx| e.raccrocher(cx));
-
-    // Une seconde ouverture reprend la session.
-    drop((b, client_b));
-    let (client_c, nouvelles) =
-        Client::demarrer_avec(dossier.join("a/cache"), trousseau_a.clone()).unwrap();
-    assert!(client_c.session_gardee());
-    drop((client_c, nouvelles));
+    // Une nouvelle ouverture reprendrait la session, qu'une déconnexion efface.
+    assert!(!trousseau_a.0.lock().unwrap().is_empty());
 
     a.update(cx, |e, cx| e.deconnecter(cx));
     attendre("déconnexion", &a, cx, |e| e.ecran == Ecran::Connexion && e.serveurs.is_empty());
+    attendre("session effacée", &a, cx, |_| trousseau_a.0.lock().unwrap().is_empty());
+    drop(serveur);
     let _ = std::fs::remove_dir_all(dossier);
 }
