@@ -17,7 +17,15 @@ pub struct Marque {
     pub code: bool,
     /// Toujours une adresse acceptée par [`lien_sur`].
     pub lien: Option<String>,
-    pub mention: Option<IdUtilisateur>,
+    pub mention: Option<Mention>,
+}
+
+/// `<@42>`, `<@tous>` ou `<@ici>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mention {
+    Personne(IdUtilisateur),
+    Tous,
+    Ici,
 }
 
 /// Texte à afficher et passages à styler, triés et sans recouvrement.
@@ -155,11 +163,15 @@ fn en_ligne(source: &str, nom: &impl Fn(IdUtilisateur) -> Option<String>) -> Tex
                     pris = n;
                 }
             }
-        } else if let Some((id, longueur)) = mention(reste) {
+        } else if let Some((qui, longueur)) = mention(reste) {
             // Les espaces fines tiennent lieu de marge au surlignage.
-            let pseudo = nom(id).unwrap_or_else(|| "inconnu".into());
+            let pseudo = match qui {
+                Mention::Personne(id) => nom(id).unwrap_or_else(|| "inconnu".into()),
+                Mention::Tous => "tous".into(),
+                Mention::Ici => "ici".into(),
+            };
             let libelle = format!("\u{2009}@{pseudo}\u{2009}");
-            texte.ajouter(&libelle, &Marque { mention: Some(id), ..marque.clone() });
+            texte.ajouter(&libelle, &Marque { mention: Some(qui), ..marque.clone() });
             pris = longueur;
         } else if c == '['
             && let Some((libelle, url, longueur)) = lien_nomme(reste)
@@ -225,14 +237,19 @@ fn ferme(suite: &str, signe: &str) -> bool {
     })
 }
 
-/// `<@42>` et le nombre d'octets qu'il occupe.
-fn mention(reste: &str) -> Option<(IdUtilisateur, usize)> {
+/// La mention au début de `reste` et le nombre d'octets qu'elle occupe.
+fn mention(reste: &str) -> Option<(Mention, usize)> {
+    for (balise, qui) in [("<@tous>", Mention::Tous), ("<@ici>", Mention::Ici)] {
+        if reste.starts_with(balise) {
+            return Some((qui, balise.len()));
+        }
+    }
     let chiffres = reste.strip_prefix("<@")?;
     let fin = chiffres.find(|c: char| !c.is_ascii_digit())?;
     if !chiffres[fin..].starts_with('>') {
         return None;
     }
-    Some((IdUtilisateur(chiffres[..fin].parse().ok()?), fin + 3))
+    Some((Mention::Personne(IdUtilisateur(chiffres[..fin].parse().ok()?)), fin + 3))
 }
 
 /// `[libellé](adresse)`, seulement si l'adresse est sûre.
@@ -396,9 +413,16 @@ mod tests {
     fn mentions() {
         let (texte, marques) = passages("<@7> et <@8>, pas `<@7>`");
         assert_eq!(texte, "\u{2009}@Alexis\u{2009} et \u{2009}@inconnu\u{2009}, pas <@7>");
-        assert_eq!(marques[0].1.mention, Some(IdUtilisateur(7)));
-        assert_eq!(marques[1].1.mention, Some(IdUtilisateur(8)));
+        let personne = |id| Some(Mention::Personne(IdUtilisateur(id)));
+        assert_eq!(marques[0].1.mention, personne(7));
+        assert_eq!(marques[1].1.mention, personne(8));
         assert_eq!(marques[2].1, code());
+
+        let (texte, marques) = passages("<@tous> ou <@ici>, pas <@nous>");
+        assert_eq!(texte, "\u{2009}@tous\u{2009} ou \u{2009}@ici\u{2009}, pas <@nous>");
+        assert_eq!(marques.len(), 2);
+        assert_eq!(marques[0].1.mention, Some(Mention::Tous));
+        assert_eq!(marques[1].1.mention, Some(Mention::Ici));
     }
 
     #[test]

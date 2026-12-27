@@ -110,7 +110,8 @@ impl Discussion {
         .moi(moi)
         .envoi(message.envoi)
         .refus(message.refus.clone())
-        .modifie(message.modifie);
+        .modifie(message.modifie)
+        .cite(message.cite);
         if let Some((qui, extrait)) = cite {
             let etat = self.etat.read(cx);
             let couleur = qui

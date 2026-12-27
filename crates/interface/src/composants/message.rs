@@ -12,7 +12,7 @@ use protocole::IdUtilisateur;
 use super::{Avatar, Bouton, Changement, ImageAnimee, Reaction, Typo, icone_pleine, infobulle};
 use crate::{
     jetons::{self, e},
-    markdown::{Bloc, Texte, lien_sur},
+    markdown::{Bloc, Mention, Texte, lien_sur},
     ressources::police_code,
     theme::{Couleurs, couleurs},
 };
@@ -119,6 +119,7 @@ pub struct LigneMessage {
     envoi: Envoi,
     refus: Option<SharedString>,
     modifie: bool,
+    cite: bool,
     action: Option<Changement<ActionMessage>>,
 }
 
@@ -141,6 +142,7 @@ impl LigneMessage {
             envoi: Envoi::Recu,
             refus: None,
             modifie: false,
+            cite: false,
             action: None,
         }
     }
@@ -188,6 +190,12 @@ impl LigneMessage {
         self
     }
 
+    /// Le serveur me compte parmi les personnes appelées, `@ici` compris.
+    pub fn cite(mut self, cite: bool) -> Self {
+        self.cite = cite;
+        self
+    }
+
     pub fn on_action(mut self, f: impl Fn(ActionMessage, &mut Window, &mut App) + 'static) -> Self {
         self.action = Some(Rc::new(f));
         self
@@ -198,9 +206,16 @@ impl LigneMessage {
             Bloc::Paragraphe(t) | Bloc::Citation(t) | Bloc::Element { texte: t, .. } => Some(t),
             Bloc::Code(_) => None,
         });
-        self.moi.is_some()
-            && textes.flat_map(|t| &t.marques).any(|(_, marque)| marque.mention == self.moi)
+        self.cite
+            || textes
+                .flat_map(|t| &t.marques)
+                .any(|(_, m)| m.mention.is_some_and(|m| vise(m, self.moi)))
     }
+}
+
+/// `@ici` dépend de qui était connecté : seul le serveur le sait, voir [`LigneMessage::cite`].
+fn vise(mention: Mention, moi: Option<IdUtilisateur>) -> bool {
+    moi.is_some_and(|moi| mention == Mention::Personne(moi) || mention == Mention::Tous)
 }
 
 /// Sa place est réservée d'avance : rien ne bouge quand l'image arrive, ou n'arrive pas.
@@ -498,8 +513,13 @@ fn dessiner_texte(
             style.background_color = Some(c.b1);
             polices.push((plage.clone(), police_code(cx)));
         }
-        if marque.mention.is_some() && marque.mention == moi {
-            style.background_color = Some(c.voix.opacity(0.24));
+        // La pastille : jaune si elle m'appelle, couleur d'accent sinon.
+        if let Some(mention) = marque.mention {
+            style.background_color = Some(if vise(mention, moi) {
+                c.voix.opacity(0.24)
+            } else {
+                c.accent.opacity(0.24)
+            });
         }
         if let Some(url) = &marque.lien {
             // En clair, l'accent est trop pâle pour du texte.

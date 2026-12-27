@@ -189,6 +189,8 @@ pub struct Message {
     pub refus: Option<SharedString>,
     pub modifie: bool,
     pub epingle: bool,
+    /// Le serveur me compte parmi les personnes appelées.
+    pub cite: bool,
 }
 
 impl Message {
@@ -217,6 +219,7 @@ impl Message {
             refus: None,
             modifie: false,
             epingle: false,
+            cite: false,
         }
     }
 
@@ -243,6 +246,7 @@ impl Message {
             .collect();
         m.modifie = message.modifie_le.is_some();
         m.epingle = message.epingle;
+        m.cite = message.mentions.contains(&moi);
         m
     }
 

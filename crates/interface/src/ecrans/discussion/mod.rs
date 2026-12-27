@@ -25,7 +25,7 @@ use gpui_kit::{
     px,
 };
 use protocole::{
-    IdMessage, IdSalon, IdUtilisateur, MessageClient,
+    IdMessage, IdSalon, IdUtilisateur, MessageClient, Presence, Role, Utilisateur,
     limites::{MESSAGE_MAX, cle_pseudo},
 };
 
@@ -46,6 +46,7 @@ use crate::{
     },
     etat::{Ecran, Etat},
     exemple::GENERAL,
+    jetons::e,
     theme::couleurs,
 };
 #[cfg(test)]
@@ -120,7 +121,12 @@ pub fn panneau_de_salon(
 }
 
 /// La scène photographiée du panneau : l'écran texte de cet état s'affiche en étroit.
-struct Demonstration(EntityId);
+struct Demonstration {
+    etat: EntityId,
+    etroit: bool,
+    /// Déjà dans le champ.
+    ecrit: &'static str,
+}
 
 impl Global for Demonstration {}
 
@@ -175,7 +181,11 @@ impl Discussion {
         let recherche = cx.new(|cx| InputState::new(window, cx).placeholder("Chercher un mot"));
         let modale = cx.new(|cx| EtatModale::new(cx));
         let gifs = gifs::Gifs::new(window, cx);
-        cx.observe(&etat, |_, _, cx| cx.notify()).detach();
+        cx.observe(&etat, |vue, _, cx| {
+            vue.accorder_membres(cx);
+            cx.notify();
+        })
+        .detach();
         cx.observe(&depot, |vue, _, cx| {
             vue.accorder(cx);
             cx.notify();
@@ -241,9 +251,15 @@ impl Discussion {
             cible: None,
             signale: None,
             privee,
-            etroit: cx.try_global::<Demonstration>().is_some_and(|d| d.0 == id_etat),
+            etroit: false,
         };
+        let demonstration = cx.try_global::<Demonstration>().filter(|d| d.etat == id_etat);
+        if let Some(&Demonstration { etroit, ecrit, .. }) = demonstration {
+            vue.etroit = etroit;
+            vue.saisie.update(cx, |s, cx| s.inserer(ecrit, window, cx));
+        }
         vue.accorder(cx);
+        vue.accorder_membres(cx);
         if !reel && vue.charge(cx) == Charge::EnCours {
             vue.lire(cx);
         }
@@ -315,19 +331,52 @@ impl Discussion {
         }));
     }
 
-    /// `@zoé` devient la mention du compte, si la personne peut lire ce salon.
-    fn avec_mentions(&self, texte: &str, cx: &Context<Self>) -> String {
-        let etat = self.etat.read(cx);
-        if etat.client.is_none() {
-            return texte.into();
-        }
-        let ici: Vec<_> = etat
-            .utilisateurs
+    /// Les personnes qui voient ce salon.
+    fn membres_du_salon<'a>(&self, etat: &'a Etat) -> Vec<&'a Utilisateur> {
+        let salon = etat.salon(self.salon);
+        etat.utilisateurs
             .iter()
             .filter(|u| {
-                etat.conversation(u.id) == Some(self.salon)
-                    || (!self.privee && etat.role(etat.serveur, u.id).is_some())
+                if self.privee {
+                    return u.id == etat.moi || etat.conversation(u.id) == Some(self.salon);
+                }
+                let serveur = salon.map_or(etat.serveur, |s| s.serveur);
+                // Sans serveur, les exemples montrent tout le monde.
+                let role = etat.role(serveur, u.id);
+                let membre = etat.client.is_none() || role.is_some();
+                let reserve = salon.and_then(|s| s.reserve_a.as_ref());
+                membre
+                    && reserve
+                        .is_none_or(|r| r.contains(&u.id) || role >= Some(Role::Administrateur))
             })
+            .collect()
+    }
+
+    /// Tient à jour la liste de « @ ».
+    fn accorder_membres(&mut self, cx: &mut Context<Self>) {
+        let membres = self
+            .membres_du_salon(self.etat.read(cx))
+            .into_iter()
+            .map(|u| Mentionnable {
+                id: u.id,
+                nom: u.pseudo.clone().into(),
+                en_ligne: !matches!(u.presence, Presence::Invisible | Presence::HorsLigne),
+            })
+            .collect();
+        let etat = self.etat.clone();
+        self.saisie.update(cx, |s, cx| {
+            let portrait = move |id, window: &mut Window, cx: &mut App| {
+                etat.update(cx, |etat, _| etat.avatar(id, e(7.), false, window))
+            };
+            s.mentions(membres, portrait, cx);
+        });
+    }
+
+    /// `@zoé` devient la mention du compte, si la personne peut lire ce salon.
+    fn avec_mentions(&self, texte: &str, cx: &Context<Self>) -> String {
+        let ici: Vec<_> = self
+            .membres_du_salon(self.etat.read(cx))
+            .into_iter()
             .map(|u| (u.id, cle_pseudo(&u.pseudo)))
             .collect();
         mentionner(texte, &ici)
@@ -335,12 +384,9 @@ impl Discussion {
 
     /// L'inverse, pour modifier un message.
     fn avec_pseudos(&self, texte: &str, cx: &Context<Self>) -> String {
-        let etat = self.etat.read(cx);
-        if etat.client.is_none() {
-            return texte.into();
-        }
-        etat.utilisateurs.iter().fold(texte.to_string(), |texte, u| {
-            texte.replace(&format!("<@{}>", u.id.0), &format!("@{}", u.pseudo))
+        let texte = texte.replace("<@tous>", "@tous").replace("<@ici>", "@ici");
+        self.etat.read(cx).utilisateurs.iter().fold(texte, |texte, u| {
+            texte.replace(&format!("<@{}>", u.id.0), &format!("@{}", cle_pseudo(&u.pseudo)))
         })
     }
 
@@ -885,7 +931,7 @@ impl Render for Discussion {
             .child(panneaux::depose(&self.nom, cx));
 
         let demonstration = self.etroit
-            && cx.try_global::<Demonstration>().is_some_and(|d| d.0 == self.etat.entity_id());
+            && cx.try_global::<Demonstration>().is_some_and(|d| d.etat == self.etat.entity_id());
         div()
             .flex()
             .size_full()
@@ -919,7 +965,16 @@ fn mentionner(texte: &str, ici: &[(IdUtilisateur, String)]) -> String {
             let cle = cle_pseudo(mot);
             ici.iter().find(|(_, c)| !colle && *c == cle).map(|(id, _)| (id, mot.len()))
         });
+        // « tous » et « ici » passent avant un pseudo du même nom.
+        let groupe = ["tous", "ici"]
+            .into_iter()
+            .find(|g| !colle && cle_pseudo(mot.trim_end_matches(['.', '-'])) == *g);
         match trouve {
+            _ if groupe.is_some() => {
+                let longueur = mot.trim_end_matches(['.', '-']).len();
+                let groupe = groupe.unwrap_or_default();
+                sortie.push_str(&format!("<@{groupe}>{}", &morceau[longueur..]));
+            }
             Some((id, longueur)) => {
                 sortie.push_str(&format!("<@{}>{}", id.0, &morceau[longueur..]));
             }
@@ -943,19 +998,26 @@ pub fn scenes() -> Vec<Scene> {
             }
         };
     }
-    let panneau = |nom, clair| Scene {
-        nom,
-        clair,
-        preparer: |etat, cx| {
-            let id = cx.entity_id();
-            cx.set_global(Demonstration(id));
-            etat.aller(Ecran::Texte(GENERAL), cx);
-        },
-        clics: &[],
-    };
+    macro_rules! demonstration {
+        ($nom:literal, $clair:literal, $etroit:literal, $ecrit:literal) => {
+            Scene {
+                nom: $nom,
+                clair: $clair,
+                preparer: |etat, cx| {
+                    let id = cx.entity_id();
+                    cx.set_global(Demonstration { etat: id, etroit: $etroit, ecrit: $ecrit });
+                    etat.aller(Ecran::Texte(GENERAL), cx);
+                },
+                clics: &[],
+            }
+        };
+    }
     vec![
-        panneau("01-panneau-vocal", false),
-        panneau("01-panneau-vocal-clair", true),
+        demonstration!("01-panneau-vocal", false, true, ""),
+        demonstration!("01-panneau-vocal-clair", true, true, ""),
+        demonstration!("25-mention", false, false, "mets ce setup la prochaine fois, demande à @z"),
+        demonstration!("25-mention-clair", true, false, "@"),
+        demonstration!("25-mention-etroit", false, true, "@"),
         scene!("01-chat", GENERAL, false, &[]),
         scene!("01-chat-clair", GENERAL, true, &[]),
         scene!("01-medias", IdSalon(2), false, &[]),
@@ -990,8 +1052,42 @@ mod tests {
         let ici = [(IdUtilisateur(2), "zoe".to_string()), (IdUtilisateur(3), "a.b".to_string())];
         let dit = |texte| mentionner(texte, &ici);
         assert_eq!(dit("salut @Zoé, et @a.b."), "salut <@2>, et <@3>.");
+        assert_eq!(dit("@Tous, @ici."), "<@tous>, <@ici>.");
         assert_eq!(dit("@zoe"), "<@2>");
         assert_eq!(dit("moi@zoe.fr <@2> @inconnu @"), "moi@zoe.fr <@2> @inconnu @");
+    }
+
+    #[gpui_kit::test]
+    fn mentionner_au_clavier(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).unwrap());
+        let mut vue = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let etat = cx.new(|_| crate::exemple::etat());
+            let discussion = cx.new(|cx| Discussion::new(etat, GENERAL, window, cx));
+            vue = Some(discussion.clone());
+            Root::new(discussion, window, cx)
+        });
+        let vue = vue.unwrap();
+        vue.update_in(cx, |v, window, cx| window.focus(&v.saisie.focus_handle(cx), cx));
+        let champ = |v: &Discussion, cx: &gpui_kit::App| v.saisie.read(cx).texte(cx).to_string();
+
+        // Entrée choisit sans envoyer, puis Entrée envoie la mention.
+        cx.simulate_input("salut @zé");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(vue.read_with(cx, champ), "salut @zelie ");
+        cx.simulate_input("et @");
+        cx.simulate_keystrokes("down tab");
+        assert_eq!(vue.read_with(cx, champ), "salut @zelie et @alexis ");
+        cx.simulate_keystrokes("enter");
+        let envoye = vue.read_with(cx, |v, cx| {
+            v.depot.read(cx).fils[&GENERAL].messages.last().unwrap().texte.clone()
+        });
+        assert_eq!(envoye, "salut <@2> et <@1>");
+
+        // Échap ferme la liste : Entrée envoie alors tel quel.
+        cx.simulate_input("@to");
+        cx.simulate_keystrokes("escape enter");
+        assert_eq!(vue.read_with(cx, champ), "");
     }
 
     #[gpui_kit::test]
