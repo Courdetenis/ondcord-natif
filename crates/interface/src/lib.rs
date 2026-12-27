@@ -13,6 +13,8 @@ pub mod ecrans;
 mod essai_reel;
 pub mod etat;
 mod exemple;
+#[cfg(test)]
+mod faux_serveur;
 pub mod jetons;
 pub mod markdown;
 mod photos;

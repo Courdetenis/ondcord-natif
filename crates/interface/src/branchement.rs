@@ -184,7 +184,10 @@ fn preparer_photos(etat: &Entity<Etat>, cx: &mut App) {
     let voulues: HashSet<_> =
         etat.read(cx).utilisateurs.iter().filter_map(|u| u.photo.clone()).collect();
     etat.update(cx, |etat, cx| {
-        etat.photos.retain(|id, _| voulues.contains(id));
+        let perdues = etat.photos.extract_if(|id, _| !voulues.contains(id));
+        for photo in perdues.filter_map(|(_, photo)| photo).collect::<Vec<_>>() {
+            photo.liberer(cx);
+        }
         let Some(client) = etat.client.clone() else { return };
         for id in voulues {
             if etat.photos.contains_key(&id) {

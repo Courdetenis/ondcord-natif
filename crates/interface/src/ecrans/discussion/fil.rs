@@ -98,7 +98,7 @@ impl Piece {
         })
     }
 
-    fn recue(piece: PieceJointe) -> Self {
+    pub(super) fn recue(piece: PieceJointe) -> Self {
         Self {
             nom: piece.nom.into(),
             // Une vidéo se télécharge : elle n'a pas encore de vignette.

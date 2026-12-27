@@ -15,8 +15,8 @@ client-reseau.workspace = true
 futures = "0.3.34"
 jiff = "1.1.1"
 gpui-kit.workspace = true
-# La version de GPUI Kit, avec les formats acceptés pour une photo de profil.
-image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+# La version de GPUI Kit, avec les formats des photos de profil et des aperçus de GIF.
+image = { version = "=0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 media-api.workspace = true
 protocole.workspace = true
 salon.workspace = true

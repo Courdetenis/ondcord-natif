@@ -2,6 +2,7 @@
 
 mod exemple;
 mod fil;
+mod gifs;
 mod panneaux;
 mod rangee;
 
@@ -65,6 +66,7 @@ pub struct Discussion {
     survole: Option<i64>,
     focus: HashMap<i64, FocusHandle>,
     panneau: Option<Panneau>,
+    gifs: gifs::Gifs,
     /// `None` : les membres si la fenêtre est assez large.
     droite: Option<Droite>,
     reagir: Option<i64>,
@@ -135,6 +137,7 @@ impl Discussion {
         });
         let recherche = cx.new(|cx| InputState::new(window, cx).placeholder("Chercher un mot"));
         let modale = cx.new(|cx| EtatModale::new(cx));
+        let gifs = gifs::Gifs::new(window, cx);
         cx.observe(&etat, |_, _, cx| cx.notify()).detach();
         cx.observe(&depot, |vue, _, cx| {
             vue.accorder(cx);
@@ -157,6 +160,7 @@ impl Discussion {
         cx.on_release(|vue, cx| {
             let texte = vue.saisie.read(cx).texte(cx).to_string();
             let (salon, edition) = (vue.salon, vue.edition);
+            vue.gifs.vider(cx);
             vue.depot.update(cx, |d, _| {
                 if edition.is_none() {
                     d.fil(salon).brouillon = texte;
@@ -183,6 +187,7 @@ impl Discussion {
             survole: None,
             focus: HashMap::new(),
             panneau: None,
+            gifs,
             droite: None,
             reagir: None,
             reponse: None,
@@ -448,7 +453,12 @@ impl Discussion {
         match evenement {
             EvenementSaisie::Envoyer(texte) => self.valider(texte.clone(), window, cx),
             EvenementSaisie::Joindre => self.basculer(Panneau::Plus, cx),
-            EvenementSaisie::Gif => self.basculer(Panneau::Gif, cx),
+            EvenementSaisie::Gif => {
+                self.basculer(Panneau::Gif, cx);
+                if self.panneau.is_some() {
+                    self.ouvrir_gifs(window, cx);
+                }
+            }
             EvenementSaisie::Autocollant => self.basculer(Panneau::Autocollant, cx),
             EvenementSaisie::Emoji => self.basculer(Panneau::Emoji, cx),
             EvenementSaisie::Ecrit => {
@@ -463,8 +473,17 @@ impl Discussion {
     }
 
     fn basculer(&mut self, panneau: Panneau, cx: &mut Context<Self>) {
-        self.panneau = (self.panneau != Some(panneau)).then_some(panneau);
+        let ouvert = self.panneau == Some(panneau);
+        self.fermer_panneau(cx);
+        self.panneau = (!ouvert).then_some(panneau);
         cx.notify();
+    }
+
+    /// Vrai s'il y en avait un.
+    fn fermer_panneau(&mut self, cx: &mut Context<Self>) -> bool {
+        self.gifs.vider(cx);
+        cx.notify();
+        self.panneau.take().is_some()
     }
 
     fn joindre(&mut self, chemins: &[PathBuf], cx: &mut Context<Self>) {
@@ -484,7 +503,7 @@ impl Discussion {
 
     /// Fenêtre de choix du système.
     fn choisir(&mut self, pour: Panneau, window: &mut Window, cx: &mut Context<Self>) {
-        self.panneau = None;
+        self.fermer_panneau(cx);
         let choix = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -578,8 +597,10 @@ impl Discussion {
 
     /// Échap : ferme ce qui est ouvert, du plus proche au plus lointain.
     fn echapper(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.panneau.take().is_some()
-            || self.reagir.take().is_some()
+        if self.fermer_panneau(cx) {
+            // Le champ de recherche disparaît avec son panneau.
+            window.focus(&self.saisie.focus_handle(cx), cx);
+        } else if self.reagir.take().is_some()
             || self.reponse.take().is_some()
             || self.erreur.take().is_some()
         {
@@ -700,8 +721,8 @@ impl Render for Discussion {
         let c = couleurs(cx);
         let vue = cx.entity();
         let fermer_panneau = cx.listener(|vue, _: &gpui_kit::MouseDownEvent, _, cx| {
-            if vue.panneau.take().is_some() {
-                cx.notify();
+            if vue.panneau.is_some() {
+                vue.fermer_panneau(cx);
             }
         });
         let haut = div()
@@ -725,7 +746,8 @@ impl Render for Discussion {
                 let salon = vue.salon;
                 let pieces =
                     vue.depot.read(cx).fils.get(&salon).is_some_and(|f| !f.pieces.is_empty());
-                if vide && pieces && !entree.shift {
+                let cherche = vue.gifs.champ.focus_handle(cx).is_focused(window);
+                if vide && pieces && !entree.shift && !cherche {
                     vue.valider(String::new(), window, cx);
                     cx.stop_propagation();
                 }

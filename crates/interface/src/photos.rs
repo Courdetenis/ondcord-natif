@@ -1,10 +1,14 @@
 //! Photos de profil : lues, recadrées ici avant l'envoi, puis mises à la taille de chaque avatar.
+//! Et les aperçus animés de la recherche de GIF.
 
 use std::{io::Cursor, sync::Arc};
 
-use gpui_kit::RenderImage;
+use gpui_kit::{App, RenderImage};
 use image::{
-    DynamicImage, Frame, ImageDecoder as _, ImageFormat, ImageReader, RgbaImage, imageops,
+    AnimationDecoder as _, Delay, DynamicImage, Frame, ImageDecoder as _, ImageFormat, ImageReader,
+    RgbaImage,
+    codecs::{gif::GifDecoder, webp::WebPDecoder},
+    imageops,
 };
 
 /// Côté de la photo envoyée : assez pour le plus grand portrait sur un écran à deux fois l'échelle.
@@ -55,11 +59,66 @@ pub(crate) fn recadrer(image: &RgbaImage, centre: (f32, f32), zoom: f32) -> Opti
 }
 
 /// GPUI attend du BGRA.
-pub(crate) fn texture(mut image: RgbaImage) -> Arc<RenderImage> {
+fn bgra(mut image: RgbaImage) -> RgbaImage {
     for pixel in image.pixels_mut() {
         pixel.0.swap(0, 2);
     }
-    Arc::new(RenderImage::new(vec![Frame::new(image)]))
+    image
+}
+
+pub(crate) fn texture(image: RgbaImage) -> Arc<RenderImage> {
+    Arc::new(RenderImage::new(vec![Frame::new(bgra(image))]))
+}
+
+/// Images gardées par seconde d'un aperçu animé, et en tout.
+const CADENCE: f32 = 12.;
+const IMAGES: usize = 40;
+
+/// Un GIF ou un WebP animé, réduit pour une vignette carrée de ce côté. Une page d'aperçus entiers
+/// prendrait plus de cent mégaoctets.
+pub(crate) fn vignette_animee(octets: &[u8], cote: u32) -> Option<Arc<RenderImage>> {
+    let lecteur = Cursor::new(octets);
+    let images = match image::guess_format(octets).ok()? {
+        ImageFormat::Gif => GifDecoder::new(lecteur).ok()?.into_frames(),
+        ImageFormat::WebP => {
+            let decodeur = WebPDecoder::new(lecteur).ok()?;
+            if !decodeur.has_animation() {
+                return Some(texture(reduire(&lire(octets)?, cote)));
+            }
+            decodeur.into_frames()
+        }
+        _ => return Some(texture(reduire(&lire(octets)?, cote))),
+    };
+    // Une image de trop se fond dans la précédente, qui dure d'autant plus longtemps.
+    let mut gardees: Vec<(RgbaImage, f32)> = Vec::new();
+    for image in images.map_while(Result::ok) {
+        let (numerateur, denominateur) = image.delay().numer_denom_ms();
+        let duree = numerateur as f32 / denominateur.max(1) as f32;
+        if let Some((_, avant)) = gardees.last_mut()
+            && *avant < 1000. / CADENCE
+        {
+            *avant += duree;
+        } else if gardees.len() < IMAGES {
+            gardees.push((bgra(reduire(image.buffer(), cote)), duree));
+        } else {
+            break;
+        }
+    }
+    let images = gardees.into_iter().map(|(image, duree)| {
+        // Les navigateurs aussi remplacent une durée absurde par un dixième de seconde.
+        let duree = if duree < 20. { 100 } else { duree as u32 };
+        Frame::from_parts(image, 0, 0, Delay::from_numer_denom_ms(duree, 1))
+    });
+    let images: Vec<_> = images.collect();
+    (!images.is_empty()).then(|| Arc::new(RenderImage::new(images)))
+}
+
+/// Le petit côté à cette taille, sans agrandir.
+fn reduire(image: &RgbaImage, cote: u32) -> RgbaImage {
+    let (l, h) = image.dimensions();
+    let echelle = (cote as f32 / l.min(h).max(1) as f32).min(1.);
+    let taille = |x: u32| ((x as f32 * echelle).round() as u32).max(1);
+    imageops::thumbnail(image, taille(l), taille(h))
 }
 
 /// Une photo reçue. GPUI réduit mal une grande image : chaque taille est préparée une fois.
@@ -76,6 +135,13 @@ impl Photo {
             image = lire(&recadrer(&image, (0.5, 0.5), 1.)?)?;
         }
         Some(Self { image, tailles: Vec::new() })
+    }
+
+    /// Rend aussi la mémoire de la carte graphique.
+    pub fn liberer(self, cx: &mut App) {
+        for (_, image) in self.tailles {
+            cx.drop_image(image, None);
+        }
     }
 
     pub fn obtenir(&mut self, pixels: u32) -> Arc<RenderImage> {
@@ -118,6 +184,12 @@ mod tests {
         let mut photo = Photo::lire(&envoyee).unwrap();
         assert!(Arc::ptr_eq(&photo.obtenir(64), &photo.obtenir(64)));
         assert_eq!(photo.obtenir(64).size(0).width.0, 64);
+        let gif = include_bytes!("../../../assets/discussion/gif-danse.gif");
+        let animee = vignette_animee(gif, 32).unwrap();
+        assert!((2..=IMAGES).contains(&animee.frame_count()));
+        assert_eq!(animee.size(0).width.0.min(animee.size(0).height.0), 32);
+        assert!(vignette_animee(b"GIF89a", 32).is_none());
+
         assert!(lire(b"GIF89a").is_none() && Photo::lire(b"rien").is_none());
     }
 }
