@@ -46,9 +46,11 @@ jobs:
         with:
           cache-on-failure: true
       - name: Clippy
-        run: ./outils/compiler.sh clippy $CRATES --all-targets --locked -- -D warnings 2>&1 | tee journal.txt
+        run: ./outils/compiler.sh clippy $CRATES --all-targets --locked --keep-going -- -D warnings 2>&1 | tee journal.txt
+      # Même après une remarque de Clippy : un Mac est trop rare pour n'apprendre qu'une chose.
       - name: Tests
-        run: ./outils/compiler.sh test $CRATES --locked --no-fail-fast 2>&1 | tee journal.txt
+        if: ${{ !cancelled() }}
+        run: ./outils/compiler.sh test $CRATES --locked --no-fail-fast 2>&1 | tee -a journal.txt
       - name: Erreurs
         if: failure()
         run: ./outils/annoter.sh journal.txt
