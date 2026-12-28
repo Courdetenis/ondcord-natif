@@ -721,7 +721,12 @@ impl Discussion {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let droite = self.droite(window);
+        let mut droite = self.droite(window);
+        // Le champ de l'en-tête ne prend pas la place des membres.
+        if droite == Droite::Recherche && self.recherche_en_entete(cx) {
+            let etroite = f32::from(window.viewport_size().width) < super::LARGEUR_AVEC_MEMBRES;
+            droite = if etroite { Droite::Rien } else { Droite::Membres };
+        }
         let c = couleurs(cx);
         let cadre = div()
             .id("droite")

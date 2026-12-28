@@ -233,11 +233,13 @@ impl Discussion {
         })
         .detach();
         cx.observe(&modale, |_, _, cx| cx.notify()).detach();
-        cx.subscribe(&recherche, |vue, _, evenement, cx| {
-            if matches!(evenement, InputEvent::Change) {
+        cx.subscribe(&recherche, |vue, _, evenement, cx| match evenement {
+            InputEvent::Change => {
                 vue.chercher(cx);
                 cx.notify();
             }
+            InputEvent::PressEnter { .. } => vue.retenir_recherche(cx),
+            _ => {}
         })
         .detach();
         cx.subscribe_in(&saisie, window, |vue, _, evenement, window, cx| {
@@ -856,6 +858,8 @@ impl Discussion {
             self.reprendre_brouillon(window, cx);
         } else if matches!(self.droite, Some(Droite::Recherche | Droite::Epingles)) {
             self.droite = None;
+            // Le champ de recherche disparaît avec sa place.
+            window.focus(&self.saisie.focus_handle(cx), cx);
         } else {
             cx.propagate();
             return;
@@ -1042,6 +1046,18 @@ impl Render for Discussion {
             })
             .child(haut)
             .child(bas)
+            .children(
+                (self.droite(window) == Droite::Recherche && self.recherche_en_entete(cx)).then(
+                    || {
+                        self.menu_recherche(cx).on_mouse_down_out(cx.listener(|vue, _, _, cx| {
+                            if vue.recherche_en_entete(cx) {
+                                vue.droite = None;
+                                cx.notify();
+                            }
+                        }))
+                    },
+                ),
+            )
             .child(panneaux::depose(&self.nom, cx));
 
         let demonstration = self.etroit
@@ -1159,7 +1175,7 @@ pub fn scenes() -> Vec<Scene> {
         scene!("48-filtres", GENERAL, false, &[(1090., 62.)]),
         scene!("48-filtres-clair", GENERAL, true, &[(1090., 62.)]),
         // Le premier filtre, « de : », puis la première personne proposée.
-        scene!("33-resultats", GENERAL, false, &[(1090., 62.), (1304., 156.), (1304., 156.)]),
+        scene!("33-resultats", GENERAL, false, &[(1090., 62.), (850., 145.), (850., 145.)]),
         scene!("01-chat", GENERAL, false, &[]),
         scene!("01-chat-clair", GENERAL, true, &[]),
         scene!("01-medias", IdSalon(2), false, &[]),
@@ -1267,6 +1283,28 @@ mod tests {
         // Le champ redemande le cadre à la discussion pendant son propre dessin.
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(vue.update_in(cx, |v, window, cx| v.dans_cadre(window, cx).len()), 2);
+    }
+
+    #[gpui_kit::test]
+    fn la_recherche_quitte_l_en_tete_des_qu_on_tape(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).unwrap());
+        let mut vue = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let etat = cx.new(|_| crate::exemple::etat());
+            let discussion = cx.new(|cx| Discussion::new(etat, GENERAL, window, cx));
+            vue = Some(discussion.clone());
+            Root::new(discussion, window, cx)
+        });
+        let vue = vue.unwrap();
+        vue.update_in(cx, |v, window, cx| v.montrer(Droite::Recherche, window, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(vue.update(cx, |v, cx| v.recherche_en_entete(cx)));
+        cx.simulate_input("volant");
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(!vue.update(cx, |v, cx| v.recherche_en_entete(cx)));
+        let recente = vue.read_with(cx, |v, cx| v.depot.read(cx).recentes[0].clone());
+        assert_eq!(recente, "volant");
     }
 
     #[gpui_kit::test]

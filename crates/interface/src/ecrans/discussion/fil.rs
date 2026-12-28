@@ -421,6 +421,8 @@ pub struct Depot {
     pub epingles: HashMap<IdSalon, Epingles>,
     /// Message à montrer à l'ouverture de son salon.
     pub cible: Option<(IdSalon, i64)>,
+    /// Recherches récentes, la dernière d'abord. En mémoire seulement.
+    pub recentes: Vec<String>,
 }
 
 struct Courant(EntityId, Entity<Depot>);
@@ -449,6 +451,11 @@ impl Depot {
             images: HashMap::new(),
             epingles: HashMap::new(),
             cible: None,
+            recentes: if exemple {
+                vec!["virage".into(), "raclette samedi".into()]
+            } else {
+                Vec::new()
+            },
         });
         cx.set_global(Courant(etat.entity_id(), depot.clone()));
         depot

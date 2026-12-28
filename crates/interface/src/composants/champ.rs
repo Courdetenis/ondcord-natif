@@ -1,5 +1,5 @@
 use gpui_kit::{
-    App, Entity, Focusable as _, Role, SharedString, Window,
+    AnyElement, App, Entity, Focusable as _, Role, SharedString, Window,
     base::input::{Input, InputAccessibility, InputEditorStyle, InputState},
     div,
     prelude::*,
@@ -28,15 +28,29 @@ pub struct Champ {
     etat: Entity<InputState>,
     icone: Option<&'static str>,
     erreur: Option<SharedString>,
+    compact: bool,
+    fin: Option<AnyElement>,
 }
 
 impl Champ {
     pub fn new(etat: &Entity<InputState>) -> Self {
-        Self { etat: etat.clone(), icone: None, erreur: None }
+        Self { etat: etat.clone(), icone: None, erreur: None, compact: false, fin: None }
     }
 
     pub fn icone(mut self, nom: &'static str) -> Self {
         self.icone = Some(nom);
+        self
+    }
+
+    /// 40 px : dans un en-tête.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
+    }
+
+    /// Après le texte : touches du raccourci, bouton pour fermer.
+    pub fn fin(mut self, element: impl IntoElement) -> Self {
+        self.fin = Some(element.into_any_element());
         self
     }
 
@@ -78,7 +92,7 @@ impl RenderOnce for Champ {
                     .flex()
                     .items_center()
                     .gap(e(3.))
-                    .h(jetons::CHAMP)
+                    .h(if self.compact { jetons::CONTROLE_GRAND } else { jetons::CHAMP })
                     .px(e(3.5))
                     .rounded(jetons::RAYON_CONTROLE)
                     .bg(c.b3)
@@ -86,7 +100,8 @@ impl RenderOnce for Champ {
                     .cursor_text()
                     .on_click(move |_, window, cx| window.focus(&focus, cx))
                     .when_some(self.icone, |d, nom| d.child(icone(nom, c.discret)))
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.etat))),
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.etat)))
+                    .children(self.fin),
             )
             .when_some(self.erreur, |d, message| {
                 d.child(div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.erreur).child(message))

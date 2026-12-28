@@ -19,7 +19,8 @@ Les 48 images ont été comparées une par une à l'application, en sombre et en
 - [x] 26 : bandeau « 3 nouveaux messages » avec « Marquer comme lu ».
 - [ ] 26 : lignes « message épinglé ».
 - [ ] 27, 28 : carte flottante du profil et statut avec durée (en cours).
-- [ ] 33, 48 : champ de recherche dans l'en-tête et recherches récentes ; aujourd'hui, tout est dans le panneau de droite.
+- [x] 33, 48 : champ de recherche dans l'en-tête et recherches récentes (en mémoire).
+- [ ] 33, 48 : puces dans le champ ; « avant ou après » sur une seule ligne.
 - [ ] 22, 30 : « Marquer comme non lu », « Copier le lien », « Garder pour plus tard », « Déplacer vers », « Couper son micro pour tous ».
 - [ ] 39 : date d'arrivée de chaque membre ; « Journal » et « Sauvegarde ».
 - [ ] Champs de l'accueil et du parcours en `b2` ; boutons secondaires en `b4` dans les fenêtres.

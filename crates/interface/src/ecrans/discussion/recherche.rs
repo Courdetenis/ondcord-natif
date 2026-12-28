@@ -8,13 +8,13 @@ use gpui_kit::{
 use jiff::{civil::Date, tz::TimeZone};
 use protocole::{GenreContenu, GenreSalon, IdSalon, IdUtilisateur, Recherche, limites::cle_pseudo};
 
-use super::{Discussion, RECHERCHE, fil};
+use super::{Discussion, RECHERCHE, fil, panneaux::Droite};
 use crate::{
     composants::*,
     etat::{Ecran, Etat},
     jetons::{self, e},
     markdown::lien_sur,
-    theme::couleurs,
+    theme::{contour, couleurs, filet_interieur},
 };
 
 const CONTENUS: [(&str, GenreContenu); 4] = [
@@ -53,6 +53,19 @@ impl Filtres {
     pub fn vide(&self) -> bool {
         self.puces.is_empty() && self.demande.texte.is_empty() && self.inconnu.is_none()
     }
+}
+
+const RECENTES_MAX: usize = 5;
+
+/// Range une recherche en tête, sans doublon.
+pub(super) fn retenir(recentes: &mut Vec<String>, saisie: &str) {
+    let saisie = saisie.trim();
+    if saisie.is_empty() {
+        return;
+    }
+    recentes.retain(|r| r != saisie);
+    recentes.insert(0, saisie.to_string());
+    recentes.truncate(RECENTES_MAX);
 }
 
 /// `31/12/2026` ou `2026-12-31`, au début du jour, ici.
@@ -275,9 +288,13 @@ impl Discussion {
             .px(e(2.))
             .rounded(jetons::RAYON_LIGNE)
             .cursor_pointer()
-            .hover(|s| s.bg(c.b3))
+            .group("proposition")
+            .hover(|s| s.bg(c.accent).text_color(c.sur_accent))
             .focus_visible(|s| s.shadow(halo))
-            .child(icone(icone_de, c.secondaire))
+            .child(
+                icone(icone_de, c.secondaire)
+                    .group_hover("proposition", |s| s.text_color(c.sur_accent)),
+            )
             .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(titre))
             .child(
                 div()
@@ -285,6 +302,7 @@ impl Discussion {
                     .truncate()
                     .taille(jetons::TEXTE_SECONDAIRE)
                     .text_color(c.discret)
+                    .group_hover("proposition", |s| s.text_color(c.sur_accent))
                     .child(detail),
             )
             .on_click(move |_, window, cx| {
@@ -335,6 +353,93 @@ impl Discussion {
                 self.proposition(i, icone_de, filtre.replace(':', " :"), detail, suite, cx)
             })
             .collect()
+    }
+
+    /// Rien de cherché encore : le champ se tient dans l'en-tête, avec son menu (maquette 48).
+    pub(super) fn recherche_en_entete(&self, cx: &mut Context<Self>) -> bool {
+        let f = self.filtres(cx);
+        f.puces.is_empty()
+            && f.demande.texte.is_empty()
+            && (f.inconnu.is_none() || !self.affiner(cx).is_empty())
+    }
+
+    pub(super) fn retenir_recherche(&mut self, cx: &mut Context<Self>) {
+        let saisie = self.recherche.read(cx).value();
+        self.depot.update(cx, |d, _| retenir(&mut d.recentes, &saisie));
+    }
+
+    pub(super) fn menu_recherche(&mut self, cx: &mut Context<Self>) -> Div {
+        let c = couleurs(cx);
+        let touche = |nom: &'static str| {
+            div()
+                .flex_none()
+                .px(e(2.))
+                .rounded(jetons::RAYON_PETIT)
+                .bg(c.b2)
+                .shadow(filet_interieur(c.filet, px(1.)))
+                .taille(jetons::TEXTE_SECONDAIRE)
+                .text_color(c.secondaire)
+                .child(nom)
+        };
+        let commande = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+        let titre = |texte: &'static str| {
+            div()
+                .px(e(2.))
+                .py(e(1.))
+                .taille(jetons::TEXTE_SECONDAIRE)
+                .text_color(c.discret)
+                .child(texte)
+        };
+        let mut lignes = vec![titre("Affiner").into_any_element()];
+        lignes.extend(self.affiner(cx));
+        let vide = self.recherche.read(cx).value().is_empty();
+        let recentes = self.depot.read(cx).recentes.clone();
+        if vide && !recentes.is_empty() {
+            lignes.push(div().flex_none().my(e(1.)).h(px(1.)).bg(c.filet).into_any_element());
+            lignes.push(titre("Recherches récentes").into_any_element());
+            for (i, recente) in recentes.into_iter().enumerate() {
+                lignes.push(self.proposition(
+                    AFFINER.len() + i,
+                    "clock-counter-clockwise",
+                    recente.clone(),
+                    "",
+                    recente,
+                    cx,
+                ));
+            }
+        }
+        let mut ombre = contour(c.ombre.opacity(0.5), px(0.));
+        ombre.offset.y = e(2.);
+        ombre.blur_radius = e(6.);
+        div()
+            .absolute()
+            .occlude()
+            .top(e(1.5))
+            .right(e(4.))
+            .flex()
+            .flex_col()
+            .gap(e(2.5))
+            .w(e(100.))
+            .max_w(gpui_kit::relative(0.9))
+            .child(
+                Champ::new(&self.recherche)
+                    .icone("magnifying-glass")
+                    .compact()
+                    .fin(div().flex().gap(e(2.)).child(touche(commande)).child(touche("F"))),
+            )
+            .child(
+                div()
+                    .id("menu-recherche")
+                    .flex()
+                    .flex_col()
+                    .max_h(e(122.))
+                    .overflow_y_scroll()
+                    .p(e(2.))
+                    .rounded(jetons::RAYON_IMAGE)
+                    .bg(c.fond_menu())
+                    .shadow(vec![ombre, contour(c.filet, px(1.))])
+                    .children(lignes),
+            )
     }
 
     pub(super) fn panneau_recherche(
@@ -452,13 +557,18 @@ impl Discussion {
                     })
             })
             .collect();
+        let vue = cx.entity();
+        let fermer = BoutonIcone::new("fermer-recherche", "x", "Fermer la recherche").on_click(
+            move |_, window, cx| {
+                vue.update(cx, |vue, cx| vue.montrer(Droite::Recherche, window, cx));
+            },
+        );
         cadre
-            .child(div().flex_none().titre(jetons::TITRE_16).mb(e(3.)).child("Recherche"))
             .child(
                 div()
                     .flex_none()
                     .mb(e(2.))
-                    .child(Champ::new(&self.recherche).icone("magnifying-glass")),
+                    .child(Champ::new(&self.recherche).icone("magnifying-glass").fin(fermer)),
             )
             .children(
                 (!filtres.puces.is_empty()).then(|| {
@@ -474,6 +584,7 @@ impl Discussion {
     }
 
     fn aller_au_resultat(&mut self, salon: IdSalon, id: i64, cx: &mut Context<Self>) {
+        self.retenir_recherche(cx);
         if salon == self.salon {
             return self.aller_au_message(id, cx);
         }
@@ -505,5 +616,14 @@ mod tests {
         // Du 2 au 30 décembre compris.
         assert_eq!(dates.jusqu_a.zip(dates.depuis).map(|(a, b)| (a - b) / 86_400_000), Some(29));
         assert!(f("avant:hier").inconnu.is_some());
+    }
+
+    #[test]
+    fn recherches_recentes() {
+        let mut r = Vec::new();
+        for s in ["a", " b ", "", "a", "c", "d", "e", "f"] {
+            retenir(&mut r, s);
+        }
+        assert_eq!(r, ["f", "e", "d", "c", "a"]);
     }
 }
