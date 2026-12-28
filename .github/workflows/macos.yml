@@ -23,14 +23,12 @@ defaults:
   run:
     shell: bash
 
+# Mac Intel : GitHub manque de Mac Apple libres et abandonne les travaux qui en attendent un. L'application
+# se construit quand même pour les deux.
 jobs:
   verifier:
     name: Vérifier
-    # GitHub a peu de Mac libres et abandonne un travail qui en attend un trop longtemps : un à la
-    # fois, et l'application d'abord.
-    needs: application
-    if: ${{ !cancelled() }}
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 90
     env:
       # Le serveur ne tourne que sous Linux, et les prototypes ont fini leur travail.
@@ -57,7 +55,7 @@ jobs:
 
   application:
     name: OndCord pour macOS
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
