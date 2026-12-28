@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>fr.ondcord.OndCord</string>
+    <key>CFBundleName</key><string>OndCord</string>
+    <key>CFBundleDisplayName</key><string>OndCord</string>
+    <key>CFBundleExecutable</key><string>OndCord</string>
+    <key>CFBundleIconFile</key><string>OndCord</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleShortVersionString</key><string>VERSION</string>
+    <key>CFBundleVersion</key><string>VERSION</string>
+    <key>CFBundleDevelopmentRegion</key><string>fr</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>OndCord envoie ta voix aux personnes du salon vocal.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>OndCord montre ta webcam aux personnes du salon vocal quand tu l'allumes.</string>
+</dict>
+</plist>

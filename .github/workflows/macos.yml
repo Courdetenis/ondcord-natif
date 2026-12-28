@@ -1,0 +1,92 @@
+name: macOS
+
+on:
+  push:
+    branches: [main, macos]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  MACOSX_DEPLOYMENT_TARGET: "14.0"
+  ONDCORD_COMPILATIONS: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verifier:
+    name: Vérifier
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      # Le serveur ne tourne que sous Linux, et les prototypes ont fini leur travail.
+      CRATES: >-
+        -p ondcord -p interface -p audio -p video -p client-reseau -p capture-macos -p media-api
+        -p rendu-video -p salon -p protocole
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - name: Clippy
+        run: ./outils/compiler.sh clippy $CRATES --all-targets --locked -- -D warnings 2>&1 | tee journal.txt
+      - name: Tests
+        run: ./outils/compiler.sh test $CRATES --locked --no-fail-fast 2>&1 | tee journal.txt
+      - name: Erreurs
+        if: failure()
+        run: ./outils/annoter.sh journal.txt
+
+  application:
+    name: OndCord pour macOS
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - name: Construction
+        run: ./outils/application-macos.sh 2>&1 | tee journal.txt
+      # Ouverte comme par une personne, depuis l'image disque.
+      - name: Ouverture
+        run: |
+          {
+            file essais/OndCord-macOS/OndCord.app/Contents/MacOS/OndCord
+            hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/image" essais/OndCord-macOS/OndCord.dmg
+            cp -R "$RUNNER_TEMP/image/OndCord.app" "$RUNNER_TEMP/"
+            open "$RUNNER_TEMP/OndCord.app" --stderr "$PWD/erreurs.txt"
+            sleep 15
+            cat erreurs.txt
+            screencapture -x photo.png || echo "pas de photo"
+            pgrep -x OndCord || { echo "error: OndCord s'est fermé"; cat ~/Library/Logs/DiagnosticReports/OndCord* | head -80; exit 1; }
+          } 2>&1 | tee journal.txt
+      - name: Erreurs
+        if: failure()
+        run: ./outils/annoter.sh journal.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: photo-macos
+          path: photo.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ondcord-macos
+          path: essais/OndCord-macOS/OndCord.dmg
+          if-no-files-found: error

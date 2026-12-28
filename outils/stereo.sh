@@ -13,7 +13,8 @@ travail=$(mktemp -d "$PWD/target/stereo.XXXXXX")
 trap 'rm -rf -- "$travail"' EXIT
 cp -R "$original" "$travail/livekit"
 source_rs="$travail/livekit/src/room/participant/local_participant.rs"
-sed -i '/disable_dtx: !options.dtx,/a\        stereo: options.source == crate::prelude::TrackSource::ScreenshareAudio,' "$source_rs"
+# perl : le `sed` de macOS n'a pas la même écriture.
+perl -i -pe 's/^(\s*)disable_dtx: !options\.dtx,\s*$/$&$1stereo: options.source == crate::prelude::TrackSource::ScreenshareAudio,\n/' "$source_rs"
 grep -q 'stereo: options.source ==' "$source_rs"
 # Chemin fixe, remplacé seulement s'il change : sinon Cargo recompile le SDK à chaque fois.
 copie="$PWD/target/stereo"

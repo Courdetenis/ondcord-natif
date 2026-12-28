@@ -5,7 +5,7 @@
 # ONDCORD_TACHES       : processus par compilation (coeurs / compilations par defaut)
 set -euo pipefail
 max="${ONDCORD_COMPILATIONS:-3}"
-taches="${ONDCORD_TACHES:-$(( ($(nproc) + max - 1) / max ))}"
+taches="${ONDCORD_TACHES:-$(( ($(nproc 2>/dev/null || sysctl -n hw.ncpu) + max - 1) / max ))}"
 verrous="${XDG_RUNTIME_DIR:-/tmp}/ondcord-verrous-$(id -u)"
 mkdir -p "$verrous"
 
@@ -17,7 +17,7 @@ export CARGO_BUILD_JOBS="$taches"
 # Sans cuda.h, le SDK LiveKit se compile sans NVENC ni decodage NVIDIA, avec un simple avertissement.
 if [[ -z "${CUDA_HOME:-}" && -f /opt/cuda/include/cuda.h ]]; then export CUDA_HOME=/opt/cuda; fi
 
-# Git Bash sous Windows n'a pas flock : une seule personne y compile, sans file d'attente.
+# Git Bash sous Windows et macOS n'ont pas flock : une seule personne y compile, sans file d'attente.
 if ! command -v flock >/dev/null 2>&1; then exec "${CARGO:-cargo}" "$@"; fi
 
 annonce=0
