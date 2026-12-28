@@ -9,8 +9,10 @@ Mis à jour le 27 décembre 2026. L'historique des sessions précédentes est da
 - **macOS, compilé seulement.** Écran, son, webcam, encodage, touches globales, notifications et trousseau. Clippy et les tests sur Mac n'ont pas encore de résultat.
 - **macOS, à tester par Alexis sur un vrai Mac.** Toutes ces fonctions, un appel complet et l'anti-écho. La signature est locale : la première ouverture s'autorise dans Réglages Système.
 - **Serveur, testé ici sous Linux dans Docker.** 60 tests réussis, un ignoré, et Clippy strict. Les noms de fichiers perdent les caractères qui inversent le sens de lecture.
-- **Relu sans essai.** Droits de chaque route, vues SQL, inscription, sauvegarde, restauration, installation, liens et téléchargements du client. Restent les blocs `unsafe` et les données reçues pendant un appel.
-- La branche `macos` n'est pas fusionnée dans `main`. Windows et Linux restent à recompiler avec ces changements.
+- **Relu sans essai.** Droits de chaque route, vues SQL, inscription, sauvegarde, restauration, installation, liens et téléchargements du client, blocs `unsafe` des trois plateformes, données reçues pendant un appel. Trois défauts corrigés : place de mixage gardée après une coupure, taille des images reçues, accès partagé dans le son de macOS. La place de mixage n'a pas de test automatique.
+- **Windows et Linux, testé dans la CI de la branche `macos`** : compilation, Clippy, tests, puis installation, mise à jour et désinstallation sous Windows. La branche n'est pas fusionnée dans `main`.
+- **Coupure réseau, testé ici.** Les messages écrits pendant la coupure partent seuls et dans l'ordre au retour du réseau. Bandeau de la maquette 43 vu en image. À tester par Alexis avec une vraie coupure.
+- **Mémoire d'un partage reçu, testé ici sous Windows sans fenêtre.** Réception 1080p : pic propre de 12,5 à 9,5 Mio. Affichage : de 21,9 à 13,9 Mio. Les 711 Mio sous Linux restent à remesurer, et la cible de 350 Mio n'est pas atteinte. L'essentiel semble venir des bibliothèques NVIDIA et Vulkan, à vérifier avec `smaps`.
 
 ## Vérifications locales du 27 décembre, en cours
 
@@ -111,7 +113,7 @@ Ryzen 7 5700X, RTX 3060 Ti. CPU en part de la machine entière.
 
 ## Vocal et serveur : à reprendre
 
-- En « Casque », l'anti-écho standard hache 27 % de la voix quand deux personnes parlent en même temps (simulation). À juger à l'oreille.
+- En « Casque », l'anti-écho se tait tant que rien ne revient au micro. Simulation : voix hachée de 50 à 9 % en regardant un partage avec du son, de 27 à 16 % quand deux personnes parlent en même temps. En contrepartie, casque retiré en plein appel : 1 à 3 s d'écho. À juger à l'oreille.
 - WebRTC charge le décodeur NVIDIA sans vidéo : environ 75 Mio de trop pendant un appel.
 - Protocole sans route pour : ajouter un ami à un serveur existant, appels privés, transfert de propriété côté écran.
 - Aucune commande ne supprime un compte ; 50 comptes au plus.

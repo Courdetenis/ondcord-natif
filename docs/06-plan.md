@@ -88,7 +88,7 @@ En premier : les écarts de [maquettes-v6.md](maquettes-v6.md) (tuiles de la Gri
 
 ### Porte 2
 
-Alexis utilise l'application avec un ami pendant une soirée. Il valide aussi les écrans qui n'avaient pas de maquette.
+Alexis utilise l'application avec un ami pendant une soirée. Liste des essais : [porte-2.md](porte-2.md). Il valide aussi les écrans qui n'avaient pas de maquette.
 
 ## Phase 3. Finition (6 agents en parallèle)
 
