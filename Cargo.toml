@@ -4,7 +4,7 @@ members = ["crates/*", "prototypes/*"]
 exclude = ["prototypes/rendu-video", "correctifs/zbus"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false

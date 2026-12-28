@@ -1,5 +1,5 @@
 ; Installeur Windows d'OndCord, pour la personne seule, sans droits d'administrateur.
-; usage : iscc /DVersion=0.1.0 /DProgramme=<dossier de OndCord.exe> /O<sortie> ondcord.iss
+; usage : iscc /DVersion=0.5.0 /DProgramme=<dossier de OndCord.exe> /O<sortie> ondcord.iss
 ; Inno Setup 6.7, déjà présent sur windows-latest.
 
 ; Le même identifiant que dans crates/capture-windows/src/notifications.rs.
