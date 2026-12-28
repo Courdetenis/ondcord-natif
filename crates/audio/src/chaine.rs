@@ -380,6 +380,10 @@ pub const RETARD: usize = if cfg!(target_os = "macos") { 80 * CADENCE / 1000 } e
 /// Blocs pendant lesquels un son joué peut encore revenir : le retard et une pièce.
 const RESONANCE: u32 = 30;
 
+/// Essais sans aucun son du système avant de se rabattre sur ce qu'OndCord joue. macOS ne livre rien
+/// tant que l'enregistrement de l'écran n'est pas autorisé, et les voix des autres reviendraient.
+const SECOURS: u32 = 100;
+
 /// Ce que l'anti-écho peut écouter, en stéréo.
 pub struct References {
     /// Tout ce que joue la sortie, jeu et musique compris.
@@ -404,6 +408,8 @@ pub struct Chaine {
     /// Puissances lissées du micro et de la voix nettoyée.
     niveaux: [f32; 2],
     resonance: u32,
+    /// Essais de suite sans rien recevoir du son du système.
+    muette: u32,
     /// [`RETARD`], que les essais changent.
     pub retard: usize,
 }
@@ -424,6 +430,7 @@ impl Chaine {
             bloc_traite: [0; BLOC],
             niveaux: [0.0; 2],
             resonance: 0,
+            muette: 0,
             retard: RETARD,
         }
     }
@@ -459,8 +466,13 @@ impl Chaine {
             return Etat::PasDeMicro;
         }
         let References { systeme, ondcord } = &mut self.references;
-        let (reference, autre) =
-            if self.systeme_entier { (systeme, ondcord) } else { (ondcord, systeme) };
+        let suivie = self.systeme_entier && self.muette < SECOURS;
+        self.muette = if systeme.disponibles() > 0 { 0 } else { self.muette.saturating_add(1) };
+        let par_systeme = self.systeme_entier && self.muette < SECOURS;
+        if par_systeme != suivie {
+            self.calee = false;
+        }
+        let (reference, autre) = if par_systeme { (systeme, ondcord) } else { (ondcord, systeme) };
         // Vidée au fur et à mesure, prête pour un changement de profil.
         autre.stock(ns);
         autre.jeter(usize::MAX);

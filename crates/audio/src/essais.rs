@@ -176,6 +176,8 @@ struct Scene {
     sature: bool,
     /// Retard de la capture du son du système sur ce qui s'entend, en blocs.
     systeme_en_retard: usize,
+    /// Le système ne donne jamais son son.
+    systeme_refuse: bool,
     /// Blocs livrés d'un coup, comme le font certaines cartes son.
     paquets: usize,
     /// Retard donné à la voix en « Enceintes », en blocs : huit sur Mac.
@@ -257,7 +259,9 @@ fn jouer(scene: &Scene) -> Bilan {
             let ancien = ancien.map_or(vec![0.0; 2 * BLOC], |k| {
                 distante[k * BLOC..][..BLOC].iter().flat_map(|x| [*x, *x]).collect()
             });
-            entree_systeme.deposer(&ancien, ns);
+            if !scene.systeme_refuse {
+                entree_systeme.deposer(&ancien, ns);
+            }
             // Le jeu et la musique ne passent pas par OndCord.
             let nous =
                 if scene.distante == Distante::Systeme { vec![0.0; 2 * BLOC] } else { trames };
@@ -339,6 +343,7 @@ const PIECE: Scene = Scene {
     gain: false,
     sature: false,
     systeme_en_retard: 0,
+    systeme_refuse: false,
     paquets: 1,
     retard_voix: 0,
 };
@@ -367,6 +372,8 @@ fn un_portable_sans_casque_ne_renvoie_ni_echo_ni_souffle() {
             "mac, jeu",
             Scene { distante: Distante::Systeme, systeme_en_retard: 4, retard_voix: 8, ..PORTABLE },
         ),
+        ("enceintes, son refusé", Scene { systeme_refuse: true, gain: true, ..PORTABLE }),
+        ("mac, son refusé", Scene { systeme_refuse: true, retard_voix: 8, ..PORTABLE }),
         ("enceintes, paquets", Scene { paquets: 3, gain: true, ..PORTABLE }),
         ("enceintes, jeu", Scene { distante: Distante::Systeme, gain: true, ..PORTABLE }),
         ("studio", Scene { profil: Enceintes, locale: 20.0, duree: 28.0, ..PIECE }),
