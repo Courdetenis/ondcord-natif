@@ -307,6 +307,11 @@ impl Discussion {
         if let Some(&Demonstration { etroit, ecrit, .. }) = demonstration {
             vue.etroit = etroit;
             vue.saisie.update(cx, |s, cx| s.inserer(ecrit, window, cx));
+            // La maquette 25 : une réponse et deux pièces, prises dans le dépôt.
+            if ecrit.len() > 1 {
+                vue.reponse = Some(3);
+                vue.joindre(&["assets/exemples/course.png", "Cargo.toml"].map(PathBuf::from), cx);
+            }
         }
         // Un résultat de recherche d'un autre salon.
         vue.cible = vue.depot.update(cx, |d, _| d.cible.take_if(|c| c.0 == salon).map(|c| c.1));
@@ -499,7 +504,12 @@ impl Discussion {
                         .cursor_pointer()
                         .focus_visible(|s| s.shadow(halo.clone()))
                         .accessibility_label("Aller au premier nouveau message")
-                        .child(div().truncate().child(format!("{n} {pluriel} depuis {heure}")))
+                        .child(
+                            div()
+                                .truncate()
+                                .taille(jetons::TEXTE)
+                                .child(format!("{n} {pluriel} depuis {heure}")),
+                        )
                         .on_click(move |_, _, cx| {
                             aller.update(cx, |vue, cx| vue.aller_au_message(premier, cx));
                         }),
