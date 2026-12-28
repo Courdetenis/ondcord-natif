@@ -16,7 +16,7 @@ mod places;
 mod vue;
 
 pub use bouche::Voix;
-pub use debout::{debout, profil, vignette};
+pub use debout::{buste, debout, profil, vignette};
 pub use images::Avatars;
 pub use vue::{Personne, VueSalon};
 

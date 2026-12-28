@@ -11,6 +11,7 @@ type Cache<K> = RefCell<Vec<(K, Arc<RenderImage>)>>;
 
 thread_local! {
     static DEBOUT: Cache<(Bonhomme, bool)> = RefCell::default();
+    static BUSTES: Cache<(Bonhomme, bool)> = RefCell::default();
     static VIGNETTES: Cache<Bonhomme> = RefCell::default();
     static PROFILS: Cache<(Bonhomme, u32)> = RefCell::default();
 }
@@ -46,6 +47,11 @@ fn garder<K: PartialEq + 'static>(
 /// Le grand aperçu sur son pouf. Près de 4 Mo pièce : on en garde peu.
 pub(crate) fn debout(b: &Bonhomme, bouche_ouverte: bool, cx: &mut App) -> Option<Arc<RenderImage>> {
     garder(&DEBOUT, 4, (*b, bouche_ouverte), cx, |(b, o)| salon::debout(b, *o))
+}
+
+/// Le buste des tuiles de la Grille. Moins d'un Mo pièce : dix personnes, bouche fermée et ouverte.
+pub(crate) fn buste(b: &Bonhomme, bouche_ouverte: bool, cx: &mut App) -> Option<Arc<RenderImage>> {
+    garder(&BUSTES, 20, (*b, bouche_ouverte), cx, |(b, o)| salon::buste(b, *o))
 }
 
 /// L'image d'une carte de choix.

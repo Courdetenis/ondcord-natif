@@ -63,6 +63,17 @@ pub fn debout(b: &Bonhomme, bouche_ouverte: bool) -> Option<Arc<RenderImage>> {
     Some(texture(image))
 }
 
+/// Coin des calques debout dans le carré du buste.
+const BUSTE: (i64, i64) = (-28, 10);
+const COTE_BUSTE: u32 = 484;
+
+/// Le haut du corps avec ses bras, sans décor : carré, coupé en bas (maquette 31).
+pub fn buste(b: &Bonhomme, bouche_ouverte: bool) -> Option<Arc<RenderImage>> {
+    let mut image = RgbaImage::new(COTE_BUSTE, COTE_BUSTE);
+    habiller(&mut image, b, bouche_ouverte, "", BUSTE)?;
+    Some(texture(image))
+}
+
 /// Le bonhomme de face, sans bras, devant `fond`. Le cadre recule quand
 /// l'accessoire dépasse de la tête, comme sur les maquettes.
 fn de_face(b: &Bonhomme, fond: &str, pixels: u32) -> Option<Arc<RenderImage>> {
@@ -119,6 +130,9 @@ mod tests {
         }
         for bouche in [false, true] {
             assert_eq!(octets(debout(&base, bouche)).len(), 864 * 1080 * 4);
+            let buste = octets(buste(&base, bouche));
+            assert_eq!(buste.len(), (COTE_BUSTE * COTE_BUSTE * 4) as usize);
+            assert!(buste[..4] == [0; 4], "le coin reste transparent");
         }
     }
 

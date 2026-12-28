@@ -1,10 +1,11 @@
 //! Vue Grille : une tuile par personne, plus une par partage d'écran (maquette 31).
 
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, ObjectFit, Window, base::Button,
-    div, img, prelude::*, px,
+    AnyElement, ClickEvent, Context, Hsla, MouseButton, MouseDownEvent, ObjectFit, Window,
+    base::Button, div, img, prelude::*, px, rgb,
 };
 
+use protocole::CouleurCorps;
 use video::GenreVideo;
 
 use super::{Vocal, centre, menu_personne};
@@ -25,6 +26,17 @@ pub(super) fn colonnes(tuiles: usize) -> usize {
         5..=9 => 3,
         _ => 4,
     }
+}
+
+/// Fond vif de la maquette 31, qui tranche avec le corps.
+fn fond_tuile(corps: CouleurCorps) -> Hsla {
+    Hsla::from(rgb(match corps {
+        CouleurCorps::Soleil => 0xFFB48A,
+        CouleurCorps::Corail | CouleurCorps::Creme => 0x8FD3FF,
+        CouleurCorps::Ciel | CouleurCorps::Lavande => 0xFFDD7E,
+        CouleurCorps::Menthe | CouleurCorps::Pomme => 0xC9B0FF,
+        CouleurCorps::Bonbon => 0xA5EBCB,
+    }))
 }
 
 impl Vocal {
@@ -115,26 +127,27 @@ impl Vocal {
             let bonhomme = etat.utilisateur(id).map(|u| u.bonhomme).unwrap_or_default();
             (etat.nom(id), bonhomme, etat.photo(id, taille, window))
         });
-        let fond = if p.camera && !simulee { c.b0 } else { c.pseudo(bonhomme.corps) };
+        let fond = if p.camera && !simulee { c.b0 } else { fond_tuile(bonhomme.corps) };
         let halo = c.halo(c.b2, c.accent);
         // Une photo de profil passe avant le bonhomme.
         let visage: AnyElement = match photo {
             Some(photo) => div().child(Avatar::new(taille, Some(photo))).into_any_element(),
-            None => {
-                let pixels = (f32::from(taille) * window.scale_factor() * 2.).ceil() as u32;
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .children(calques::profil(&bonhomme, pixels, cx).map(|image| {
-                        img(image)
-                            .size_full()
-                            .rounded(jetons::RAYON_IMAGE)
-                            .object_fit(ObjectFit::Cover)
-                    }))
-                    .into_any_element()
-            }
+            // Posé en bas et centré, que la tuile soit large ou haute.
+            None => div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .items_end()
+                .justify_center()
+                .child(
+                    div().w_full().aspect_square().max_h_full().children(
+                        calques::buste(&bonhomme, parle, cx)
+                            .map(|image| img(image).size_full().object_fit(ObjectFit::Contain)),
+                    ),
+                )
+                .into_any_element(),
         };
         let mut etiquette = EtiquetteNom::new(nom.clone()).parle(parle);
         // Une seule icône : la plus utile d'abord.
