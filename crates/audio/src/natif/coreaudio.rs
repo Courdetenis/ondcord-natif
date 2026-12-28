@@ -17,7 +17,7 @@ use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 
 /// 10 ms par tampon : un joué, un prêt, un en cours de remplissage.
-const TRAMES: usize = CADENCE as usize / 100;
+const TRAMES: usize = CADENCE / 100;
 const TAMPONS: usize = 3;
 /// Sans rappel depuis tout ce temps, l'appareil a disparu.
 const SILENCE_NS: i64 = 2_000_000_000;
@@ -187,9 +187,10 @@ impl Flux {
     /// Faux si l'appareil a disparu.
     pub fn vivant(&self) -> bool {
         match &self.0 {
-            // SAFETY: `rappel` vit autant que `self`.
             Genre::File { rappel, .. } => {
-                maintenant() - unsafe { &(**rappel).dernier }.load(Relaxed) < SILENCE_NS
+                // SAFETY: `rappel` vit autant que `self`, et le fil audio partage aussi ce champ.
+                let dernier = unsafe { &(**rappel).dernier };
+                maintenant() - dernier.load(Relaxed) < SILENCE_NS
             }
             Genre::Systeme(reference) => reference.vivante(),
         }
@@ -207,15 +208,18 @@ unsafe extern "C-unwind" fn capter(
     // SAFETY: `rappel` vit autant que la file, qui n'appelle que d'un fil à la fois. Le tampon est à
     // nous jusqu'à `AudioQueueEnqueueBuffer`, et contient des f32 alignés.
     unsafe {
-        let rappel = &mut *rappel.cast::<Rappel>();
-        if rappel.arret.load(Relaxed) {
+        let rappel = rappel.cast::<Rappel>();
+        // Champ par champ : `Flux` lit les atomiques depuis un autre fil.
+        let (travail, arret, dernier) =
+            (&mut (*rappel).travail, &(*rappel).arret, &(*rappel).dernier);
+        if arret.load(Relaxed) {
             return;
         }
         let instant = maintenant();
-        rappel.dernier.store(instant, Relaxed);
+        dernier.store(instant, Relaxed);
         let t = &*tampon;
         let n = t.mAudioDataByteSize as usize / 4;
-        if let Travail::Capter(recevoir) = &mut rappel.travail {
+        if let Travail::Capter(recevoir) = travail {
             recevoir(std::slice::from_raw_parts(t.mAudioData.as_ptr().cast(), n), instant);
         }
         AudioQueueEnqueueBuffer(file, tampon, 0, ptr::null());
@@ -229,15 +233,18 @@ unsafe extern "C-unwind" fn jouer(
 ) {
     // SAFETY: comme `capter`.
     unsafe {
-        let rappel = &mut *rappel.cast::<Rappel>();
-        if rappel.arret.load(Relaxed) {
+        let rappel = rappel.cast::<Rappel>();
+        // Champ par champ : `Flux` lit les atomiques depuis un autre fil.
+        let (travail, arret, dernier) =
+            (&mut (*rappel).travail, &(*rappel).arret, &(*rappel).dernier);
+        if arret.load(Relaxed) {
             return;
         }
         let instant = maintenant();
-        rappel.dernier.store(instant, Relaxed);
+        dernier.store(instant, Relaxed);
         let t = &mut *tampon;
         let n = t.mAudioDataBytesCapacity as usize / 4;
-        if let Travail::Jouer(produire) = &mut rappel.travail {
+        if let Travail::Jouer(produire) = travail {
             produire(std::slice::from_raw_parts_mut(t.mAudioData.as_ptr().cast(), n), instant);
         }
         t.mAudioDataByteSize = t.mAudioDataBytesCapacity;
