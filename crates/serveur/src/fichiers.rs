@@ -250,7 +250,9 @@ fn reecrire_gif(entree: &Chemin, sortie: &Chemin) -> anyhow::Result<(u32, u32)> 
 /// Pour l'affichage seulement : jamais un chemin.
 fn nom_affiche(nom: &str) -> String {
     let nom = nom.rsplit(['/', '\\']).next().unwrap_or_default();
-    let nom: String = nom.chars().filter(|c| !c.is_control()).take(200).collect();
+    // Ceux qui changent le sens de lecture cacheraient la vraie extension.
+    let retourne = |c: &char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let nom: String = nom.chars().filter(|c| !c.is_control() && !retourne(c)).take(200).collect();
     let nom = nom.trim();
     if nom.is_empty() { "fichier".into() } else { nom.into() }
 }
@@ -470,6 +472,13 @@ mod tests {
     use super::*;
 
     /// Peu de côtés mais 16 bits par couleur : la mémoire compte, pas seulement les pixels.
+    #[test]
+    fn nom_sans_chemin_ni_extension_cachee() {
+        assert_eq!(nom_affiche("../a\\b/photo\u{202e}gpj.exe"), "photogpj.exe");
+        assert_eq!(nom_affiche("été\n🎉.png"), "été🎉.png");
+        assert_eq!(nom_affiche("\u{2066}\u{2069} "), "fichier");
+    }
+
     #[test]
     fn memoire_d_une_image_comptee_avant() {
         fn crc(octets: &[u8]) -> u32 {
