@@ -58,6 +58,6 @@ Les empreintes des fichiers sont dans `SHA256SUMS.txt`.
 
 - La correction de l'écho est mesurée en simulation, pas encore sur un vrai Mac. Au casque, le profil « Casque » reste le bon choix.
 - Un ventilateur très fort peut encore passer par moments. La touche pour parler l'évite.
-- Sur Mac, l'application s'ouvre et ses tests passent, mais les appels, le partage et la webcam manquent encore d'essais sur de vraies machines.
+- Sur Mac, l'application se construit et s'ouvre, mais la dernière série de tests automatiques n'a pas pu tourner. Les appels, le partage et la webcam manquent encore d'essais sur de vraies machines.
 - Regarder un partage prend encore plus de mémoire que prévu.
 - Le protocole n'a pas changé : un serveur déjà en version 2 du protocole n'a pas besoin de mise à jour.

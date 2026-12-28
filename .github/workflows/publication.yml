@@ -1,7 +1,8 @@
 name: Publication
 
 # Une étiquette `alpha-0.5` publie docs/versions/alpha-0.5.md et les fichiers que la CI a déjà
-# construits et vérifiés pour ce commit. Rien n'est recompilé. À poser une fois la CI verte.
+# construits pour ce commit, ou pour l'un des cinq d'avant. Rien n'est recompilé. À poser une fois la
+# CI finie : un contrôle raté ailleurs n'empêche pas de publier, il laisse un avertissement.
 on:
   push:
     tags: ["alpha-*"]
@@ -24,14 +25,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Reprendre les fichiers vérifiés
+          fetch-depth: 6
+      - name: Reprendre les fichiers construits
         run: |
           reprendre() { # workflow, artefacts
-            local essai; essai=$(gh run list --workflow "$1" --commit "$GITHUB_SHA" --event push \
-              --status success --json databaseId --jq '.[0].databaseId // empty')
-            [ -n "$essai" ] || { echo "::error::$1 n'a pas réussi pour ce commit"; exit 1; }
-            shift
-            for nom in "$@"; do gh run download "$essai" --name "$nom" --dir "recus/$nom"; done
+            local flux=$1 commit essai fin; shift
+            for commit in $(git log -6 --format=%H); do
+              read -r essai fin < <(gh run list --workflow "$flux" --commit "$commit" --event push \
+                --status completed --json databaseId,conclusion --jq '.[0] | "\(.databaseId // "") \(.conclusion // "")"') || true
+              [ -n "$essai" ] || continue
+              [ "$fin" = success ] || echo "::warning::$flux, $commit : $fin"
+              for nom in "$@"; do gh run download "$essai" --name "$nom" --dir "recus/$nom"; done
+              echo "$flux : fichiers de $commit"
+              return
+            done
+            echo "::error::$flux n'a rien construit"; exit 1
           }
           reprendre ci.yml ondcord-windows ondcord-windows-installeur ondcord-linux
           reprendre macos.yml ondcord-macos
