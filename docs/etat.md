@@ -1,13 +1,16 @@
 # État du projet
 
-Mis à jour le 27 décembre 2026. L'historique des sessions précédentes est dans git.
+Mis à jour le 28 décembre 2026. L'historique des sessions précédentes est dans git.
 
 ## macOS et serveur, 28 décembre
 
 - **Ordre retenu par Alexis** : macOS dans la CI, essais Windows, sécurité, performances et fuites, écarts V6 et vague E, puis phase 3.
 - **macOS, testé dans la CI de la branche `macos`.** `OndCord.dmg` se construit pour Apple et Intel. L'application s'ouvre et tourne encore 15 secondes après.
-- **macOS, compilé seulement.** Écran, son, webcam, encodage, touches globales, notifications et trousseau. Clippy et les tests sur Mac n'ont pas encore de résultat.
+- **macOS, compilé seulement.** Écran, son, webcam, encodage, touches globales, notifications et trousseau. Clippy et les tests passent sur Mac dans la CI.
 - **macOS, à tester par Alexis sur un vrai Mac.** Toutes ces fonctions, un appel complet et l'anti-écho. La signature est locale : la première ouverture s'autorise dans Réglages Système.
+- **Écho et souffle sans casque, testé ici en simulation.** Premier appel d'Alexis entre un PC et un MacBook : écho avec le gain automatique, souffle constant sans lui. Trois causes. Le gain passait avant la porte et remontait l'écho restant : cela touchait aussi Windows et Linux. La porte prenait un souffle variable pour de la voix, sur les trois systèmes. En « Enceintes » sur Mac, l'anti-écho n'avait plus de référence si l'enregistrement de l'écran était refusé, ou l'avait trop tard. Écho audible, avant puis après : 9 % et 0 % du temps avec le gain, 95 % et 0 % avec une référence en retard de 70 ms, 94 % et 0 % sans référence. Souffle variable à -40 dBFS, réduction « Douce » : 82 % et 25 %.
+- **Écho, à tester par Alexis** sur le MacBook, dans les deux profils, avec et sans gain automatique, et sur des enceintes de PC. La voix part 80 ms plus tard en « Enceintes » sur Mac.
+- **Alpha 0.5** : version 0.5.0. Une étiquette `alpha-…` publie les fichiers de la CI du même commit, voir `.github/workflows/publication.yml` et `docs/versions/`.
 - **Serveur, testé ici sous Linux dans Docker.** 60 tests réussis, un ignoré, et Clippy strict. Les noms de fichiers perdent les caractères qui inversent le sens de lecture.
 - **Relu sans essai.** Droits de chaque route, vues SQL, inscription, sauvegarde, restauration, installation, liens et téléchargements du client, blocs `unsafe` des trois plateformes, données reçues pendant un appel. Trois défauts corrigés : place de mixage gardée après une coupure, taille des images reçues, accès partagé dans le son de macOS. La place de mixage n'a pas de test automatique.
 - **Windows et Linux, testé dans la CI de la branche `macos`** : compilation, Clippy, tests, puis installation, mise à jour et désinstallation sous Windows. La branche n'est pas fusionnée dans `main`.
