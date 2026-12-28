@@ -535,7 +535,8 @@ impl Banc {
 
     fn client(&self) -> (Client, UnboundedReceiver<Nouvelle>) {
         let delais = Delais {
-            requete: Duration::from_millis(1500),
+            // Le temps de recevoir 16 Mio de trop sur un Mac de la CI déjà chargé.
+            requete: Duration::from_secs(5),
             reprise_min: Duration::from_millis(5),
             reprise_max: Duration::from_millis(40),
             ping: Duration::from_millis(150),
