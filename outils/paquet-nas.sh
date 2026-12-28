@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # Un nom par version : l'ancienne image reste sur le NAS, pour revenir en arrière.
 image=ondcord-serveur:$(git describe --always --dirty)
-docker build --build-arg CARGO_BUILD_JOBS=5 -f deploiement/Dockerfile -t "$image" .
+docker build --build-arg CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-5}" -f deploiement/Dockerfile -t "$image" .
 # Pas dans /tmp : il est en mémoire vive.
 mkdir -p essais
 dossier=$(mktemp -d -p essais)
