@@ -260,6 +260,45 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn les_messages_repartent_au_retour_du_reseau(cx: &mut TestAppContext) {
+        let coupe = Arc::new(AtomicBool::new(true));
+        let recus = Arc::new(Mutex::new(Vec::new()));
+        let (etat, arrives) = (coupe.clone(), recus.clone());
+        let faux = FauxServeur::connecte(personne(1), move |_, corps| {
+            let Ok(envoi) = serde_json::from_slice::<EnvoiMessage>(corps) else {
+                return refuser(CodeErreur::Introuvable, "Rien ici.");
+            };
+            if etat.load(Ordering::Relaxed) {
+                return (503, Vec::new());
+            }
+            arrives.lock().unwrap().push(envoi.texte);
+            refuser(CodeErreur::Interdit, "Tu ne peux pas écrire ici.")
+        });
+        let (vue, cx) = ouvrir(&faux, cx);
+        let depot = vue.read_with(cx, |v, _| v.depot.clone());
+        let moi = IdUtilisateur(1);
+        let attendent = |cx: &mut VisualTestContext| {
+            depot.read_with(cx, |d, _| {
+                d.fils[&GENERAL].messages.iter().filter(|m| m.attend_le_reseau()).count()
+            })
+        };
+        depot.update(cx, |d, cx| {
+            for texte in ["un", "deux", "trois"] {
+                d.envoyer(GENERAL, moi, texte, Default::default(), cx);
+            }
+        });
+        attendre("coupure", cx, |cx| attendent(cx) == 3);
+        coupe.store(false, Ordering::Relaxed);
+        depot.update(cx, |d, cx| d.reprendre(moi, cx));
+        attendre("reprise", cx, |cx| attendent(cx) == 0 && recus.lock().unwrap().len() == 3);
+        cx.run_until_parked();
+        // Un refus du serveur est définitif : rien ne repart.
+        depot.update(cx, |d, cx| d.reprendre(moi, cx));
+        cx.run_until_parked();
+        assert_eq!(*recus.lock().unwrap(), ["un", "deux", "trois"]);
+    }
+
+    #[gpui_kit::test]
     fn sans_cle_on_le_dit(cx: &mut TestAppContext) {
         let reponses = |_: &str, _: &[u8]| refuser(CodeErreur::PasDisponible, "Pas de clé.");
         let faux = FauxServeur::connecte(personne(1), reponses);

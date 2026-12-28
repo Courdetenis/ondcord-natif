@@ -189,6 +189,8 @@ pub struct Message {
     pub envoi: Envoi,
     /// Pourquoi l'envoi a échoué.
     pub refus: Option<SharedString>,
+    /// Échec faute de réponse du serveur : repart au retour du réseau.
+    pub sans_reseau: bool,
     pub modifie: bool,
     /// 0 si inconnu.
     pub modifie_le: Horodatage,
@@ -223,10 +225,15 @@ impl Message {
             modifie_le: 0,
             envoi: Envoi::Recu,
             refus: None,
+            sans_reseau: false,
             modifie: false,
             epingle: false,
             cite: false,
         }
+    }
+
+    pub fn attend_le_reseau(&self) -> bool {
+        self.envoi == Envoi::Echec && self.sans_reseau
     }
 
     pub fn recu(message: protocole::Message, moi: IdUtilisateur) -> Self {
@@ -545,11 +552,56 @@ impl Depot {
         moi: IdUtilisateur,
         cx: &mut Context<Self>,
     ) {
-        let Some(client) = self.client.clone() else { return };
-        let Some(message) = self.message(salon, id) else { return };
-        (message.envoi, message.refus) = (Envoi::EnCours, None);
+        self.envoi(salon, id, moi, cx).detach();
+    }
+
+    /// Le réseau revient : ce qui n'a pas pu partir repart, un à la fois pour garder l'ordre.
+    pub fn reprendre(&mut self, moi: IdUtilisateur, cx: &mut Context<Self>) {
+        let attendent = self.sans_reseau();
+        if attendent.is_empty() {
+            return;
+        }
+        cx.spawn(async move |depot, cx| {
+            for (salon, id) in attendent {
+                // Supprimé ou renvoyé à la main entre-temps.
+                let envoi = depot.update(cx, |d, cx| {
+                    let attend = d.message(salon, id).is_some_and(|m| m.attend_le_reseau());
+                    attend.then(|| d.envoi(salon, id, moi, cx))
+                });
+                match envoi {
+                    Ok(Some(envoi)) => envoi.await,
+                    Ok(None) => {}
+                    Err(_) => return,
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn sans_reseau(&self) -> Vec<(IdSalon, i64)> {
+        let de = |(salon, fil): (&IdSalon, &Fil)| {
+            let attendent = fil.messages.iter().filter(|m| m.attend_le_reseau());
+            attendent.map(|m| (*salon, m.id)).collect::<Vec<_>>()
+        };
+        self.fils.iter().flat_map(de).collect()
+    }
+
+    fn envoi(
+        &mut self,
+        salon: IdSalon,
+        id: i64,
+        moi: IdUtilisateur,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let Some(client) = self.client.clone() else { return Task::ready(()) };
+        let Some(message) = self.message(salon, id) else { return Task::ready(()) };
+        (message.envoi, message.refus, message.sans_reseau) = (Envoi::EnCours, None, false);
         let message = message.clone();
         cx.spawn(async move |depot, cx| {
+            let reseau = |echec: Echec| {
+                let sans_reponse = echec.code.is_none();
+                (echec, sans_reponse)
+            };
             let envoi = async {
                 let mut pieces_jointes = Vec::with_capacity(message.pieces.len());
                 let pieces = message.pieces.iter().enumerate();
@@ -558,8 +610,11 @@ impl Depot {
                         Some(fichier) => fichier.clone(),
                         None => {
                             let lire = lire(piece);
-                            let octets = cx.background_executor().spawn(lire).await?;
-                            let recue = client.envoyer_fichier(&piece.nom, octets).await?;
+                            let lu = cx.background_executor().spawn(lire).await;
+                            // Un fichier illisible le restera au retour du réseau.
+                            let octets = lu.map_err(|echec| (echec, false))?;
+                            let recue =
+                                client.envoyer_fichier(&piece.nom, octets).await.map_err(reseau)?;
                             let fichier = recue.fichier.clone();
                             let _ = depot.update(cx, |d, _| {
                                 if let Some(m) = d.message(salon, id)
@@ -581,20 +636,20 @@ impl Depot {
                     gif: message.gif.clone(),
                     autocollant: message.autocollant,
                 };
-                client.envoyer_message(salon, demande).await
+                client.envoyer_message(salon, demande).await.map_err(reseau)
             };
-            let reponse: Result<_, Echec> = envoi.await;
+            let reponse: Result<_, (Echec, bool)> = envoi.await;
             let _ = depot.update(cx, |d, cx| match reponse {
                 Ok(message) => d.recevoir(message, moi, cx),
-                Err(echec) => {
+                Err((echec, sans_reseau)) => {
                     if let Some(m) = d.message(salon, id) {
                         (m.envoi, m.refus) = (Envoi::Echec, Some(echec.message.into()));
+                        m.sans_reseau = sans_reseau;
                         cx.notify();
                     }
                 }
             });
         })
-        .detach();
     }
 
     /// Un nouveau message, ou la réponse à un des miens.

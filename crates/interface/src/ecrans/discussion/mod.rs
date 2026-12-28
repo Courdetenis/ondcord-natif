@@ -18,7 +18,7 @@ use std::{
 };
 
 use crate::composants::mouvement;
-use client_reseau::Reponse;
+use client_reseau::{Liaison, Reponse};
 use gpui_kit::{
     App, AppContext as _, ClipboardEntry, Context, Entity, EntityId, ExternalPaths, FocusHandle,
     Focusable as _, Global, ListAlignment, ListOffset, ListScrollEvent, ListState,
@@ -224,6 +224,7 @@ impl Discussion {
         let gifs = gifs::Gifs::new(window, cx);
         cx.observe(&etat, |vue, _, cx| {
             vue.accorder_membres(cx);
+            vue.accorder_liaison(cx);
             cx.notify();
         })
         .detach();
@@ -307,6 +308,19 @@ impl Discussion {
         if let Some(&Demonstration { etroit, ecrit, .. }) = demonstration {
             vue.etroit = etroit;
             vue.saisie.update(cx, |s, cx| s.inserer(ecrit, window, cx));
+            // La maquette 43 : un message écrit pendant la coupure.
+            if ecrit.is_empty() {
+                let id_moi = vue.etat.read(cx).moi;
+                let mut message = fil::Message::new(
+                    99,
+                    id_moi,
+                    "Aujourd'hui",
+                    "21:06",
+                    "2 min, je branche le volant",
+                );
+                (message.envoi, message.sans_reseau) = (fil::Envoi::Echec, true);
+                vue.depot.update(cx, |d, _| d.fil(salon).messages.push(message));
+            }
             // La maquette 25 : une réponse et deux pièces, prises dans le dépôt.
             if ecrit.len() > 1 {
                 vue.reponse = Some(3);
@@ -317,6 +331,7 @@ impl Discussion {
         vue.cible = vue.depot.update(cx, |d, _| d.cible.take_if(|c| c.0 == salon).map(|c| c.1));
         vue.accorder(cx);
         vue.accorder_membres(cx);
+        vue.accorder_liaison(cx);
         if !reel && vue.charge(cx) == Charge::EnCours {
             vue.lire(cx);
         }
@@ -378,6 +393,11 @@ impl Discussion {
     }
 
     /// Tient à jour la liste de « @ ».
+    fn accorder_liaison(&mut self, cx: &mut Context<Self>) {
+        let coupe = self.etat.read(cx).liaison == Some(Liaison::Reconnexion);
+        self.saisie.update(cx, |s, cx| s.coupe(coupe, cx));
+    }
+
     fn accorder_membres(&mut self, cx: &mut Context<Self>) {
         let membres = self
             .membres_du_salon(self.etat.read(cx))
@@ -1163,6 +1183,17 @@ pub fn scenes() -> Vec<Scene> {
         demonstration!("01-panneau-vocal-clair", true, true, ""),
         demonstration!("25-mention", false, false, "mets ce setup la prochaine fois, demande à @z"),
         demonstration!("25-mention-clair", true, false, "@"),
+        Scene {
+            nom: "43-coupure",
+            clair: false,
+            preparer: |etat, cx| {
+                let id = cx.entity_id();
+                cx.set_global(Demonstration { etat: id, etroit: false, ecrit: "" });
+                etat.liaison = Some(Liaison::Reconnexion);
+                etat.aller(Ecran::Texte(GENERAL), cx);
+            },
+            clics: &[],
+        },
         demonstration!("25-mention-etroit", false, true, "@"),
         demonstration!("23-emojis-etroit", false, true, "", (1409., 852.)),
         scene!("22-menu-message", GENERAL, false, &[(700., 334.), (1127., 292.)]),

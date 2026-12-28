@@ -171,6 +171,8 @@ pub struct Interieur {
     courante: Mutex<Option<Arc<Session>>>,
     /// Une connexion à la fois.
     connexion: tokio::sync::Mutex<()>,
+    /// Coupe l'attente avant le prochain essai.
+    relier: tokio::sync::Notify,
     durable: AtomicBool,
 }
 
@@ -219,6 +221,7 @@ impl Interieur {
             nouvelles,
             courante: Mutex::new(None),
             connexion: tokio::sync::Mutex::new(()),
+            relier: tokio::sync::Notify::new(),
             durable: AtomicBool::new(true),
         }
     }
@@ -571,6 +574,11 @@ impl Interieur {
         }
     }
 
+    pub fn relier(&self) {
+        // Sans attente en cours, il n'y a rien à raccourcir.
+        self.relier.notify_waiters();
+    }
+
     async fn suivre(
         self: Arc<Self>,
         session: Arc<Session>,
@@ -606,7 +614,8 @@ impl Interieur {
                 }
             };
             suivi.essais += 1;
-            sleep(attente.mul_f64(0.5 + (hasard() % 1000) as f64 / 2000.0)).await;
+            let attente = attente.mul_f64(0.5 + (hasard() % 1000) as f64 / 2000.0);
+            let _ = timeout(attente, self.relier.notified()).await;
         }
     }
 

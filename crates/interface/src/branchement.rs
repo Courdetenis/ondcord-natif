@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, path::PathBuf};
 
-use client_reseau::{Client, Nouvelle, Reponse};
+use client_reseau::{Client, Liaison, Nouvelle, Reponse};
 use gpui_kit::{App, Context, Entity, SharedString, Window};
 use protocole::*;
 
@@ -110,12 +110,18 @@ pub(crate) fn recevoir(etat: &Entity<Etat>, nouvelle: Nouvelle, cx: &mut App) {
         Nouvelle::Ephemere(Ephemere::AppelRefuse { salon, .. }) => {
             etat.update(cx, |etat, cx| etat.appel_refuse(salon, cx));
         }
-        Nouvelle::Liaison(liaison) => etat.update(cx, |etat, cx| {
-            if etat.liaison != Some(liaison) {
-                etat.liaison = Some(liaison);
-                cx.notify();
+        Nouvelle::Liaison(liaison) => {
+            etat.update(cx, |etat, cx| {
+                if etat.liaison != Some(liaison) {
+                    etat.liaison = Some(liaison);
+                    cx.notify();
+                }
+            });
+            if liaison == Liaison::EnLigne {
+                let moi = etat.read(cx).moi;
+                Depot::de(etat, cx).update(cx, |d, cx| d.reprendre(moi, cx));
             }
-        }),
+        }
         Nouvelle::SessionPerdue => etat.update(cx, |etat, cx| {
             etat.oublier(Some("Ta session a pris fin. Reconnecte-toi.".into()), cx);
         }),

@@ -9,7 +9,9 @@ use gpui_kit::{
 };
 use protocole::IdUtilisateur;
 
-use super::{Avatar, Bouton, BoutonIcone, Changement, ImageAnimee, Typo, icone_pleine, infobulle};
+use super::{
+    Avatar, Bouton, BoutonIcone, Changement, ImageAnimee, Typo, icone, icone_pleine, infobulle,
+};
 use crate::{
     jetons::{self, e},
     markdown::{Bloc, Mention, Texte, lien_sur},
@@ -92,6 +94,8 @@ pub enum Envoi {
     /// Affiché avant la réponse du serveur.
     EnCours,
     Echec,
+    /// Partira tout seul au retour du réseau.
+    Attente,
 }
 
 /// Ce que la personne demande sur un message. Les réactions ont leur propre rappel.
@@ -438,6 +442,17 @@ impl RenderOnce for LigneMessage {
         });
         let pieces = pieces.collect::<Vec<_>>();
 
+        let attente = (self.envoi == Envoi::Attente).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(e(2.))
+                .mt(e(1.))
+                .taille(jetons::TEXTE_SECONDAIRE)
+                .text_color(c.discret)
+                .child(icone("clock", c.discret).size(e(3.75)))
+                .child("Partira tout seul au retour du réseau")
+        });
         let echec = (self.envoi == Envoi::Echec).then(|| {
             div()
                 .flex()
@@ -522,7 +537,9 @@ impl RenderOnce for LigneMessage {
                             .flex_col()
                             .gap(e(1.))
                             .w_full()
-                            .when(self.envoi == Envoi::EnCours, |d| d.opacity(0.55))
+                            .when(matches!(self.envoi, Envoi::EnCours | Envoi::Attente), |d| {
+                                d.opacity(0.55)
+                            })
                             .children(corps),
                     )
                     .children(pieces)
@@ -536,6 +553,7 @@ impl RenderOnce for LigneMessage {
                                 .children(self.reactions),
                         )
                     })
+                    .children(attente)
                     .children(echec),
             )
     }

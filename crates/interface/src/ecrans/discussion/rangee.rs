@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::composants::mouvement;
+use client_reseau::Liaison;
 use gpui_kit::{AnyElement, App, Context, ImageSource, SharedString, Window, div, prelude::*, px};
 use protocole::{IdMessage, Role};
 
@@ -88,6 +89,7 @@ impl Discussion {
         });
 
         let auteur = message.auteur;
+        let coupe = self.etat.read(cx).liaison == Some(Liaison::Reconnexion);
         let (nom, couleur, image, moi) = self.etat.update(cx, |etat, _| {
             let couleur = etat.utilisateur(auteur).map(|u| c.pseudo(u.bonhomme.corps));
             (
@@ -114,7 +116,10 @@ impl Discussion {
             message.blocs.clone().unwrap_or_default(),
         )
         .moi(moi)
-        .envoi(message.envoi)
+        .envoi(match message.attend_le_reseau() && coupe {
+            true => fil::Envoi::Attente,
+            false => message.envoi,
+        })
         .refus(message.refus.clone())
         .modifie(message.modifie)
         .cite(message.cite)

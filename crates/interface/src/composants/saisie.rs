@@ -113,6 +113,8 @@ pub struct Saisie {
     /// Le « @ » dont Échap a fermé la liste.
     ignore: Option<usize>,
     ecrivent: Vec<SharedString>,
+    /// Le serveur ne répond plus.
+    coupe: bool,
     longueur: usize,
     _abonnement: Subscription,
 }
@@ -165,6 +167,7 @@ impl Saisie {
             choix: 0,
             ignore: None,
             ecrivent: Vec::new(),
+            coupe: false,
             longueur: 0,
             _abonnement,
         }
@@ -364,6 +367,14 @@ impl Saisie {
         cx.notify();
     }
 
+    /// Pendant une coupure, le champ dit ce que deviennent les messages.
+    pub fn coupe(&mut self, coupe: bool, cx: &mut Context<Self>) {
+        if self.coupe != coupe {
+            self.coupe = coupe;
+            cx.notify();
+        }
+    }
+
     /// Les personnes en train d'écrire.
     pub fn ecrivent(&mut self, noms: Vec<SharedString>, cx: &mut Context<Self>) {
         if self.ecrivent != noms {
@@ -542,7 +553,7 @@ impl Render for Saisie {
                             .flex()
                             .items_center()
                             .gap(e(2.))
-                            .when(!self.ecrivent.is_empty(), |d| {
+                            .when(!self.coupe && !self.ecrivent.is_empty(), |d| {
                                 d.child(div().flex().gap(px(3.)).children([1., 0.65, 0.35].map(
                                     |force| {
                                         div()
@@ -552,7 +563,10 @@ impl Render for Saisie {
                                     },
                                 )))
                             })
-                            .children(phrase_ecriture(&self.ecrivent)),
+                            .children(match self.coupe {
+                                true => Some("Tes messages restent en attente".into()),
+                                false => phrase_ecriture(&self.ecrivent),
+                            }),
                     )
                     .when(self.longueur > COMPTEUR_DES, |d| {
                         d.child(

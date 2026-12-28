@@ -535,4 +535,9 @@ impl Client {
     pub fn signaler(&self, message: MessageClient) {
         self.interieur.signaler(message);
     }
+
+    /// Retente la liaison tout de suite, sans attendre le prochain essai.
+    pub fn relier(&self) {
+        self.interieur.relier();
+    }
 }

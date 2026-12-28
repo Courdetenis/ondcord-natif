@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::composants::mouvement;
 use gpui_kit::{
     AnyView, App, Context, Div, Entity, KeystrokeEvent, QuitMode, SharedString, TitlebarOptions,
-    Window, WindowBounds, WindowDecorations, WindowOptions, base::Button, div, prelude::*, px,
+    Window, WindowBounds, WindowDecorations, WindowOptions, base::Button, div, prelude::*, px, rgb,
     size,
 };
 
@@ -414,6 +414,14 @@ fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<Div> {
     let encore = (manque == Some(Manque::Bureau))
         .then(|| remede("reessayer-touches", "Réessayer", Etat::reessayer_touches));
     let voix = manque.map(|_| remede("a-la-voix", "Ouvrir quand je parle", Etat::passer_a_la_voix));
+    let coupe = dessin == "wifi-slash";
+    let relier = coupe.then(|| {
+        remede("relier", "Réessayer", |etat, _| {
+            if let Some(client) = &etat.client {
+                client.relier();
+            }
+        })
+    });
     let etat = etat.clone();
     Some(
         div()
@@ -426,8 +434,11 @@ fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<Div> {
             .px(e(4.))
             .when(manque.is_some(), |d| d.py(e(1.)))
             .bg(c.b3)
-            .child(icone(dessin, c.voix))
-            .child(div().min_w_0().child(texte))
+            // La maquette 43 : ambre dans tous les thèmes.
+            .when(coupe, |d| d.py(e(1.)).bg(rgb(0xFFC861)).text_color(rgb(0x2B1025)))
+            .child(icone(dessin, if coupe { rgb(0x2B1025).into() } else { c.voix }))
+            .child(div().min_w_0().when(coupe, |d| d.flex_1()).child(texte))
+            .children(relier)
             .children(encore)
             .children(voix)
             .when(fermable, |d| {
