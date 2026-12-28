@@ -26,6 +26,10 @@ defaults:
 jobs:
   verifier:
     name: Vérifier
+    # GitHub a peu de Mac libres et abandonne un travail qui en attend un trop longtemps : un à la
+    # fois, et l'application d'abord.
+    needs: application
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     timeout-minutes: 90
     env:
@@ -51,10 +55,6 @@ jobs:
 
   application:
     name: OndCord pour macOS
-    # GitHub a peu de Mac libres et abandonne un travail qui en attend un trop longtemps : un à la
-    # fois. L'application se construit même si la vérification échoue.
-    needs: verifier
-    if: ${{ !cancelled() }}
     runs-on: macos-15
     timeout-minutes: 120
     steps:
