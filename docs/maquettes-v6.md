@@ -15,7 +15,8 @@ Les 48 images ont été comparées une par une à l'application, en sombre et en
 - [ ] 31 : tuiles de la vue Grille en couleur vive avec le bonhomme en grand ; spectateurs et définition sur chaque partage ; image dans l'image.
 - [ ] 01 : cloche et boîte de réception dans l'en-tête (la boîte est l'image 34, vague E) ; durée du vocal sur la carte de droite ; cadenas d'un salon privé.
 - [ ] 25 : réponse et pièces jointes dans le même cadre que le texte ; @tous et @ici avec le nombre de personnes.
-- [ ] 26 : bandeau « 3 nouveaux messages » : vérifier le texte et « Marquer comme lu » ; lignes « message épinglé ».
+- [x] 26 : bandeau « 3 nouveaux messages » avec « Marquer comme lu ».
+- [ ] 26 : lignes « message épinglé ».
 - [ ] 27, 28 : carte flottante du profil et statut avec durée (en cours).
 - [ ] 33, 48 : champ de recherche dans l'en-tête et recherches récentes ; aujourd'hui, tout est dans le panneau de droite.
 - [ ] 22, 30 : « Marquer comme non lu », « Copier le lien », « Garder pour plus tard », « Déplacer vers », « Couper son micro pour tous ».

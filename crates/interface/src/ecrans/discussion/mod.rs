@@ -464,42 +464,65 @@ impl Discussion {
         let c = couleurs(cx);
         let halo = c.focus();
         let aller = cx.entity();
+        let lu = cx.entity();
         Some(
             div()
                 .flex()
                 .flex_none()
                 .items_center()
                 .gap(e(2.))
+                .h(e(9.))
                 .mx(e(6.))
                 .mt(e(2.))
-                .p(e(1.))
+                .pl(e(1.5))
+                .pr(e(1.5))
                 .rounded(jetons::RAYON_CONTROLE)
                 .bg(c.accent)
                 .text_color(c.sur_accent)
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .child(
                     Button::new("aller-nouveaux")
                         .flex()
                         .flex_1()
                         .min_w_0()
+                        .h(e(7.))
                         .justify_start()
+                        .items_center()
                         .px(e(2.))
-                        .rounded(jetons::RAYON_LIGNE)
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .rounded(jetons::RAYON_PETIT)
                         .cursor_pointer()
-                        .focus_visible(|s| s.shadow(halo))
+                        .focus_visible(|s| s.shadow(halo.clone()))
                         .accessibility_label("Aller au premier nouveau message")
                         .child(div().truncate().child(format!("{n} {pluriel} depuis {heure}")))
                         .on_click(move |_, _, cx| {
                             aller.update(cx, |vue, cx| vue.aller_au_message(premier, cx));
                         }),
                 )
-                .child(Bouton::new("lu", "Marquer comme lu").icone("check").on_click(cx.listener(
-                    |vue, _, _, cx| {
-                        vue.premier_nouveau = None;
-                        vue.liste.remeasure();
-                        cx.notify();
-                    },
-                )))
+                .child(
+                    Button::new("marquer-lu")
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(e(1.5))
+                        .h(e(6.5))
+                        .px(e(2.5))
+                        .rounded(jetons::RAYON_PETIT)
+                        // `#2b10251f` de la maquette : le texte posé sur l'accent, très dilué.
+                        .bg(c.sur_accent.opacity(0.12))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c.sur_accent.opacity(0.2)))
+                        .focus_visible(|s| s.shadow(halo.clone()))
+                        .accessibility_label("Marquer comme lu")
+                        .child("Marquer comme lu")
+                        .child(icone("check", c.sur_accent))
+                        .on_click(move |_, _, cx| {
+                            lu.update(cx, |vue, cx| {
+                                vue.premier_nouveau = None;
+                                vue.liste.remeasure();
+                                cx.notify();
+                            });
+                        }),
+                )
                 .into_any_element(),
         )
     }
