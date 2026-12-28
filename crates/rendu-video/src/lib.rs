@@ -23,14 +23,16 @@ impl Ecran {
         // Les images de la carte graphique n'existent que sous un système à la fois.
         #[allow(irrefutable_let_patterns)]
         let ContenuImage::Nv12(nv12) = &image.contenu else { return };
+        if !couleurs::complete(nv12, image.largeur, image.hauteur) {
+            return;
+        }
+        // Avant de convertir : l'ancienne et la neuve ne tiennent jamais ensemble en mémoire.
+        self.vider(window, cx);
         let Some(pixels) = couleurs::vers_bgra(nv12, image.largeur, image.hauteur) else { return };
         let Some(pixels) = RgbaImage::from_raw(image.largeur, image.hauteur, pixels) else {
             return;
         };
-        let neuve = Arc::new(RenderImage::new(vec![Frame::new(pixels)]));
-        if let Some(ancienne) = self.courante.replace(neuve) {
-            cx.drop_image(ancienne, Some(window));
-        }
+        self.courante = Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])));
     }
 
     /// L'image entière, centrée dans la place donnée par le parent, sans déformation.
@@ -94,5 +96,45 @@ mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(gardees(cx, &anciennes), 0);
+    }
+
+    #[test]
+    fn les_pixels_de_la_precedente_sont_deja_rendus() {
+        let mut cx = TestAppContext::single();
+        let (vue, cx) = cx.add_window_view(|_, _| Vue(Ecran::default()));
+        let presenter = |cx: &mut VisualTestContext, image: ImageVideo| {
+            vue.update_in(cx, |vue, window, cx| {
+                vue.0.presenter(image, window, cx);
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            vue.read_with(cx, |vue, _| vue.0.courante.as_ref().map(Arc::downgrade)).unwrap()
+        };
+        let premiere = presenter(cx, image_test(64, 36, 0, 0));
+        // Seul `Ecran` garde les pixels : les lâcher les libère vraiment.
+        assert_eq!(premiere.strong_count(), 1);
+        // Une image incomplète laisse la précédente à l'écran.
+        let incomplete = ImageVideo { hauteur: 72, ..image_test(64, 36, 1, 0) };
+        assert!(presenter(cx, incomplete).ptr_eq(&premiere));
+        presenter(cx, image_test(64, 36, 2, 0));
+        assert_eq!(premiere.strong_count(), 0);
+    }
+
+    /// À lancer seul : le pic de mémoire du processus est la mesure.
+    #[test]
+    #[ignore = "mesure"]
+    fn memoire_images() {
+        let mut cx = TestAppContext::single();
+        let (vue, cx) = cx.add_window_view(|_, _| Vue(Ecran::default()));
+        let image = image_test(1920, 1080, 0, 0);
+        let depart = std::time::Instant::now();
+        for _ in 0..120 {
+            vue.update_in(cx, |vue, window, cx| {
+                vue.0.presenter(image.clone(), window, cx);
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        println!("{:.2} ms par image 1080p", depart.elapsed().as_secs_f32() / 0.12);
     }
 }

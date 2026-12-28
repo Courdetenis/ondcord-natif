@@ -2,6 +2,14 @@
 
 use media_api::Nv12;
 
+/// Les plans couvrent ces dimensions : [`vers_bgra`] réussira.
+pub fn complete(nv12: &Nv12, largeur: u32, hauteur: u32) -> bool {
+    let (largeur, hauteur) = (largeur as usize, hauteur as usize);
+    let Some(derniere) = hauteur.checked_sub(1) else { return false };
+    nv12.y.len() >= derniere * nv12.pas_y as usize + largeur
+        && nv12.uv.len() >= derniere / 2 * nv12.pas_uv as usize + largeur.next_multiple_of(2)
+}
+
 /// BT.709, plage limitée, comme un flux H.264 en haute définition. `None` si les plans sont trop
 /// petits pour ces dimensions.
 pub fn vers_bgra(nv12: &Nv12, largeur: u32, hauteur: u32) -> Option<Vec<u8>> {
@@ -84,6 +92,9 @@ mod tests {
                 uv: vec![128; (l + 6) * h.div_ceil(2)],
                 pas_uv: l as u32 + 6,
             };
+            assert!(complete(&nv12, l as u32, h as u32));
+            assert!(!complete(&nv12, l as u32 + 200, h as u32 + 1));
+            assert!(!complete(&nv12, l as u32, 0));
             let bgra = vers_bgra(&nv12, l as u32, h as u32).unwrap();
             assert_eq!(bgra.len(), l * h * 4);
             assert!(bgra.iter().all(|x| *x >= 254));
