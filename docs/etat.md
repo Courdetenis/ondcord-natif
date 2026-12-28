@@ -2,6 +2,16 @@
 
 Mis à jour le 27 décembre 2026. L'historique des sessions précédentes est dans git.
 
+## macOS et serveur, 28 décembre
+
+- **Ordre retenu par Alexis** : macOS dans la CI, essais Windows, sécurité, performances et fuites, écarts V6 et vague E, puis phase 3.
+- **macOS, testé dans la CI de la branche `macos`.** `OndCord.dmg` se construit pour Apple et Intel. L'application s'ouvre et tourne encore 15 secondes après.
+- **macOS, compilé seulement.** Écran, son, webcam, encodage, touches globales, notifications et trousseau. Clippy et les tests sur Mac n'ont pas encore de résultat.
+- **macOS, à tester par Alexis sur un vrai Mac.** Toutes ces fonctions, un appel complet et l'anti-écho. La signature est locale : la première ouverture s'autorise dans Réglages Système.
+- **Serveur, testé ici sous Linux dans Docker.** 60 tests réussis, un ignoré, et Clippy strict. Les noms de fichiers perdent les caractères qui inversent le sens de lecture.
+- **Relu sans essai.** Droits de chaque route, vues SQL, inscription, sauvegarde, restauration, installation, liens et téléchargements du client. Restent les blocs `unsafe` et les données reçues pendant un appel.
+- La branche `macos` n'est pas fusionnée dans `main`. Windows et Linux restent à recompiler avec ces changements.
+
 ## Vérifications locales du 27 décembre, en cours
 
 - **Testé ici.** Contrôles RustSec et licences des deux graphes Cargo, compatibilité du correctif D-Bus local (hors contrôle automatique), tests du cache et 59 tests serveur. La revue défensive reste partielle. Rapport de travail privé dans `target/audit/`.
