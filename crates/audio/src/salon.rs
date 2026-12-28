@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
 
 /// Un salon ne dépasse pas dix personnes.
 const VOIX_MAX: usize = 10;
@@ -178,7 +179,8 @@ async fn suivre(
         }
     };
     en_ligne(&sans_micro);
-    let mut receptions = HashMap::new();
+    type Suivie = (oneshot::Sender<()>, usize, i64, JoinHandle<Entree>);
+    let mut receptions = HashMap::<TrackSid, Suivie>::new();
     let mut ecoutes = HashSet::new();
     let raison = loop {
         tokio::select! {
@@ -224,17 +226,29 @@ async fn suivre(
                         publication.set_subscribed(false);
                         continue;
                     }
+                    // Une place par personne, à sa piste la plus récente : plusieurs pistes
+                    // prendraient celles des autres.
+                    let ancienne = receptions
+                        .iter()
+                        .find(|(_, (_, r, de, _))| (*r, *de) == (rang, id))
+                        .map(|(sid, _)| sid.clone());
+                    if let Some((fin, _, _, reception)) =
+                        ancienne.and_then(|sid| receptions.remove(&sid))
+                    {
+                        let _ = fin.send(());
+                        places[rang].extend(reception.await);
+                    }
                     let Some(entree) = places[rang].pop() else { continue };
                     let (fin, arret) = oneshot::channel();
                     let sid = piste.sid();
                     let personne = commun.personne(id);
                     let reception =
                         tokio::spawn(recevoir(piste, entree, personne, rang == 0, arret));
-                    receptions.insert(sid, (fin, rang, reception));
+                    receptions.insert(sid, (fin, rang, id, reception));
                 }
                 Some(RoomEvent::TrackUnsubscribed { track, .. }) => {
                     // Le flux du SDK ne se ferme pas au simple départ d'un participant.
-                    if let Some((fin, rang, reception)) = receptions.remove(&track.sid()) {
+                    if let Some((fin, rang, _, reception)) = receptions.remove(&track.sid()) {
                         let _ = fin.send(());
                         places[rang].extend(reception.await);
                     }
