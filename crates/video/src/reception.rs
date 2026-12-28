@@ -29,6 +29,9 @@ struct Latences {
     nombre: AtomicU64,
 }
 
+/// Côtés d'une image reçue. En dessous, le NV12 serait vide ; au-delà, sa taille déborderait.
+const COTES: std::ops::RangeInclusive<u32> = 2..=16_384;
+
 impl Drop for Reception {
     fn drop(&mut self) {
         self.tache.abort();
@@ -101,13 +104,17 @@ async fn lire(
         Arc::new(Nv12 { y: Vec::new(), pas_y: 0, uv: Vec::new(), pas_uv: 0 })
     });
     while let Some(image) = flux.next().await {
+        // Choisies par l'autre personne.
+        if [image.buffer.width(), image.buffer.height()].iter().any(|c| !COTES.contains(c)) {
+            continue;
+        }
         let Some(tampon) = tampons.iter_mut().find(|t| Arc::strong_count(t) == 1) else {
             continue;
         };
         let Some(nv12) = Arc::get_mut(tampon) else { continue };
         let (largeur, hauteur) = copier(&image, nv12);
         if let Some(depart) = image.frame_metadata.and_then(|m| m.user_timestamp) {
-            compteurs.somme_us.fetch_add(heure_us() as i64 - depart as i64, Relaxed);
+            compteurs.somme_us.fetch_add((heure_us() as i64).wrapping_sub(depart as i64), Relaxed);
             compteurs.nombre.fetch_add(1, Relaxed);
         }
         let image = ImageVideo {
