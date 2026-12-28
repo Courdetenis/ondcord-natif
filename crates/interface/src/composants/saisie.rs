@@ -51,6 +51,9 @@ pub struct Mentionnable {
     pub en_ligne: bool,
 }
 
+/// Ce que l'écran pose au-dessus du texte, dans le même cadre : réponse, pièces jointes.
+type Haut = Rc<dyn Fn(&mut Window, &mut App) -> Vec<AnyElement>>;
+
 type Portrait = Rc<dyn Fn(IdUtilisateur, &mut Window, &mut App) -> Option<ImageSource>>;
 
 /// Une ligne de la liste « Mentionner ».
@@ -104,6 +107,7 @@ pub struct Saisie {
     etat: Entity<TextareaState>,
     membres: Vec<Mentionnable>,
     portrait: Option<Portrait>,
+    haut: Option<Haut>,
     /// Ligne en couleur de la liste.
     choix: usize,
     /// Le « @ » dont Échap a fermé la liste.
@@ -157,6 +161,7 @@ impl Saisie {
             etat,
             membres: Vec::new(),
             portrait: None,
+            haut: None,
             choix: 0,
             ignore: None,
             ecrivent: Vec::new(),
@@ -177,6 +182,10 @@ impl Saisie {
             self.membres = membres;
             cx.notify();
         }
+    }
+
+    pub fn au_dessus(&mut self, haut: impl Fn(&mut Window, &mut App) -> Vec<AnyElement> + 'static) {
+        self.haut = Some(Rc::new(haut));
     }
 
     /// Vrai quand la liste « Mentionner » est ouverte : sa position et ses lignes.
@@ -310,8 +319,9 @@ impl Saisie {
                 .occlude()
                 .absolute()
                 .bottom_full()
-                .right(e(9.))
-                .mb(-e(4.))
+                .right(e(3.))
+                // Au-dessus de la ligne écrite, par-dessus les pièces jointes.
+                .mb(e(3.))
                 .flex()
                 .flex_col()
                 .w(e(90.))
@@ -418,14 +428,16 @@ impl Render for Saisie {
         let focalise = focus.is_focused(window);
         let trop = self.longueur > MESSAGE_MAX;
 
+        let haut = self.haut.clone().map(|haut| haut(window, cx)).unwrap_or_default();
+        // La maquette arrondit un peu plus le cadre quand il porte autre chose que le texte.
+        let rayon = if haut.is_empty() { jetons::RAYON_CONTROLE } else { jetons::RAYON_IMAGE };
+
         let boite = div()
             .id("saisie")
             .flex()
-            .items_end()
-            .gap(e(1.))
+            .flex_col()
             .w_full()
-            .px(e(1.5))
-            .rounded(jetons::RAYON_CONTROLE)
+            .rounded(rayon)
             .bg(c.b3)
             .cursor_text()
             .shadow(match focalise {
@@ -467,24 +479,35 @@ impl Render for Saisie {
                 window.focus_prev(cx);
                 cx.stop_propagation();
             })
+            .children(haut)
             .child(
-                div().py(e(1.5)).child(
-                    self.outil("plus", "Joindre un fichier", EvenementSaisie::Joindre, cx)
-                        .dans_champ(e(9.), e(5.)),
-                ),
-            )
-            .child(div().flex_1().min_w_0().py(e(3.25)).child(Textarea::new(&self.etat)))
-            .child(
-                div().flex().py(e(1.5)).children(
-                    [
-                        ("gif", "Envoyer un GIF", EvenementSaisie::Gif),
-                        ("sticker", "Envoyer un autocollant", EvenementSaisie::Autocollant),
-                        ("smiley", "Insérer un émoji", EvenementSaisie::Emoji),
-                    ]
-                    .map(|(icone, nom, evenement)| {
-                        self.outil(icone, nom, evenement, cx).dans_champ(e(7.5), jetons::ICONE)
-                    }),
-                ),
+                div()
+                    .relative()
+                    .flex()
+                    .items_end()
+                    .gap(e(1.))
+                    .px(e(1.5))
+                    .child(
+                        div().py(e(1.5)).child(
+                            self.outil("plus", "Joindre un fichier", EvenementSaisie::Joindre, cx)
+                                .dans_champ(e(9.), e(5.)),
+                        ),
+                    )
+                    .child(div().flex_1().min_w_0().py(e(3.25)).child(Textarea::new(&self.etat)))
+                    .child(
+                        div().flex().py(e(1.5)).children(
+                            [
+                                ("gif", "Envoyer un GIF", EvenementSaisie::Gif),
+                                ("sticker", "Envoyer un autocollant", EvenementSaisie::Autocollant),
+                                ("smiley", "Insérer un émoji", EvenementSaisie::Emoji),
+                            ]
+                            .map(|(icone, nom, evenement)| {
+                                self.outil(icone, nom, evenement, cx)
+                                    .dans_champ(e(7.5), jetons::ICONE)
+                            }),
+                        ),
+                    )
+                    .children(self.liste_dessinee(window, cx)),
             );
 
         div()
@@ -503,7 +526,6 @@ impl Render for Saisie {
             .px(e(6.))
             .pb(e(6.))
             .child(boite)
-            .children(self.liste_dessinee(window, cx))
             .child(
                 // Toujours en place, pour que rien ne saute quand quelqu'un écrit.
                 div()

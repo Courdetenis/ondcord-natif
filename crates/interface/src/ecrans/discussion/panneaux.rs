@@ -138,31 +138,6 @@ pub fn depose(salon: &SharedString, cx: &App) -> impl IntoElement + use<> {
         )
 }
 
-/// Aperçu d'une pièce : son image, ou une icône de fichier.
-fn apercu(source: Option<ImageSource>, cote: f32, cx: &App) -> AnyElement {
-    let c = couleurs(cx);
-    let neutre = move || {
-        div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(e(cote))
-            .rounded(jetons::RAYON_LIGNE)
-            .bg(c.b4)
-            .child(icone("file", c.texte).size(e(6.)))
-            .into_any_element()
-    };
-    match source {
-        Some(source) => img(source)
-            .size(e(cote))
-            .rounded(jetons::RAYON_LIGNE)
-            .object_fit(ObjectFit::Cover)
-            .with_fallback(neutre)
-            .into_any_element(),
-        None => neutre(),
-    }
-}
-
 /// Une vignette cliquable des panneaux.
 fn vignette(
     id: (&'static str, usize),
@@ -203,9 +178,8 @@ impl Discussion {
     }
 
     /// Réponse, modification, erreur et pièces en attente, au-dessus du champ.
-    pub(super) fn bandeaux(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn bandeaux(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let c = couleurs(cx);
-        let salon = self.salon;
         let bandeau = || {
             div()
                 .flex()
@@ -241,19 +215,6 @@ impl Discussion {
                     .into_any_element(),
             );
         }
-        let cite = self.reponse.and_then(|id| {
-            let auteur = self.depot.update(cx, |d, _| d.message(salon, id).map(|m| m.auteur))?;
-            Some(self.etat.read(cx).nom(auteur))
-        });
-        if let Some(nom) = cite {
-            bandeaux.push(
-                bandeau()
-                    .child(icone("arrow-bend-up-left", c.accent))
-                    .child(div().flex_1().child(format!("Réponse à {nom}")))
-                    .child(fermer("Annuler la réponse", |v, _, _| v.reponse = None, cx))
-                    .into_any_element(),
-            );
-        }
         if self.edition.is_some() {
             let annuler = |v: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 v.edition = None;
@@ -267,69 +228,165 @@ impl Discussion {
                     .into_any_element(),
             );
         }
+        bandeaux
+    }
+
+    /// Dans le cadre du champ, au-dessus du texte : à qui je réponds et les pièces en attente.
+    pub(super) fn dans_cadre(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let c = couleurs(cx);
+        let salon = self.salon;
+        let mut cadre = Vec::new();
+        let cite = self.reponse.and_then(|id| {
+            let auteur = self.depot.update(cx, |d, _| d.message(salon, id).map(|m| m.auteur))?;
+            let etat = self.etat.read(cx);
+            let couleur = etat.utilisateur(auteur).map(|u| c.pseudo(u.bonhomme.corps));
+            Some((etat.nom(auteur), couleur.unwrap_or(c.texte)))
+        });
         let pieces = self.depot.read(cx).fils.get(&salon).map(|f| f.pieces.clone());
-        if let Some(pieces) = pieces.filter(|p| !p.is_empty()) {
+        let pieces = pieces.unwrap_or_default();
+        if let Some((nom, couleur)) = cite {
             let vue = cx.entity();
-            let cote = f32::from(e(12.)) * window.scale_factor();
-            let sources: Vec<_> = self
-                .depot
-                .update(cx, |d, cx| pieces.iter().map(|p| d.joint(p, cote as u32, cx)).collect());
-            let cartes = pieces.iter().zip(sources).enumerate().map(|(i, (piece, source))| {
-                let vue = vue.clone();
+            cadre.push(
                 div()
                     .flex()
                     .items_center()
                     .gap(e(2.))
-                    .p(e(1.5))
-                    .rounded(jetons::RAYON_CONTROLE)
-                    .bg(c.b3)
-                    .child(apercu(source.ok().flatten(), 12., cx))
+                    .h(e(10.))
+                    .pl(e(4.))
+                    .pr(e(1.5))
+                    .rounded_t(jetons::RAYON_IMAGE)
+                    .bg(c.b4)
+                    .child(icone("arrow-bend-up-left", c.texte))
                     .child(
-                        div()
-                            .max_w(e(36.))
-                            .child(div().truncate().child(piece.nom.clone()))
-                            .child(div().text_color(c.discret).child(fil::taille(piece.octets))),
+                        div().flex().flex_1().min_w_0().gap(e(1.)).child("Réponse à").child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(couleur)
+                                .child(nom),
+                        ),
                     )
-                    .child(
-                        BoutonIcone::new(("retirer", i), "x", format!("Retirer {}", piece.nom))
-                            .on_click(move |_, _, cx| {
-                                vue.update(cx, |vue, cx| {
-                                    let salon = vue.salon;
-                                    vue.depot.update(cx, |d, cx| {
-                                        let pieces = &mut d.fil(salon).pieces;
-                                        if i < pieces.len() {
-                                            pieces.remove(i);
-                                        }
-                                        cx.notify();
-                                    });
-                                    cx.notify();
-                                });
-                            }),
-                    )
-            });
-            let vue = cx.entity();
-            bandeaux.push(
-                bandeau()
-                    .py(e(2.))
-                    .pr(e(2.))
-                    .child(div().flex().flex_wrap().flex_1().min_w_0().gap(e(2.)).children(cartes))
-                    .child(Bouton::new("envoyer", "Envoyer").principal().on_click(
-                        move |_, window, cx| {
+                    .child(BoutonIcone::new("annuler-reponse", "x", "Annuler la réponse").on_click(
+                        move |_, _, cx| {
                             vue.update(cx, |vue, cx| {
-                                let texte = vue.saisie.read(cx).texte(cx).trim().to_string();
-                                // Comme le champ : un message trop long reste là.
-                                if texte.chars().count() > MESSAGE_MAX {
-                                    return;
-                                }
-                                vue.saisie.update(cx, |s, cx| s.definir_texte("", window, cx));
-                                vue.valider(texte, window, cx);
+                                vue.reponse = None;
+                                cx.notify();
                             });
                         },
                     ))
                     .into_any_element(),
             );
         }
-        bandeaux
+        if pieces.is_empty() {
+            return cadre;
+        }
+        let cote = f32::from(e(46.)) * window.scale_factor();
+        let sources: Vec<_> = self
+            .depot
+            .update(cx, |d, cx| pieces.iter().map(|p| d.joint(p, cote as u32, cx)).collect());
+        let cartes = pieces.iter().zip(sources).enumerate().map(|(i, (piece, source))| {
+            let vue = cx.entity();
+            let retirer =
+                BoutonIcone::new(("retirer", i), "trash", format!("Retirer {}", piece.nom))
+                    .on_click(move |_, _, cx| {
+                        vue.update(cx, |vue, cx| {
+                            let salon = vue.salon;
+                            vue.depot.update(cx, |d, cx| {
+                                let pieces = &mut d.fil(salon).pieces;
+                                if i < pieces.len() {
+                                    pieces.remove(i);
+                                }
+                                cx.notify();
+                            });
+                            cx.notify();
+                        });
+                    });
+            let carte = div()
+                .relative()
+                .flex()
+                .flex_col()
+                .w(e(50.))
+                .h(e(36.5))
+                .rounded(jetons::RAYON_IMAGE)
+                .bg(c.b2);
+            let carte = match source.ok().flatten() {
+                Some(source) => carte
+                    .p(e(2.))
+                    .child(
+                        img(source)
+                            .w_full()
+                            .h(e(26.))
+                            .rounded(jetons::RAYON_LIGNE)
+                            .object_fit(ObjectFit::Cover),
+                    )
+                    .child(
+                        div()
+                            .mt(e(1.5))
+                            .truncate()
+                            .taille(jetons::TEXTE_SECONDAIRE)
+                            .child(piece.nom.clone()),
+                    ),
+                None => {
+                    let zip = piece.nom.to_lowercase().ends_with(".zip");
+                    let dessin = if zip { "file-zip" } else { "file" };
+                    carte
+                        .p(e(3.5))
+                        .taille(jetons::TEXTE_SECONDAIRE)
+                        .child(icone_pleine(dessin, c.anneau).size(e(10.)))
+                        .child(
+                            div()
+                                .mt_auto()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(piece.nom.clone()),
+                        )
+                        .child(div().text_color(c.discret).child(fil::taille(piece.octets)))
+                }
+            };
+            carte.child(
+                div()
+                    .absolute()
+                    .top(-e(1.5))
+                    .right_0()
+                    .rounded(jetons::RAYON_CONTROLE)
+                    .bg(c.b1)
+                    .shadow(vec![contour(c.filet, px(1.))])
+                    .child(retirer),
+            )
+        });
+        let cartes: Vec<_> = cartes.collect();
+        let vue = cx.entity();
+        cadre.push(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_end()
+                .gap(e(3.))
+                .pt(e(3.5))
+                .px(e(4.))
+                .pb(e(1.5))
+                .children(cartes)
+                // En plus de la maquette : envoyer des pièces sans texte à la souris.
+                .child(div().ml_auto().child(
+                    Bouton::new("envoyer", "Envoyer").principal().on_click(move |_, window, cx| {
+                        vue.update(cx, |vue, cx| {
+                            let texte = vue.saisie.read(cx).texte(cx).trim().to_string();
+                            // Comme le champ : un message trop long reste là.
+                            if texte.chars().count() > MESSAGE_MAX {
+                                return;
+                            }
+                            vue.saisie.update(cx, |s, cx| s.definir_texte("", window, cx));
+                            vue.valider(texte, window, cx);
+                        });
+                    }),
+                ))
+                .into_any_element(),
+        );
+        cadre
     }
 
     pub(super) fn panneau_saisie(

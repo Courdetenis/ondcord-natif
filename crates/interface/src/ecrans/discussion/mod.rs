@@ -189,7 +189,11 @@ impl Discussion {
         let reel = etat.read(cx).client.is_some();
         let saisie = cx.new(|cx| Saisie::new(indication, window, cx));
         let brouillon = depot.update(cx, |d, _| d.fil(salon).brouillon.clone());
+        let faible = cx.weak_entity();
         saisie.update(cx, |s, cx| {
+            s.au_dessus(move |window, cx| {
+                faible.update(cx, |vue, cx| vue.dans_cadre(window, cx)).unwrap_or_default()
+            });
             if !brouillon.is_empty() {
                 s.definir_texte(&brouillon, window, cx);
             }
@@ -1001,7 +1005,7 @@ impl Render for Discussion {
             .flex()
             .flex_col()
             .flex_none()
-            .children(self.bandeaux(window, cx))
+            .children(self.bandeaux(cx))
             // Entrée envoie aussi des pièces sans texte, que le champ garderait pour lui.
             .capture_action(cx.listener(|vue, entree: &Enter, window, cx| {
                 let vide = vue.saisie.read(cx).texte(cx).trim().is_empty();
@@ -1243,6 +1247,26 @@ mod tests {
             assert!(v.touche_message(4, &touche("delete"), window, cx));
             assert!(v.fenetre.is_some(), "sans Maj, on demande confirmation");
         });
+    }
+
+    #[gpui_kit::test]
+    fn reponse_et_pieces_dans_le_cadre(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).unwrap());
+        let mut vue = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let etat = cx.new(|_| crate::exemple::etat());
+            let discussion = cx.new(|cx| Discussion::new(etat, GENERAL, window, cx));
+            vue = Some(discussion.clone());
+            Root::new(discussion, window, cx)
+        });
+        let vue = vue.unwrap();
+        vue.update(cx, |v, cx| {
+            v.reponse = Some(4);
+            v.joindre(&[PathBuf::from("Cargo.toml")], cx);
+        });
+        // Le champ redemande le cadre à la discussion pendant son propre dessin.
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(vue.update_in(cx, |v, window, cx| v.dans_cadre(window, cx).len()), 2);
     }
 
     #[gpui_kit::test]

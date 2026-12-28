@@ -14,7 +14,8 @@ Les 48 images ont été comparées une par une à l'application, en sombre et en
 
 - [ ] 31 : tuiles de la vue Grille en couleur vive avec le bonhomme en grand ; spectateurs et définition sur chaque partage ; image dans l'image.
 - [ ] 01 : cloche et boîte de réception dans l'en-tête (la boîte est l'image 34, vague E) ; durée du vocal sur la carte de droite ; cadenas d'un salon privé.
-- [ ] 25 : réponse et pièces jointes dans le même cadre que le texte ; @tous et @ici avec le nombre de personnes.
+- [x] 25 : réponse et pièces jointes dans le même cadre que le texte ; @tous et @ici avec le nombre de personnes.
+- [ ] 25 : « Le prévenir », masquer ou renommer une pièce, avancement de l'envoi (données absentes).
 - [x] 26 : bandeau « 3 nouveaux messages » avec « Marquer comme lu ».
 - [ ] 26 : lignes « message épinglé ».
 - [ ] 27, 28 : carte flottante du profil et statut avec durée (en cours).
