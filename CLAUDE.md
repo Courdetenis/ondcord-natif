@@ -1,11 +1,11 @@
 # OndCord
 
-Alternative à Discord pour 10 personnes maximum. Client natif en Rust (GPUI), Linux et Windows 11. Serveur Axum, SQLite et LiveKit, dans Docker sur un NAS Debian 13. Budget 0 €.
+Alternative à Discord pour 10 personnes maximum. Client natif en Rust (GPUI), Linux, Windows 11 et macOS 14. Serveur Axum, SQLite et LiveKit, dans Docker sur un NAS Debian 13. Budget 0 €.
 
 ## Règles qui ne se négocient pas
 
-- **Tout en Rust.** Pas de webview, d'Electron ni de Tauri. Les liaisons vers des bibliothèques système (WebRTC, PipeWire, Media Foundation, NVENC, VAAPI) sont permises.
-- **Linux et Windows avancent ensemble.** Une fonction n'est finie que si les deux plateformes ont leur implémentation. Le code propre à un système reste derrière les traits de `crates/media-api`.
+- **Tout en Rust.** Pas de webview, d'Electron ni de Tauri. Les liaisons vers des bibliothèques système (WebRTC, PipeWire, Media Foundation, NVENC, VAAPI, ScreenCaptureKit, VideoToolbox) sont permises.
+- **Linux, Windows et macOS avancent ensemble.** Une fonction n'est finie que si les trois plateformes ont leur implémentation. Le code propre à un système reste derrière les traits de `crates/media-api`.
 - **Le design est validé.** Les maquettes font foi. Pas de vert comme couleur de l'interface. Une différence visible se signale, elle ne se décide pas.
 - **0 €.** Aucun service payant, aucune dépendance sous licence payante.
 - **Français** dans l'interface, la documentation et les messages de commit.

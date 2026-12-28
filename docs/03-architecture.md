@@ -12,6 +12,7 @@
 | Audio | WASAPI et PipeWire natifs, APM de WebRTC | voir `04-media.md` |
 | Réduction de bruit | celle de WebRTC, puis RNNoise (`nnnoiseless`) | « douce », puis « forte » |
 | Capture Windows | Windows Graphics Capture, Media Foundation | crate `windows` |
+| Capture macOS | ScreenCaptureKit, VideoToolbox, AVFoundation, Core Audio | crates `objc2-*` |
 | Capture Linux | portail ScreenCast, PipeWire | crates `ashpd` et `pipewire` |
 | Mises à jour | GitHub Releases, archive signée | gratuit |
 
@@ -26,6 +27,7 @@ crates/
   audio/             chaîne micro, anti-écho, bruit, mixage, soundboard locale
   capture-linux/     écran, son du système, webcam, raccourcis globaux
   capture-windows/   idem pour Windows 11
+  capture-macos/     idem pour macOS 14 et suivants
   video/             encodage, publication LiveKit, réception, mesures
   rendu-video/       affichage des images vidéo dans GPUI
   salon/             bonshommes, décors, vue Salon, créateur
@@ -95,6 +97,13 @@ Ce sont des objectifs à mesurer, pas des résultats. Machine de référence : R
 Pourcentages de la machine entière. Démarrage en moins d'une seconde jusqu'à l'interface. Perte d'images par seconde dans un jeu pendant un partage : moins de 5 %.
 
 Si un objectif n'est pas atteignable, donner la mesure et la raison plutôt que de le contourner.
+
+## Construire pour macOS
+
+- Le paquet se construit sur un Mac avec Xcode : `./outils/application-macos.sh`, ou par la CI `macOS` (artefact `ondcord-macos`).
+- D'un autre système, seule la crate de capture se vérifie : `cargo clippy -p capture-macos --all-targets --target aarch64-apple-darwin`. Le reste demande le SDK d'Apple.
+- macOS 14 au minimum : l'aperçu des fenêtres en a besoin.
+
 
 ## Construire pour Windows depuis Linux
 
