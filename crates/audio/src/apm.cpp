@@ -43,15 +43,12 @@ static EchoCanceller3Config Enceintes(EchoCanceller3Config c) {
   return c;
 }
 
-static AudioProcessing::Config Traitement(AudioProcessing::Config config, int32_t bruit,
-                                          bool gain) {
+static AudioProcessing::Config Traitement(AudioProcessing::Config config, int32_t bruit) {
   config.noise_suppression.enabled = bruit >= 0;
   if (bruit >= 0) {
     config.noise_suppression.level =
         static_cast<AudioProcessing::Config::NoiseSuppression::Level>(bruit);
   }
-  config.gain_controller2.enabled = gain;
-  config.gain_controller2.adaptive_digital.enabled = gain;
   return config;
 }
 
@@ -59,11 +56,11 @@ extern "C" {
 
 // `bruit` : -1 sans réduction, 0 à 3 de légère à très forte. Rend nul si AEC3 juge un réglage hors
 // limites.
-OndcordApm* ondcord_apm_creer(bool enceintes, int32_t bruit, bool gain) {
+OndcordApm* ondcord_apm_creer(bool enceintes, int32_t bruit) {
   AudioProcessing::Config config;
   config.echo_canceller.enabled = true;
   config.high_pass_filter.enabled = true;
-  webrtc::BuiltinAudioProcessingBuilder atelier(Traitement(config, bruit, gain));
+  webrtc::BuiltinAudioProcessingBuilder atelier(Traitement(config, bruit));
   if (enceintes) {
     auto mono = Enceintes(EchoCanceller3Config());
     auto stereo = Enceintes(EchoCanceller3Config::CreateDefaultMultichannelConfig());
@@ -76,13 +73,25 @@ OndcordApm* ondcord_apm_creer(bool enceintes, int32_t bruit, bool gain) {
   return apm ? new OndcordApm{apm} : nullptr;
 }
 
+// Seulement le gain automatique, pour une voix déjà nettoyée. Les 50 dB de WebRTC remontent aussi
+// le souffle et ce qui reste d'écho : 18 suffisent à un micro discret.
+OndcordApm* ondcord_gain_creer() {
+  AudioProcessing::Config config;
+  config.gain_controller2.enabled = true;
+  config.gain_controller2.adaptive_digital.enabled = true;
+  config.gain_controller2.adaptive_digital.max_gain_db = 18.0f;
+  config.gain_controller2.adaptive_digital.initial_gain_db = 6.0f;
+  auto apm = webrtc::BuiltinAudioProcessingBuilder(config).Build(webrtc::CreateEnvironment());
+  return apm ? new OndcordApm{apm} : nullptr;
+}
+
 void ondcord_apm_detruire(OndcordApm* a) {
   delete a;
 }
 
 // Garde ce que l'anti-écho a appris.
-void ondcord_apm_regler(OndcordApm* a, int32_t bruit, bool gain) {
-  a->apm->ApplyConfig(Traitement(a->apm->GetConfig(), bruit, gain));
+void ondcord_apm_regler(OndcordApm* a, int32_t bruit) {
+  a->apm->ApplyConfig(Traitement(a->apm->GetConfig(), bruit));
 }
 
 int32_t ondcord_apm_micro(OndcordApm* a, int16_t* bloc, int32_t cadence) {

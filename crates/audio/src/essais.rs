@@ -1,11 +1,11 @@
 //! La chaîne et le mixage, essayés sur des signaux de synthèse déterministes.
 
-use crate::apm::{Apm, ReglagesApm};
+use crate::apm::{Apm, Gain, ReglagesApm};
 use crate::chaine::*;
 use crate::mixage::{self, Mixage};
 use crate::traitement::Porte;
 use crate::{Commun, Personne};
-use media_api::{ProfilEcoute, ReglagesAudio};
+use media_api::{ProfilEcoute, ReductionBruit, ReglagesAudio};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::f32::consts::{PI, TAU};
@@ -171,12 +171,23 @@ struct Scene {
     /// Seconde où la personne au micro commence à parler.
     locale: f32,
     duree: f32,
+    gain: bool,
+    /// Petits haut-parleurs poussés à fond : ils déforment, et l'écho n'est plus linéaire.
+    sature: bool,
+    /// Retard de la capture du son du système sur ce qui s'entend, en blocs.
+    systeme_en_retard: usize,
+    /// Blocs livrés d'un coup, comme le font certaines cartes son.
+    paquets: usize,
+    /// Retard donné à la voix en « Enceintes », en blocs : huit sur Mac.
+    retard_voix: usize,
 }
 
 struct Bilan {
     micro: Vec<f32>,
     locale: Vec<f32>,
     traite: Vec<f32>,
+    /// Ce que les autres reçoivent, après la porte.
+    envoye: Vec<f32>,
 }
 
 /// Une voix distante sort des enceintes, revient 50 ms plus tard avec une pièce de 200 ms, et se
@@ -198,6 +209,7 @@ fn jouer(scene: &Scene) -> Bilan {
         }
         for (retard, g) in trajets {
             for (y, x) in echo[retard..].iter_mut().zip(&distante) {
+                let x = if scene.sature { (4.0 * x).tanh() / 4.0 } else { *x };
                 *y += g * x;
             }
         }
@@ -207,21 +219,30 @@ fn jouer(scene: &Scene) -> Bilan {
     let mut locale = vec![0.0; debut];
     locale.extend(voix(523, 205.0, scene.duree - scene.locale, -12.0));
     let (noyau, pas) = (Noyau::new(), 1.0 / (1.0 + scene.derive * 1e-6));
-    let mut fond = Alea::new(31);
+    let (mut fond, mut grave) = (Alea::new(31), 0.0);
     let micro: Vec<f32> = (0..n)
         .map(|k| {
-            noyau.lire(&echo, k as f64 * pas) + locale[k] + gain(scene.fond) * fond.entre(-1.0, 1.0)
+            // Un portable souffle surtout dans le grave.
+            grave = 0.95 * grave + 0.31 * fond.entre(-1.0, 1.0);
+            let souffle = if scene.sature { grave } else { fond.entre(-1.0, 1.0) };
+            noyau.lire(&echo, k as f64 * pas) + locale[k] + gain(scene.fond) * souffle
         })
         .collect();
 
     let (mut entree_micro, sortie_micro) = file(1, CADENCE);
     let (mut entree_systeme, systeme) = file(2, CADENCE);
     let (mut entree_ondcord, ondcord) = file(2, CADENCE);
-    let reglages = ReglagesAudio { profil: scene.profil, ..Default::default() };
+    let reglages =
+        ReglagesAudio { profil: scene.profil, gain_automatique: scene.gain, ..Default::default() };
+    let (commun, mut porte) = (Commun::default(), Porte::new().expect("détecteur de parole"));
+    let mut gain_auto = scene.gain.then(Gain::new).flatten();
+    let mut envoye = Vec::with_capacity(n);
     let apm = Apm::new(ReglagesApm::from(&reglages)).expect("réglages acceptés par WebRTC");
     let mut chaine = Chaine::new(apm, sortie_micro, References { systeme, ondcord });
     let mut traite = Vec::with_capacity(n);
     let mut livrees = 0;
+    chaine.retard = scene.retard_voix * BLOC;
+    let retard = if scene.profil == ProfilEcoute::Enceintes { chaine.retard } else { 0 };
     for (k, bloc) in micro.as_chunks::<BLOC>().0.iter().enumerate() {
         let fin = (k + 1) as f64 * 0.01 * pas;
         while (livrees + 1) as f64 * 0.01 <= fin && (livrees + 1) * BLOC <= n {
@@ -229,7 +250,14 @@ fn jouer(scene: &Scene) -> Bilan {
                 distante[livrees * BLOC..][..BLOC].iter().flat_map(|x| [*x, *x]).collect();
             livrees += 1;
             let ns = (livrees as f64 * 1e7) as i64;
-            entree_systeme.deposer(&trames, ns);
+            // Le rappel remplit en avance tous les tampons libres.
+            let ns = ns / (scene.paquets as i64 * 10_000_000) * scene.paquets as i64 * 10_000_000;
+            // En retard, la capture livre ce qui a été joué quelques blocs plus tôt.
+            let ancien = livrees.checked_sub(1 + scene.systeme_en_retard);
+            let ancien = ancien.map_or(vec![0.0; 2 * BLOC], |k| {
+                distante[k * BLOC..][..BLOC].iter().flat_map(|x| [*x, *x]).collect()
+            });
+            entree_systeme.deposer(&ancien, ns);
             // Le jeu et la musique ne passent pas par OndCord.
             let nous =
                 if scene.distante == Distante::Systeme { vec![0.0; 2 * BLOC] } else { trames };
@@ -239,16 +267,25 @@ fn jouer(scene: &Scene) -> Bilan {
         let mut forcer = false;
         while traite.len() < (k + 1) * BLOC {
             match chaine.bloc((fin * 1e9) as i64, forcer) {
-                Etat::Fait => traite.extend(chaine.bloc_traite.iter().map(|x| *x as f32 / 32768.0)),
+                Etat::Fait => {
+                    traite.extend(chaine.bloc_traite.iter().map(|x| *x as f32 / 32768.0));
+                    let echo = chaine.echo_seul();
+                    porte.passer(&mut chaine.bloc_traite, echo, &commun);
+                    if let Some(g) = &mut gain_auto {
+                        g.passer(&mut chaine.bloc_traite);
+                    }
+                    envoye.extend(chaine.bloc_traite.iter().map(|x| *x as f32 / 32768.0));
+                }
                 // En direct, la référence en retard arrive au bloc suivant.
-                Etat::AttendReference if traite.len() + BLOC > k * BLOC => break,
+                Etat::AttendReference if traite.len() + BLOC + retard > k * BLOC => break,
                 Etat::AttendReference => forcer = true,
                 Etat::PasDeMicro => break,
             }
         }
     }
     traite.resize(n, 0.0);
-    Bilan { micro, locale, traite }
+    envoye.resize(n, 0.0);
+    Bilan { micro, locale, traite, envoye }
 }
 
 impl Bilan {
@@ -258,17 +295,31 @@ impl Bilan {
         dbfs(&self.micro[plage.clone()]) - dbfs(&self.traite[plage])
     }
 
+    /// Part du temps où les autres entendent quelque chose, en %, et le niveau de ce qui passe.
+    fn entendu(&self, de: f32, a: f32) -> (f32, f32) {
+        let plage = (de * CADENCE as f32) as usize..(a * CADENCE as f32) as usize;
+        let blocs = self.envoye[plage].as_chunks::<BLOC>().0;
+        let forts: Vec<f32> =
+            blocs.iter().filter(|b| dbfs(&b[..]) > -70.0).flatten().copied().collect();
+        (100.0 * forts.len() as f32 / (BLOC * blocs.len()) as f32, dbfs(&forts))
+    }
+
     /// Part des instants parlés où la voix locale perd plus de 10 dB, en %.
     fn hachee(&self, de: f32) -> f32 {
+        self.perdue(&self.traite, de)
+    }
+
+    /// La même chose dans ce que les autres reçoivent.
+    fn perdue(&self, recu: &[f32], de: f32) -> f32 {
         let debut = (de * CADENCE as f32) as usize;
         let (mut parlees, mut perdues) = (0, 0);
-        for n in (debut..self.locale.len() - 2048).step_by(1024) {
+        for n in (debut..self.locale.len() - 8192).step_by(1024) {
             let avant = dbfs(&self.locale[n..n + 1024]);
             if avant > -45.0 {
                 parlees += 1;
-                // La chaîne retarde de quelques ms : la fenêtre suivante compte aussi.
-                let apres =
-                    dbfs(&self.traite[n..n + 1024]).max(dbfs(&self.traite[n + 480..][..1024]));
+                // Le traitement ajoute quelques ms : la fenêtre suivante compte aussi.
+                let recu = &recu[n..];
+                let apres = dbfs(&recu[..1024]).max(dbfs(&recu[480..][..1024]));
                 perdues += usize::from(apres < avant - 10.0);
             }
         }
@@ -285,7 +336,98 @@ const PIECE: Scene = Scene {
     derive: 0.0,
     locale: 12.0,
     duree: 20.0,
+    gain: false,
+    sature: false,
+    systeme_en_retard: 0,
+    paquets: 1,
+    retard_voix: 0,
 };
+
+/// Un portable posé sur la table : micro près des haut-parleurs, son fort, et un souffle.
+const PORTABLE: Scene =
+    Scene { couplage: Some(-3.0), fond: -48.0, sature: true, locale: 20.0, duree: 28.0, ..PIECE };
+
+#[test]
+fn un_portable_sans_casque_ne_renvoie_ni_echo_ni_souffle() {
+    use ProfilEcoute::{Casque, Enceintes};
+    let cas = [
+        ("casque", Scene { profil: Casque, ..PORTABLE }),
+        ("casque, gain", Scene { profil: Casque, gain: true, ..PORTABLE }),
+        ("casque, fort", Scene { profil: Casque, couplage: Some(6.0), gain: true, ..PORTABLE }),
+        ("casque, paquets", Scene { profil: Casque, paquets: 3, ..PORTABLE }),
+        ("casque, partage", Scene { profil: Casque, distante: Distante::Partage, ..PORTABLE }),
+        ("enceintes", PORTABLE),
+        ("enceintes, gain", Scene { gain: true, ..PORTABLE }),
+        ("enceintes, fort", Scene { couplage: Some(6.0), gain: true, ..PORTABLE }),
+        ("retard 4", Scene { systeme_en_retard: 4, ..PORTABLE }),
+        ("mac, retard 0", Scene { systeme_en_retard: 0, gain: true, retard_voix: 8, ..PORTABLE }),
+        ("mac, retard 7", Scene { systeme_en_retard: 7, gain: true, retard_voix: 8, ..PORTABLE }),
+        ("mac, retard 10", Scene { systeme_en_retard: 10, gain: true, retard_voix: 8, ..PORTABLE }),
+        (
+            "mac, jeu",
+            Scene { distante: Distante::Systeme, systeme_en_retard: 4, retard_voix: 8, ..PORTABLE },
+        ),
+        ("enceintes, paquets", Scene { paquets: 3, gain: true, ..PORTABLE }),
+        ("enceintes, jeu", Scene { distante: Distante::Systeme, gain: true, ..PORTABLE }),
+        ("studio", Scene { profil: Enceintes, locale: 20.0, duree: 28.0, ..PIECE }),
+    ];
+    let faire = |scene: Scene| std::thread::spawn(move || jouer(&scene));
+    let essais = cas.map(|(nom, scene)| {
+        let seul = Scene { distante: Distante::Rien, ..scene };
+        (nom, faire(scene), faire(seul))
+    });
+    for (nom, avec, seul) in essais {
+        let (avec, seul) = (avec.join().unwrap(), seul.join().unwrap());
+        let (echo, niveau) = avec.entendu(5.0, 20.0);
+        let (souffle, force) = seul.entendu(3.0, 20.0);
+        let a_deux = avec.perdue(&avec.envoye, 20.0);
+        let seule = seul.perdue(&seul.envoye, 20.0);
+        println!(
+            "{nom} : écho {echo:.0} % ({niveau:.0} dBFS), souffle {souffle:.0} % ({force:.0}), \
+             voix perdue {a_deux:.0} % à deux ({:.0} avant la porte), {seule:.0} % seule ({:.0})",
+            avec.hachee(20.0),
+            seul.hachee(20.0)
+        );
+        assert!(souffle == 0.0 && echo < 3.0 && seule < 12.0, "{nom}");
+    }
+}
+
+/// Un ventilateur et une pièce : du bruit coloré dont la force varie sans cesse.
+#[test]
+fn un_souffle_qui_varie_ne_passe_pas_pour_de_la_voix() {
+    for niveau in [-60.0, -50.0, -40.0] {
+        for bruit in [ReductionBruit::Aucune, ReductionBruit::Douce, ReductionBruit::Forte] {
+            let reglages = ReglagesAudio { bruit, ..Default::default() };
+            let mut apm = Apm::new(ReglagesApm::from(&reglages)).expect("réglages acceptés");
+            let (commun, mut porte) = (Commun::default(), Porte::new().expect("détecteur"));
+            let (mut alea, mut etats, mut force) = (Alea::new(21), [0.0f32; 2], 0.0f32);
+            let (mut passes, mut fort) = (0, -120.0f32);
+            for bloc in 0..2000 {
+                force = 0.97 * force + alea.entre(-1.0, 1.0);
+                let g = gain(niveau + force.clamp(-6.0, 6.0));
+                let brut: [f32; BLOC] = std::array::from_fn(|_| {
+                    let x = alea.entre(-1.0, 1.0);
+                    etats[0] = 0.98 * etats[0] + 0.2 * x;
+                    etats[1] = 0.7 * etats[1] + 0.3 * x;
+                    g * (etats[0] + etats[1])
+                });
+                let mut traite = [0; BLOC];
+                apm.micro(&brut, &mut traite);
+                porte.passer(&mut traite, false, &commun);
+                if bloc > 300 && traite.iter().any(|x| *x != 0) {
+                    passes += 1;
+                    fort = fort.max(dbfs(&traite.map(|x| x as f32 / 32768.0)));
+                }
+            }
+            let part = passes as f32 / 17.0;
+            println!(
+                "souffle à {niveau} dBFS, {bruit:?} : {part:.0} % du temps envoyé, {fort:.0} dBFS"
+            );
+            // À -40 dBFS, le fond couvre presque une voix : la porte ne peut pas tout trier.
+            assert!(part < if niveau < -45.0 { 1.0 } else { 40.0 });
+        }
+    }
+}
 
 #[test]
 fn l_echo_retarde_disparait_et_la_double_parole_passe() {
@@ -369,7 +511,7 @@ fn passer_porte(porte: &mut Porte, commun: &Commun, signal: &[f32]) -> (Vec<f32>
         .iter()
         .flat_map(|bloc| {
             let mut bloc = bloc.map(vers_i16);
-            parles += usize::from(porte.passer(&mut bloc, commun));
+            parles += usize::from(porte.passer(&mut bloc, false, commun));
             bloc.map(|x| x as f32 / 32768.0)
         })
         .collect();
@@ -427,7 +569,7 @@ fn par_touche(signal: &[f32], appuyee: impl Fn(usize) -> bool) -> Vec<f32> {
         commun.touche_appuyee.store(appuyee(rang), Relaxed);
         let mut bloc = bloc.map(vers_i16);
         let avant = MEMOIRE.get();
-        porte.passer(&mut bloc, &commun);
+        porte.passer(&mut bloc, false, &commun);
         assert_eq!(MEMOIRE.get(), avant, "la porte a alloué ou libéré");
         sortie.extend(bloc.map(|x| x as f32 / 32768.0));
     }

@@ -372,6 +372,14 @@ impl Guetteur {
 /// Avance laissée à la référence pour absorber la gigue, en trames.
 const MARGE: f64 = 0.005 * CADENCE as f64;
 
+/// Retard donné à la voix quand la référence est le son du système, en trames. L'anti-écho ne retire
+/// que ce qu'il a entendu avant le micro, et ScreenCaptureKit livre le son après les enceintes.
+/// Windows et Linux le livrent à temps : un retard y gênerait le suivi de deux horloges.
+pub const RETARD: usize = if cfg!(target_os = "macos") { 80 * CADENCE / 1000 } else { 0 };
+
+/// Blocs pendant lesquels un son joué peut encore revenir : le retard et une pièce.
+const RESONANCE: u32 = 30;
+
 /// Ce que l'anti-écho peut écouter, en stéréo.
 pub struct References {
     /// Tout ce que joue la sortie, jeu et musique compris.
@@ -393,6 +401,11 @@ pub struct Chaine {
     pub bloc_micro: Vec<f32>,
     bloc_reference: Vec<f32>,
     pub bloc_traite: [i16; BLOC],
+    /// Puissances lissées du micro et de la voix nettoyée.
+    niveaux: [f32; 2],
+    resonance: u32,
+    /// [`RETARD`], que les essais changent.
+    pub retard: usize,
 }
 
 impl Chaine {
@@ -409,7 +422,20 @@ impl Chaine {
             bloc_micro: vec![0.0; BLOC],
             bloc_reference: vec![0.0; BLOC * canaux],
             bloc_traite: [0; BLOC],
+            niveaux: [0.0; 2],
+            resonance: 0,
+            retard: RETARD,
         }
+    }
+
+    pub fn reglages(&self) -> &ReglagesApm {
+        self.apm.reglages()
+    }
+
+    /// Vrai si le micro n'entend que les enceintes : du son vient d'être joué, et l'anti-écho a
+    /// retiré presque tout ce qui a été capté.
+    pub fn echo_seul(&self) -> bool {
+        self.resonance > 0 && self.niveaux[1] < 0.1 * self.niveaux[0]
     }
 
     pub fn regler(&mut self, reglages: ReglagesApm) {
@@ -428,7 +454,8 @@ impl Chaine {
 
     /// Traite 10 ms si le micro les a. `forcer` : ne plus attendre une référence en retard.
     pub fn bloc(&mut self, ns: i64, forcer: bool) -> Etat {
-        if self.micro.disponibles() < BLOC {
+        let retard = if self.systeme_entier { self.retard } else { 0 };
+        if self.micro.disponibles() < BLOC + retard {
             return Etat::PasDeMicro;
         }
         let References { systeme, ondcord } = &mut self.references;
@@ -439,7 +466,7 @@ impl Chaine {
         autre.jeter(usize::MAX);
         let besoin = self.compensateur.besoin(BLOC);
         let ecart = match (reference.stock(ns), self.micro.stock(ns)) {
-            (Some(reference), Some(micro)) => reference - micro - MARGE,
+            (Some(reference), Some(micro)) => reference - (micro - retard as f64) - MARGE,
             _ => 0.0,
         };
         let manque = reference.disponibles() + self.compensateur.silence < besoin;
@@ -476,6 +503,18 @@ impl Chaine {
         }
         self.apm.reference(&self.bloc_reference);
         self.apm.micro(&self.bloc_micro, &mut self.bloc_traite);
+        let puissance = |bloc: &mut dyn Iterator<Item = f32>| bloc.map(|x| x * x).sum::<f32>();
+        let joue = puissance(&mut self.bloc_reference.iter().copied());
+        self.resonance = if joue > 1e-6 * self.bloc_reference.len() as f32 {
+            RESONANCE
+        } else {
+            self.resonance.saturating_sub(1)
+        };
+        let capte = puissance(&mut self.bloc_micro.iter().copied());
+        let traite = puissance(&mut self.bloc_traite.iter().map(|x| f32::from(*x) / 32768.0));
+        for (niveau, x) in self.niveaux.iter_mut().zip([capte, traite]) {
+            *niveau += 0.3 * (x - *niveau);
+        }
         Etat::Fait
     }
 }

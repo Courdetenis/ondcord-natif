@@ -1,6 +1,6 @@
 //! Le fil de traitement : hors du fil audio, il peut attendre une référence en retard.
 
-use crate::apm::{Apm, ReglagesApm, Vad};
+use crate::apm::{Apm, Gain, ReglagesApm, Vad};
 use crate::appareils::{self, Cibles};
 use crate::chaine::*;
 use crate::mixage::Mixage;
@@ -19,6 +19,9 @@ use media_api::ReglagesAudio;
 const PLANCHER: f32 = 1e-6;
 /// Bruit de fond le plus bas que l'on distingue du silence : -80 dBFS.
 const FOND_MIN: f32 = 1e-8;
+/// La voix dépasse le bruit de fond d'au moins 9 dB. Le détecteur de WebRTC prend un souffle pour de
+/// la voix quand la réduction de bruit le fait varier.
+const RELIEF: f32 = 8.0;
 /// Blocs de 10 ms pendant lesquels le micro reste ouvert après la voix.
 const MAINTIEN: u32 = 40;
 
@@ -51,6 +54,9 @@ pub struct Porte {
     ouverte: bool,
     /// Puissance du bruit de fond : suit les creux tout de suite, remonte de 9 dB par seconde.
     fond: f32,
+    /// Puissance lissée sur 100 ms, et ses creux : le niveau moyen d'un souffle, pas son minimum.
+    lissee: f32,
+    souffle: f32,
     gardes: [Garde; AVANCE + 1],
     tete: usize,
     /// Blocs de retard de la sortie sur le micro.
@@ -67,6 +73,8 @@ impl Porte {
             touche: 0,
             ouverte: false,
             fond: FOND_MIN,
+            lissee: 0.0,
+            souffle: FOND_MIN,
             gardes: [Garde { bloc: [0; BLOC], calme: true, voulu: false }; AVANCE + 1],
             tete: 0,
             retard: 0,
@@ -79,14 +87,17 @@ impl Porte {
     }
 
     /// Fermée, elle ne laisse que des zéros, qu'Opus n'envoie pas. Rend vrai si la personne parle et
-    /// qu'on l'entend.
-    pub fn passer(&mut self, bloc: &mut [i16; BLOC], commun: &Commun) -> bool {
+    /// qu'on l'entend. `echo` : le micro n'entend que les enceintes.
+    pub fn passer(&mut self, bloc: &mut [i16; BLOC], echo: bool, commun: &Commun) -> bool {
         let puissance =
             bloc.iter().map(|x| (*x as f32 / 32768.0).powi(2)).sum::<f32>() / BLOC as f32;
-        let parole = self.vad.parole(bloc) && puissance > PLANCHER;
+        let parole =
+            self.vad.parole(bloc) && puissance > PLANCHER.max(RELIEF * self.souffle) && !echo;
         self.maintien = if parole { MAINTIEN } else { self.maintien.saturating_sub(1) };
         let parle = self.maintien > 0;
         self.fond = puissance.min(self.fond * 1.02).max(FOND_MIN);
+        self.lissee += 0.1 * (puissance - self.lissee);
+        self.souffle = self.lissee.min(self.souffle * 1.01).max(FOND_MIN);
 
         let appuyee = commun.touche_appuyee.load(Relaxed);
         self.touche = if appuyee { RELACHE } else { self.touche.saturating_sub(1) };
@@ -224,9 +235,15 @@ fn tourner(
 ) {
     natif::prioriser();
     let mut attente: Option<Instant> = None;
+    let mut gain = chaine.reglages().gain().then(Gain::new).flatten();
     while !commun.termine.load(Relaxed) {
         match reglages.try_recv() {
-            Ok(reglages) => chaine.regler(reglages),
+            Ok(reglages) => {
+                chaine.regler(reglages);
+                if reglages.gain() != gain.is_some() {
+                    gain = reglages.gain().then(Gain::new).flatten();
+                }
+            }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => return,
         }
@@ -243,7 +260,11 @@ fn tourner(
             Etat::Fait => {
                 attente = None;
                 commun.capte.monter(crete(chaine.bloc_micro.iter().copied()));
-                let parle = porte.passer(&mut chaine.bloc_traite, commun);
+                let echo = chaine.echo_seul();
+                let parle = porte.passer(&mut chaine.bloc_traite, echo, commun);
+                if let Some(gain) = &mut gain {
+                    gain.passer(&mut chaine.bloc_traite);
+                }
                 commun.parle.store(parle, Relaxed);
                 let traite = chaine.bloc_traite.iter().map(|x| *x as f32 / 32768.0);
                 commun.envoye.monter(crete(traite));

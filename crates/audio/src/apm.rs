@@ -24,6 +24,10 @@ impl ReglagesApm {
         self.profil == ProfilEcoute::Enceintes
     }
 
+    pub fn gain(&self) -> bool {
+        self.gain
+    }
+
     /// « Douce » est le niveau des mesures de la phase 1.
     fn niveau_bruit(&self) -> i32 {
         match self.bruit {
@@ -40,9 +44,10 @@ struct Brut {
 }
 
 unsafe extern "C" {
-    fn ondcord_apm_creer(enceintes: bool, bruit: i32, gain: bool) -> *mut Brut;
+    fn ondcord_apm_creer(enceintes: bool, bruit: i32) -> *mut Brut;
+    fn ondcord_gain_creer() -> *mut Brut;
     fn ondcord_apm_detruire(apm: *mut Brut);
-    fn ondcord_apm_regler(apm: *mut Brut, bruit: i32, gain: bool);
+    fn ondcord_apm_regler(apm: *mut Brut, bruit: i32);
     fn ondcord_apm_micro(apm: *mut Brut, bloc: *mut i16, cadence: i32) -> i32;
     fn ondcord_apm_reference(apm: *mut Brut, bloc: *mut i16, cadence: i32, canaux: i32) -> i32;
 }
@@ -69,7 +74,7 @@ impl Apm {
     pub fn new(reglages: ReglagesApm) -> Option<Self> {
         let enceintes = reglages.profil == ProfilEcoute::Enceintes;
         // SAFETY: arguments simples ; rend un objet à nous, ou nul.
-        let brut = unsafe { ondcord_apm_creer(enceintes, reglages.niveau_bruit(), reglages.gain) };
+        let brut = unsafe { ondcord_apm_creer(enceintes, reglages.niveau_bruit()) };
         Some(Self { brut: NonNull::new(brut)?, reglages, tampon: vec![0; 2 * BLOC] })
     }
 
@@ -85,9 +90,7 @@ impl Apm {
             }
         } else if reglages != self.reglages {
             // SAFETY: pointeur valide tant que self vit.
-            unsafe {
-                ondcord_apm_regler(self.brut.as_ptr(), reglages.niveau_bruit(), reglages.gain)
-            }
+            unsafe { ondcord_apm_regler(self.brut.as_ptr(), reglages.niveau_bruit()) }
             self.reglages = reglages;
         }
     }
@@ -116,6 +119,32 @@ impl Apm {
         }
         // SAFETY: `traite` contient 10 ms de mono à 48 kHz.
         unsafe { ondcord_apm_micro(self.brut.as_ptr(), traite.as_mut_ptr(), CADENCE as i32) };
+    }
+}
+
+/// Le gain automatique. Après la [`Porte`](crate::traitement::Porte) : avant elle, il remonterait
+/// l'écho restant et le souffle jusqu'à les faire passer pour de la voix.
+pub struct Gain(NonNull<Brut>);
+
+// SAFETY: comme `Apm`.
+unsafe impl Send for Gain {}
+
+impl Drop for Gain {
+    fn drop(&mut self) {
+        // SAFETY: rendu par `ondcord_gain_creer`, détruit une seule fois ici.
+        unsafe { ondcord_apm_detruire(self.0.as_ptr()) }
+    }
+}
+
+impl Gain {
+    pub fn new() -> Option<Self> {
+        // SAFETY: rend un objet à nous, ou nul.
+        NonNull::new(unsafe { ondcord_gain_creer() }).map(Self)
+    }
+
+    pub fn passer(&mut self, bloc: &mut [i16; BLOC]) {
+        // SAFETY: `bloc` contient 10 ms de mono à 48 kHz.
+        unsafe { ondcord_apm_micro(self.0.as_ptr(), bloc.as_mut_ptr(), CADENCE as i32) };
     }
 }
 
