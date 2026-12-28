@@ -18,7 +18,7 @@ Environ 30 minutes de vérifications, puis la soirée normale. Il faut deux PC e
 | 4 | L'ami passe sur enceintes et choisit « Enceintes » dans les réglages | Tu ne t'entends pas en retour |
 | 5 | Retire ton casque en plein appel, son sur les enceintes | Un écho de 1 à 3 secondes au plus |
 | 6 | Webcam des deux côtés, puis vue Grille | Bonne personne sous chaque image |
-| 7 | F8 pour couper le micro, depuis un jeu en plein écran | L'icône change et l'ami ne t'entend plus |
+| 7 | La touche qui coupe le micro (à choisir dans les réglages), depuis un jeu en plein écran | L'icône change et l'ami ne t'entend plus |
 | 8 | Débranche le réseau dix secondes, écris un message, rebranche | Bandeau ambre, message en attente, puis il part seul et la voix revient |
 | 9 | Écris un brouillon, change de salon, reviens | Le brouillon est toujours là |
 | 10 | Réduis la fenêtre pendant un partage | Le son continue |
