@@ -140,7 +140,14 @@ fn copier(image: &BoxVideoFrame, nv12: &mut Nv12) -> (u32, u32) {
         nv12.uv.clear();
         nv12.uv.extend_from_slice(uv);
     } else {
-        let source = image.buffer.to_i420();
+        // `to_i420` recopie même une image déjà en I420, ce que rendent les décodeurs.
+        let copie;
+        let source = if let Some(source) = image.buffer.as_i420() {
+            source
+        } else {
+            copie = image.buffer.to_i420();
+            &copie
+        };
         let (y, u, v) = source.data();
         let (pas_y, pas_u, pas_v) = source.strides();
         (nv12.pas_y, nv12.pas_uv) = (largeur, largeur);
@@ -162,4 +169,56 @@ fn copier(image: &BoxVideoFrame, nv12: &mut Nv12) -> (u32, u32) {
         );
     }
     (largeur, hauteur)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
+
+    fn image(largeur: u32, hauteur: u32) -> BoxVideoFrame {
+        let mut buffer = I420Buffer::new(largeur, hauteur);
+        let (y, u, v) = buffer.data_mut();
+        for (i, octet) in y.iter_mut().enumerate() {
+            *octet = i as u8;
+        }
+        u.fill(90);
+        v.fill(160);
+        VideoFrame {
+            rotation: VideoRotation::VideoRotation0,
+            timestamp_us: 0,
+            frame_metadata: None,
+            buffer: Box::new(buffer),
+        }
+    }
+
+    fn vide() -> Nv12 {
+        Nv12 { y: Vec::new(), pas_y: 0, uv: Vec::new(), pas_uv: 0 }
+    }
+
+    #[test]
+    fn copie_i420_en_nv12_dans_le_meme_tampon() {
+        let (mut nv12, mut place) = (vide(), None);
+        for _ in 0..2 {
+            // Largeur impaire : la dernière colonne et la dernière ligne sont coupées.
+            assert_eq!(copier(&image(5, 5), &mut nv12), (4, 4));
+            assert_eq!((nv12.pas_y, nv12.pas_uv), (4, 4));
+            assert_eq!(nv12.y, [0, 1, 2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 15, 16, 17, 18]);
+            assert_eq!(nv12.uv, [90, 160].repeat(4));
+            let ici = (nv12.y.as_ptr(), nv12.uv.as_ptr());
+            assert_eq!(*place.get_or_insert(ici), ici);
+        }
+    }
+
+    /// À lancer seul : le pic de mémoire du processus compte aussi.
+    #[test]
+    #[ignore = "mesure"]
+    fn duree_copie() {
+        let (image, mut nv12) = (image(1920, 1080), vide());
+        let depart = std::time::Instant::now();
+        for _ in 0..600 {
+            copier(&image, &mut nv12);
+        }
+        println!("{:.2} ms par image 1080p", depart.elapsed().as_secs_f32() / 0.6);
+    }
 }
