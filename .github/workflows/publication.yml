@@ -1,0 +1,49 @@
+name: Publication
+
+# Une étiquette `alpha-0.5` publie docs/versions/alpha-0.5.md et les fichiers que la CI a déjà
+# construits et vérifiés pour ce commit. Rien n'est recompilé. À poser une fois la CI verte.
+on:
+  push:
+    tags: ["alpha-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ETIQUETTE: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reprendre les fichiers vérifiés
+        run: |
+          reprendre() { # workflow, artefacts
+            local essai; essai=$(gh run list --workflow "$1" --commit "$GITHUB_SHA" --event push \
+              --status success --json databaseId --jq '.[0].databaseId // empty')
+            [ -n "$essai" ] || { echo "::error::$1 n'a pas réussi pour ce commit"; exit 1; }
+            shift
+            for nom in "$@"; do gh run download "$essai" --name "$nom" --dir "recus/$nom"; done
+          }
+          reprendre ci.yml ondcord-windows ondcord-windows-installeur ondcord-linux
+          reprendre macos.yml ondcord-macos
+          tar -xzf recus/ondcord-linux/OndCord-Linux.tar.gz -C recus
+          mkdir publies
+          version=${ETIQUETTE#alpha-}
+          cp recus/ondcord-windows/OndCord.exe "publies/OndCord-Alpha-$version-Windows-Portable.exe"
+          cp recus/ondcord-windows-installeur/OndCord-Installeur.exe "publies/OndCord-Alpha-$version-Windows-Installeur.exe"
+          cp recus/OndCord-Linux/OndCord.AppImage "publies/OndCord-Alpha-$version-Linux.AppImage"
+          cp recus/ondcord-macos/OndCord.dmg "publies/OndCord-Alpha-$version-macOS.dmg"
+          (cd publies && sha256sum OndCord-* | tee SHA256SUMS.txt)
+      - name: Publier
+        run: |
+          gh release create "$ETIQUETTE" publies/* --verify-tag --prerelease \
+            --title "Alpha ${ETIQUETTE#alpha-}" --notes-file "docs/versions/$ETIQUETTE.md"
