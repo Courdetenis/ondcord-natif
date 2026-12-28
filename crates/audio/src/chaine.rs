@@ -287,6 +287,88 @@ pub enum Etat {
     Fait,
 }
 
+/// Blocs de retard possibles pour un écho : 300 ms, enceinte Bluetooth comprise.
+const RETARDS: usize = 30;
+/// Blocs comparés entre le micro et la sortie.
+const COMPARES: usize = 40;
+/// Blocs moyennés pour juger un niveau : plus long qu'une consonne, plus court qu'une pause.
+const FENETRE: usize = 20;
+/// Blocs joués sans nouvelle preuve au bout desquels l'anti-écho reprend. Couvre une longue phrase.
+const CONFIANCE: u32 = 400;
+
+/// Corrélation des niveaux au-delà de laquelle le micro entend la sortie. À 0,94, un écho de
+/// musique met deux secondes de plus à se faire reconnaître.
+const RESSEMBLANCE: f32 = 0.9;
+
+/// Cherche la preuve que ce qui est joué ne revient pas dans le micro : du son fort dans la sortie
+/// et un micro qui reste calme. AEC3 ne sait pas l'apprendre seul et hache alors la voix.
+struct Guetteur {
+    /// Puissance de chaque bloc, du plus ancien au plus récent.
+    joue: [f32; COMPARES + RETARDS],
+    capte: [f32; COMPARES],
+    /// Blocs joués pendant lesquels la dernière preuve vaut encore.
+    confiance: u32,
+}
+
+impl Guetteur {
+    fn new() -> Self {
+        Self { joue: [0.0; COMPARES + RETARDS], capte: [0.0; COMPARES], confiance: 0 }
+    }
+
+    /// Vrai si l'anti-écho n'a rien à retirer.
+    fn sans_echo(&mut self, joue: &[f32], capte: &[f32]) -> bool {
+        let moyenne = |x: &[f32]| x.iter().sum::<f32>() / x.len() as f32;
+        let suivre = |puissances: &mut [f32], bloc: &[f32]| {
+            puissances.rotate_left(1);
+            if let Some(x) = puissances.last_mut() {
+                *x = bloc.iter().map(|x| x * x).sum::<f32>() / bloc.len() as f32;
+            }
+        };
+        suivre(&mut self.joue, joue);
+        suivre(&mut self.capte, capte);
+        let capte = moyenne(&self.capte[COMPARES - FENETRE..]);
+        let (mut bas, mut haut) = (f32::INFINITY, 0.0f32);
+        // Toutes les fenêtres d'où un écho pourrait venir : le plus faible compte.
+        for fenetre in self.joue[COMPARES - FENETRE..].windows(FENETRE) {
+            let joue = moyenne(fenetre);
+            (bas, haut) = (bas.min(joue), haut.max(joue));
+        }
+        // 40 dB sous la sortie. À 30, un écho faible mais audible passerait pour une absence. Sous
+        // -80 dBFS, le micro est coupé et ne prouve rien.
+        if capte > 1e-8 && capte < 1e-4 * bas {
+            self.confiance = CONFIANCE;
+        } else if haut > 1e-5 {
+            self.confiance = self.confiance.saturating_sub(1);
+        }
+        if self.confiance > 0 && self.revient() {
+            self.confiance = 0;
+        }
+        self.confiance > 0
+    }
+
+    /// Vrai si le niveau du micro suit celui de la sortie, à un retard près : c'est un écho.
+    fn revient(&self) -> bool {
+        // En dB, à partir de la moyenne. Rend aussi l'énergie de ces écarts.
+        let ecarts = |puissances: &[f32]| {
+            let mut db = [0.0; COMPARES];
+            for (y, x) in db.iter_mut().zip(puissances) {
+                *y = 10.0 * x.max(1e-6).log10();
+            }
+            let moyenne = db.iter().sum::<f32>() / COMPARES as f32;
+            db.iter_mut().for_each(|x| *x -= moyenne);
+            (db, db.iter().map(|x| x * x).sum::<f32>())
+        };
+        let (capte, energie) = ecarts(&self.capte);
+        // Moins de 2 dB de variation : rien à comparer.
+        energie > 4.0 * COMPARES as f32
+            && self.joue.windows(COMPARES).any(|joue| {
+                let (joue, autre) = ecarts(joue);
+                let commun: f32 = capte.iter().zip(joue).map(|(x, y)| x * y).sum();
+                commun > RESSEMBLANCE * (energie * autre).sqrt()
+            })
+    }
+}
+
 /// Avance laissée à la référence pour absorber la gigue, en trames.
 const MARGE: f64 = 0.005 * CADENCE as f64;
 
@@ -307,6 +389,7 @@ pub struct Chaine {
     systeme_entier: bool,
     compensateur: Compensateur,
     calee: bool,
+    guetteur: Guetteur,
     pub bloc_micro: Vec<f32>,
     bloc_reference: Vec<f32>,
     pub bloc_traite: [i16; BLOC],
@@ -322,6 +405,7 @@ impl Chaine {
             references,
             compensateur: Compensateur::new(canaux),
             calee: false,
+            guetteur: Guetteur::new(),
             bloc_micro: vec![0.0; BLOC],
             bloc_reference: vec![0.0; BLOC * canaux],
             bloc_traite: [0; BLOC],
@@ -332,6 +416,7 @@ impl Chaine {
         self.apm.regler(reglages);
         if self.systeme_entier != reglages.systeme_entier() {
             self.systeme_entier = !self.systeme_entier;
+            self.guetteur = Guetteur::new();
             self.calee = false;
         }
     }
@@ -381,6 +466,14 @@ impl Chaine {
             }
         }
         self.micro.lire(&mut self.bloc_micro);
+        if !self.calee {
+            // Autre sortie, peut-être : tout est à prouver de nouveau.
+            self.guetteur = Guetteur::new();
+        } else if !self.systeme_entier
+            && self.guetteur.sans_echo(&self.bloc_reference, &self.bloc_micro)
+        {
+            self.bloc_reference.fill(0.0);
+        }
         self.apm.reference(&self.bloc_reference);
         self.apm.micro(&self.bloc_micro, &mut self.bloc_traite);
         Etat::Fait

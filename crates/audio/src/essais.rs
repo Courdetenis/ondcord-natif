@@ -153,6 +153,8 @@ enum Distante {
     Voix,
     /// Le son d'un jeu ou d'une musique, pas celui d'OndCord.
     Systeme,
+    /// Le son d'un partage regardé : le même genre de son, mais joué par OndCord.
+    Partage,
 }
 
 struct Scene {
@@ -160,6 +162,10 @@ struct Scene {
     distante: Distante,
     /// Niveau de l'écho par rapport à ce qui est joué. `None` : casque parfait.
     couplage: Option<f32>,
+    /// Seconde où l'écho commence : le casque débranché en plein appel, par exemple.
+    ecoute: f32,
+    /// Bruit de fond du micro, en crête.
+    fond: f32,
     /// Horloge du micro par rapport à celle de la sortie, en millionièmes.
     derive: f64,
     /// Seconde où la personne au micro commence à parler.
@@ -179,7 +185,7 @@ fn jouer(scene: &Scene) -> Bilan {
     let distante = match scene.distante {
         Distante::Rien => vec![0.0; (scene.duree * CADENCE as f32) as usize],
         Distante::Voix => voix(11, 110.0, scene.duree, -8.0),
-        Distante::Systeme => musique(12, scene.duree, -3.0),
+        Distante::Systeme | Distante::Partage => musique(12, scene.duree, -3.0),
     };
     let n = distante.len();
     let mut echo = vec![0.0; n];
@@ -195,6 +201,7 @@ fn jouer(scene: &Scene) -> Bilan {
                 *y += g * x;
             }
         }
+        echo[..(scene.ecoute * CADENCE as f32) as usize].fill(0.0);
     }
     let debut = (scene.locale * CADENCE as f32) as usize;
     let mut locale = vec![0.0; debut];
@@ -203,7 +210,7 @@ fn jouer(scene: &Scene) -> Bilan {
     let mut fond = Alea::new(31);
     let micro: Vec<f32> = (0..n)
         .map(|k| {
-            noyau.lire(&echo, k as f64 * pas) + locale[k] + gain(-70.0) * fond.entre(-1.0, 1.0)
+            noyau.lire(&echo, k as f64 * pas) + locale[k] + gain(scene.fond) * fond.entre(-1.0, 1.0)
         })
         .collect();
 
@@ -224,7 +231,8 @@ fn jouer(scene: &Scene) -> Bilan {
             let ns = (livrees as f64 * 1e7) as i64;
             entree_systeme.deposer(&trames, ns);
             // Le jeu et la musique ne passent pas par OndCord.
-            let nous = if scene.distante == Distante::Voix { trames } else { vec![0.0; 2 * BLOC] };
+            let nous =
+                if scene.distante == Distante::Systeme { vec![0.0; 2 * BLOC] } else { trames };
             entree_ondcord.deposer(&nous, ns);
         }
         entree_micro.deposer(bloc, (fin * 1e9) as i64);
@@ -272,6 +280,8 @@ const PIECE: Scene = Scene {
     profil: ProfilEcoute::Enceintes,
     distante: Distante::Voix,
     couplage: Some(-16.0),
+    ecoute: 0.0,
+    fond: -70.0,
     derive: 0.0,
     locale: 12.0,
     duree: 20.0,
@@ -304,24 +314,50 @@ fn deux_horloges_qui_derivent_ne_rendent_pas_l_echo() {
 fn au_casque_la_voix_passe() {
     let casque = Scene { profil: ProfilEcoute::Casque, couplage: None, locale: 0.0, ..PIECE };
     let seule = jouer(&Scene { distante: Distante::Rien, ..casque }).hachee(0.5);
-    // AEC3 suppose un écho dès que l'autre parle, même quand il n'y en a pas.
+    // Sans le guetteur, AEC3 suppose un écho dès que l'autre parle : 27 %.
     let a_deux = jouer(&casque).hachee(0.5);
     println!("Casque : voix hachée {seule:.0} % seule, {a_deux:.0} % en même temps que l'autre");
     assert!(seule < 3.0, "{seule} %");
-    assert!(a_deux < 40.0, "{a_deux} %");
+    assert!(a_deux < 20.0, "{a_deux} %");
 }
 
 #[test]
-fn au_casque_le_son_du_systeme_n_abime_pas_la_voix() {
-    let casque = Scene { profil: ProfilEcoute::Casque, couplage: None, locale: 0.0, ..PIECE };
-    for (nom, distante) in [("sans", Distante::Rien), ("avec", Distante::Systeme)] {
-        for (oreille, couplage) in [("fermé", None), ("qui fuit", Some(-45.0))] {
-            let bilan = jouer(&Scene { distante, couplage, ..casque });
-            let hachee = bilan.hachee(0.5);
-            println!("casque {oreille}, {nom} son du système : voix hachée {hachee:.0} %");
-            assert!(hachee < 3.0, "{hachee} %");
-            ecrire_wav(&format!("casque-{oreille}-{nom}-son"), &bilan.traite);
-        }
+fn au_casque_regarder_un_partage_n_abime_pas_la_voix() {
+    let casque = Scene { profil: ProfilEcoute::Casque, locale: 0.0, ..PIECE };
+    let casque = Scene { distante: Distante::Partage, ..casque };
+    for (oreille, couplage) in [("fermé", None), ("qui fuit", Some(-45.0))] {
+        let bilan = jouer(&Scene { couplage, ..casque });
+        let hachee = bilan.hachee(0.5);
+        println!("casque {oreille}, son d'un partage regardé : voix hachée {hachee:.0} %");
+        ecrire_wav(&format!("casque-{oreille}-partage-regarde"), &bilan.traite);
+        assert!(hachee < 15.0, "{hachee} %");
+    }
+}
+
+#[test]
+fn un_echo_qui_arrive_en_plein_appel_est_vite_repris() {
+    let casque = Scene { profil: ProfilEcoute::Casque, ecoute: 10.0, locale: 19.9, ..PIECE };
+    // Sans le guetteur, l'écho d'une musique perd 26 dB sur la même durée.
+    for (nom, distante, delai, attendu) in
+        [("voix", Distante::Voix, 1.0, 40.0), ("partage", Distante::Partage, 3.0, 12.0)]
+    {
+        let bilan = jouer(&Scene { distante, ..casque });
+        let echo = bilan.echo_ote(10.0 + delai, 19.9);
+        println!("casque retiré, {nom} : écho {echo:.0} dB à partir de {delai} s");
+        ecrire_wav(&format!("casque-retire-{nom}"), &bilan.traite);
+        assert!(echo > attendu, "{nom} : {echo} dB");
+    }
+}
+
+#[test]
+fn au_casque_un_echo_faible_reste_retire() {
+    // Des enceintes à volume modéré chez un ami qui n'a rien réglé.
+    let casque = Scene { profil: ProfilEcoute::Casque, locale: 19.9, ..PIECE };
+    for distante in [Distante::Voix, Distante::Partage] {
+        let bilan = jouer(&Scene { distante, couplage: Some(-35.0), ..casque });
+        let echo = bilan.echo_ote(3.0, 19.9);
+        println!("écho à -35 dB : {echo:.0} dB retirés");
+        assert!(echo > 20.0, "{echo} dB");
     }
 }
 
