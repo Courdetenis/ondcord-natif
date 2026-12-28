@@ -12,7 +12,8 @@ Les 48 images ont été comparées une par une à l'application, en sombre et en
 
 ## Écarts restants
 
-- [ ] 31 : tuiles de la vue Grille en couleur vive avec le bonhomme en grand ; spectateurs et définition sur chaque partage ; image dans l'image.
+- [x] 31 : tuiles de la vue Grille en couleur avec le bonhomme en grand ; définition sur chaque partage.
+- [ ] 31 : bonhomme en pied sur un fond uni (rendu à exposer par `crates/salon`) ; spectateurs (donnée absente) ; nom du jeu ; image dans l'image.
 - [ ] 01 : cloche et boîte de réception dans l'en-tête (la boîte est l'image 34, vague E) ; durée du vocal sur la carte de droite ; cadenas d'un salon privé.
 - [x] 25 : réponse et pièces jointes dans le même cadre que le texte ; @tous et @ici avec le nombre de personnes.
 - [ ] 25 : « Le prévenir », masquer ou renommer une pièce, avancement de l'envoi (données absentes).

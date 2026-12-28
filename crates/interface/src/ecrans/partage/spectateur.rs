@@ -483,7 +483,7 @@ impl Spectateur {
 }
 
 /// Ce qui arrive vraiment, relevé à l'instant du dessin.
-fn qualite(etat: &Etat, qui: IdUtilisateur) -> Option<SharedString> {
+pub(crate) fn qualite(etat: &Etat, qui: IdUtilisateur) -> Option<SharedString> {
     let mesures = etat.flux()?.mesures();
     let recue = mesures
         .receptions

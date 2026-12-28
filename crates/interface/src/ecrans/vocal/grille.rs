@@ -1,20 +1,20 @@
-//! Vue Grille : une tuile par personne, plus une par partage d'écran. Sans maquette.
+//! Vue Grille : une tuile par personne, plus une par partage d'écran (maquette 31).
 
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, Window, base::Button, div, img,
-    prelude::*, px,
+    AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, ObjectFit, Window, base::Button,
+    div, img, prelude::*, px,
 };
 
-use protocole::CouleurCorps;
 use video::GenreVideo;
 
 use super::{Vocal, centre, menu_personne};
 use crate::{
     composants::*,
+    ecrans::createur::calques,
     etat::{Ecran, Present},
     images::regarder,
     jetons::{self, e},
-    theme::{couleurs, filet_interieur, melanger},
+    theme::{couleurs, filet_interieur},
 };
 
 /// Colonnes pour ce nombre de tuiles.
@@ -110,27 +110,31 @@ impl Vocal {
         let webcam = self.webcams.get(&id).cloned();
         // En exemple, le visage en grand remplace la vidéo. Sinon il attend la première image.
         let simulee = p.camera && webcam.is_none();
-        let taille = if simulee { e(44.) } else { e(24.) };
-        let (nom, corps, image) = self.etat.update(cx, |etat, _| {
-            let corps =
-                etat.utilisateur(id).map(|u| u.bonhomme.corps).unwrap_or(CouleurCorps::Corail);
-            (etat.nom(id), corps, etat.avatar(id, taille, parle, window))
+        let taille = e(44.);
+        let (nom, bonhomme, photo) = self.etat.update(cx, |etat, _| {
+            let bonhomme = etat.utilisateur(id).map(|u| u.bonhomme).unwrap_or_default();
+            (etat.nom(id), bonhomme, etat.photo(id, taille, window))
         });
-        let fond = if p.camera {
-            c.b0
-        } else {
-            melanger(c.pseudo(corps), c.b1, if c.clair { 0.2 } else { 0.35 })
-        };
+        let fond = if p.camera && !simulee { c.b0 } else { c.pseudo(bonhomme.corps) };
         let halo = c.halo(c.b2, c.accent);
-        let visage = if simulee {
-            div().size(taille).flex_none().children(image.map(|i| img(i).size_full()))
-        } else {
-            let avatar = Avatar::new(taille, image);
-            div().child(if parle {
-                avatar.anneau(anneau(taille, p.niveau * 7., c.anneau))
-            } else {
-                avatar
-            })
+        // Une photo de profil passe avant le bonhomme.
+        let visage: AnyElement = match photo {
+            Some(photo) => div().child(Avatar::new(taille, Some(photo))).into_any_element(),
+            None => {
+                let pixels = (f32::from(taille) * window.scale_factor() * 2.).ceil() as u32;
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .children(calques::profil(&bonhomme, pixels, cx).map(|image| {
+                        img(image)
+                            .size_full()
+                            .rounded(jetons::RAYON_IMAGE)
+                            .object_fit(ObjectFit::Cover)
+                    }))
+                    .into_any_element()
+            }
         };
         let mut etiquette = EtiquetteNom::new(nom.clone()).parle(parle);
         // Une seule icône : la plus utile d'abord.
@@ -160,9 +164,21 @@ impl Vocal {
             .bg(fond)
             .cursor_pointer()
             .focus_visible(|s| s.shadow(halo))
-            .when(p.camera && parle, |b| b.shadow(filet_interieur(c.anneau, px(3.))))
             .child(visage)
             .children(webcam.map(|w| div().absolute().top_0().left_0().size_full().child(w)))
+            // Par-dessus l'image : une ombre intérieure resterait dessous.
+            .when(parle, |b| {
+                b.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .rounded(jetons::RAYON_IMAGE)
+                        .border_3()
+                        .border_color(c.anneau),
+                )
+            })
             .child(div().absolute().left(e(3.)).bottom(e(3.)).child(etiquette))
             .on_click(cx.listener(move |v, ev: &ClickEvent, window, cx| {
                 menu_personne(&v.etat, id, ev.position(), window, cx);

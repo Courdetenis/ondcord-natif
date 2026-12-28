@@ -11,6 +11,7 @@ use video::GenreVideo;
 use super::{Vocal, centre};
 use crate::{
     composants::*,
+    ecrans::partage::qualite,
     etat::{Ecran, Etat},
     images::regarder,
     jetons::{self, e},
@@ -203,6 +204,8 @@ impl Vocal {
             .child(
                 pastille().top(e(3.)).left(e(3.)).child(icone("broadcast", c.sur_bulle)).child(nom),
             )
+            // La définition reçue, quand on la connaît.
+            .children(qualite(etat, qui).map(|q| pastille().top(e(3.)).right(e(3.)).child(q)))
             .child(commandes)
             .into_any_element()
     }

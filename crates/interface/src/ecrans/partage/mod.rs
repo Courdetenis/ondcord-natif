@@ -10,6 +10,7 @@ use gpui_kit::{App, Context};
 use self::exemple::Simulation;
 pub(crate) use self::lancer::texte_du_son;
 pub(crate) use self::petit::PetitLecteur;
+pub(crate) use self::spectateur::qualite;
 pub use self::{lancer::LancerPartage, spectateur::Spectateur};
 use crate::{
     ecrans::Scene,
