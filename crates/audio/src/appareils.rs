@@ -127,10 +127,7 @@ pub fn tourner(
             reference.flux = None;
         }
         let etat = match micro.suivre(natif::resoudre(false, &cibles.micro)) {
-            Err(erreur) if natif::refus(&erreur) => Some(
-                "Windows refuse l'accès au micro. L'autoriser dans Paramètres, Confidentialité et \
-                 sécurité, Microphone.",
-            ),
+            Err(erreur) if natif::refus(&erreur) => Some(MICRO_REFUSE),
             Err(_) => Some(AUCUN_MICRO),
             Ok(ouvert) => {
                 if ouvert {
@@ -157,4 +154,11 @@ pub fn tourner(
     }
 }
 
+const MICRO_REFUSE: &str = if cfg!(target_os = "macos") {
+    "macOS n'a pas donné l'accès au micro. L'autoriser dans Réglages Système, Confidentialité et \
+     sécurité, Microphone."
+} else {
+    "Windows refuse l'accès au micro. L'autoriser dans Paramètres, Confidentialité et sécurité, \
+     Microphone."
+};
 const AUCUN_MICRO: &str = "Aucun micro trouvé.";

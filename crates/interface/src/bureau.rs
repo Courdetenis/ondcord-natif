@@ -23,6 +23,8 @@ use crate::{
 
 #[cfg(all(target_os = "linux", not(test)))]
 use capture_linux::{notifications, raccourcis};
+#[cfg(all(target_os = "macos", not(test)))]
+use capture_macos::{notifications, raccourcis};
 #[cfg(all(windows, not(test)))]
 use capture_windows::{notifications, raccourcis};
 #[cfg(test)]
@@ -39,8 +41,22 @@ pub(crate) const ACTIONS: [(&str, &str); 5] = [
 pub(crate) const PARLER: usize = 2;
 pub(crate) const SONS: usize = 3;
 
-const SYSTEME: OperatingSystem =
-    if cfg!(windows) { OperatingSystem::Windows } else { OperatingSystem::Linux };
+const SYSTEME: OperatingSystem = if cfg!(windows) {
+    OperatingSystem::Windows
+} else if cfg!(target_os = "macos") {
+    OperatingSystem::Mac
+} else {
+    OperatingSystem::Linux
+};
+
+/// Nom de la touche que GPUI appelle `platform`.
+const TOUCHE_SYSTEME: &str = if cfg!(windows) {
+    "Win"
+} else if cfg!(target_os = "macos") {
+    "Cmd"
+} else {
+    "Super"
+};
 
 /// Chiffres du haut d'un clavier français, sans Maj.
 const AZERTY: [&str; 9] = ["&", "é", "\"", "'", "(", "-", "è", "_", "ç"];
@@ -88,7 +104,7 @@ pub(crate) fn combinaison(mods: Modifiers, touche: &str) -> SharedString {
         (mods.control, "Ctrl"),
         (mods.alt, "Alt"),
         (mods.shift, "Maj"),
-        (mods.platform, if cfg!(windows) { "Win" } else { "Super" }),
+        (mods.platform, TOUCHE_SYSTEME),
     ]
     .into_iter()
     .filter_map(|(actif, nom)| actif.then_some(nom))

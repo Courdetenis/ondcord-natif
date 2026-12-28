@@ -5,7 +5,8 @@ pub trait Trousseau: Send + Sync + 'static {
     fn effacer(&self, cle: &str) -> Result<(), String>;
 }
 
-/// Secret Service sous Linux, gestionnaire d'identifiants sous Windows.
+/// Secret Service sous Linux, gestionnaire d'identifiants sous Windows, trousseau de
+/// session sous macOS.
 pub struct TrousseauSysteme;
 
 #[cfg(target_os = "linux")]
@@ -45,6 +46,42 @@ mod systeme {
         fn effacer(&self, cle: &str) -> Result<(), String> {
             block_on(async { ouvrir().await?.delete(&attributs(cle)).await })
                 .map_err(|e| e.to_string())
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod systeme {
+    use super::*;
+    use security_framework::{
+        base::Error,
+        passwords::{delete_generic_password, get_generic_password, set_generic_password},
+    };
+
+    const SERVICE: &str = "OndCord";
+    /// `errSecItemNotFound`.
+    const ABSENT: i32 = -25300;
+
+    fn ou_rien<T>(resultat: Result<T, Error>) -> Result<Option<T>, String> {
+        match resultat {
+            Ok(valeur) => Ok(Some(valeur)),
+            Err(e) if e.code() == ABSENT => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    impl Trousseau for TrousseauSysteme {
+        fn lire(&self, cle: &str) -> Result<Option<String>, String> {
+            let secret = ou_rien(get_generic_password(SERVICE, cle))?;
+            Ok(secret.map(|s| String::from_utf8_lossy(&s).into_owned()))
+        }
+
+        fn ecrire(&self, cle: &str, secret: &str) -> Result<(), String> {
+            set_generic_password(SERVICE, cle, secret.as_bytes()).map_err(|e| e.to_string())
+        }
+
+        fn effacer(&self, cle: &str) -> Result<(), String> {
+            ou_rien(delete_generic_password(SERVICE, cle)).map(drop)
         }
     }
 }

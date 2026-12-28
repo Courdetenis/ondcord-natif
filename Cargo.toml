@@ -14,6 +14,7 @@ protocole = { path = "crates/protocole" }
 media-api = { path = "crates/media-api" }
 audio = { path = "crates/audio" }
 capture-linux = { path = "crates/capture-linux" }
+capture-macos = { path = "crates/capture-macos" }
 capture-windows = { path = "crates/capture-windows" }
 video = { path = "crates/video" }
 rendu-video = { path = "crates/rendu-video" }

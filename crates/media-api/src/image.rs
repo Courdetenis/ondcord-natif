@@ -20,6 +20,9 @@ pub enum ContenuImage {
     DmaBuf(DmaBuf),
     #[cfg(windows)]
     D3d11(TextureD3d11),
+    /// `CVPixelBuffer` NV12, que seule la crate `capture-macos` sait relire.
+    #[cfg(target_os = "macos")]
+    PixelBuffer(Arc<dyn Any + Send + Sync>),
     /// Mémoire centrale : tests, décodage ou encodage logiciel.
     Nv12(Arc<Nv12>),
 }
@@ -31,6 +34,8 @@ impl fmt::Debug for ImageVideo {
             ContenuImage::DmaBuf(_) => "DmaBuf",
             #[cfg(windows)]
             ContenuImage::D3d11(_) => "D3d11",
+            #[cfg(target_os = "macos")]
+            ContenuImage::PixelBuffer(_) => "PixelBuffer",
             ContenuImage::Nv12(_) => "Nv12",
         };
         write!(

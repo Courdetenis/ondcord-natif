@@ -39,6 +39,15 @@ windows = { workspace = true, features = [
     "Win32_UI_Shell_PropertiesSystem",
 ] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+capture-macos.workspace = true
+libc = "0.2"
+objc2-audio-toolbox = "0.3.2"
+objc2-core-audio = "0.3.2"
+objc2-core-audio-types = "0.3.2"
+objc2-core-foundation = "0.3.2"
+thiserror.workspace = true
+
 [build-dependencies]
 cc = "1"
 # Doit rester la version utilisée par webrtc-sys : elle désigne la même libwebrtc.

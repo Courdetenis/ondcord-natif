@@ -481,7 +481,7 @@ fn bords(window: &Window) -> Vec<gpui_kit::Div> {
     ]
 }
 
-/// Windows gère ses bords lui-même.
+/// Windows et macOS gèrent leurs bords eux-mêmes.
 #[cfg(not(target_os = "linux"))]
 fn bords(_: &Window) -> Vec<gpui_kit::Div> {
     Vec::new()

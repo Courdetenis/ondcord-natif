@@ -1,3 +1,7 @@
 # Le WebRTC précompilé de LiveKit utilise la bibliothèque C statique : sans cela, l'édition de liens échoue.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# WebRTC charge des catégories Objective-C que l'éditeur de liens jetterait.
+[target.'cfg(target_os = "macos")']
+rustflags = ["-C", "link-arg=-ObjC"]

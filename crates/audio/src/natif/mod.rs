@@ -1,5 +1,9 @@
-//! Capture et lecture natives : PipeWire sous Linux, WASAPI sous Windows.
+//! Capture et lecture natives : PipeWire sous Linux, WASAPI sous Windows, Core Audio sous macOS.
 
+#[cfg(target_os = "macos")]
+mod coreaudio;
+#[cfg(target_os = "macos")]
+pub use coreaudio::*;
 #[cfg(target_os = "linux")]
 mod pipewire;
 #[cfg(target_os = "linux")]
@@ -18,12 +22,14 @@ pub type Produit = Box<dyn FnMut(&mut [f32], i64) + Send>;
 pub enum Role {
     /// Mono.
     Micro(Recoit),
-    /// Tout ce que joue une sortie, stéréo : « monitor » PipeWire ou loopback WASAPI.
+    /// Tout ce que joue une sortie, stéréo : « monitor » PipeWire, loopback WASAPI ou
+    /// ScreenCaptureKit.
     Reference(Recoit),
     Sortie(Produit),
 }
 
 impl Role {
+    #[cfg(not(target_os = "macos"))]
     fn nom(&self) -> &'static str {
         match self {
             Role::Micro(_) => "micro",

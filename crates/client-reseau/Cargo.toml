@@ -24,6 +24,9 @@ tracing.workspace = true
 # Mêmes fonctions que GPUI : async-io, jamais tokio (voir ashpd dans le Cargo.toml racine).
 oo7 = { version = "0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7.0"
+
 [target.'cfg(windows)'.dependencies]
 keyring-core = "1"
 windows-native-keyring-store = { version = "1.1.0", default-features = false }

@@ -216,7 +216,7 @@ impl Discussion {
             entrees.push(
                 action("Copier le texte", |vue, id, _, cx| vue.copier(id, cx))
                     .icone("copy")
-                    .raccourci("Ctrl C"),
+                    .raccourci(if cfg!(target_os = "macos") { "Cmd C" } else { "Ctrl C" }),
             );
         }
         if let Some(piece) = message.pieces.iter().find(|p| p.genre != fil::Genre::Autocollant) {

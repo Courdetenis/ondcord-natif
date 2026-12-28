@@ -19,6 +19,9 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "ti
 [target.'cfg(target_os = "linux")'.dependencies]
 capture-linux.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+capture-macos.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 capture-windows.workspace = true
 

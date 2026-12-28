@@ -18,8 +18,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (nom, valeur) in webrtc_sys_build::webrtc_defines() {
         compilation.define(&nom, valeur.as_deref());
     }
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+    let systeme = env::var("CARGO_CFG_TARGET_OS")?;
+    if systeme == "windows" {
         compilation.flag("/std:c++20").flag("/EHsc");
+    } else if systeme == "macos" {
+        // Ici, libwebrtc.a utilise la libc++ du système.
+        compilation.std("c++20").flag("-stdlib=libc++");
     } else {
         // libwebrtc.a contient sa propre libc++ : celle du système serait incompatible.
         if env::var_os("CXX").is_none() {

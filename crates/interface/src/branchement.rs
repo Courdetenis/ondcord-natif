@@ -72,6 +72,9 @@ pub(crate) fn dossiers() -> (PathBuf, PathBuf) {
     let maison = || std::env::home_dir().unwrap_or_default();
     let (config, cache) = if cfg!(windows) {
         (("APPDATA", "AppData/Roaming"), ("LOCALAPPDATA", "AppData/Local"))
+    } else if cfg!(target_os = "macos") {
+        // Aucune variable : un nom vide n'est jamais défini.
+        (("", "Library/Application Support"), ("", "Library/Caches"))
     } else {
         (("XDG_CONFIG_HOME", ".config"), ("XDG_CACHE_HOME", ".cache"))
     };

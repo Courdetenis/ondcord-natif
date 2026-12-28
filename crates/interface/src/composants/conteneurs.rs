@@ -57,6 +57,7 @@ impl RenderOnce for BarreTitre {
                     .gap(e(2.))
                     .h_full()
                     .pl(e(5.))
+                    .when(cfg!(target_os = "macos"), |d| d.pl(px(80.)))
                     .window_control_area(WindowControlArea::Drag)
                     .when(!cfg!(windows), |d| {
                         d.on_mouse_down(MouseButton::Left, |ev, window, _| {
@@ -70,9 +71,12 @@ impl RenderOnce for BarreTitre {
                     .child(logo(e(4.5), if c.clair { c.accent_fort() } else { c.voix }))
                     .child(div().titre((px(14.), jetons::TEXTE.1)).child("OndCord")),
             )
-            .child(bouton("Réduire", "minus", WindowControlArea::Min))
-            .child(bouton("Agrandir", "square", WindowControlArea::Max))
-            .child(bouton("Fermer", "x", WindowControlArea::Close))
+            // macOS garde ses trois boutons, à gauche.
+            .when(!cfg!(target_os = "macos"), |d| {
+                d.child(bouton("Réduire", "minus", WindowControlArea::Min))
+                    .child(bouton("Agrandir", "square", WindowControlArea::Max))
+                    .child(bouton("Fermer", "x", WindowControlArea::Close))
+            })
     }
 }
 

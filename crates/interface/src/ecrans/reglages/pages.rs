@@ -533,6 +533,11 @@ impl Reglages {
             None if cfg!(windows) => {
                 "Elles marchent aussi derrière un jeu, à partir de ton premier appel.".into()
             }
+            None if cfg!(target_os = "macos") => {
+                "Elles marchent aussi derrière un jeu. Au premier appel, macOS demande ton accord \
+                 pour la surveillance de l'entrée."
+                    .into()
+            }
             None => "Elles marchent aussi derrière un jeu. Au premier appel, ton bureau demande \
                      ton accord ; ensuite, une touche changée ici se change aussi dans ses \
                      réglages."
