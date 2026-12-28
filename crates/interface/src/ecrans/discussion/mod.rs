@@ -1297,4 +1297,33 @@ mod tests {
         cx.simulate_keystrokes("escape");
         assert_eq!(vue.read_with(cx, |v, _| v.panneau), None);
     }
+
+    #[gpui_kit::test]
+    fn brouillon_garde_par_salon(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).unwrap());
+        let mut garde = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let etat = cx.new(|_| crate::exemple::etat());
+            garde = Some(etat.clone());
+            let discussion = cx.new(|cx| Discussion::new(etat, GENERAL, window, cx));
+            Root::new(discussion, window, cx)
+        });
+        let etat = garde.unwrap();
+        let ouvrir = |salon, cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, cx| cx.new(|cx| Discussion::new(etat.clone(), salon, window, cx)))
+        };
+        let champ = |v: &Discussion, cx: &gpui_kit::App| v.saisie.read(cx).texte(cx).to_string();
+
+        let vue = ouvrir(IdSalon(2), cx);
+        vue.update_in(cx, |v, window, cx| {
+            v.saisie.update(cx, |s, cx| s.definir_texte("pas fini", window, cx));
+        });
+        // Changer de salon détruit la vue : le texte reste en mémoire.
+        drop(vue);
+        cx.run_until_parked();
+        let autre = ouvrir(IdSalon(4), cx);
+        assert_eq!(autre.read_with(cx, champ), "");
+        let retour = ouvrir(IdSalon(2), cx);
+        assert_eq!(retour.read_with(cx, champ), "pas fini");
+    }
 }
