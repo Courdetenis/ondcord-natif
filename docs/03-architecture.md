@@ -13,6 +13,7 @@
 | Audio | WASAPI et PipeWire natifs, APM de WebRTC | voir `04-media.md` |
 | Réduction de bruit | celle de WebRTC, puis RNNoise (`nnnoiseless`) | « douce », puis « forte » |
 | Capture Windows | Windows Graphics Capture, Media Foundation | crate `windows` |
+| Capture macOS | ScreenCaptureKit, VideoToolbox, AVFoundation, Core Audio | crates `objc2-*` |
 | Capture Linux | portail ScreenCast, PipeWire | crates `ashpd` et `pipewire` |
 | Mises à jour | GitHub Releases, archive signée | gratuit |
 
@@ -27,9 +28,11 @@ crates/
   audio/             chaîne micro, anti-écho, bruit, mixage, soundboard locale
   capture-linux/     écran, son du système, webcam, raccourcis globaux
   capture-windows/   idem pour Windows 11
+  capture-macos/     idem pour macOS 14 et suivants
   video/             encodage, publication LiveKit, réception, mesures
-  surface-gpu/       affichage d'une texture de la carte graphique dans GPUI : vidéo et 3D
-  scene3d/           moteur des bonshommes, pièces, particules, animation. Aucune dépendance à GPUI
+  rendu-video/       affichage des images vidéo dans GPUI
+  scene3d/           moteur des bonshommes : formes, matières, pièces, particules, animation. Aucune dépendance à GPUI
+  salon/             scène 3D dans GPUI : vue Salon, portraits, petits avatars
   interface/         écrans, composants, thèmes, navigation
   client-reseau/     API HTTP, WebSocket, cache local, reprise
   ondcord/           binaire du client, assemblage, configuration, mise à jour
@@ -40,18 +43,26 @@ deploiement/         Docker, LiveKit, sauvegarde
 
 ## Propriété des dossiers
 
-Cinq agents au plus. Tous travaillent dans le même dossier : un fichier n'a donc qu'un seul propriétaire.
+Un agent ne modifie que ses dossiers. C'est ce qui rend le travail en parallèle possible.
 
 | Agent | Dossiers |
 |---|---|
-| chef de projet (toi) | `crates/protocole`, `crates/media-api`, `crates/ondcord`, `Cargo.toml` racine, `Cargo.lock`, `.github/`, `docs/`, git |
-| `scene3d` | `crates/scene3d`, `outils/exporteur`, `assets/scene3d` |
-| `interface` | `crates/interface` |
-| `media` | `crates/audio`, `crates/capture-linux`, `crates/capture-windows`, `crates/video`, `crates/surface-gpu` |
-| `serveur` | `crates/serveur`, `crates/client-reseau`, `deploiement/` |
-| `verif` | `tests/`, `bancs/`, `rapports/` |
+| chef de projet | `crates/protocole`, `crates/media-api`, `crates/ondcord`, `Cargo.toml` racine, `.github/` |
+| audio | `crates/audio` |
+| capture-linux | `crates/capture-linux` |
+| capture-windows | `crates/capture-windows` |
+| video | `crates/video` |
+| rendu-video | `crates/rendu-video` |
+| interface | `crates/interface` |
+| bonhommes | `crates/scene3d`, `crates/salon` |
+| client-reseau | `crates/client-reseau` |
+| serveur | `crates/serveur`, `deploiement/` |
+| qa-perf | `tests/`, `bancs/`, rapports |
+| relecteur | aucun, lecture seule |
 
-Un prototype va dans `prototypes/<agent>-<sujet>`. Une nouvelle dépendance se demande au chef de projet, qui modifie le `Cargo.toml` racine.
+En phase 1, chaque agent a aussi son dossier `prototypes/<nom>`.
+
+L'agent `interface` peut se dédoubler : un par groupe d'écrans, chacun dans un sous-dossier de `crates/interface/src/ecrans/`. Les composants communs sont faits avant.
 
 ## Contrats
 
@@ -60,7 +71,7 @@ Un prototype va dans `prototypes/<agent>-<sujet>`. Une nouvelle dépendance se d
 - `CaptureEcran` : lister les sources, démarrer, arrêter, recevoir des images GPU ou des images encodées
 - `CaptureSonSysteme` : modes « tout sauf OndCord » et « cette application seulement »
 - `Encodeur` : configurer, encoder, demander une image clé, changer le débit
-- `SurfaceGpu` : afficher une texture dans une zone de l'interface. Deux sources : une piste vidéo distante, une scène 3D
+- `SurfaceVideo` : afficher une piste distante dans une zone de l'interface
 - `Scene` : entrer, sortir, changer une recette, un état, un volume de voix, une pièce, jouer un geste, avancer, dessiner, donner la position des noms
 - `MoteurAudio` : périphériques, profil casque ou enceintes, bruit, niveaux, volumes
 - `RaccourcisGlobaux` : enregistrer, appui et relâchement
@@ -93,6 +104,13 @@ Carte graphique, vue Salon à 5 en 1440 × 900 : 60 images par seconde pour moin
 Pourcentages de la machine entière. Démarrage en moins d'une seconde jusqu'à l'interface. Perte d'images par seconde dans un jeu pendant un partage : moins de 5 %.
 
 Si un objectif n'est pas atteignable, donner la mesure et la raison plutôt que de le contourner.
+
+## Construire pour macOS
+
+- Le paquet se construit sur un Mac avec Xcode : `./outils/application-macos.sh`, ou par la CI `macOS` (artefact `ondcord-macos`).
+- D'un autre système, seule la crate de capture se vérifie : `cargo clippy -p capture-macos --all-targets --target aarch64-apple-darwin`. Le reste demande le SDK d'Apple.
+- macOS 14 au minimum : l'aperçu des fenêtres en a besoin.
+
 
 ## Construire pour Windows depuis Linux
 

@@ -39,14 +39,14 @@ Relevés le 25 décembre 2026 dans le code ou la documentation officielle. À re
 - `rtc.use_external_ip: true` découvre l'IP publique par STUN.
 - https://docs.livekit.io/transport/self-hosting/ports-firewall/
 
-## Codex
+## Claude Code
 
-Relevé le 29 décembre 2026 dans la documentation officielle.
-
-- Agents sur mesure : un fichier TOML par agent dans `.codex/agents/`, avec `name`, `description` et `developer_instructions`.
-- Plafond : `[agents] max_concurrent_threads_per_session` dans `.codex/config.toml`. Ancien nom : `max_threads`.
-- La documentation ne décrit pas de réglage de profondeur, ni de copie séparée du dépôt par agent. D'où la règle d'un propriétaire par dossier.
-- https://learn.chatgpt.com/docs/agent-configuration/subagents.md
+- Sous-agents avec `isolation: worktree` : chacun a sa copie du dépôt.
+- Par défaut, un worktree part de la branche par défaut du dépôt distant. `worktree.baseRef: "head"` dans `.claude/settings.json` le fait partir du commit local : c'est réglé ici.
+- Un sous-agent isolé charge les instructions de la conversation principale, pas celles de son worktree.
+- Les équipes d'agents (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`) sont expérimentales et ne séparent pas les fichiers entre coéquipiers. Elles restent désactivées ici.
+- https://code.claude.com/docs/en/agents
+- https://code.claude.com/docs/en/worktrees
 
 ## Moteur 3D de référence
 

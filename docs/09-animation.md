@@ -16,14 +16,9 @@ C'est ce qui fait la différence avec Discord. **Une bouche qui bouge sur un cor
 
 ## Le moteur dans l'application
 
-`crates/scene3d`, en Rust avec `wgpu`. Rendu hors écran vers une texture, affichée par `surface-gpu`. Pas de webview, pas de JavaScript livré.
+`crates/scene3d`, en Rust avec `wgpu`. Rendu hors écran vers une texture, affichée dans GPUI par `crates/salon`. Pas de webview, pas de JavaScript livré.
 
-**Géométrie.** Deux voies, à trancher dans le prototype :
-
-1. **Exporter (conseillé).** Un outil de développement lance le code de `reference/` dans un navigateur et écrit les maillages, la hiérarchie et les matières de chaque famille et de chaque option en glTF ou dans un format binaire simple. L'application charge ces fichiers. Fidèle et rapide à faire. Le navigateur sert à fabriquer les fichiers, jamais à l'exécution.
-2. **Réécrire** les générateurs de formes en Rust. Plus long, utile seulement si l'export prend trop de place.
-
-**À réécrire en Rust dans les deux cas :** animation, particules, matières (vernis, relief tricoté, fourrure en coques, dessin à contour des farceurs, finitions), visages dessinés dans une texture, famille Pixel en 2D.
+**Géométrie, matières, visages, animation.** Tout est traduit de `reference/` en Rust, fonction par fonction : voir `docs/10-portage-3d.md`.
 
 **Une recette** est un petit objet JSON versionné, avec les mêmes clés que `reference/gens.js` : `style`, `sig`, `fin`, `effet`, `c1`, `c2`, `c3`, `motif`, `tete`, `oreilles`, `yeux`, `sourcils`, `nez`, `bouche`, `chapeau`, `extra`, `tenue` et les réglages `yt`, `ye`, `yh`, `nt`, `nh`. C'est elle qu'on enregistre et qu'on envoie. Une clé inconnue prend la valeur par défaut.
 

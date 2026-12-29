@@ -83,6 +83,8 @@ L'anneau n'est redessiné que pour ceux qui parlent, à 30 images par seconde au
 
 Tout est en 3D temps réel, rendu par la carte graphique. La référence est jouable : `reference/index.html`. Le détail est dans `docs/09-animation.md` : moteur, familles, états, gestes, réactions, pièces, vie de l'interface.
 
+« Réduire les animations » garde l'onde de la voix, la bouche et les états, et coupe le reste. « Pause en jeu » ne fige que la scène, quand une autre fenêtre est devant ; éteint au départ. Pas de flou d'arrière-plan.
+
 **Avatar :** le bonhomme cadré sur le visage, sur le fond de sa famille, dans un cercle (`maquettes/html/r/av-*`).
 
 ## Écrans

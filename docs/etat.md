@@ -1,51 +1,16 @@
-﻿# Astra dans le client Windows — porte 1 ouverte
+# V8 en cours : reprendre ici
 
-## Intégration du 29 décembre 2026
+Consigne : [PROMPT-CLAUDE-V8.md](../PROMPT-CLAUDE-V8.md). Branche `v8`, partie de `macos` (924f21e). Rien n'est envoyé sur GitHub : l'accord d'Alexis est nécessaire.
 
-Commit 0214237. Démarrage normal vérifié sur un profil Windows temporaire vide sans connexion au serveur. [Capture de connexion](images/astra/connexion-windows.png). L’illustration de groupe reste celle de l’alpha. Le thème et les contrôles sont partagés avec le client Astra. Clippy strict passe sur la bibliothèque salon. Le test ignoré mesure les temps du rendu de secours en profil optimisé.
+| Étape | État |
+|---|---|
+| 0. Remettre le projet d'aplomb | faite |
+| 1. Le vrai salon dans le vrai client | en cours |
+| 2. Tout le monde, partout | à faire |
+| 3. La vie du reste de l'application | à faire |
+| 4. Prêt pour mes amis (Alpha 0.6) | à faire |
 
-Lancer depuis PowerShell à la racine du projet. La première commande ouvre le client normal. La seconde ouvre la même fenêtre avec cinq personnes fictives, sans charger la session ni le cache du compte.
-
-    .\essais\Astra\OndCord.exe
-    .\essais\Astra\OndCord.exe --apercu-salon
-
-Copie locale vérifiée du binaire de développement target/debug/ondcord.exe. Les exécutables ne sont pas suivis dans git. Construction stéréo locale avec la copie corrigée du SDK dans target/stereo/livekit et target/stereo-astra.toml déjà préparés sur ce PC.
-
-    & 'C:/Program Files/Git/bin/bash.exe' ./outils/compiler.sh build --locked -p ondcord --config target/stereo-astra.toml
-
-Pour reproduire la copie stéréo depuis un dépôt propre, voir outils/stereo.sh et les prérequis de la CI.
-
-[Capture du client en aperçu hors ligne](images/astra/client-windows.png) à 1440 × 900 comparée à [la maquette 02](../maquettes/02-vocal-soundboard.jpg). Vérification Windows sur la copie livrée. Cinq thèmes dans les vues partagées, boutons, pads, icônes et bannières. Salon et campement wgpu dans VueSalon. Sources des participants et niveaux vocaux dans ecrans/vocal/mod.rs. Le client garde le protocole de l’alpha.
-
-Tests Windows de cette intégration, 20 réussites et un ignoré pour salon, 6 réussites de thème, 3 réussites scene3d y compris GPU. Formatage validé. Le SDK LiveKit émet 24 avertissements. Aucun appel à distance effectué avec ce binaire. Les tests précédents restent décrits dans [la recette média](essais-astra.md).
-
-Reste à mesurer la charge de la copie BGRA entre wgpu et GPUI et à remplacer cette copie par une texture partagée. Cadence plafonnée à 30 en attendant. Les familles sont provisoirement attribuées par identifiant, la couleur vient du compte. Le créateur et les petits avatars utilisent encore les anciens calques. Matières et décors simplifiés, trois autres pièces et gestes commandés à intégrer. Tester en appel réel, sous Linux et sur le NAS avant toute validation. Le bilan suivant décrit le prototype antérieur.
-## Bilan Astra du 29 décembre 2026
-
-Prototype autonome wgpu avec formes projetées et normales calculées par shader. Les silhouettes, le tricot et le grain des poils sont approximatifs. Restent les maillages complets, la fourrure en coques, les réactions réseau et le branchement GPUI. Voix simulée.
-
-Sous Windows, le test Rust compare 1 365 images sur 12 colonnes, 12 gestes et 6 états sous le seuil de 0,02. Clippy strict passe sur scene3d. [Salon](images/astra/salon-2.png) et [référence](../reference/images/sc/salon.jpg). [Galerie GPUI](images/astra/planche.png) comparée à [la planche 10](../maquettes/10-design-system.jpg) à 1440 × 900. Écarts sur le titre, la graisse et certaines nuances. Clics et survols compilés seulement.
-
-RTX 3060 Ti, profil de développement, 300 images hors écran à 1280 × 600, temps écoulé par image en lot, sans présentation ni lecture des pixels.
-
-| Participants | Première version | Silhouettes différenciées |
-|---|---:|---:|
-| 1 | 0,246 ms | 0,266 ms |
-| 5 | 0,272 ms | 0,254 ms |
-| 10 | 0,249 ms | 0,271 ms |
-
-Fenêtre réduite 2,02 s, zéro image. En fenêtre, 30,1 puis 30,5 i/s. La limite en arrière-plan est 30. Le premier plan à 60 en 1440 × 900 et les budgets CPU, GPU et RAM restent à vérifier.
-
-Depuis la racine dans PowerShell, lancer chaque commande séparément. Échap ferme la fenêtre. La capture animée de six secondes est écrite dans salon-anime.png.
-
-    cargo test -p scene3d --lib
-    cargo run -p scene3d --example salon -- 5
-    cargo run -p scene3d --example salon -- 5 --essai
-    cargo run -p scene3d --example salon -- 5 --captures
-    cargo run -p scene3d --example salon -- 5 --mesures
-    cargo run -p interface --example galerie
-
-Les [52 tests média et serveur et la procédure à deux](essais-astra.md) complètent ce bilan. Docker Compose validé avec secret factice, moteur Docker indisponible. Reprendre par les écarts visuels, le profilage et les essais Linux, Windows et NAS. Attendre la décision d’Alexis avant la phase 2.
+Aperçu hors ligne du client : `--apercu-salon`. Tout ce qui suit décrit l'Alpha 0.5, dont le code reste la base.
 
 # État du projet
 
@@ -111,7 +76,7 @@ Mis à jour le 28 décembre 2026. L'historique des sessions précédentes est da
   - Le limiteur de sortie baisse tout le mélange quand un son dépasse.
 - **Pas encore disponible** dans l'application : voir la liste des écarts V6.
 
-- **Suite demandée par Alexis le 27 décembre 2026**, en vue d'ouvrir le logiciel au monde : audit de sécurité, audit de performances, audit des fuites de mémoire et des bugs, puis plus d'animations. Consignes : [PROMPT-PASSATION-ASTRA-6.3.md](../PROMPT-PASSATION-ASTRA-6.3.md).
+- **Suite demandée par Alexis le 27 décembre 2026**, en vue d'ouvrir le logiciel au monde : audit de sécurité, audit de performances, audit des fuites de mémoire et des bugs, puis plus d'animations.
 - **Paquets de `essais/`** : NAS `c6edd04`, applications `b46c547`, à installer ensemble. Pas encore essayés par Alexis.
 
 ## L'application
