@@ -7,7 +7,7 @@ Priorités : **P1** avec la première version utilisable (porte 2), **P2** en ph
 ## Règles communes des menus
 
 - Fond `pop`, plus clair que le contenu en sombre. Rayon 12 px, marge intérieure 6 px, lignes de 34 px, rayon de ligne 7 px.
-- Ligne survolée ou sélectionnée au clavier : couleur d'accent, texte `#2B1025`. Une ligne dont le sous-menu est ouvert passe en `b4` : une seule ligne en accent à l'écran.
+- Ligne survolée ou sélectionnée au clavier : couleur d'accent, texte `#2A0F22`. Une ligne dont le sous-menu est ouvert passe en `b4` : une seule ligne en accent à l'écran.
 - Icône à gauche, raccourci ou case à droite, chevron pour un sous-menu. Action destructrice en rouge, toujours en dernier, après un filet.
 - Un menu s'ouvre à la position du curseur. S'il dépasse de la fenêtre, il se retourne, il ne se coupe pas.
 - Un seul menu ouvert à la fois. Sous-menu ouvert après 120 ms de survol, avec un triangle de tolérance pour y aller en diagonale.
@@ -25,7 +25,7 @@ Priorités : **P1** avec la première version utilisable (porte 2), **P2** en ph
 | 47 | Dossier de serveurs | glisser un serveur sur un autre | nom, couleur, ouvrir, défaire | P3 |
 | 38 | Inviter | menu du serveur | invitation directe ou lien, expiration et nombre d'utilisations | P1 |
 | 39 | Membres et rôles | réglages du serveur | trois rôles, exclure, bannir, donner la propriété | P1 |
-| 40 | Créer un salon | menu du serveur | discussion ou vocal, décor, salon privé, nombre de places | P1 |
+| 40 | Créer un salon | menu du serveur | discussion ou vocal, pièce, salon privé, nombre de places | P1 |
 
 Salons et serveurs se réordonnent par glisser-déposer. Les catégories se replient, et l'état est retenu par personne. Un salon replié reste visible s'il a des non-lus.
 
@@ -76,6 +76,8 @@ Le volume par personne et les notes sont enregistrés. La note reste sur le serv
 |---|---|---|---|---|
 | 29 | Menu du micro | clic droit sur le micro | appareil, casque ou enceintes, réduction de bruit, sans quitter l'appel | P1 |
 | 31 | Vue Grille | bouton Grille | partage en grand, tuiles dessous, image dans l'image, spectateurs | P1 |
+| 55 | Gestes | bouton main de la barre d'appel, ou `G` | dix gestes, chiffres 1 à 0, clic pour lancer, le menu reste ouvert avec Maj | P1 |
+| 53 | Décor du salon | menu du salon vocal | cinq pièces, tout le monde change ensemble, réservé aux administrateurs | P1 |
 | 32 | Qualité de connexion | clic sur la latence | courbe sur 60 s, pertes, débit, trajet direct ou relayé | P2 |
 
 Même menu sur l'icône casque, avec les sorties. Double-clic sur une tuile : plein écran.

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>OndCord, les pièces en direct</title>
+<meta name="claude:search" content="Démo jouable du vocal d'OndCord : des bonshommes 3D animés discutent dans cinq pièces (salon, campement, toit, station spatiale, lagon). On change de pièce, on lance des gestes et des sons, on coupe les micros et on habille chaque bonhomme. Interface sombre prune et rose, avec un mode jour.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wdth,wght@75..100,400..800&family=Figtree:wght@400;500;600;700&display=swap">
+<style>
+:root{--b0:#140A15;--b1:#1B0E1C;--b2:#241225;--b3:#381E37;--b4:#502C4D;--t:#FFF1F6;--s:#DCC2D1;--a:#FF9ECB;--ta:#2A0F22;--v:#F0C83F;color-scheme:dark}
+body.jour{--b0:#FFD9EA;--b1:#FFF6FA;--b2:#fff;--b3:#FFE1EE;--b4:#FFC4DE;--t:#2A0F22;--s:#6B4460;--a:#FF7DB8;color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--b0);color:var(--t);font:500 15px/1.4 Figtree,system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit;border:0;cursor:pointer;background:var(--b3);border-radius:12px;min-height:44px;padding:0 14px}
+button:focus-visible,input:focus-visible{outline:3px solid var(--v);outline-offset:2px}
+button[aria-pressed=true],button[aria-selected=true]{background:var(--a);color:var(--ta);font-weight:700}
+h1,h2{font-family:"Bricolage Grotesque",Figtree,sans-serif;font-stretch:78%;font-weight:750;margin:0;line-height:1.1}h2{font-size:19px;margin:18px 0 10px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+#app{display:grid;grid-template-rows:auto auto 1fr;min-height:100dvh}
+header{display:flex;align-items:center;gap:12px;padding:8px 14px;background:var(--b1)}h1{font-size:23px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}header small{font:500 13px Figtree;color:var(--s)}
+#scene{position:sticky;top:0;z-index:2;height:min(56vh,86vw);background:#2b1540;overflow:hidden;touch-action:manipulation}
+#scene canvas{width:100%;height:100%;display:block}#att{position:absolute;inset:0;display:grid;place-items:center;font-weight:600;color:#fff}
+.nt{position:absolute;left:0;top:0;padding:2px 8px;min-height:0;border-radius:8px;background:#1B0E1C;color:#fff;font:600 13px/18px Figtree;white-space:nowrap;box-shadow:0 0 0 2px #fff;will-change:transform}
+.nt.k{background:#F0C83F;color:#2A0F22;box-shadow:0 0 0 2px #2A0F22}.nt.sel{box-shadow:0 0 0 3px #FF9ECB}.nt.off{opacity:.75}
+#pan{background:var(--b2);padding:0 14px 28px}
+nav{display:flex;gap:6px;padding:12px 0 4px}nav button{flex:1 1 auto;padding:0 6px;font-weight:600;font-size:14px}@media(max-width:600px){.nt{font-size:12px;padding:1px 6px;line-height:16px}}
+@media(min-width:900px){#app{grid-template:auto 1fr/minmax(0,1fr) 400px;height:100dvh}header{grid-column:1/3}#scene{position:relative;height:auto}#pan{overflow-y:auto}}
+</style>
+<div id="app"><header><h1 id="ti">Le salon</h1><small id="ips"></small><button id="jn" aria-pressed="false">Jour</button></header>
+<div id="scene"><canvas id="c" aria-label="La pièce et ses bonshommes animés"></canvas><div id="att">Les bonshommes arrivent…</div><div id="noms"></div></div>
+<div id="pan"><nav role="tablist" id="ong"></nav>
+<style>
+.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}.g button{padding:6px;line-height:1.2}
+.r{display:flex;flex-wrap:wrap;gap:8px}.n{color:var(--s);font-size:14px;margin:8px 0}
+.pad{color:#2A0F22!important;font-weight:700;box-shadow:inset 0 -3px #0003}.pad:active{transform:translateY(2px)}
+#pt{display:grid;grid-template-columns:150px 1fr;gap:14px;align-items:center;margin-top:8px}#av{width:150px;height:170px;border-radius:16px;touch-action:pan-y}
+.co{width:44px;padding:0;border-radius:50%;box-shadow:inset 0 0 0 2px #0003}.co[aria-pressed=true]{outline:3px solid var(--t);outline-offset:2px}
+section[hidden]{display:none}#rec{font:13px/1.4 ui-monospace,monospace;background:var(--b1);padding:10px;border-radius:12px;overflow-wrap:anywhere}
+</style>
+<section id="s0"><h2>Qui est là</h2><div class="r" id="gens"></div><p class="n" id="aide"></p><h2>Gestes</h2><div class="g" id="gestes"></div><h2>État</h2><div class="r" id="etats"></div><h2>Conversation</h2><div class="r"><button id="auto" aria-pressed="true">Ils discutent tout seuls</button><button id="dire">Faire parler</button><button id="mic" hidden>Mon micro</button><button id="calme" aria-pressed="false">Animations réduites</button></div></section>
+<section id="s1" hidden><h2>Chaque son fait réagir la pièce</h2><div class="g" id="sons"></div></section>
+<section id="s2" hidden><h2>Changer de pièce</h2><div class="r" id="pieces"></div><p class="n">Toute la bande déménage en même temps. Le bouton en haut passe du jour à la nuit.</p></section>
+<section id="s3" hidden><div id="pt"><canvas id="av" width="300" height="340"></canvas><div><h2 id="qui" style="margin-top:0"></h2><p class="n">Glisse sur l'image pour le tourner. Il change aussi dans la pièce.</p><button id="alea">Au hasard</button></div></div><div id="opt"></div><h2>Recette</h2><div id="rec"></div></section>
+</div></div>
+<script src="three.min.js"></script><script src="ondavatar.js"></script><script src="ondvie.js"></script><script src="ondpieces.js"></script><script src="gens.js"></script>
+<script>{
+const $=i=>document.getElementById(i),O=ONDAVATAR,noms={salon:'Le salon',campement:'Le campement',toit:'Le toit',station:'La station',lagon:'Le lagon'};
+let lu={};try{lu=JSON.parse(localStorage.getItem('ondcord-demo')||'{}')}catch{}
+const G=Object.fromEntries(Object.entries(GENS).map(([n,r])=>[n,{...r,...(lu.g?.[n]||{})}]));
+let sel='Alexis',nuit=lu.nuit??true,piece=noms[lu.piece]?lu.piece:'salon',auto=true,calme=matchMedia('(prefers-reduced-motion:reduce)').matches,onglet=0,ech=1;
+const garde=()=>{try{localStorage.setItem('ondcord-demo',JSON.stringify({g:G,nuit,piece}))}catch{}};
+const S=ONDPIECES.scene({piece,nuit,t0:4});for(const n of['Zélie','Alexis','Nono','Baptou','Kiwi','Marlo'])S.entre(n,G[n]);
+const c=$('c'),x=c.getContext('2d'),B=(t,f,o={})=>{const b=document.createElement('button');b.textContent=t;b.onclick=f;for(const k in o)k==='style'?b.style.cssText=o[k]:b.setAttribute(k,o[k]);return b};
+const voix={};let forcer=0,force='';
+/* parole simulée : syllabes, pauses, tours de parole */
+let tour={qui:'Zélie',fin:2.5},T0=0;
+function parole(t,dt){const L=[...S.gens.keys()].filter(n=>{const e=S.gens.get(n).etat;return !e.muet&&!e.sourd&&!e.absent});
+ if(auto&&t>tour.fin){const a=L.filter(n=>n!==tour.qui);tour=Math.random()<.22?{qui:null,fin:t+1.2+Math.random()*1.6}:{qui:a[Math.random()*a.length|0],fin:t+1.6+Math.random()*3.2,duo:Math.random()<.18?a[Math.random()*a.length|0]:null}}
+ for(const n of S.gens.keys()){const ok=L.includes(n)&&((auto&&(n===tour.qui||n===tour.duo))||(n===force&&t<forcer)),ph=n.length*1.7;let v=ok?Math.max(0,.52+.38*Math.sin(t*11+ph)*Math.sin(t*4.3+ph)+.18*Math.sin(t*23))*(Math.sin(t*1.9+ph)>-.86?1:0):0;if(n===sel&&vol!==null)v=vol();S.etat(n,{parle:v})}}
+let vol=null;
+/* boucle */
+let av=null,rot=.2,der=0,cpt=0,som=0,quand=0;
+function image(ms){requestAnimationFrame(image);const r=c.getBoundingClientRect();if(!r.width)return;if(calme&&ms-der<110)return;let dt=Math.min(.05,(ms-der)/1000||.016);som+=ms-der;cpt++;der=ms;T0+=dt;
+ if(som>1500){const i=cpt*1000/som;$('ips').textContent=Math.round(i)+' images/s';if(!calme){if(i<38&&ech>.5)ech*=.82;else if(i>57&&ech<1)ech=Math.min(1,ech*1.12)}som=cpt=0}
+ const d=Math.min(devicePixelRatio||1,2)*ech,k=Math.min(1,1700/(r.width*d)),w=Math.round(r.width*d*k),h=Math.round(r.height*d*k);if(c.width!==w||c.height!==h){c.width=w;c.height=h}
+ parole(T0,dt);S.avance(dt,{seul:!calme});S.dessine(x,w,h);etiq(r);
+ if(onglet===3&&av){const a=$('av'),e=S.gens.get(sel);av.draw(a.getContext('2d'),a.width,a.height,{t:T0,talk:e?.vol||0,rot:rot+(calme?0:Math.sin(T0*.6)*.12)})}
+ if($('att')){$('att').remove()}}
+const E=new Map();function etiq(r){const vus=new Set;for(const q of S.noms()){vus.add(q.nom);let b=E.get(q.nom);if(!b){b=B(q.nom,()=>choisir(q.nom),{class:'nt'});E.set(q.nom,b);$('noms').append(b);b.l=0}if(!b.l)b.l=b.offsetWidth;const e=q.etat,m=q.nom+(e.absent?', absent':e.sourd?', casque coupé':e.muet?', muet':'');if(b.m!==m){b.textContent=b.m=m;b.l=b.offsetWidth}
+ b.className='nt'+(q.parle&&!e.muet&&!e.sourd&&!e.absent?' k':'')+(q.nom===sel?' sel':'')+(e.muet||e.sourd||e.absent?' off':'');b.style.transform=`translate(${Math.max(4,Math.min(r.width-b.l-4,q.x*r.width-b.l/2))}px,${Math.max(6,q.y*r.height-12)}px)`}
+ for(const[n,b]of E)if(!vus.has(n)){b.remove();E.delete(n)}}
+/* panneau */
+const ONG=['Vocal','Sons','Pièces','Bonhomme'];function onglets(){$('ong').replaceChildren(...ONG.map((t,i)=>B(t,()=>{onglet=i;onglets();if(i===3)creer()},{role:'tab','aria-selected':i===onglet})));ONG.forEach((_,i)=>$('s'+i).hidden=i!==onglet)}
+function choisir(n){sel=n;gens();etats();if(onglet===3)creer()}
+function gens(){$('gens').replaceChildren(...Object.keys(G).map(n=>{const la=S.gens.has(n);return B(la?n:'+ '+n,()=>{if(la)return choisir(n);if(S.gens.size>=10)return;S.entre(n,G[n]);for(const k of S.gens.keys())if(k!==n&&Math.random()<.6)setTimeout(()=>S.joue(k,'salut'),500+Math.random()*700);choisir(n)},{'aria-pressed':n===sel&&la})}));if(S.gens.has(sel)&&S.gens.size>1)$('gens').append(B('Faire partir '+sel,()=>{S.sort(sel);setTimeout(()=>choisir([...S.gens.keys()][0]),700)}));$('aide').textContent=S.gens.size+' sur 10. Les gestes et les états s’appliquent à '+sel+'.'}
+const GE={salut:'Coucou',rire:'Rire',danse:'Danser',sursaut:'Sursaut',applaudir:'Applaudir',saut:'Sauter',coeur:'Cœur',gg:'GG',facepalm:'La honte',etirement:"S'étirer"};
+$('gestes').append(...Object.entries(GE).map(([g,t])=>B(t,()=>S.joue(sel,g))),B('Tous dansent',()=>S.joue('tous','danse')));
+const ET={muet:'Micro coupé',sourd:'Casque coupé',ecrit:'Écrit',partage:"Partage l'écran",absent:'Absent'};
+function etats(){const e=S.gens.get(sel)?.etat||{};$('etats').replaceChildren(...Object.entries(ET).map(([k,t])=>B(t,()=>{const v=!e[k];S.etat(sel,{muet:false,sourd:false,ecrit:false,partage:false,absent:false,[k]:v});etats()},{'aria-pressed':!!e[k]})))}
+$('auto').onclick=()=>{auto=!auto;$('auto').setAttribute('aria-pressed',auto)};$('dire').onclick=()=>{force=sel;forcer=T0+3};$('calme').setAttribute('aria-pressed',calme);$('calme').onclick=()=>{calme=!calme;$('calme').setAttribute('aria-pressed',calme)};
+/* vrai micro : seulement quand la page est ouverte depuis le disque ou en local */
+if(/^file:$/.test(location.protocol)||/^(localhost|127\.0\.0\.1)$/.test(location.hostname)){$('mic').hidden=false;$('mic').onclick=async()=>{if(vol){vol=null;$('mic').setAttribute('aria-pressed',false);return}try{const f=await navigator.mediaDevices.getUserMedia({audio:true}),a=ctx(),n=a.createAnalyser(),b=new Float32Array(1024);a.createMediaStreamSource(f).connect(n);vol=()=>{n.getFloatTimeDomainData(b);let s=0;for(const q of b)s+=q*q;return Math.min(1,Math.max(0,Math.sqrt(s/1024)*7-.06))};$('mic').setAttribute('aria-pressed',true)}catch{$('mic').textContent='Micro refusé'}}}
+/* sons synthétisés */
+let AC;const ctx=()=>{AC||=new(window.AudioContext||webkitAudioContext)();AC.resume();return AC};
+const note=(f,q,d,ty='triangle',g=.16,f2)=>{const a=ctx(),o=a.createOscillator(),v=a.createGain(),t=a.currentTime+q;o.type=ty;o.frequency.setValueAtTime(f,t);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+d);v.gain.setValueAtTime(g,t);v.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(v).connect(a.destination);o.start(t);o.stop(t+d)};
+const bruit=(q,d,g=.2,f=1800)=>{const a=ctx(),n=a.sampleRate*d|0,b=a.createBuffer(1,n,a.sampleRate),k=b.getChannelData(0);for(let i=0;i<n;i++)k[i]=(Math.random()*2-1)*(1-i/n);const s=a.createBufferSource(),v=a.createGain(),l=a.createBiquadFilter();s.buffer=b;l.frequency.value=f;v.gain.value=g;s.connect(l).connect(v).connect(a.destination);s.start(a.currentTime+q)};
+const SO=[['Klaxon','#FF8F2E',()=>{note(370,0,.5,'sawtooth',.12);note(466,0,.5,'sawtooth',.12)},'sursaut'],['Générique','#FF82BD',()=>{for(let i=0;i<16;i++){note([262,330,392,523][i%4]*(i>7?1.122:1),i*.24,.22);if(i%2===0)note(65,i*.24,.18,'sine',.3)}},'danse'],['Bravo','#F0C83F',()=>{for(let i=0;i<34;i++)bruit(Math.random()*1.7,.06,.22,3200)},'applaudir'],['Ba dum','#A57BFF',()=>{note(160,0,.14,'sine',.4,70);note(120,.2,.16,'sine',.4,60);bruit(.42,.5,.2,8000)},'rire'],['Victoire','#25C4C1',()=>[523,659,784,1047].forEach((f,i)=>note(f,i*.12,i>2?.6:.14,'square',.08)),'gg'],['Fail','#55B4FF',()=>[392,370,349,311].forEach((f,i)=>note(f,i*.3,i>2?.9:.28,'sawtooth',.09,f*.93)),'facepalm'],['Bisou','#FF82BD',()=>note(500,0,.18,'sine',.3,1500),'coeur'],['Boing','#25C4C1',()=>note(140,0,.45,'sine',.35,620),'saut'],['Berceuse','#A57BFF',()=>[330,392,330,262].forEach((f,i)=>note(f,i*.4,.5,'sine',.14)),'etirement']];
+$('sons').append(...SO.map(([t,k,f,g])=>B(t,()=>{f();S.joue('tous',g)},{class:'pad',style:'background:'+k})));
+function pieces(){$('ti').textContent=noms[piece];$('jn').textContent=nuit?'Passer au jour':'Passer à la nuit';document.body.classList.toggle('jour',!nuit);$('pieces').replaceChildren(...Object.entries(noms).map(([p,t])=>B(t,()=>{piece=p;S.piece_(p,nuit);S.joue('tous','arrive');pieces();garde()},{'aria-pressed':p===piece})))}
+$('jn').onclick=()=>{nuit=!nuit;S.piece_(piece,nuit);pieces();garde()};
+/* créateur */
+const CL=[['c1','Couleur principale'],['c2','Ventre et museau'],['c3','Détails']];
+function appliquer(d){G[sel]={...G[sel],...d};if(d.style){delete G[sel].sig}S.change(sel,G[sel]);creer();garde()}
+function creer(){av?.free();av=O.avatar(G[sel]);const r=O.full(G[sel]);$('qui').textContent=sel;const D=$('opt'),L=[];const bloc=(t,b)=>{const h=document.createElement('h2'),d=document.createElement('div');h.textContent=t;d.className='r';d.append(...b);L.push(h,d)};
+ bloc('Famille',O.SLOTS.style[1].map(([i,t])=>B(t,()=>appliquer({style:i}),{'aria-pressed':r.style===i})));
+ for(const[k,t]of CL)bloc(t,O.COLORS.map(([n,h])=>B('',()=>appliquer({[k]:h}),{class:'co',style:'background:'+h,'aria-label':n,'aria-pressed':String(r[k]).toLowerCase()===h.toLowerCase()})));
+ for(const k in O.SLOTS){if(k==='style')continue;const l=k==='sig'?O.SLOTS.sig[1][r.style]:O.SLOTS[k][1];if(!l||l.length<2)continue;bloc(O.SLOTS[k][0],l.map(([i,t])=>B(t,()=>appliquer({[k]:i}),{'aria-pressed':(r[k]??'auto')===i})))}
+ D.replaceChildren(...L);$('rec').textContent=JSON.stringify(G[sel])}
+$('alea').onclick=()=>{G[sel]=O.random();S.change(sel,G[sel]);creer();garde()};
+$('av').onpointermove=e=>{if(e.buttons)rot+=e.movementX*.012};
+onglets();gens();etats();pieces();window.DEMO={S,G};requestAnimationFrame(t=>{der=t;image(t)});
+}</script></body></html>
