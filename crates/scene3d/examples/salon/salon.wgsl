@@ -30,4 +30,3 @@ struct Sortie {
  if v.mat==5 {c*=.91+.1*sin(92.*p.y+2.*sin(p.x*45.));}
  return vec4f(c,1);
 }
-
