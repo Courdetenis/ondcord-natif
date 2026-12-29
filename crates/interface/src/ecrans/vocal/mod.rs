@@ -134,6 +134,7 @@ impl Vocal {
                     id: p.id,
                     nom: etat.nom(p.id),
                     bonhomme: etat.utilisateur(p.id)?.bonhomme,
+                    recette: crate::exemple::recette(etat, p.id),
                     micro_coupe: p.micro_coupe,
                     sourdine: p.sourdine,
                     enceinte: p.enceintes,

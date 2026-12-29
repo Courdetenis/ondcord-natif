@@ -60,3 +60,15 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 - Limiter le transfert BGRA à une image en cours et 30 images/s. La présentation GPU directe reste à réaliser.
 - Conserver la couleur du compte, répartir provisoirement les silhouettes selon l’identifiant et centrer la première place.
 - Ajouter --apercu-salon pour examiner le client sans connexion ni accès au cache du compte.
+
+## Moteur V8, 29 décembre 2026
+
+- Le travail avance sur `worktree-agent-a1097bb9f582ed1a5`, puis rejoint `v8`. Les commits portent le nom et l'adresse « noreply » d'Alexis, réglés dans ce dépôt seulement.
+- `Recette` vit dans `crates/protocole` : le serveur la valide, le moteur la lit. `scene3d` dépend donc de `protocole`, jamais de GPUI.
+- Trois bibliothèques gratuites et épinglées : `tiny-skia` pour les textures peintes, `glam` pour les matrices, `earcut` pour les faces découpées.
+- Les curseurs du visage vont de −3 à 3, en nombres entiers.
+- Un modèle par pièce et par personne, partagé avec la carte graphique par son numéro. Changer de tenue ne refait que la personne.
+- Une seule carte graphique ouverte pour toute l'application. L'image de la scène a la taille exacte de sa zone, jusqu'à 2560 pixels de large.
+- Les tirages au hasard ont une graine : une même pièce donne toujours les mêmes étoiles et les mêmes briques.
+- Un ancien bonhomme prend la couleur de même teinte parmi les douze. La distance directe ramenait tous les pastels au crème.
+- Un perso naît à la place suivante de la pièce. « Moi » occupe la première, au milieu du canapé.

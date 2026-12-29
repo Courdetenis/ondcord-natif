@@ -13,7 +13,7 @@ use std::{borrow::Cow, collections::BTreeSet, error::Error, sync::Arc, time::Dur
 use gpui_kit::{platform::current_platform, *};
 use protocole::{
     Accessoire as A, Bonhomme, CouleurAccessoire, CouleurCorps as C, CouleurJoues as J, Decor,
-    IdUtilisateur, Regard as R,
+    Famille, IdUtilisateur, Recette, Regard as R,
 };
 use salon::{Avatars, Personne, VueSalon};
 
@@ -38,6 +38,8 @@ fn personnes(n: usize) -> Vec<Personne> {
         id: IdUtilisateur(id),
         nom: nom.into(),
         bonhomme: Bonhomme { corps, joues, regard, accessoire, ..Bonhomme::default() },
+        // Une famille chacun : le pire cas pour la carte graphique.
+        recette: Recette::de(Famille::TOUS[id as usize]),
         micro_coupe: nom == "Kiwi",
         sourdine: false,
         enceinte: nom == "Baptou",
@@ -295,11 +297,11 @@ fn ouvrir(o: Options) {
         let taille = size(px(o.taille.0), px(o.taille.1));
         let reglages = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, taille, cx))),
-            // Une mesure ne prend pas le clavier à qui travaille.
-            focus: o.mesure.is_none(),
+            // Une mesure ne prend pas le clavier à qui travaille, sauf pour la scène à 60 images.
+            focus: o.mesure.is_none() || o.anime,
             ..Default::default()
         };
-        let interactif = o.mesure.is_none();
+        let interactif = o.mesure.is_none() || o.anime;
         let ouverture = cx.open_window(reglages, move |fenetre, cx| {
             let vue = cx.new(|cx| VueSalon::new(o.decor, o.nuit, cx));
             let exemple = cx.new(|cx| {
@@ -331,9 +333,12 @@ fn mesurer(vue: Entity<VueSalon>, n: usize, secondes: u64, cx: &mut App) {
         println!("prêt en {} ms", depart.elapsed().as_millis());
         // La fenêtre finit de s'installer (premiers redimensionnements).
         attendre(2000).await;
+        let images = cx.update(|cx| vue.read(cx).images());
         let avant = cx.update(|cx| vue.read(cx).rendus());
         attendre(secondes * 1000).await;
         let apres = cx.update(|cx| vue.read(cx).rendus());
+        let images = cx.update(|cx| vue.read(cx).images()) - images;
+        println!("{:.1} images par seconde", images as f64 / secondes as f64);
         println!(
             "{n} bonshommes : {avant} rendus à l'installation puis {} en {secondes} s au repos, \
              {:.0} Mio résidents dont {:.0} anonymes",

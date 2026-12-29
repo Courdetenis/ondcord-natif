@@ -122,6 +122,14 @@ impl Scene {
         self.particules = Particules::new(1100);
         self.pose();
     }
+    pub fn presents(&self) -> Vec<i64> {
+        self.gens.iter().filter(|a| a.sortie.is_none()).map(|a| a.id).collect()
+    }
+    /// Tous les modèles, pour libérer la carte graphique quand la scène disparaît.
+    pub fn modeles(&self) -> Vec<u64> {
+        let gens = self.gens.iter().map(|a| a.v.m.id);
+        gens.chain([self.decor.id]).chain(self.jetes.iter().copied()).collect()
+    }
     /// Modèles que le rendu peut oublier.
     pub fn jetes(&mut self) -> Vec<u64> {
         std::mem::take(&mut self.jetes)

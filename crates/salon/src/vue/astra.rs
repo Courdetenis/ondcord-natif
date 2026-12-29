@@ -1,20 +1,79 @@
-use super::{Etiquette, VueSalon, dessiner_etiquette};
-use gpui_kit::*;
-use image::{Frame, RgbaImage};
-use protocole::{CouleurCorps, Decor};
+//! La scène 3D dans GPUI : une image à la fois, préparée hors du fil d'affichage.
 use std::{
+    cell::Cell,
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use gpui_kit::*;
+use image::{Frame, RgbaImage};
+use protocole::Recette;
+use scene3d::{
+    pieces::Piece,
+    vie::Etat,
+    vivante::{Nom, Scene},
+};
+
+use super::{Etiquette, VueSalon, ZONE, dessiner_etiquette};
+use crate::moteur;
+
+/// Fenêtre active, puis visible sans le focus.
+const ACTIVE: Duration = Duration::from_micros(16_667);
+const VISIBLE: Duration = Duration::from_micros(33_333);
+/// Un écran à 60 images par seconde ne tombe jamais pile : on accepte un peu d'avance.
+const AVANCE: Duration = Duration::from_millis(3);
+/// Au-delà, l'écran agrandit : la copie vers l'affichage coûterait plus que le rendu.
+const LARGEUR_MAX: f32 = 2560.;
+
+/// Scène vivante, passée d'une tâche à l'autre.
+struct Vivante {
+    scene: Scene,
+    dernier: Option<Instant>,
+}
+impl Drop for Vivante {
+    fn drop(&mut self) {
+        moteur::oublie(self.scene.modeles());
+    }
+}
+struct Voulu {
+    piece: Piece,
+    nuit: bool,
+    gens: Vec<(i64, Recette, Etat)>,
+}
+impl Vivante {
+    fn accorde(&mut self, v: &Voulu) {
+        let s = &mut self.scene;
+        s.change_piece(v.piece, v.nuit);
+        for id in s.presents() {
+            if !v.gens.iter().any(|(i, ..)| *i == id) {
+                s.sort(id);
+            }
+        }
+        // Les gens déjà là quand on ouvre la vue n'arrivent pas en sautant.
+        let anime = self.dernier.is_some();
+        for (id, recette, etat) in &v.gens {
+            s.entre(*id, *recette, anime);
+            s.change(*id, *recette);
+            s.etat(*id, *etat);
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Astra {
-    moteur: Option<scene3d::Rendu>,
+    vivante: Option<Vivante>,
     image: Option<Arc<RenderImage>>,
+    noms: Rc<[Nom]>,
+    pub(super) images: u64,
     travail: Option<Task<()>>,
+    /// Attente avant l'image suivante, fenêtre sans le focus.
+    reveil: Option<Task<()>>,
     debut: Option<Instant>,
     revision: u64,
-    affichee: Option<u64>,
+    affichee: Option<(u64, [u32; 2])>,
+    /// Taille de la zone, mesurée pendant la mise en page.
+    zone: Rc<Cell<Size<Pixels>>>,
     pub(super) repli: bool,
 }
 
@@ -32,80 +91,99 @@ impl Astra {
     }
 }
 
-fn couleur(c: CouleurCorps) -> u32 {
-    match c {
-        CouleurCorps::Corail => 0xFFA19C,
-        CouleurCorps::Ciel => 0x8FD3FF,
-        CouleurCorps::Soleil => 0xFFDD7E,
-        CouleurCorps::Menthe => 0xA5EBCB,
-        CouleurCorps::Bonbon => 0xFFB6D6,
-        CouleurCorps::Creme => 0xFFF0D6,
-        CouleurCorps::Pomme => 0xCDEB9B,
-        CouleurCorps::Lavande => 0xC9B0FF,
-    }
-}
-
 impl VueSalon {
-    // L'ordre réseau peut changer entre deux mesures. La première place reste au centre.
-    pub(super) fn places_astra(&self) -> Vec<&super::Present> {
-        let mut presents: Vec<_> = self.presents.iter().collect();
-        presents.sort_by_key(|p| p.place);
-        let mut places: Vec<_> = (0..presents.len()).collect();
-        let centre = presents.len() / 2;
-        places.sort_by_key(|i| (i.abs_diff(centre), *i < centre));
-        let mut plan: Vec<_> = places.into_iter().zip(presents).collect();
-        plan.sort_by_key(|(i, _)| *i);
-        plan.into_iter().map(|(_, p)| p).collect()
+    fn voulu(&self) -> Voulu {
+        let gens = self
+            .presents
+            .iter()
+            .map(|p| {
+                let etat = Etat {
+                    parle: p.niveau.into(),
+                    muet: p.personne.micro_coupe,
+                    sourd: p.personne.sourdine,
+                    ..Etat::default()
+                };
+                (p.personne.id.0, p.personne.recette, etat)
+            })
+            .collect();
+        // Les quatre autres pièces arrivent avec l'étape 2.
+        Voulu { piece: Piece::Salon, nuit: self.nuit, gens }
     }
 
-    fn preparer_astra(&mut self, cx: &mut Context<Self>) {
+    fn preparer_astra(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let zone = self.astra.zone.get();
+        let (l, h) = (f32::from(zone.width), f32::from(zone.height));
+        if self.astra.en_cours() || l < 1. || h < 1. {
+            return;
+        }
+        let echelle = window.scale_factor().min(LARGEUR_MAX / l);
+        let taille = [l, h].map(|v| ((v * echelle).round() as u32).max(1));
         let revision = self.astra.revision;
-        if self.astra.en_cours() || (!self.anime && self.astra.affichee == Some(revision)) {
+        if !self.anime && self.astra.affichee == Some((revision, taille)) {
             return;
         }
         let maintenant = Instant::now();
-        let origine = *self.astra.debut.get_or_insert(maintenant);
-        let t = maintenant.duration_since(origine).as_secs_f32();
-        let nuit = self.nuit;
-        let campement = self.decor == Decor::Campement;
-        let personnes: Vec<_> = self
-            .places_astra()
-            .into_iter()
-            .map(|p| {
-                let b = p.personne.bonhomme;
-                let voix = if p.personne.micro_coupe || !b.bouche_animee { 0. } else { p.niveau };
-                (p.personne.id.0, voix, couleur(b.corps))
-            })
-            .collect();
-        let moteur = self.astra.moteur.take();
+        if let Some(debut) = self.astra.debut {
+            let active = window.is_window_active();
+            let pas = if active { ACTIVE } else { VISIBLE };
+            let reste = pas.saturating_sub(maintenant.duration_since(debut));
+            if reste > AVANCE {
+                if active {
+                    window.request_animation_frame();
+                } else if self.astra.reveil.is_none() {
+                    self.astra.reveil = Some(cx.spawn(async move |vue, cx| {
+                        cx.background_executor().timer(reste).await;
+                        let _ = vue.update(cx, |vue, cx| {
+                            vue.astra.reveil = None;
+                            cx.notify();
+                        });
+                    }));
+                }
+                return;
+            }
+        }
+        self.astra.debut = Some(maintenant);
+        let voulu = self.voulu();
+        let anime = self.anime;
+        let vivante = self.astra.vivante.take();
         let travail = cx.background_executor().spawn(async move {
-            let mut rendu = match moteur {
-                Some(r) => r,
-                None => scene3d::Rendu::new()?,
+            let mut v = vivante.unwrap_or_else(|| Vivante {
+                scene: Scene::new(voulu.piece, voulu.nuit),
+                dernier: None,
+            });
+            v.accorde(&voulu);
+            let maintenant = Instant::now();
+            // Après une pause, la scène reprend où elle en était. Animations coupées : elle est
+            // juste posée, chacun à sa place.
+            let dt = match v.dernier {
+                Some(d) if anime => maintenant.duration_since(d).as_secs_f64().min(0.1),
+                _ => 1.,
             };
-            let bgra = rendu.image(t, &personnes, nuit, campement)?;
-            let pixels =
-                RgbaImage::from_raw(1280, 600, bgra).ok_or("Dimensions du salon invalides")?;
-            Ok::<_, String>((rendu, Arc::new(RenderImage::new(vec![Frame::new(pixels)]))))
+            v.dernier = Some(maintenant);
+            v.scene.avance(dt);
+            v.scene.cadre(f64::from(taille[0]) / f64::from(taille[1]));
+            moteur::oublie(v.scene.jetes());
+            let bgra = moteur::avec(|r| r.image(&v.scene.vue(), taille))?;
+            let pixels = RgbaImage::from_raw(taille[0], taille[1], bgra)
+                .ok_or("Dimensions du salon invalides")?;
+            let noms: Vec<_> = v.scene.noms();
+            Ok::<_, String>((v, Arc::new(RenderImage::new(vec![Frame::new(pixels)])), noms))
         });
         self.astra.travail = Some(cx.spawn(async move |vue, cx| {
             let resultat = travail.await;
-            // Une seule lecture GPU en vol. Le prochain rendu dépend de la visibilité de la vue.
-            let attente = Duration::from_secs_f64(1. / 30.).saturating_sub(maintenant.elapsed());
-            if !attente.is_zero() {
-                cx.background_executor().timer(attente).await;
-            }
             let _ = vue.update(cx, |vue, cx| {
                 vue.astra.travail = None;
                 match resultat {
-                    Ok((moteur, image)) => {
-                        vue.astra.moteur = Some(moteur);
+                    Ok((vivante, image, noms)) => {
                         vue.astra.liberer(cx);
+                        vue.astra.vivante = Some(vivante);
                         vue.astra.image = Some(image);
-                        vue.astra.affichee = Some(revision);
+                        vue.astra.images += 1;
+                        vue.astra.noms = noms.into();
+                        vue.astra.affichee = Some((revision, taille));
                     }
                     Err(erreur) => {
-                        eprintln!("Salon Astra indisponible, affichage de secours : {erreur}");
+                        eprintln!("Salon 3D indisponible, affichage de secours : {erreur}");
                         vue.astra.repli = true;
                         vue.astra.liberer(cx);
                         vue.charger(cx);
@@ -118,71 +196,46 @@ impl VueSalon {
 
     pub(super) fn astra(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if window.is_visible() {
-            self.preparer_astra(cx);
+            self.preparer_astra(window, cx);
         }
         let image = self.astra.image.clone();
-        let noms: Vec<_> =
-            self.places_astra().into_iter().map(|p| (p.personne.clone(), p.voix.parle)).collect();
-        let fond = if self.nuit { 0x39203f } else { 0xffe6d9 };
+        let noms = self.astra.noms.clone();
+        let gens: Vec<_> =
+            self.presents.iter().map(|p| (p.personne.clone(), p.voix.parle)).collect();
+        let zone = self.astra.zone.clone();
+        let vue = cx.entity().downgrade();
+        let fond = if self.nuit { 0x4a2456 } else { 0xffb7d2 };
         div()
             .size_full()
             .overflow_hidden()
             .bg(rgb(fond))
-            .child(container_query(move |taille, _, _| {
-                let largeur = f32::from(taille.width);
-                let hauteur = f32::from(taille.height);
-                // Recadrer les côtés sur les petits écrans sans couper les places occupées.
-                let marge = noms
-                    .iter()
-                    .enumerate()
-                    .map(|(i, _)| {
-                        let (x, _) = scene3d::position(i, noms.len());
-                        (x - 640.).abs() + 72.
-                    })
-                    .fold(320., f32::max);
-                let echelle = (largeur / 1280.)
-                    .max(hauteur / 600.)
-                    .min(largeur / (2. * marge))
-                    .min(hauteur / 420.);
-                let gauche = (largeur - 1280. * echelle) / 2.;
-                let haut = (hauteur - 600. * echelle) / 2.;
+            .child(container_query(move |taille, _, cx| {
+                if zone.replace(taille) != taille {
+                    let _ = vue.update(cx, |_, cx| cx.notify());
+                }
+                let (l, h) = (f32::from(taille.width), f32::from(taille.height));
                 let mut scene = div().relative().size_full().overflow_hidden();
                 if let Some(image) = &image {
-                    scene = scene.child(
-                        img(image.clone())
-                            .absolute()
-                            .left(px(gauche))
-                            .top(px(haut))
-                            .w(px(1280. * echelle))
-                            .h(px(600. * echelle))
-                            .object_fit(ObjectFit::Fill),
-                    );
+                    let image = img(image.clone()).absolute().size_full();
+                    scene = scene.child(image.object_fit(ObjectFit::Fill));
                 }
-                let espacement = if noms.len() == 5 { 145. } else { 114. } * echelle;
-                let alterner = noms.len() > 1 && espacement < 102.;
-                let limite = if noms.len() < 2 {
-                    super::ZONE
-                } else {
-                    (espacement * if alterner { 2. } else { 1. } - 10.).clamp(64., super::ZONE)
-                };
-                for (i, (p, parle)) in noms.iter().enumerate() {
-                    let (x, y) = scene3d::position(i, noms.len());
-                    scene = scene.child(dessiner_etiquette(
-                        Etiquette {
-                            x: gauche + x * echelle,
-                            y: haut + y * echelle - if alterner && i % 2 == 1 { 38. } else { 0. },
-                            limite,
-                            nom: p.nom.clone(),
-                            parle: *parle,
-                            micro_coupe: p.micro_coupe,
-                            sourdine: p.sourdine,
-                            enceinte: p.enceinte,
-                        },
-                        largeur,
-                    ));
-                }
-                scene
+                scene.children(noms.iter().filter_map(|n| {
+                    let (p, parle) = gens.iter().find(|(p, _)| p.id.0 == n.id)?;
+                    let e = Etiquette {
+                        x: n.x as f32 * l,
+                        y: n.y as f32 * h + HAUTEUR,
+                        limite: ZONE,
+                        nom: p.nom.clone(),
+                        parle: *parle,
+                        micro_coupe: p.micro_coupe,
+                        sourdine: p.sourdine,
+                        enceinte: p.enceinte,
+                    };
+                    Some(dessiner_etiquette(e, l))
+                }))
             }))
             .into_any_element()
     }
 }
+/// Bas de l'étiquette, sous le point visé au-dessus de la tête.
+const HAUTEUR: f32 = 2.;

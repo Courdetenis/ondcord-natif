@@ -23,6 +23,85 @@ pub(crate) const LE_CANAPE: IdSalon = IdSalon(5);
 #[allow(dead_code, reason = "pour les scènes du campement")]
 pub(crate) const LE_CAMP: IdSalon = IdSalon(9);
 
+/// La recette d'une personne. Les amis des maquettes ont la leur, en attendant que le protocole
+/// transporte les recettes.
+pub(crate) fn recette(etat: &Etat, id: IdUtilisateur) -> Recette {
+    if etat.client.is_none()
+        && let Some(r) = ami(id)
+    {
+        return r;
+    }
+    etat.utilisateur(id).map(|u| u.bonhomme.into()).unwrap_or_default()
+}
+fn ami(id: IdUtilisateur) -> Option<Recette> {
+    Some(match id {
+        ALEXIS => Recette {
+            c1: Couleur::Orange,
+            c2: Couleur::Creme,
+            c3: Couleur::Bleu,
+            motif: Motif::Clair,
+            chapeau: Chapeau::Casquette,
+            tenue: Tenue::Rien,
+            ..Recette::de(Famille::Poils)
+        },
+        ZELIE => Recette {
+            tete: FormeTete::Large,
+            c1: Couleur::Jaune,
+            c3: Couleur::Rose,
+            nez: Nez::Moustaches,
+            bouche: Bouche::Chat,
+            oreilles: Oreilles::Pointues,
+            tenue: Tenue::Echarpe,
+            ..Recette::de(Famille::Laine)
+        },
+        NONO => Recette {
+            c1: Couleur::Bleu,
+            c2: Couleur::Ciel,
+            c3: Couleur::Jaune,
+            sig: Signature::Astre,
+            effet: Effet::Cosmos,
+            ..Recette::de(Famille::Esprit)
+        },
+        BAPTOU => Recette {
+            c3: Couleur::Orange,
+            yeux: Yeux::Ronds,
+            bouche: Bouche::Sourire,
+            chapeau: Chapeau::Audio,
+            sig: Signature::Bulles,
+            ..Recette::de(Famille::Mare)
+        },
+        KIWI => {
+            Recette { yeux: Yeux::Contents, effet: Effet::Coeurs, ..Recette::de(Famille::Bonbon) }
+        }
+        MARLO => Recette {
+            c1: Couleur::Creme,
+            c2: Couleur::Nuit,
+            c3: Couleur::Rouge,
+            yeux: Yeux::Ronds,
+            bouche: Bouche::Sourire,
+            extra: Extra::Rondes,
+            sig: Signature::Nuage,
+            ..Recette::de(Famille::Mouton)
+        },
+        INES => Recette {
+            c1: Couleur::Turquoise,
+            c3: Couleur::Rose,
+            nez: Nez::Truffe,
+            oreilles: Oreilles::Lapin,
+            tenue: Tenue::Papillon,
+            sig: Signature::Pompon,
+            ..Recette::de(Famille::Papier)
+        },
+        TIM => Recette {
+            c1: Couleur::Rouge,
+            c3: Couleur::Jaune,
+            effet: Effet::Rien,
+            ..Recette::de(Famille::Pixel)
+        },
+        _ => return None,
+    })
+}
+
 pub(crate) fn etat() -> Etat {
     use Accessoire as A;
     use CouleurCorps as C;

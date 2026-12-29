@@ -615,3 +615,115 @@ mod tests {
         assert!(serde_json::from_str::<Recette>(&texte).is_err());
     }
 }
+
+/// Un bonhomme d'avant la V8 devient un perso de laine : couleur la plus proche, même accessoire.
+impl From<crate::Bonhomme> for Recette {
+    fn from(b: crate::Bonhomme) -> Self {
+        use crate::{Accessoire as A, CouleurAccessoire as Ca, CouleurCorps as Cc, Regard};
+        let corps = match b.corps {
+            Cc::Corail => 0xFFA19C,
+            Cc::Ciel => 0x8FD3FF,
+            Cc::Soleil => 0xFFDD7E,
+            Cc::Menthe => 0xA5EBCB,
+            Cc::Bonbon => 0xFFB6D6,
+            Cc::Creme => 0xFFF0D6,
+            Cc::Pomme => 0xCDEB9B,
+            Cc::Lavande => 0xC9B0FF,
+        };
+        let c3 = b.couleur_accessoire.map(|c| match c {
+            Ca::Marine => Couleur::Bleu,
+            Ca::Brique => Couleur::Rouge,
+            Ca::Bonbon => Couleur::Rose,
+            Ca::Soleil => Couleur::Jaune,
+            Ca::Menthe => Couleur::Turquoise,
+            Ca::Ciel => Couleur::Ciel,
+            Ca::Lavande => Couleur::Violet,
+            Ca::Blanc => Couleur::Creme,
+        });
+        let base = Self::de(Famille::Laine);
+        let mut r = Self {
+            c1: Couleur::proche(corps),
+            c3: c3.unwrap_or(base.c3),
+            yeux: match b.regard {
+                Regard::Grands => Yeux::Perles,
+                Regard::Malin | Regard::Fatigue => Yeux::Blases,
+                Regard::Content => Yeux::Contents,
+            },
+            sourcils: if b.regard == Regard::Malin { Sourcils::Doux } else { Sourcils::Rien },
+            ..base
+        };
+        // Un corps crème sur un ventre crème ne se verrait pas.
+        if r.c1 == r.c2 {
+            r.c2 = Couleur::Chocolat;
+        }
+        match b.accessoire {
+            None => {}
+            Some(A::Casquette) => r.chapeau = Chapeau::Casquette,
+            Some(A::Casque) => r.chapeau = Chapeau::Audio,
+            Some(A::Oreilles) => r.oreilles = Oreilles::Pointues,
+            Some(A::Antennes) => r.oreilles = Oreilles::Antennes,
+            Some(A::Feuille) => r.chapeau = Chapeau::Pousse,
+            Some(A::Lunettes) => r.extra = Extra::Rondes,
+            Some(A::Noeud) => r.chapeau = Chapeau::Noeud,
+            Some(A::Cornes) => r.oreilles = Oreilles::Cornes,
+            Some(A::Bonnet) => r.chapeau = Chapeau::Bonnet,
+        }
+        r
+    }
+}
+impl Couleur {
+    /// La couleur la plus proche parmi les douze, d'abord par la teinte : les anciens corps sont
+    /// des pastels, et la distance directe les ramènerait tous au crème.
+    fn proche(rvb: u32) -> Self {
+        let teinte = |c: u32| {
+            let v = [c >> 16 & 255, c >> 8 & 255, c & 255].map(|v| v as i32);
+            let (max, min) = (v[0].max(v[1]).max(v[2]), v[0].min(v[1]).min(v[2]));
+            let d = max - min;
+            // Trop pâle pour avoir une teinte.
+            if d < 45 {
+                return None;
+            }
+            let part = if max == v[0] {
+                60 * (v[1] - v[2]) / d
+            } else if max == v[1] {
+                120 + 60 * (v[2] - v[0]) / d
+            } else {
+                240 + 60 * (v[0] - v[1]) / d
+            };
+            Some(part.rem_euclid(360))
+        };
+        let Some(h) = teinte(rvb) else { return Self::Creme };
+        let ecart = |c: &Self| match (c, teinte(c.rvb())) {
+            (Self::Creme | Self::Chocolat | Self::Nuit, _) | (_, None) => i32::MAX,
+            (_, Some(v)) => (v - h).abs().min(360 - (v - h).abs()),
+        };
+        Self::TOUS.iter().copied().min_by_key(ecart).unwrap_or(Self::Creme)
+    }
+}
+
+#[cfg(test)]
+mod tests_conversion {
+    use super::*;
+    use crate::{Accessoire, Bonhomme, CouleurCorps, Regard};
+
+    #[test]
+    fn chaque_ancien_bonhomme_devient_une_recette_valide() {
+        let couleurs: Vec<_> = CouleurCorps::TOUS
+            .iter()
+            .map(|c| Recette::from(Bonhomme { corps: *c, ..Bonhomme::default() }).c1)
+            .collect();
+        use Couleur as C;
+        let voulu = [C::Rouge, C::Jaune, C::Ciel, C::Vert, C::Rose, C::Creme, C::Jaune, C::Violet];
+        assert_eq!(couleurs, voulu);
+        for corps in CouleurCorps::TOUS {
+            for regard in Regard::TOUS {
+                for accessoire in Accessoire::TOUS.iter().copied().map(Some).chain([None]) {
+                    let (corps, regard) = (*corps, *regard);
+                    let r: Recette =
+                        Bonhomme { corps, regard, accessoire, ..Bonhomme::default() }.into();
+                    assert!(r.est_valide() && r.style == Famille::Laine && r.c1 != r.c2);
+                }
+            }
+        }
+    }
+}

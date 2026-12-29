@@ -11,6 +11,7 @@ mod cache;
 mod debout;
 mod images;
 mod lueurs;
+mod moteur;
 mod places;
 mod vue;
 

@@ -5,7 +5,7 @@ mod astra;
 use std::{f32::consts::TAU, sync::Arc, time::Duration};
 
 use gpui_kit::{prelude::FluentBuilder, *};
-use protocole::{Bonhomme, Decor, IdUtilisateur};
+use protocole::{Bonhomme, Decor, IdUtilisateur, Recette};
 
 use crate::{
     bouche::Voix,
@@ -20,7 +20,9 @@ use crate::{
 pub struct Personne {
     pub id: IdUtilisateur,
     pub nom: SharedString,
+    /// Pour l'affichage de secours, sans carte graphique.
     pub bonhomme: Bonhomme,
+    pub recette: Recette,
     pub micro_coupe: bool,
     pub sourdine: bool,
     /// Sur enceintes plutôt qu'au casque.
@@ -104,6 +106,11 @@ impl VueSalon {
     /// Nombre d'appels à `render`, pour vérifier que rien ne bouge au repos.
     pub fn rendus(&self) -> u64 {
         self.rendus
+    }
+
+    /// Nombre d'images 3D affichées.
+    pub fn images(&self) -> u64 {
+        self.astra.images
     }
 
     /// Faux tant qu'une image est en cours de préparation.
@@ -272,7 +279,7 @@ fn barres(graine: usize) -> impl IntoElement {
             let i = i as f32;
             // Tours entiers : la boucle se referme sans saut. À 0, le dessin des maquettes.
             let v = ((i * 1.3 + graine + TAU * t).sin() * (i * 0.5 + graine).cos()).abs();
-            div().w(px(2.)).h(px(14. * (0.25 + 0.75 * v))).rounded(px(1.)).bg(rgb(0x2B1025))
+            div().w(px(2.)).h(px(14. * (0.25 + 0.75 * v))).rounded(px(1.)).bg(rgb(0x2A0F22))
         }))
     };
     let boucle = Animation::new(Duration::from_millis(1100)).repeat().with_max_fps(30.);
@@ -314,8 +321,11 @@ struct Etiquette {
 const ZONE: f32 = 240.;
 
 fn dessiner_etiquette(e: Etiquette, largeur: f32) -> impl IntoElement {
-    let (fond, texte) =
-        if e.parle { (rgb(0xFFE066), rgb(0x2B1025)) } else { (rgb(0x17121A), rgb(0xF6F2F7)) };
+    let (fond, texte, contour) = if e.parle {
+        (rgb(0xF0C83F), rgb(0x2A0F22), rgb(0x2A0F22))
+    } else {
+        (rgb(0x1B0E1C), rgb(0xFFFFFF), rgb(0xFFFFFF))
+    };
     // Près d'un bord, l'étiquette reste entière.
     let bord = 48_f32.min(largeur / 2.);
     let x = e.x.clamp(bord, largeur - bord);
@@ -333,13 +343,13 @@ fn dessiner_etiquette(e: Etiquette, largeur: f32) -> impl IntoElement {
                 .items_center()
                 .max_w(px(e.limite))
                 .gap(px(8.))
-                .h(px(30.))
+                .h(px(28.))
                 .px(px(10.))
-                .rounded(px(10.))
+                .rounded(px(8.))
                 .bg(fond)
                 .text_color(texte)
                 .shadow(vec![BoxShadow {
-                    color: rgb(0xFFFFFF).into(),
+                    color: contour.into(),
                     offset: point(px(0.), px(0.)),
                     blur_radius: px(0.),
                     spread_radius: px(2.),
@@ -465,7 +475,7 @@ mod tests {
     // Pas de `super::*` : `gpui_kit::test` masquerait `#[test]`.
     use super::{Personne, VueSalon, attribuer};
     use gpui_kit::{AppContext, TestAppContext};
-    use protocole::{Bonhomme, Decor, IdUtilisateur};
+    use protocole::{Bonhomme, Decor, IdUtilisateur, Recette};
 
     /// La bouche ne fait que changer de texture : aucune fusion relancée, et
     /// rien n'est signalé quand rien ne change.
@@ -478,6 +488,7 @@ mod tests {
             id,
             nom: "Alexis".into(),
             bonhomme: Bonhomme::default(),
+            recette: Recette::default(),
             micro_coupe: false,
             sourdine: false,
             enceinte: false,
@@ -503,13 +514,14 @@ mod tests {
     }
 
     #[test]
-    fn astra_garde_la_place_centrale_et_les_voix() {
+    fn changer_l_ordre_garde_les_voix() {
         let mut cx = TestAppContext::single();
         let vue = cx.new(|cx| VueSalon::new(Decor::Salon, true, cx));
         let personne = |id| Personne {
             id: IdUtilisateur(id),
             nom: format!("Ami {id}").into(),
             bonhomme: Bonhomme::default(),
+            recette: Recette::default(),
             micro_coupe: id == 2,
             sourdine: false,
             enceinte: false,
@@ -520,9 +532,7 @@ mod tests {
                 v.niveau(IdUtilisateur(id), 0.7, cx);
             }
             v.set_personnes((1..=5).rev().map(personne).collect(), cx);
-            let places = v.places_astra();
-            assert_eq!(places[2].personne.id, IdUtilisateur(1));
-            for p in places {
+            for p in &v.presents {
                 assert_eq!(p.niveau, if p.personne.micro_coupe { 0. } else { 0.7 });
             }
         });
