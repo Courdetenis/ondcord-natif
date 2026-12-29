@@ -1,23 +1,16 @@
-//! Bonshommes, décors, vue Salon et créateur.
-//!
-//! Le salon utilise le moteur Astra. Les calques intégrés restent disponibles
-//! pour le créateur, les portraits et le repli sans adaptateur compatible.
+//! Vue Salon, portraits et avatars, dessinés par le moteur 3D de `scene3d`.
 //!
 //! L'application doit enregistrer la police « OndCord Figtree »
 //! (`interface::charger_polices`) pour les étiquettes de nom.
 
 mod bouche;
-mod cache;
-mod debout;
-mod images;
-mod lueurs;
 mod moteur;
-mod places;
+mod persos;
 mod vue;
 
 pub use bouche::Voix;
-pub use debout::{buste, debout, profil, vignette};
-pub use images::Avatars;
+pub use persos::{Cadrage, Fond, Portrait, image, perso};
+pub use scene3d::vie::{Etat, Geste as GesteAnime};
 pub use vue::{Personne, VueSalon};
 
 include!(concat!(env!("OUT_DIR"), "/fichiers.rs"));

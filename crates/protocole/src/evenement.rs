@@ -21,6 +21,10 @@ pub enum MessageClient {
     JouerSon {
         son: IdSon,
     },
+    /// Dans le salon vocal où je suis. Un par seconde ; au-delà, ignoré sans erreur.
+    Geste {
+        geste: Geste,
+    },
     Activite {
         activite: Option<String>,
     },
@@ -164,6 +168,12 @@ pub enum Ephemere {
         son: IdSon,
         par: IdUtilisateur,
     },
+    /// Envoyé à toutes les personnes du salon vocal, `par` compris.
+    Geste {
+        salon: IdSalon,
+        par: IdUtilisateur,
+        geste: Geste,
+    },
     /// Sonne tant que `par` est seul en vocal dans cette conversation privée.
     AppelEntrant {
         salon: IdSalon,
@@ -194,6 +204,9 @@ pub struct EtatComplet {
     pub autocollants: Vec<Autocollant>,
     pub vocaux: Vec<PresenceVocale>,
     pub reglages: Vec<ReglageNotification>,
+    /// Mon bonhomme vient d'une conversion et je ne l'ai pas refait : proposer le créateur.
+    #[serde(default)]
+    pub bonhomme_converti: bool,
 }
 
 #[cfg(test)]

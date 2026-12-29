@@ -617,9 +617,9 @@ mod tests {
 }
 
 /// Un bonhomme d'avant la V8 devient un perso de laine : couleur la plus proche, même accessoire.
-impl From<crate::Bonhomme> for Recette {
-    fn from(b: crate::Bonhomme) -> Self {
-        use crate::{Accessoire as A, CouleurAccessoire as Ca, CouleurCorps as Cc, Regard};
+impl From<crate::ancien::AncienBonhomme> for Recette {
+    fn from(b: crate::ancien::AncienBonhomme) -> Self {
+        use crate::ancien::{Accessoire as A, CouleurAccessoire as Ca, CouleurCorps as Cc, Regard};
         let corps = match b.corps {
             Cc::Corail => 0xFFA19C,
             Cc::Ciel => 0x8FD3FF,
@@ -704,7 +704,7 @@ impl Couleur {
 #[cfg(test)]
 mod tests_conversion {
     use super::*;
-    use crate::{Accessoire, Bonhomme, CouleurCorps, Regard};
+    use crate::ancien::{Accessoire, AncienBonhomme as Bonhomme, CouleurCorps, Regard};
 
     #[test]
     fn chaque_ancien_bonhomme_devient_une_recette_valide() {

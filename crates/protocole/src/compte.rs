@@ -1,4 +1,4 @@
-use crate::{Bonhomme, Horodatage, IdFichier, IdServeur, IdUtilisateur};
+use crate::{Horodatage, IdFichier, IdServeur, IdUtilisateur, Recette};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -30,7 +30,7 @@ pub struct Utilisateur {
     pub id: IdUtilisateur,
     pub pseudo: String,
     pub description: String,
-    pub bonhomme: Bonhomme,
+    pub bonhomme: Recette,
     /// Remplace le bonhomme comme avatar, jamais dans la vue Salon.
     pub photo: Option<IdFichier>,
     pub presence: Presence,
@@ -109,7 +109,8 @@ pub struct DisponibilitePseudo {
 pub struct ModificationProfil {
     pub pseudo: Option<String>,
     pub description: Option<String>,
-    pub bonhomme: Option<Bonhomme>,
+    /// Refusé si [`Recette::est_valide`] est faux.
+    pub bonhomme: Option<Recette>,
     pub presence: Option<Presence>,
     /// Avec `presence` : revient à « en ligne » à cette heure. Absent : jusqu'au prochain choix.
     pub presence_jusqu_a: Option<Horodatage>,

@@ -77,7 +77,7 @@ fn utilisateur(id: i64) -> Utilisateur {
         id: IdUtilisateur(id),
         pseudo: format!("personne{id}"),
         description: String::new(),
-        bonhomme: Bonhomme::default(),
+        bonhomme: Recette::default(),
         photo: None,
         presence: Presence::EnLigne,
         activite: Some("Essaie OndCord".into()),
@@ -155,6 +155,7 @@ async fn etat(State(faux): Etat, entetes: HeaderMap) -> Result<Json<EtatComplet>
     let moi = faux.qui(&entetes)?;
     let serveur = IdServeur(1);
     Ok(Json(EtatComplet {
+        bonhomme_converti: false,
         dernier_evenement: *faux.dernier.borrow(),
         moi: IdUtilisateur(moi),
         utilisateurs: vec![utilisateur(moi)],

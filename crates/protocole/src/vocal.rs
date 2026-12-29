@@ -1,4 +1,4 @@
-use crate::{Horodatage, IdFichier, IdSalon, IdServeur, IdSon, IdUtilisateur, Secret};
+use crate::{Geste, Horodatage, IdFichier, IdSalon, IdServeur, IdSon, IdUtilisateur, Secret};
 use serde::{Deserialize, Serialize};
 
 /// Accès à un salon vocal. L'identité LiveKit est l'identifiant de l'utilisateur en texte.
@@ -50,6 +50,8 @@ pub struct Son {
     pub duree_ms: u32,
     /// Opus, déjà ramené au volume commun.
     pub fichier: IdFichier,
+    /// Ce que tout le monde fait quand il se joue.
+    pub reaction: Geste,
     pub ajoute_par: IdUtilisateur,
 }
 
@@ -65,6 +67,9 @@ pub struct AjoutSon {
     /// commun, sous le même plafond. 1 : volume commun.
     #[serde(default = "volume_commun")]
     pub volume: f32,
+    /// `None` : selon la durée, voir [`Geste::d_un_son`].
+    #[serde(default)]
+    pub reaction: Option<Geste>,
 }
 
 fn volume_commun() -> f32 {

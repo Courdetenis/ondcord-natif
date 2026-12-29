@@ -476,6 +476,23 @@ pub enum Geste {
     Arrive,
     Part,
 }
+impl From<protocole::Geste> for Geste {
+    fn from(g: protocole::Geste) -> Self {
+        use protocole::Geste as G;
+        match g {
+            G::Salut => Self::Salut,
+            G::Rire => Self::Rire,
+            G::Danse => Self::Danse,
+            G::Sursaut => Self::Sursaut,
+            G::Applaudir => Self::Applaudir,
+            G::Saut => Self::Saut,
+            G::Coeur => Self::Coeur,
+            G::Gg => Self::Gg,
+            G::Facepalm => Self::Facepalm,
+            G::Etirement => Self::Etirement,
+        }
+    }
+}
 pub const TOUS: [Geste; 12] = [
     Geste::Salut,
     Geste::Rire,
@@ -552,6 +569,8 @@ pub struct Perso {
     /// `v.ry` : orientation de la place.
     pub ry: f64,
     pub hauteur: f64,
+    /// Hauteur de la tête, pour cadrer un avatar.
+    pub haut: f64,
     pub sans_siege: bool,
     ups: Vec<Anim>,
     tete: Noeud,
@@ -664,6 +683,7 @@ impl Perso {
         let h0 = if plat { 0. } else { m.n(tete).angles()[1] };
         Self {
             recette,
+            haut: b.haut,
             racine,
             corps,
             etat: Etat::default(),

@@ -8,10 +8,10 @@ use std::{
 
 use gpui_kit::*;
 use image::{Frame, RgbaImage};
-use protocole::Recette;
+use protocole::{IdUtilisateur, Recette};
 use scene3d::{
     pieces::Piece,
-    vie::Etat,
+    vie::{Etat, Geste},
     vivante::{Nom, Scene},
 };
 
@@ -40,6 +40,7 @@ struct Voulu {
     piece: Piece,
     nuit: bool,
     gens: Vec<(i64, Recette, Etat)>,
+    gestes: Vec<(Option<i64>, Geste)>,
 }
 impl Vivante {
     fn accorde(&mut self, v: &Voulu) {
@@ -57,11 +58,17 @@ impl Vivante {
             s.change(*id, *recette);
             s.etat(*id, *etat);
         }
+        for (qui, g) in &v.gestes {
+            match qui {
+                Some(id) => s.joue(*id, *g),
+                None => s.joue_tous(*g),
+            }
+        }
     }
 }
 
 #[derive(Default)]
-pub(super) struct Astra {
+pub(super) struct Etat3d {
     vivante: Option<Vivante>,
     image: Option<Arc<RenderImage>>,
     noms: Rc<[Nom]>,
@@ -71,13 +78,16 @@ pub(super) struct Astra {
     reveil: Option<Task<()>>,
     debut: Option<Instant>,
     revision: u64,
+    /// Gestes à jouer à la prochaine image ; sans personne : tout le monde.
+    gestes: Vec<(Option<i64>, Geste)>,
     affichee: Option<(u64, [u32; 2])>,
     /// Taille de la zone, mesurée pendant la mise en page.
     zone: Rc<Cell<Size<Pixels>>>,
-    pub(super) repli: bool,
+    /// Aucune carte graphique compatible.
+    refusee: bool,
 }
 
-impl Astra {
+impl Etat3d {
     pub(super) fn actualiser(&mut self) {
         self.revision = self.revision.wrapping_add(1);
     }
@@ -92,7 +102,19 @@ impl Astra {
 }
 
 impl VueSalon {
-    fn voulu(&self) -> Voulu {
+    /// Le geste d'une personne, ou de tout le monde en vague.
+    pub fn geste(
+        &mut self,
+        qui: Option<IdUtilisateur>,
+        geste: impl Into<Geste>,
+        cx: &mut Context<Self>,
+    ) {
+        self.scene.gestes.push((qui.map(|id| id.0), geste.into()));
+        self.scene.actualiser();
+        cx.notify();
+    }
+
+    fn voulu(&mut self) -> Voulu {
         let gens = self
             .presents
             .iter()
@@ -106,35 +128,36 @@ impl VueSalon {
                 (p.personne.id.0, p.personne.recette, etat)
             })
             .collect();
+        let gestes = std::mem::take(&mut self.scene.gestes);
         // Les quatre autres pièces arrivent avec l'étape 2.
-        Voulu { piece: Piece::Salon, nuit: self.nuit, gens }
+        Voulu { piece: Piece::Salon, nuit: self.nuit, gens, gestes }
     }
 
-    fn preparer_astra(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let zone = self.astra.zone.get();
+    fn preparer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let zone = self.scene.zone.get();
         let (l, h) = (f32::from(zone.width), f32::from(zone.height));
-        if self.astra.en_cours() || l < 1. || h < 1. {
+        if self.scene.refusee || self.scene.en_cours() || l < 1. || h < 1. {
             return;
         }
         let echelle = window.scale_factor().min(LARGEUR_MAX / l);
         let taille = [l, h].map(|v| ((v * echelle).round() as u32).max(1));
-        let revision = self.astra.revision;
-        if !self.anime && self.astra.affichee == Some((revision, taille)) {
+        let revision = self.scene.revision;
+        if !self.anime && self.scene.affichee == Some((revision, taille)) {
             return;
         }
         let maintenant = Instant::now();
-        if let Some(debut) = self.astra.debut {
+        if let Some(debut) = self.scene.debut {
             let active = window.is_window_active();
             let pas = if active { ACTIVE } else { VISIBLE };
             let reste = pas.saturating_sub(maintenant.duration_since(debut));
             if reste > AVANCE {
                 if active {
                     window.request_animation_frame();
-                } else if self.astra.reveil.is_none() {
-                    self.astra.reveil = Some(cx.spawn(async move |vue, cx| {
+                } else if self.scene.reveil.is_none() {
+                    self.scene.reveil = Some(cx.spawn(async move |vue, cx| {
                         cx.background_executor().timer(reste).await;
                         let _ = vue.update(cx, |vue, cx| {
-                            vue.astra.reveil = None;
+                            vue.scene.reveil = None;
                             cx.notify();
                         });
                     }));
@@ -142,10 +165,10 @@ impl VueSalon {
                 return;
             }
         }
-        self.astra.debut = Some(maintenant);
+        self.scene.debut = Some(maintenant);
         let voulu = self.voulu();
         let anime = self.anime;
-        let vivante = self.astra.vivante.take();
+        let vivante = self.scene.vivante.take();
         let travail = cx.background_executor().spawn(async move {
             let mut v = vivante.unwrap_or_else(|| Vivante {
                 scene: Scene::new(voulu.piece, voulu.nuit),
@@ -169,24 +192,23 @@ impl VueSalon {
             let noms: Vec<_> = v.scene.noms();
             Ok::<_, String>((v, Arc::new(RenderImage::new(vec![Frame::new(pixels)])), noms))
         });
-        self.astra.travail = Some(cx.spawn(async move |vue, cx| {
+        self.scene.travail = Some(cx.spawn(async move |vue, cx| {
             let resultat = travail.await;
             let _ = vue.update(cx, |vue, cx| {
-                vue.astra.travail = None;
+                vue.scene.travail = None;
                 match resultat {
                     Ok((vivante, image, noms)) => {
-                        vue.astra.liberer(cx);
-                        vue.astra.vivante = Some(vivante);
-                        vue.astra.image = Some(image);
-                        vue.astra.images += 1;
-                        vue.astra.noms = noms.into();
-                        vue.astra.affichee = Some((revision, taille));
+                        vue.scene.liberer(cx);
+                        vue.scene.vivante = Some(vivante);
+                        vue.scene.image = Some(image);
+                        vue.scene.images += 1;
+                        vue.scene.noms = noms.into();
+                        vue.scene.affichee = Some((revision, taille));
                     }
                     Err(erreur) => {
-                        eprintln!("Salon 3D indisponible, affichage de secours : {erreur}");
-                        vue.astra.repli = true;
-                        vue.astra.liberer(cx);
-                        vue.charger(cx);
+                        eprintln!("Salon 3D indisponible : {erreur}");
+                        vue.scene.refusee = true;
+                        vue.scene.liberer(cx);
                     }
                 }
                 cx.notify();
@@ -194,15 +216,15 @@ impl VueSalon {
         }));
     }
 
-    pub(super) fn astra(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn scene_3d(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if window.is_visible() {
-            self.preparer_astra(window, cx);
+            self.preparer(window, cx);
         }
-        let image = self.astra.image.clone();
-        let noms = self.astra.noms.clone();
+        let image = self.scene.image.clone();
+        let noms = self.scene.noms.clone();
         let gens: Vec<_> =
             self.presents.iter().map(|p| (p.personne.clone(), p.voix.parle)).collect();
-        let zone = self.astra.zone.clone();
+        let zone = self.scene.zone.clone();
         let vue = cx.entity().downgrade();
         let fond = if self.nuit { 0x4a2456 } else { 0xffb7d2 };
         div()

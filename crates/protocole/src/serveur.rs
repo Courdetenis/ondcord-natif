@@ -63,6 +63,13 @@ pub enum Decor {
     #[default]
     Salon,
     Campement,
+    Toit,
+    Station,
+    Lagon,
+}
+impl Decor {
+    pub const TOUS: &[Self] =
+        &[Self::Salon, Self::Campement, Self::Toit, Self::Station, Self::Lagon];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,7 +210,7 @@ pub struct Invitation {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ApercuInvitation {
     pub par: String,
-    pub bonhomme: crate::Bonhomme,
+    pub bonhomme: crate::Recette,
     pub serveur: String,
     pub image: ImageServeur,
     pub membres: u32,

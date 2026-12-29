@@ -782,6 +782,7 @@ fn retenir(
         MessageClient::Activite { .. } => *activite = Some(signal),
         MessageClient::EntrainDEcrire { .. }
         | MessageClient::JouerSon { .. }
+        | MessageClient::Geste { .. }
         | MessageClient::RefuserAppel { .. } => {}
     }
     Some(envoi)

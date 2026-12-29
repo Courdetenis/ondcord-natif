@@ -11,40 +11,26 @@
 use std::{borrow::Cow, collections::BTreeSet, error::Error, sync::Arc, time::Duration};
 
 use gpui_kit::{platform::current_platform, *};
-use protocole::{
-    Accessoire as A, Bonhomme, CouleurAccessoire, CouleurCorps as C, CouleurJoues as J, Decor,
-    Famille, IdUtilisateur, Recette, Regard as R,
-};
-use salon::{Avatars, Personne, VueSalon};
+use protocole::{Decor, Famille, IdUtilisateur, Recette};
+use salon::{Personne, VueSalon};
 
 /// Les six de la maquette, puis quatre autres.
 fn personnes(n: usize) -> Vec<Personne> {
-    [
-        ("Alexis", C::Corail, J::Peche, R::Grands, Some(A::Casquette)),
-        ("Zélie", C::Soleil, J::Rose, R::Grands, Some(A::Oreilles)),
-        ("Nono", C::Ciel, J::Rose, R::Grands, Some(A::Antennes)),
-        ("Baptou", C::Menthe, J::Rose, R::Grands, Some(A::Casque)),
-        ("Kiwi", C::Bonbon, J::Abricot, R::Content, Some(A::Feuille)),
-        ("Marlo", C::Creme, J::Peche, R::Grands, Some(A::Lunettes)),
-        ("Inès", C::Pomme, J::Mauve, R::Content, Some(A::Noeud)),
-        ("Tim", C::Lavande, J::Miel, R::Fatigue, Some(A::Cornes)),
-        ("Sacha", C::Pomme, J::Menthe, R::Malin, Some(A::Bonnet)),
-        ("Lou", C::Corail, J::Mauve, R::Malin, None),
-    ]
-    .into_iter()
-    .take(n)
-    .zip(1..)
-    .map(|((nom, corps, joues, regard, accessoire), id)| Personne {
-        id: IdUtilisateur(id),
-        nom: nom.into(),
-        bonhomme: Bonhomme { corps, joues, regard, accessoire, ..Bonhomme::default() },
-        // Une famille chacun : le pire cas pour la carte graphique.
-        recette: Recette::de(Famille::TOUS[id as usize]),
-        micro_coupe: nom == "Kiwi",
-        sourdine: false,
-        enceinte: nom == "Baptou",
-    })
-    .collect()
+    ["Alexis", "Zélie", "Nono", "Baptou", "Kiwi", "Marlo", "Inès", "Tim", "Sacha", "Lou"]
+        .into_iter()
+        .take(n)
+        .zip(Famille::TOUS)
+        .zip(1..)
+        .map(|((nom, famille), id)| Personne {
+            id: IdUtilisateur(id),
+            nom: nom.into(),
+            // Une famille chacun : le pire cas pour la carte graphique.
+            recette: Recette::de(*famille),
+            micro_coupe: nom == "Kiwi",
+            sourdine: false,
+            enceinte: nom == "Baptou",
+        })
+        .collect()
 }
 
 #[derive(Clone)]
@@ -79,6 +65,9 @@ fn options() -> Result<Options, Box<dyn Error>> {
             "--decor" => {
                 o.decor = match valeur()?.as_str() {
                     "campement" => Decor::Campement,
+                    "toit" => Decor::Toit,
+                    "station" => Decor::Station,
+                    "lagon" => Decor::Lagon,
                     _ => Decor::Salon,
                 }
             }
@@ -109,18 +98,6 @@ fn faire_parler(vue: &mut VueSalon, parle: &BTreeSet<usize>, cx: &mut Context<Vu
     for i in parle {
         vue.niveau(IdUtilisateur(*i as i64 + 1), 0.5, cx);
     }
-}
-
-/// Les pixels d'une image de GPUI, remis en RGBA.
-fn lire(image: Option<Arc<RenderImage>>) -> Result<image::RgbaImage, Box<dyn Error>> {
-    let image = image.ok_or("image impossible")?;
-    let taille = image.size(0);
-    let (l, h) = (i32::from(taille.width) as u32, i32::from(taille.height) as u32);
-    let mut octets = image.as_bytes(0).ok_or("image vide")?.to_vec();
-    for pixel in octets.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    Ok(image::RgbaImage::from_raw(l, h, octets).ok_or("taille")?)
 }
 
 /// Rend hors écran, sans ouvrir de fenêtre.
@@ -173,52 +150,6 @@ fn capturer(o: &Options, dossier: &str) -> Result<(), Box<dyn Error>> {
         }
     }
 
-    // Planche des avatars : une couleur et un accessoire par case, bouche fermée puis ouverte.
-    let mut avatars = Avatars::default();
-    let mut planche = image::RgbaImage::new(320 * 5, 320 * 4);
-    for (i, p) in personnes(10).iter().enumerate() {
-        for ouverte in [false, true] {
-            let rond = avatars.obtenir(&p.bonhomme, ouverte, 320).ok_or("avatar impossible")?;
-            let mut octets = rond.as_bytes(0).ok_or("avatar vide")?.to_vec();
-            for pixel in octets.as_chunks_mut::<4>().0 {
-                pixel.swap(0, 2);
-            }
-            let rond = image::RgbaImage::from_raw(320, 320, octets).ok_or("taille")?;
-            let (x, y) = (i % 5, i / 5 + 2 * usize::from(ouverte));
-            image::imageops::overlay(&mut planche, &rond, 320 * x as i64, 320 * y as i64);
-        }
-    }
-    planche.save(format!("{dossier}/avatars.png"))?;
-
-    // Planche des cartes du créateur, chaque accessoire dans sa couleur d'origine puis les
-    // huit autres ; puis les grands aperçus et les profils des dix.
-    let couleurs: Vec<_> =
-        std::iter::once(None).chain(CouleurAccessoire::TOUS.iter().copied().map(Some)).collect();
-    let mut planche = image::RgbaImage::new(260 * 9, 260 * 9);
-    for (y, a) in A::TOUS.iter().enumerate() {
-        for (x, couleur_accessoire) in couleurs.iter().enumerate() {
-            let b = Bonhomme {
-                accessoire: Some(*a),
-                couleur_accessoire: *couleur_accessoire,
-                ..Bonhomme::default()
-            };
-            let carte = lire(salon::vignette(&b))?;
-            image::imageops::overlay(&mut planche, &carte, 260 * x as i64, 260 * y as i64);
-        }
-    }
-    planche.save(format!("{dossier}/vignettes.png"))?;
-    let mut grands = image::RgbaImage::new(432 * 5, 540 * 2);
-    let mut profils = image::RgbaImage::new(352 * 5, 352 * 2);
-    for (i, p) in personnes(10).iter().enumerate() {
-        let b = p.bonhomme;
-        let grand = lire(salon::debout(&b, i % 2 == 1))?;
-        let grand = image::imageops::thumbnail(&grand, 432, 540);
-        let (x, y) = ((i % 5) as i64, (i / 5) as i64);
-        image::imageops::overlay(&mut grands, &grand, 432 * x, 540 * y);
-        image::imageops::overlay(&mut profils, &lire(salon::profil(&b, 352))?, 352 * x, 352 * y);
-    }
-    grands.save(format!("{dossier}/debout.png"))?;
-    profils.save(format!("{dossier}/profils.png"))?;
     Ok(())
 }
 
@@ -254,10 +185,8 @@ impl Exemple {
         let o = &mut self.o;
         match e.keystroke.key.as_str() {
             "d" => {
-                o.decor = match o.decor {
-                    Decor::Salon => Decor::Campement,
-                    Decor::Campement => Decor::Salon,
-                }
+                let i = Decor::TOUS.iter().position(|d| *d == o.decor).unwrap_or(0);
+                o.decor = Decor::TOUS[(i + 1) % Decor::TOUS.len()];
             }
             "n" => o.nuit = !o.nuit,
             "+" | "=" => o.n = (o.n + 1).min(10),

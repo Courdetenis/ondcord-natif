@@ -13,9 +13,8 @@ protocole = { path = "../protocole" }
 pollster = "0.4"
 
 [dev-dependencies]
-serde_json = "1"
-winit = "0.30"
 png = "0.18"
+serde_json = "1"
 
 [lints]
 workspace = true
