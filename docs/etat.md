@@ -2,6 +2,8 @@
 
 ## Intégration du 29 décembre 2026
 
+Commit 0214237. Démarrage normal vérifié sur un profil Windows temporaire vide sans connexion au serveur. [Capture de connexion](images/astra/connexion-windows.png). L’illustration de groupe reste celle de l’alpha. Le thème et les contrôles sont partagés avec le client Astra. Clippy strict passe sur la bibliothèque salon. Le test ignoré mesure les temps du rendu de secours en profil optimisé.
+
 Lancer depuis PowerShell à la racine du projet. La première commande ouvre le client normal. La seconde ouvre la même fenêtre avec cinq personnes fictives, sans charger la session ni le cache du compte.
 
     .\essais\Astra\OndCord.exe
