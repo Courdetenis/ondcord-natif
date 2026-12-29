@@ -2,6 +2,8 @@
 use std::f64::consts::{PI, TAU};
 #[cfg(test)]
 mod conformite;
+#[cfg(test)]
+mod conformite_v8;
 
 fn doux(x: f64) -> f64 {
     let x = x.clamp(0., 1.);
@@ -198,11 +200,16 @@ pub fn pose(t: f32, phase: f32, voix: f32, geste: &str, age: f32) -> [f32; 12] {
     }
     dernier
 }
+pub mod atelier;
 pub mod couleur;
+pub mod familles;
 pub mod geometrie;
 pub mod gpu;
 pub mod graphe;
+pub mod pixel;
 mod rendu;
 mod scene;
+pub mod toile;
+pub mod vie;
 pub use rendu::Rendu;
 pub use scene::position;

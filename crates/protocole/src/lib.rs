@@ -10,6 +10,7 @@ mod evenement;
 mod identifiants;
 pub mod limites;
 mod message;
+mod recette;
 pub mod routes;
 mod serveur;
 mod vocal;
@@ -20,6 +21,7 @@ pub use erreur::*;
 pub use evenement::*;
 pub use identifiants::*;
 pub use message::*;
+pub use recette::*;
 pub use serveur::*;
 pub use vocal::*;
 

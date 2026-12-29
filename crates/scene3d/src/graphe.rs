@@ -248,6 +248,7 @@ pub struct Modele {
     pub geos: Vec<Geometrie>,
     pub mats: Vec<Materiau>,
     pub textures: Vec<Texture>,
+    pile: Vec<(Noeud, DMat4, bool)>,
 }
 pub const RACINE: Noeud = 0;
 
@@ -264,6 +265,7 @@ impl Modele {
             geos: Vec::new(),
             mats: Vec::new(),
             textures: Vec::new(),
+            pile: Vec::new(),
         };
         m.cree(None, Objet::Groupe, [0.; 3]);
         m
@@ -313,17 +315,18 @@ impl Modele {
     pub fn n(&mut self, n: Noeud) -> &mut Objet3d {
         &mut self.noeuds[n]
     }
-    /// Recalcule les matrices. Un parent a toujours un numéro plus petit que ses enfants.
+    /// Recalcule les matrices, des parents vers les enfants.
     pub fn maj(&mut self) {
-        for i in 0..self.noeuds.len() {
-            let (parent, vu) = match self.noeuds[i].parent {
-                Some(p) => (self.noeuds[p].monde, self.noeuds[p].affiche),
-                None => (DMat4::IDENTITY, true),
-            };
+        let mut pile = std::mem::take(&mut self.pile);
+        pile.push((RACINE, DMat4::IDENTITY, true));
+        while let Some((i, parent, vu)) = pile.pop() {
             let n = &mut self.noeuds[i];
             n.monde = parent * n.matrice();
             n.affiche = vu && n.visible;
+            let (monde, vu) = (n.monde, n.affiche);
+            pile.extend(self.noeuds[i].enfants.iter().map(|e| (*e, monde, vu)));
         }
+        self.pile = pile;
     }
 }
 

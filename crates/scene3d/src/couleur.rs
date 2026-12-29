@@ -23,7 +23,7 @@ impl C {
         let v = u32::from_str_radix(t, 16).ok()?;
         match t.len() {
             6 => Some(Self(v)),
-            3 => Some(Self(((v >> 8) * 17) << 16 | ((v >> 4 & 15) * 17) << 8 | (v & 15) * 17)),
+            3 => Some(Self(((v >> 8) * 17) << 16 | ((v >> 4 & 15) * 17) << 8 | ((v & 15) * 17))),
             _ => None,
         }
     }

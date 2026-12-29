@@ -86,7 +86,9 @@ impl Geometrie {
     }
     fn coins(&self) -> Vec<[usize; 3]> {
         match &self.indices {
-            Some(i) => i.chunks_exact(3).map(|c| [0, 1, 2].map(|k| c[k] as usize)).collect(),
+            Some(i) => {
+                i.as_chunks::<3>().0.iter().map(|c| [0, 1, 2].map(|k| c[k] as usize)).collect()
+            }
             None => (0..self.positions.len() / 3).map(|i| [i * 3, i * 3 + 1, i * 3 + 2]).collect(),
         }
     }
@@ -552,7 +554,7 @@ pub fn tube(p: &[P3], r: f64, n: usize, ferme: bool) -> Geometrie {
 fn polyedre(sommets: &[P3], faces: &[usize], r: f64, detail: usize) -> Geometrie {
     let mut brut = Vec::new();
     let n = detail + 1;
-    for f in faces.chunks_exact(3) {
+    for f in faces.as_chunks::<3>().0 {
         let [a, b, c] = [0, 1, 2].map(|i| v3(sommets[f[i]]));
         let grille: Vec<Vec<DVec3>> = (0..=n)
             .map(|i| {
@@ -577,7 +579,7 @@ fn polyedre(sommets: &[P3], faces: &[usize], r: f64, detail: usize) -> Geometrie
     }
     let mut g = Geometrie::vide();
     let azimut = |v: DVec3| v.z.atan2(-v.x);
-    for t in brut.chunks_exact(3) {
+    for t in brut.as_chunks::<3>().0 {
         let p = [0, 1, 2].map(|i| t[i].normalize() * r);
         let azi = azimut((p[0] + p[1] + p[2]) / 3.);
         let mut u = p.map(|v| {
@@ -638,7 +640,9 @@ pub fn aretes(g: &Geometrie, seuil: f64) -> Geometrie {
     type Cle = [i64; 3];
     let limite = seuil.to_radians().cos();
     // Numéro d'arrivée, extrémités et normale de chaque arête encore seule.
-    let mut vues: HashMap<(Cle, Cle), Option<(usize, [usize; 2], DVec3)>> = HashMap::new();
+    /// Triangle, ses deux coins, sa normale ; rien une fois l'arête partagée.
+    type Vue = Option<(usize, [usize; 2], DVec3)>;
+    let mut vues: HashMap<(Cle, Cle), Vue> = HashMap::new();
     let mut sortie = Vec::new();
     for t in g.coins() {
         let p = t.map(|i| g.p(i));
@@ -837,13 +841,13 @@ pub fn extr(f: impl FnOnce(&mut Forme), d: f64, bev: f64) -> Geometrie {
         g.positions.push(f3(p));
         g.uv.push(uv.map(|v| v as f32));
     };
-    for t in faces.chunks_exact(3) {
+    for t in faces.as_chunks::<3>().0 {
         for i in [2, 1, 0] {
             let p = point(0, t[i] as usize);
             pousse(p, [p.x, p.y]);
         }
     }
-    for t in faces.chunks_exact(3) {
+    for t in faces.as_chunks::<3>().0 {
         for i in t {
             let p = point(couches.len() - 1, *i as usize);
             pousse(p, [p.x, p.y]);
