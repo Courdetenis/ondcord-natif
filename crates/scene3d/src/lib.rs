@@ -200,6 +200,7 @@ pub fn pose(t: f32, phase: f32, voix: f32, geste: &str, age: f32) -> [f32; 12] {
 }
 pub mod couleur;
 pub mod geometrie;
+pub mod gpu;
 pub mod graphe;
 mod rendu;
 mod scene;
