@@ -3,7 +3,7 @@ use glam::DVec3;
 use protocole::Recette;
 use serde_json::Value;
 
-use crate::{couleur::C, graphe::*, vie::Perso};
+use crate::{couleur::C, graphe::*, pieces::Piece, vie::Perso};
 
 pub fn reference() -> Value {
     serde_json::from_str(include_str!("../../../reference/geometrie.json")).unwrap()
@@ -144,4 +144,29 @@ fn chaque_perso_a_les_mailles_de_la_reference() {
         fils.into_iter().flat_map(|f| f.join().unwrap()).collect()
     });
     assert!(mauvais.is_empty(), "{} sur {}\n{}", mauvais.len(), tous.len(), mauvais.join("\n"));
+}
+
+#[test]
+fn le_salon_a_les_mailles_de_la_reference() {
+    let r = reference();
+    let mut mauvais = Vec::new();
+    for (nom, piece, nuit) in
+        [("salon/nuit", Piece::Salon, true), ("salon/jour", Piece::Salon, false)]
+    {
+        let mut u = piece.batit(nuit).0;
+        u.m.maj();
+        let a = &r["pieces"][nom];
+        let mut e = ecarts(&u.m, &a["mailles"], 0.012);
+        for (i, p) in a["places"].as_array().unwrap().iter().enumerate() {
+            for (j, v) in piece.places()[i].iter().enumerate() {
+                assert_eq!(p[j].as_f64().unwrap(), *v, "{nom}, place {i}");
+            }
+        }
+        let n = e.len();
+        e.truncate(12);
+        if n > 0 {
+            mauvais.push(format!("{nom} : {n} écarts\n    {}", e.join("\n    ")));
+        }
+    }
+    assert!(mauvais.is_empty(), "{}", mauvais.join("\n"));
 }

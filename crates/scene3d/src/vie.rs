@@ -719,6 +719,10 @@ impl Perso {
     pub fn geste(&self) -> Option<Geste> {
         self.geste.as_ref().map(|g| g.g)
     }
+    /// Volume lissé de la voix.
+    pub fn vol(&self) -> f64 {
+        self.vol
+    }
     pub fn visible(&self) -> bool {
         self.m.noeuds[self.racine].visible
     }

@@ -1,0 +1,333 @@
+//! Une scène vivante : `scene()` de `reference/ondpieces.js`.
+use std::f64::consts::PI;
+
+use glam::DVec3;
+use protocole::{Famille, Recette};
+
+use crate::{
+    couleur::C,
+    graphe::*,
+    pieces::{Ambiance, Mouvement, Piece, Tic},
+    vie::{Etat, Geste, Hasard, Instant, Particules, Perso, atlas},
+};
+
+/// Le plus de personnes dans une pièce.
+pub const PLACES: usize = 10;
+
+struct Assis {
+    id: i64,
+    v: Perso,
+    base: DVec3,
+    /// Retard d'un geste collectif.
+    attente: Option<(Geste, f64)>,
+    /// Temps restant avant de quitter la scène.
+    sortie: Option<f64>,
+}
+/// Étiquette d'une personne, en part de l'image.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Nom {
+    pub id: i64,
+    pub x: f64,
+    pub y: f64,
+    pub parle: bool,
+}
+
+pub struct Scene {
+    piece: Piece,
+    nuit: bool,
+    decor: Modele,
+    ups: Vec<Mouvement>,
+    ambiance: Ambiance,
+    gens: Vec<Assis>,
+    pub particules: Particules,
+    atlas: Texture,
+    camera: Camera,
+    t: f64,
+    qui: Option<i64>,
+    silence: f64,
+    inactif: f64,
+    h: Hasard,
+    /// Modèles jetés, à oublier du GPU.
+    jetes: Vec<u64>,
+    /// Densité des effets, baissée quand la machine ne suit pas.
+    pub dense: f64,
+}
+
+fn lumiere(m: &mut Modele, l: Lumiere, p: P3) {
+    m.ajoute(RACINE, Objet::Lumiere(l), p);
+}
+fn monte(piece: Piece, nuit: bool) -> (Modele, Vec<Mouvement>, Ambiance) {
+    let (mut u, a) = piece.batit(nuit);
+    let (ciel, sol, force) = a.ciel;
+    let hemi = Lumiere::Hemisphere { ciel: ciel.lineaire(), sol: sol.lineaire(), force };
+    lumiere(&mut u.m, hemi, [0., 1., 0.]);
+    let ombre = Ombre {
+        taille: 2048,
+        cadre: [-13., 13., 11., -9., 2., 34.],
+        biais: -0.0008,
+        biais_normale: 0.04,
+    };
+    let dir = |(c, force): (C, f32), cible, ombre| Lumiere::Directionnelle {
+        couleur: c.lineaire(),
+        force,
+        cible,
+        ombre,
+    };
+    lumiere(&mut u.m, dir(a.cle, [0., 0.5, 1.], Some(ombre)), [-6., 13., 11.]);
+    lumiere(&mut u.m, dir(a.bord, [0.; 3], None), [7., 6., -9.]);
+    (u.m, u.ups, a)
+}
+
+impl Scene {
+    pub fn new(piece: Piece, nuit: bool) -> Self {
+        let (decor, ups, ambiance) = monte(piece, nuit);
+        let mut s = Self {
+            piece,
+            nuit,
+            decor,
+            ups,
+            ambiance,
+            gens: Vec::new(),
+            particules: Particules::new(1100),
+            atlas: atlas(),
+            camera: Camera {
+                position: DVec3::ZERO,
+                cible: DVec3::ZERO,
+                angle: 27.,
+                format: 1.3,
+                pres: 0.5,
+                loin: 90.,
+            },
+            t: 0.,
+            qui: None,
+            silence: 0.,
+            inactif: 5.,
+            h: Hasard::new(numero()),
+            jetes: Vec::new(),
+            dense: 1.,
+        };
+        s.cadre(1.3);
+        s
+    }
+    pub fn piece(&self) -> (Piece, bool) {
+        (self.piece, self.nuit)
+    }
+    pub fn change_piece(&mut self, piece: Piece, nuit: bool) {
+        if self.piece() == (piece, nuit) {
+            return;
+        }
+        self.jetes.push(self.decor.id);
+        (self.decor, self.ups, self.ambiance) = monte(piece, nuit);
+        (self.piece, self.nuit) = (piece, nuit);
+        self.particules = Particules::new(1100);
+        self.pose();
+    }
+    /// Modèles que le rendu peut oublier.
+    pub fn jetes(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.jetes)
+    }
+
+    fn pose(&mut self) {
+        let places = self.piece.places();
+        for (a, [x, y, z, ry]) in self.gens.iter_mut().zip(places.iter().cycle()) {
+            let v = &mut a.v;
+            let style = v.recette.style;
+            let h = match style {
+                Famille::Esprit => -0.1,
+                Famille::Mouton => -0.35,
+                _ => 0.,
+            };
+            v.ry = if style == Famille::Pixel { ry * 0.35 } else { *ry };
+            a.base = DVec3::new(*x, y + h, *z);
+            let n = v.m.n(v.racine);
+            n.pos = a.base;
+            n.rot = Rotation::Xyz([0., v.ry, 0.]);
+            v.assis(1.);
+        }
+    }
+    fn trouve(&mut self, id: i64) -> Option<&mut Assis> {
+        self.gens.iter_mut().find(|a| a.id == id && a.sortie.is_none())
+    }
+    pub fn present(&self, id: i64) -> Option<&Perso> {
+        self.gens.iter().find(|a| a.id == id && a.sortie.is_none()).map(|a| &a.v)
+    }
+    pub fn entre(&mut self, id: i64, recette: Recette, anime: bool) {
+        if self.present(id).is_some() {
+            return;
+        }
+        // Une personne qui revient aussitôt chasse son propre départ.
+        if let Some(i) = self.gens.iter().position(|a| a.id == id) {
+            self.jetes.push(self.gens.remove(i).v.m.id);
+        }
+        if self.gens.len() >= PLACES {
+            // Quelqu'un qui part laisse sa place tout de suite.
+            let Some(i) = self.gens.iter().position(|a| a.sortie.is_some()) else { return };
+            self.jetes.push(self.gens.remove(i).v.m.id);
+        }
+        let mut v = Perso::new(recette, id as u64 ^ numero() << 32);
+        if anime {
+            v.joue(Geste::Arrive);
+        }
+        self.gens.push(Assis { id, v, base: DVec3::ZERO, attente: None, sortie: None });
+        self.pose();
+    }
+    pub fn sort(&mut self, id: i64) {
+        if let Some(a) = self.trouve(id) {
+            a.v.joue(Geste::Part);
+            a.sortie = Some(0.62);
+        }
+    }
+    /// Nouvelle tenue, même place.
+    pub fn change(&mut self, id: i64, recette: Recette) {
+        let Some(a) = self.trouve(id) else { return };
+        if a.v.recette == recette {
+            return;
+        }
+        let mut v = Perso::new(recette, id as u64 ^ numero() << 32);
+        v.etat = a.v.etat;
+        v.joue(Geste::Saut);
+        let ancien = std::mem::replace(&mut a.v, v);
+        self.jetes.push(ancien.m.id);
+        self.pose();
+    }
+    pub fn etat(&mut self, id: i64, etat: Etat) {
+        if let Some(a) = self.trouve(id) {
+            a.v.etat = etat;
+        }
+    }
+    pub fn joue(&mut self, id: i64, g: Geste) {
+        if let Some(a) = self.trouve(id) {
+            a.v.joue(g);
+        }
+    }
+    /// Un geste pour tous, chacun un peu après l'autre.
+    pub fn joue_tous(&mut self, g: Geste) {
+        for (i, a) in self.gens.iter_mut().filter(|a| a.sortie.is_none()).enumerate() {
+            a.attente = Some((g, i as f64 * 0.055));
+        }
+    }
+
+    pub fn avance(&mut self, dt: f64) {
+        self.t += dt;
+        let t = self.t;
+        // Les départs finis libèrent leur place.
+        let mut parti = false;
+        for a in &mut self.gens {
+            if let Some(s) = &mut a.sortie {
+                *s -= dt;
+            }
+            if let Some((g, s)) = a.attente {
+                a.attente = (s > dt).then_some((g, s - dt));
+                if s <= dt {
+                    a.v.joue(g);
+                }
+            }
+        }
+        let jetes = &mut self.jetes;
+        self.gens.retain(|a| {
+            let reste = a.sortie.is_none_or(|s| s > 0.);
+            if !reste {
+                jetes.push(a.v.m.id);
+                parti = true;
+            }
+            reste
+        });
+        if parti {
+            self.pose();
+        }
+        // Qui parle ?
+        let mut fort = (0.1, None);
+        for a in &self.gens {
+            if !a.v.etat.muet && a.v.vol() > fort.0 {
+                fort = (a.v.vol(), Some(a.id));
+            }
+        }
+        if fort.1.is_some() {
+            self.qui = fort.1;
+            self.silence = 0.;
+        } else {
+            self.silence += dt;
+            if self.silence > 1.6 {
+                self.qui = None;
+            }
+        }
+        let vise = self.gens.iter().find(|a| Some(a.id) == self.qui).map(|a| (a.id, a.base));
+        let mut tic = Tic { t, dt, p: &mut self.particules, h: &mut self.h };
+        for f in &mut self.ups {
+            f(&mut self.decor, &mut tic);
+        }
+        self.decor.maj();
+        for a in &mut self.gens {
+            let regarde = vise.filter(|(id, _)| *id != a.id).map(|(id, p)| {
+                let d = p - a.base;
+                let angle = d.x.atan2(d.z) - a.v.ry;
+                let angle = (angle + PI * 3.) % (2. * PI) - PI;
+                (angle.clamp(-0.85, 0.85) * 0.8, id)
+            });
+            let p = Some(&mut self.particules);
+            let dense = self.dense;
+            a.v.avance(Instant { t, dt, regarde, p, aura: true, dense, gros: 1. });
+        }
+        // Une envie passe de temps en temps.
+        self.inactif -= dt;
+        if self.inactif < 0. {
+            self.inactif = self.h.al(5., 11.);
+            let libres: Vec<usize> = (0..self.gens.len())
+                .filter(|i| {
+                    let v = &self.gens[*i].v;
+                    v.geste().is_none() && !v.etat.absent && v.lent < 0.2
+                })
+                .collect();
+            if !libres.is_empty() {
+                let g = [Geste::Etirement, Geste::Saut, Geste::Rire, Geste::Salut];
+                let (i, g) = (self.h.un(&libres), self.h.un(&g));
+                self.gens[i].v.joue(g);
+            }
+        }
+        self.particules.avance(dt);
+    }
+
+    /// Cadre la pièce pour un format largeur sur hauteur, avec un léger balancement.
+    pub fn cadre(&mut self, format: f64) {
+        let [x, y, z, vise, f] = self.piece.camera();
+        let l = (f * PI / 360.).tan() * 2.05;
+        let angle = if format < 2.05 { (l / format).atan() * 360. / PI } else { f };
+        let k = if format < 1.05 { 1.05 / format } else { 1. };
+        let dx = (self.t * 0.09).sin() * 0.45;
+        let dy = (self.t * 0.13).sin() * 0.12;
+        self.camera = Camera {
+            position: DVec3::new(x + dx, y + dy, z * k),
+            cible: DVec3::new(0., vise, 0.),
+            angle: angle.min(46.),
+            format,
+            ..self.camera
+        };
+    }
+    /// Où poser les noms, pour le dernier cadre.
+    pub fn noms(&self) -> Vec<Nom> {
+        let m = self.camera.projection() * self.camera.vue();
+        self.gens
+            .iter()
+            .filter(|a| a.sortie.is_none())
+            .map(|a| {
+                let p = m.project_point3(a.v.sommet(0.32));
+                let (x, y) = ((p.x + 1.) / 2., (1. - p.y) / 2.);
+                Nom { id: a.id, x, y, parle: a.v.lent > 0.4 }
+            })
+            .collect()
+    }
+    pub fn vue(&self) -> Vue<'_> {
+        Vue {
+            modeles: std::iter::once(&self.decor).chain(self.gens.iter().map(|a| &a.v.m)).collect(),
+            points: self.particules.points(),
+            atlas: Some(&self.atlas),
+            camera: self.camera,
+            fond: Some(self.ambiance.fond.lineaire()),
+            brume: self.ambiance.brume,
+        }
+    }
+    #[cfg(test)]
+    pub fn decor(&self) -> &Modele {
+        &self.decor
+    }
+}
