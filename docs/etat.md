@@ -1,3 +1,34 @@
+﻿# Astra — reprise en phase 1, porte 1 ouverte
+
+Alpha 0.5 conservée. Contrats, CI, serveur et essais médias présents. Salon par images assemblées et ancienne interface encore actifs. À comparer aux nouvelles maquettes, porter le salon wgpu et rejouer les essais à deux. Historique avant Astra ci-dessous.
+
+## Bilan Astra du 29 décembre 2026
+
+Prototype autonome wgpu avec formes projetées et normales calculées par shader. Les silhouettes, le tricot et le grain des poils sont approximatifs. Restent les maillages complets, la fourrure en coques, les réactions réseau et le branchement GPUI. Voix simulée.
+
+Sous Windows, le test Rust compare 1 365 images sur 12 colonnes, 12 gestes et 6 états sous le seuil de 0,02. Clippy strict passe sur scene3d. [Salon](images/astra/salon-2.png) et [référence](../reference/images/sc/salon.jpg). [Galerie GPUI](images/astra/planche.png) comparée à [la planche 10](../maquettes/10-design-system.jpg) à 1440 × 900. Écarts sur le titre, la graisse et certaines nuances. Clics et survols compilés seulement.
+
+RTX 3060 Ti, profil de développement, 300 images hors écran à 1280 × 600, temps écoulé par image en lot, sans présentation ni lecture des pixels.
+
+| Participants | Première version | Silhouettes différenciées |
+|---|---:|---:|
+| 1 | 0,246 ms | 0,266 ms |
+| 5 | 0,272 ms | 0,254 ms |
+| 10 | 0,249 ms | 0,271 ms |
+
+Fenêtre réduite 2,02 s, zéro image. En fenêtre, 30,1 puis 30,5 i/s. La limite en arrière-plan est 30. Le premier plan à 60 en 1440 × 900 et les budgets CPU, GPU et RAM restent à vérifier.
+
+Depuis la racine dans PowerShell, lancer chaque commande séparément. Échap ferme la fenêtre. La capture animée de six secondes est écrite dans salon-anime.png.
+
+    cargo test -p scene3d --lib
+    cargo run -p scene3d --example salon -- 5
+    cargo run -p scene3d --example salon -- 5 --essai
+    cargo run -p scene3d --example salon -- 5 --captures
+    cargo run -p scene3d --example salon -- 5 --mesures
+    cargo run -p interface --example galerie
+
+Les [52 tests média et serveur et la procédure à deux](essais-astra.md) complètent ce bilan. Docker Compose validé avec secret factice, moteur Docker indisponible. Reprendre par les écarts visuels, le profilage et les essais Linux, Windows et NAS. Attendre la décision d’Alexis avant la phase 2.
+
 # État du projet
 
 Mis à jour le 28 décembre 2026. L'historique des sessions précédentes est dans git.

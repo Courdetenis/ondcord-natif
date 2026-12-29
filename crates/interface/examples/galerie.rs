@@ -11,8 +11,8 @@
 use std::{path::PathBuf, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Focusable as _, FontWeight, ImageSource, KeyBinding,
-    ObjectFit, SharedString, Window, WindowBounds, WindowOptions, actions,
+    Animation, AnimationExt, AnyElement, App, Context, Entity, Focusable as _, FontWeight,
+    ImageSource, KeyBinding, ObjectFit, SharedString, Window, WindowBounds, WindowOptions, actions,
     base::{Button, Root, input::InputState, slider::SliderState},
     div, img,
     prelude::*,
@@ -31,12 +31,40 @@ mod discussion;
 
 actions!(galerie, [Page1, Page2, Page3, Page4, Page5, AmbianceSuivante, ModeSuivant]);
 
-const AMBIANCES: [(Ambiance, &str); 4] = [
-    (Ambiance::Cassis, "Cassis"),
+const AMBIANCES: [(Ambiance, &str); 5] = [
+    (Ambiance::Reglisse, "Réglisse"),
     (Ambiance::LaitFraise, "Lait fraise"),
+    (Ambiance::Cassis, "Cassis"),
     (Ambiance::Caramel, "Caramel"),
     (Ambiance::BleuNuit, "Bleu nuit"),
 ];
+
+fn choisir_carte(a: Ambiance, cx: &mut App) {
+    let mode = if a == Ambiance::LaitFraise { Mode::Clair } else { Mode::Sombre };
+    theme::choisir(a, mode, cx);
+}
+
+// Jetons de la planche pendant la transition depuis les thèmes de l'alpha.
+fn palette_astra(a: Ambiance, clair: bool) -> Couleurs {
+    let mut c = Couleurs::resoudre(a, clair);
+    let [fond, echantillon, accent, texte, secondaire] = match (clair, a) {
+        (true, _) => [0xffffff, 0xffdce9, 0xff6fae, 0x331329, 0x643b56],
+        (_, Ambiance::Caramel) => [0x3f1f0d, 0x7b4420, 0xffb92e, 0xfdf6ee, 0xe6d2be],
+        (_, Ambiance::Cassis) => [0x45143b, 0x82306f, 0xff9ecb, 0xfdf4f9, 0xe6cbdc],
+        (_, Ambiance::BleuNuit) => [0x10225c, 0x2a4aa6, 0x55b4ff, 0xf1f5fb, 0xbbc9df],
+        _ => [0x241225, 0x502c4d, 0xff9ecb, 0xfff1f6, 0xdcc2d1],
+    };
+    c.b2 = rgb(fond).into();
+    c.b4 = rgb(echantillon).into();
+    c.accent = rgb(accent).into();
+    c.texte = rgb(texte).into();
+    c.secondaire = rgb(secondaire).into();
+    c.voix = rgb(0xf0c83f).into();
+    if !clair {
+        c.anneau = c.voix;
+    }
+    c
+}
 
 fn maquette(nom: &str) -> ImageSource {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../maquettes/html/r").join(nom).into()
@@ -53,7 +81,9 @@ struct Galerie {
     segment: usize,
     carte: usize,
     appel: EtatAppel,
-    pad_joue: usize,
+    pad_joue: Option<usize>,
+    fin_pad: Option<gpui_kit::Task<()>>,
+    orateur: Option<&'static str>,
     reaction: bool,
     salon_choisi: usize,
     curseur: Entity<SliderState>,
@@ -105,7 +135,9 @@ impl Galerie {
             segment: 0,
             carte: 0,
             appel: EtatAppel { soundboard: true, ..Default::default() },
-            pad_joue: 3,
+            pad_joue: Some(3),
+            fin_pad: None,
+            orateur: None,
             reaction: true,
             salon_choisi: 0,
             curseur,
@@ -125,10 +157,22 @@ impl Galerie {
         }
     }
 
+    fn jouer(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.pad_joue = Some(i);
+        cx.notify();
+        self.fin_pad = Some(cx.spawn(async move |vue, cx| {
+            cx.background_executor().timer(Duration::from_millis(900)).await;
+            let _ = vue.update(cx, |g, cx| {
+                g.pad_joue = None;
+                cx.notify();
+            });
+        }));
+    }
+
     /// Partie droite de l'image 10, avec son visuel de gauche.
     fn planche(&self, cx: &mut Context<Self>) -> AnyElement {
-        let c = couleurs(cx);
         let ambiance = theme::Theme::global(cx).ambiance();
+        let c = palette_astra(ambiance, couleurs(cx).clair);
 
         let gauche = div()
             .relative()
@@ -137,9 +181,9 @@ impl Galerie {
             .h_full()
             .overflow_hidden()
             .child(
-                img(maquette("hero.png"))
+                img(maquette("hero.jpg"))
                     .absolute()
-                    .left(-px(60.))
+                    .right(px(0.))
                     .w(px(720.))
                     .h(px(900.))
                     .object_fit(ObjectFit::Cover),
@@ -158,7 +202,7 @@ impl Galerie {
             );
 
         let cartes = div().flex().gap(e(3.)).children(AMBIANCES.map(|(a, nom)| {
-            let palette = Couleurs::resoudre(a, a == Ambiance::LaitFraise);
+            let palette = palette_astra(a, a == Ambiance::LaitFraise);
             let halo = c.focus();
             let bord = if a == ambiance && c.clair { c.accent } else { c.filet };
             Button::new(nom)
@@ -190,7 +234,7 @@ impl Galerie {
                                         .h(e(7.))
                                         .flex_1()
                                         .rounded(jetons::RAYON_PETIT)
-                                        .bg(palette.b3),
+                                        .bg(palette.b4),
                                 )
                                 .child(
                                     div()
@@ -202,27 +246,40 @@ impl Galerie {
                         ),
                 )
                 .on_click(move |_, _, cx| {
-                    theme::choisir(a, theme::Theme::global(cx).mode(), cx);
+                    choisir_carte(a, cx);
                 })
         }));
 
         let pseudos = [
-            ("Alexis", c.pseudo(CouleurCorps::Corail)),
-            ("Nono", c.pseudo(CouleurCorps::Ciel)),
-            ("Zélie", c.pseudo(CouleurCorps::Soleil)),
-            ("Baptou", c.pseudo(CouleurCorps::Menthe)),
-            ("Kiwi", c.pseudo(CouleurCorps::Bonbon)),
-            ("Marlo", c.pseudo(CouleurCorps::Creme)),
-            ("Inès", c.pseudo(CouleurCorps::Pomme)),
-            // Teinte propre à la maquette, hors des huit couleurs de pseudo.
-            ("Tim", rgb(0xFF8DA0).into()),
+            ("Alexis", 0xff9168),
+            ("Nono", 0x5cc2ff),
+            ("Zélie", 0xf0c83f),
+            ("Baptou", 0x3fe0a6),
+            ("Kiwi", 0xff8cc6),
+            ("Marlo", 0xffe9cf),
+            ("Inès", 0xb8f05a),
+            ("Tim", 0xff7488),
         ];
         let visages = div().flex().justify_between().children(pseudos.map(|(qui, couleur)| {
+            let couleur = rgb(couleur).into();
+            let couleur = if c.clair { theme::melanger(couleur, c.texte, 0.4) } else { couleur };
+            let parle = self.orateur == Some(qui);
             div()
+                .id(qui)
+                .on_hover(cx.listener(move |g, survole: &bool, _, cx| {
+                    if *survole || g.orateur == Some(qui) {
+                        g.orateur = survole.then_some(qui);
+                        cx.notify();
+                    }
+                }))
                 .flex()
                 .flex_col()
                 .items_center()
-                .child(Avatar::new(e(15.), Some(avatar(qui, false))))
+                .child(Avatar::new(e(15.), Some(avatar(qui, parle))).anneau(anneau(
+                    e(15.),
+                    if parle { 3.4 } else { 0. },
+                    c.anneau,
+                )))
                 .child(
                     div()
                         .mt(e(2.))
@@ -244,7 +301,7 @@ impl Galerie {
                         .child(
                             div().mt(e(3.)).mb(e(4.5)).child(
                                 Avatar::new(e(23.), Some(avatar("Zélie", amplitude > 0.)))
-                                    .anneau(anneau(e(23.), amplitude, c.voix)),
+                                    .anneau(anneau(e(23.), amplitude, c.anneau)),
                             ),
                         )
                         .child(nom)
@@ -267,10 +324,10 @@ impl Galerie {
             "smiley",
         ];
         let pads = [
-            ("Décollage", "airplane", CouleurPad::Ciel),
-            ("Meuh", "cow", CouleurPad::Rose),
-            ("Victoire", "confetti", CouleurPad::Menthe),
-            ("Klaxon", "car-profile", CouleurPad::Menthe),
+            ("Décollage", "airplane", 0x55B4FF),
+            ("Meuh", "cow", 0xFF82BD),
+            ("Victoire", "confetti", 0x25C4C1),
+            ("Klaxon", "car-profile", 0x25C4C1),
         ];
 
         let droite = div()
@@ -279,38 +336,81 @@ impl Galerie {
             .flex_1()
             .justify_between()
             .h_full()
-            .p(e(12.))
-            .child(
-                div()
-                    .child(div().titre((px(56.), px(60.))).child("Bricolage Grotesque"))
-                    .child(div().mt(e(1.)).text_color(c.secondaire).child("Titres et noms, 600")),
-            )
+            .px(e(12.))
+            .py(e(13.))
+            .text_color(c.texte)
+            .child(div().child(div().titre((px(56.), px(60.))).child("Bricolage Grotesque")).child(
+                div().mt(e(1.)).text_color(c.secondaire).child("Titres et noms, étroit et gras"),
+            ))
             .child(
                 div()
                     .mt(e(5.))
                     .taille((px(26.), px(36.)))
-                    .child("Figtree pour les messages, à 15 px et jamais sous 12"),
+                    .child("Figtree pour le reste, 15 px, jamais sous 12"),
             )
-            .child(cartes)
-            .child(visages)
-            .child(ondes)
+            // La planche a un cadre fixe de 1440 × 900. Les marges flex de GPUI
+            // diffèrent du calcul CSS de la référence, notamment autour des ondes.
+            .child(cartes.relative().top(px(9.)))
+            .child(visages.relative().top(px(23.)))
+            .child(ondes.relative().top(px(37.)))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(e(3.))
                     .mt(e(8.))
+                    .relative()
+                    .top(px(19.))
                     .child(Bouton::new("partager", "Partager").principal().grand())
                     .child(Bouton::new("annuler", "Annuler").grand())
                     .child(div().ml(e(3.)).child(self.interrupteur(0, "Exemple activé", cx)))
                     .child(self.interrupteur(1, "Exemple désactivé", cx))
                     .child(div().ml(e(3.)).child(self.segmente(cx))),
             )
-            .child(div().flex().gap(e(2.)).mt(e(5.)).children(pads.into_iter().enumerate().map(
-                |(i, (nom, icone, couleur))| {
-                    div().w(e(32.)).flex().flex_col().child(self.pad(i, nom, icone, couleur, cx))
-                },
-            )))
+            .child(div().flex().gap(e(2.)).mt(e(5.)).relative().top(px(14.)).children(
+                pads.into_iter().enumerate().map(|(i, (nom, icone, couleur))| {
+                    let joue = self.pad_joue == Some(i);
+                    let fond = rgb(couleur).into();
+                    let ombre = theme::melanger(fond, rgb(0x1a0030).into(), 0.72);
+                    let encre = rgb(0x2a0f22).into();
+                    let halo = if c.clair { c.texte } else { c.blanc };
+                    let bouton = Button::new(nom)
+                        .accessibility_label(nom)
+                        .selected(joue)
+                        .w(e(32.))
+                        .h(e(13.))
+                        .px(e(3.))
+                        .justify_start()
+                        .gap(e(2.5))
+                        .cursor_pointer()
+                        .bg(fond)
+                        .rounded(jetons::RAYON_CONTROLE)
+                        .text_color(encre)
+                        .font_weight(FontWeight::BOLD)
+                        .focus_visible(move |s| s.shadow(c.focus()))
+                        .child(icone_pleine(icone, encre).size(px(21.)))
+                        .child(nom)
+                        .on_click(cx.listener(move |g, _, _, cx| {
+                            g.jouer(i, cx);
+                        }));
+                    bouton.with_animation(
+                        (nom, usize::from(joue)),
+                        Animation::new(Duration::from_millis(240)),
+                        move |b, t| {
+                            let mut relief = theme::contour(ombre, px(0.)).inset();
+                            let pression = if joue { (t * 3.).min(1.) } else { 0. };
+                            relief.offset.y = px(7. * pression - 4.);
+                            let mut ombres = vec![relief];
+                            if joue {
+                                ombres.push(theme::contour(halo.opacity(1. - t), px(5. + 10. * t)));
+                                ombres.push(theme::contour(halo, px(5.)));
+                                ombres.push(theme::contour(c.b2, px(2.)));
+                            }
+                            b.pb(px(4. * (1. - pression))).shadow(ombres)
+                        },
+                    )
+                }),
+            ))
             .child(
                 div()
                     .flex()
@@ -353,12 +453,9 @@ impl Galerie {
         cx: &mut Context<Self>,
     ) -> Pad {
         let vue = cx.entity();
-        Pad::new(nom, nom, icone, couleur).joue(self.pad_joue == i).on_click(move |_, _, cx| {
-            vue.update(cx, |g, cx| {
-                g.pad_joue = i;
-                cx.notify();
-            })
-        })
+        Pad::new(nom, nom, icone, couleur)
+            .joue(self.pad_joue == Some(i))
+            .on_click(move |_, _, cx| vue.update(cx, |g, cx| g.jouer(i, cx)))
     }
 
     /// Rail, colonne des salons et composants du salon vocal.
@@ -773,6 +870,7 @@ fn preparer(cx: &mut App) {
         eprintln!("démarrage impossible : {erreur}");
         std::process::exit(1);
     }
+    choisir_carte(Ambiance::Reglisse, cx);
     cx.bind_keys([
         KeyBinding::new("f1", Page1, None),
         KeyBinding::new("f2", Page2, None),
@@ -785,7 +883,7 @@ fn preparer(cx: &mut App) {
     cx.on_action(|_: &AmbianceSuivante, cx| {
         let t = *theme::Theme::global(cx);
         let i = AMBIANCES.iter().position(|(a, _)| *a == t.ambiance()).unwrap_or(0);
-        theme::choisir(AMBIANCES[(i + 1) % AMBIANCES.len()].0, t.mode(), cx);
+        choisir_carte(AMBIANCES[(i + 1) % AMBIANCES.len()].0, cx);
     });
     cx.on_action(|_: &ModeSuivant, cx| {
         let t = *theme::Theme::global(cx);
@@ -941,8 +1039,9 @@ fn capturer(dossier: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     cx.update(preparer);
 
     let vues = [
+        ("planche-reglisse", 1, Ambiance::Reglisse, Mode::Sombre, false, 0),
         ("planche-cassis", 1, Ambiance::Cassis, Mode::Sombre, false, 0),
-        ("planche-clair", 1, Ambiance::Cassis, Mode::Clair, false, 0),
+        ("planche-clair", 1, Ambiance::LaitFraise, Mode::Clair, false, 0),
         ("planche-caramel", 1, Ambiance::Caramel, Mode::Sombre, false, 0),
         ("planche-bleu-nuit", 1, Ambiance::BleuNuit, Mode::Sombre, false, 0),
         ("vocal-sombre", 2, Ambiance::Cassis, Mode::Sombre, false, 0),

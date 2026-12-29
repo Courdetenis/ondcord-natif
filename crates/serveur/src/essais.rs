@@ -1190,8 +1190,15 @@ async fn vocal() {
     // Le logiciel d'essais : d'autres salons, une identité neuve, et rien dans la présence.
     let d1 = droits(lu(e.jeton("POST", &chemin(vocal), CODE, Value::Null).await));
     let d2 = droits(lu(e.jeton("POST", &chemin(vocal), CODE, Value::Null).await));
-    assert_eq!(d1.video.room, format!("essai-{vocal}"));
+    for droits in [&d1, &d2] {
+        assert_eq!(droits.video.room, format!("essai-{vocal}"));
+        assert!(droits.video.room_join);
+        assert!(!droits.video.room_admin && !droits.video.room_create);
+        assert!(!droits.video.room_list && !droits.video.room_record);
+        assert!((590..=600).contains(&(droits.exp as i64 - maintenant() / 1000)));
+    }
     assert_ne!(d1.sub, d2.sub);
+    refuse(e.jeton("POST", &chemin(0), CODE, Value::Null).await, CodeErreur::Introuvable);
     refuse(e.jeton("GET", "/etat", CODE, Value::Null).await, CodeErreur::NonConnecte);
     e.webhook("participant_joined", &format!("essai-{vocal}"), alice.id, "PA_0", 1).await;
     assert!(e.etat_de(&alice).await.vocaux.is_empty());

@@ -45,3 +45,10 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 ### 27 décembre 2026 — Lecture des sons du serveur
 
 `audio::lire_opus` rend deux voies à 48 kHz entrelacées, gauche puis droite. Le moteur les reçoit par `MoteurAudio::jouer_son_stereo`. Les aperçus locaux gardent `jouer_son` en mono. Le mixage applique le même gain aux deux voies avant le limiteur et la copie pour l’anti-écho. Aucun changement de protocole.
+
+## Astra, 29 décembre 2026
+
+- Conserver les contrats, les plateformes et le salon de l’alpha 0.5 pendant la validation du prototype autonome.
+- Isoler winit, wgpu et la capture PNG dans les dépendances de développement de scene3d.
+- Évaluer les silhouettes par formes projetées en une passe GPU avant de compléter les maillages et matières.
+- Garder les nouvelles couleurs dans la galerie de démonstration tant que le thème partagé reste celui de l’alpha.
