@@ -152,6 +152,7 @@ impl RenderOnce for TitreSection {
 /// Colonne de 248 px : en-tête, contenu qui défile, pied fixe.
 #[derive(IntoElement)]
 pub struct ColonneSalons {
+    banniere: Option<ImageSource>,
     titre: SharedString,
     menu: Option<Action>,
     contenu: Vec<AnyElement>,
@@ -160,7 +161,18 @@ pub struct ColonneSalons {
 
 impl ColonneSalons {
     pub fn new(titre: impl Into<SharedString>) -> Self {
-        Self { titre: titre.into(), menu: None, contenu: Vec::new(), pied: Vec::new() }
+        Self {
+            titre: titre.into(),
+            banniere: None,
+            menu: None,
+            contenu: Vec::new(),
+            pied: Vec::new(),
+        }
+    }
+
+    pub fn banniere(mut self, image: ImageSource) -> Self {
+        self.banniere = Some(image);
+        self
     }
 
     /// Rend l'en-tête cliquable, avec son chevron.
@@ -186,7 +198,19 @@ impl RenderOnce for ColonneSalons {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
         let halo = c.halo(c.b1, c.accent);
-        let titre = div().titre(jetons::TITRE_18).min_w_0().truncate().child(self.titre.clone());
+        let illustre = self.banniere.is_some();
+        let titre = div()
+            .titre(jetons::TITRE_18)
+            .min_w_0()
+            .truncate()
+            .when(illustre, |d| {
+                d.rounded(e(2.))
+                    .px(e(2.))
+                    .py(e(0.5))
+                    .bg(gpui_kit::rgb(0xF5CC40))
+                    .text_color(gpui_kit::rgb(0x240E21))
+            })
+            .child(self.titre.clone());
         let entete = match self.menu {
             Some(menu) => Button::new("menu-colonne")
                 .accessibility_label(format!("Menu de {}", self.titre))
@@ -197,10 +221,21 @@ impl RenderOnce for ColonneSalons {
                 .pr(e(2.))
                 .rounded(jetons::RAYON_LIGNE)
                 .cursor_pointer()
-                .hover(|s| s.bg(c.b3))
+                .hover(move |s| s.bg(if illustre { c.b3.opacity(0.3) } else { c.b3 }))
                 .focus_visible(|s| s.shadow(halo))
                 .child(titre)
-                .child(icone("caret-down", c.discret).size(e(4.)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .when(illustre, |d| d.bg(c.b1).size(e(7.)).rounded(e(2.)))
+                        .child(
+                            icone("caret-down", if illustre { c.texte } else { c.discret })
+                                .size(e(4.)),
+                        ),
+                )
                 .on_click(move |ev, w, cx| menu(ev, w, cx))
                 .into_any_element(),
             None => div().w_full().px(e(3.)).child(titre).into_any_element(),
@@ -219,7 +254,22 @@ impl RenderOnce for ColonneSalons {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .h(jetons::ENTETE)
+                    .h(if illustre { e(25.) } else { jetons::ENTETE })
+                    .when_some(self.banniere, |d, image| {
+                        d.relative()
+                            .overflow_hidden()
+                            .rounded_tl(jetons::RAYON_IMAGE)
+                            .items_end()
+                            .pb(e(1.))
+                            .child(
+                                img(image)
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full()
+                                    .object_fit(ObjectFit::Cover),
+                            )
+                    })
                     .mx(-e(2.))
                     .px(e(2.))
                     .border_b_1()

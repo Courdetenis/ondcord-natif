@@ -198,3 +198,7 @@ pub fn pose(t: f32, phase: f32, voix: f32, geste: &str, age: f32) -> [f32; 12] {
     }
     dernier
 }
+mod rendu;
+mod scene;
+pub use rendu::Rendu;
+pub use scene::position;

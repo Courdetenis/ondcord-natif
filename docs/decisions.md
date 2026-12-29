@@ -52,3 +52,11 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 - Isoler winit, wgpu et la capture PNG dans les dépendances de développement de scene3d.
 - Évaluer les silhouettes par formes projetées en une passe GPU avant de compléter les maillages et matières.
 - Garder les nouvelles couleurs dans la galerie de démonstration tant que le thème partagé reste celui de l’alpha.
+
+## Intégration Astra au client, 29 décembre 2026
+
+- Remplacer les palettes des composants partagés et réutiliser les deux bannières fournies. Assombrir le rouge des erreurs en mode clair pour le contraste.
+- Brancher VueSalon sur scene3d pour les deux décors du protocole existant et conserver le rendu précédent en cas d’erreur GPU.
+- Limiter le transfert BGRA à une image en cours et 30 images/s. La présentation GPU directe reste à réaliser.
+- Conserver la couleur du compte, répartir provisoirement les silhouettes selon l’identifiant et centrer la première place.
+- Ajouter --apercu-salon pour examiner le client sans connexion ni accès au cache du compte.

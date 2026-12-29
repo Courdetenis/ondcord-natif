@@ -338,6 +338,7 @@ pub(crate) fn colonne(
     let p = preferences(cx);
     let lu = etat.read(cx);
     let serveur = lu.serveur;
+    let feu = lu.serveur(serveur).is_some_and(|s| matches!(s.image, protocole::ImageServeur::Feu));
     let nom: SharedString = lu.serveur(serveur).map(|s| s.nom.clone()).unwrap_or_default().into();
     let admin = lu.role(serveur, lu.moi) >= Some(Role::Administrateur);
     let salons: Vec<Salon> = lu
@@ -381,10 +382,16 @@ pub(crate) fn colonne(
         }
     }
     let suivi = etat.clone();
+
     ColonneSalons::new(nom)
+        .banniere(if feu {
+            crate::etat::png!("serveurs/ban-fire.png")
+        } else {
+            crate::etat::png!("serveurs/ban-couch.png")
+        })
         .menu(move |_, window, cx| {
             // Sous le nom du serveur, comme sur la maquette 21.
-            let a = point(jetons::RAIL + e(2.), jetons::BARRE_TITRE + jetons::ENTETE + e(1.));
+            let a = point(jetons::RAIL + e(2.), jetons::BARRE_TITRE + e(26.));
             menus::serveur(&suivi, serveur, a, window, cx);
         })
         .children(lignes)

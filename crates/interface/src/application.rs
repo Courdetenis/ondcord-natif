@@ -43,14 +43,19 @@ pub fn lancer() {
             eprintln!("démarrage impossible : {erreur}");
             return cx.quit();
         }
-        let (config, cache) = branchement::dossiers();
-        preferences::charger(config.join("reglages.json"), cx);
-        ecrans::ranger_inscription(Arc::new(client_reseau::TrousseauSysteme), cx);
-        let (client, nouvelles) = match Client::demarrer(cache) {
-            Ok(pret) => pret,
-            Err(erreur) => {
-                eprintln!("démarrage impossible : {erreur}");
-                return cx.quit();
+        // L'aperçu utilise les mêmes vues, sans ouvrir la session ni le cache du compte.
+        let session = if std::env::args_os().any(|a| a == "--apercu-salon") {
+            None
+        } else {
+            let (config, cache) = branchement::dossiers();
+            preferences::charger(config.join("reglages.json"), cx);
+            ecrans::ranger_inscription(Arc::new(client_reseau::TrousseauSysteme), cx);
+            match Client::demarrer(cache) {
+                Ok(pret) => Some(pret),
+                Err(erreur) => {
+                    eprintln!("démarrage impossible : {erreur}");
+                    return cx.quit();
+                }
             }
         };
         let options = WindowOptions {
@@ -72,7 +77,24 @@ pub fn lancer() {
         let fenetre = gpui_kit::open_window(options, cx, |window, cx| {
             window.set_window_title("OndCord");
             theme::suivre_systeme(window, cx);
-            cx.new(|cx| Application::reelle(client, nouvelles, window, cx))
+            if let Some((client, nouvelles)) = session {
+                cx.new(|cx| Application::reelle(client, nouvelles, window, cx))
+            } else {
+                window.set_window_title("OndCord · Aperçu hors ligne");
+                let vue = cx.new(Application::exemple);
+                let etat = vue.read(cx).etat.clone();
+                etat.update(cx, |etat, _| {
+                    etat.fenetre_visible = true;
+                    etat.fenetre_active = true;
+                });
+                if let Some(scene) =
+                    ecrans::scenes().into_iter().find(|scene| scene.nom == "02-vocal")
+                {
+                    etat.update(cx, scene.preparer);
+                }
+                cx.on_window_closed(|cx, _| cx.quit()).detach();
+                vue
+            }
         });
         // C'est `Application` qui quitte, une fois l'appel raccroché.
         cx.set_quit_mode(QuitMode::Explicit);

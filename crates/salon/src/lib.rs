@@ -1,8 +1,7 @@
 //! Bonshommes, décors, vue Salon et créateur.
 //!
-//! Tout est prérendu : les calques de `assets/bonhommes/` sont fusionnés une
-//! fois par bonhomme, gardés en cache, puis posés sur un décor. Les images
-//! sont intégrées au binaire.
+//! Le salon utilise le moteur Astra. Les calques intégrés restent disponibles
+//! pour le créateur, les portraits et le repli sans adaptateur compatible.
 //!
 //! L'application doit enregistrer la police « OndCord Figtree »
 //! (`interface::charger_polices`) pour les étiquettes de nom.

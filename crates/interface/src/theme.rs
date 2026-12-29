@@ -76,43 +76,43 @@ impl Couleurs {
         (p, filet, pop) = match ambiance {
             Ambiance::Reglisse => (
                 [
-                    0x0C090E, 0x120E15, 0x18141C, 0x25202A, 0x352E3B, 0xFF9CC9, 0xF6F2F7, 0xC3BAC7,
-                    0x978D9C,
+                    0x140A15, 0x1B0E1C, 0x241225, 0x381E37, 0x502C4D, 0xFF9ECB, 0xFFF1F6, 0xDCC2D1,
+                    0xB093A8,
                 ],
                 0xFFFFFF14,
-                0x211B26,
+                0x2E182D,
             ),
             Ambiance::Cassis => (
                 [
-                    0x210F1E, 0x2B1427, 0x371B33, 0x4F2A49, 0x6C3D64, 0xFF9CC9, 0xFDF4F9, 0xE6CBDC,
+                    0x2A0F22, 0x370F2F, 0x45143B, 0x621F54, 0x82306F, 0xFF9ECB, 0xFDF4F9, 0xE6CBDC,
                     0xC3A0B7,
                 ],
                 0xFFDCF01F,
-                0x431F3D,
+                0x54194A,
             ),
             Ambiance::LaitFraise => (
                 [
-                    0xFFDCE8, 0xFFEEF4, 0xFFFFFF, 0xFFE6EE, 0xFBD0DF, 0xFF7FB2, 0x331329, 0x643B56,
-                    0x7D5169,
+                    0xFFC4DD, 0xFFE3EF, 0xFFFFFF, 0xFFDCE9, 0xFFBFD8, 0xFF6FAE, 0x331329, 0x643B56,
+                    0x744860,
                 ],
                 0x5A123A1F,
                 0xFFFFFF,
             ),
             Ambiance::Caramel => (
                 [
-                    0x1C1009, 0x26160C, 0x321E11, 0x4A2F1D, 0x66452D, 0xFFC861, 0xFDF6EE, 0xE6D2BE,
+                    0x241006, 0x31170A, 0x3F1F0D, 0x5C3015, 0x7B4420, 0xFFB92E, 0xFDF6EE, 0xE6D2BE,
                     0xC2A78E,
                 ],
                 0xFFECD01F,
-                0x3D2516,
+                0x4C2711,
             ),
             Ambiance::BleuNuit => (
                 [
-                    0x0C1628, 0x111E36, 0x172744, 0x22375C, 0x314B78, 0x79C6FF, 0xF1F5FB, 0xBBC9DF,
+                    0x07123A, 0x0B1A4A, 0x10225C, 0x1B347F, 0x2A4AA6, 0x55B4FF, 0xF1F5FB, 0xBBC9DF,
                     0x93A6C4,
                 ],
                 0xD8E8FF1C,
-                0x1E3154,
+                0x152B70,
             ),
         };
         let c = |i: usize| Hsla::from(rgb(p[i]));
@@ -129,18 +129,19 @@ impl Couleurs {
             secondaire: c(7),
             discret: c(8),
             filet: rgba(filet).into(),
-            voix: rgb(0xFFE066).into(),
-            anneau: rgb(if clair { 0xE3A500 } else { 0xFFE066 }).into(),
-            fond_mention: melanger(rgb(if clair { 0xE3A500 } else { 0xFFE066 }).into(), c(2), 0.09),
-            succes: rgb(if clair { 0x1F8F67 } else { 0x6FDDB0 }).into(),
-            danger: rgb(0xD93A41).into(),
-            erreur: rgb(if clair { 0xB4232E } else { 0xFF8F95 }).into(),
-            sur_accent: rgb(0x2B1025).into(),
+            voix: rgb(0xF0C83F).into(),
+            anneau: rgb(if clair { 0xE3A500 } else { 0xF0C83F }).into(),
+            fond_mention: melanger(rgb(if clair { 0xE3A500 } else { 0xF0C83F }).into(), c(2), 0.09),
+            succes: rgb(if clair { 0x1F8F67 } else { 0x4FE3A5 }).into(),
+            danger: rgb(0xE0303F).into(),
+            // Assombrir le rouge de trois niveaux pour atteindre 4,5 sur le fond rose b0.
+            erreur: rgb(if clair { 0xB1232E } else { 0xFF8F95 }).into(),
+            sur_accent: rgb(0x2A0F22).into(),
             sur_danger: rgb(0xFFFFFF).into(),
             blanc: rgb(0xFFFFFF).into(),
             bulle: rgb(0x17121A).into(),
-            sur_bulle: rgb(0xF6F2F7).into(),
-            sur_pad: rgb(0x1E1420).into(),
+            sur_bulle: rgb(0xFFF1F6).into(),
+            sur_pad: rgb(0x2A0F22).into(),
             voile: rgba(0x050307A6).into(),
             ombre: rgba(0x00000066).into(),
         }
@@ -178,25 +179,16 @@ impl Couleurs {
     /// Couleur du pseudo, celle du bonhomme. En clair : 40 % de la couleur, le reste en texte.
     pub fn pseudo(&self, corps: CouleurCorps) -> Hsla {
         let couleur = Hsla::from(rgb(match corps {
-            CouleurCorps::Corail => 0xFFA19C,
-            CouleurCorps::Ciel => 0x8FD3FF,
-            CouleurCorps::Soleil => 0xFFDD7E,
-            CouleurCorps::Menthe => 0xA5EBCB,
-            CouleurCorps::Bonbon => 0xFFB6D6,
-            CouleurCorps::Creme => 0xFFF0D6,
-            CouleurCorps::Pomme => 0xCDEB9B,
-            CouleurCorps::Lavande => 0xC9B0FF,
+            CouleurCorps::Corail => 0xFF9168,
+            CouleurCorps::Ciel => 0x5CC2FF,
+            CouleurCorps::Soleil => 0xF0C83F,
+            CouleurCorps::Menthe => 0x3FE0A6,
+            CouleurCorps::Bonbon => 0xFF8CC6,
+            CouleurCorps::Creme => 0xFFE9CF,
+            CouleurCorps::Pomme => 0xB8F05A,
+            CouleurCorps::Lavande => 0xFF7488,
         }));
         if self.clair { melanger(couleur, self.texte, 0.40) } else { couleur }
-    }
-
-    /// Fond d'un pad au repos.
-    pub fn fond_pad(&self, pad: CouleurPad) -> Hsla {
-        if self.clair {
-            melanger(pad.couleur(), self.blanc, 0.55)
-        } else {
-            melanger(pad.couleur(), self.b2, 0.20)
-        }
     }
 
     /// Anneau de 4 px séparé de l'élément par 2 px de fond : focus clavier et sélection.
@@ -219,6 +211,13 @@ impl Couleurs {
     pub fn focus(&self) -> Vec<BoxShadow> {
         self.halo(self.b2, self.accent)
     }
+}
+
+/// Tranche intérieure des boutons et pads. Une hauteur positive enfonce la touche.
+pub fn tranche(fond: Hsla, hauteur: Pixels) -> BoxShadow {
+    let mut relief = contour(melanger(fond, rgb(0x1A0030).into(), 0.72), px(0.)).inset();
+    relief.offset.y = hauteur;
+    relief
 }
 
 /// Contour plein autour d'un élément, comme `box-shadow: 0 0 0 Npx` en CSS.
@@ -251,12 +250,12 @@ pub enum CouleurPad {
 impl CouleurPad {
     pub fn couleur(self) -> Hsla {
         rgb(match self {
-            Self::Ciel => 0x8FD3FF,
-            Self::Soleil => 0xFFDD7E,
-            Self::Rose => 0xFFA3CF,
-            Self::Menthe => 0x8FE8C2,
-            Self::Saumon => 0xFFA08F,
-            Self::Lavande => 0xC9B0FF,
+            Self::Ciel => 0x55B4FF,
+            Self::Soleil => 0xF0C83F,
+            Self::Rose => 0xFF82BD,
+            Self::Menthe => 0x25C4C1,
+            Self::Saumon => 0xFF8F2E,
+            Self::Lavande => 0xA57BFF,
         })
         .into()
     }
@@ -418,10 +417,10 @@ mod tests {
         for ambiance in
             [Ambiance::Reglisse, Ambiance::Cassis, Ambiance::Caramel, Ambiance::BleuNuit]
         {
-            assert_eq!(hexa(Couleurs::resoudre(ambiance, true).b0), 0xFFDCE8);
-            assert_ne!(hexa(Couleurs::resoudre(ambiance, false).b0), 0xFFDCE8);
+            assert_eq!(hexa(Couleurs::resoudre(ambiance, true).b0), 0xFFC4DD);
+            assert_ne!(hexa(Couleurs::resoudre(ambiance, false).b0), 0xFFC4DD);
         }
-        assert_eq!(hexa(Couleurs::resoudre(Ambiance::LaitFraise, false).b0), 0x0C090E);
+        assert_eq!(hexa(Couleurs::resoudre(Ambiance::LaitFraise, false).b0), 0x140A15);
     }
 
     /// Rapport de contraste des WCAG.
@@ -487,13 +486,34 @@ mod tests {
 
     #[test]
     fn le_melange_oklab_suit_le_css() {
-        assert_eq!(hexa(melanger(rgb(0x8FD3FF).into(), rgb(0x8FD3FF).into(), 0.4)), 0x8FD3FF);
-        // Valeur relevée sur le pad « Décollage » de la maquette 18.
-        let fond = Couleurs::resoudre(Ambiance::Reglisse, false).fond_pad(CouleurPad::Ciel);
-        let (obtenu, attendu) = (hexa(fond), 0x2E3543);
-        for decalage in [16, 8, 0] {
-            let ecart = ((obtenu >> decalage) & 0xFF).abs_diff((attendu >> decalage) & 0xFF);
-            assert!(ecart <= 3, "{obtenu:06X} au lieu de {attendu:06X}");
+        // À mi-chemin en OKLab entre noir et blanc, la luminance linéaire vaut 0,5³.
+        let gris = melanger(rgb(0x000000).into(), rgb(0xFFFFFF).into(), 0.5);
+        assert_eq!(hexa(gris), 0x636363);
+    }
+
+    #[test]
+    fn les_cartes_de_la_planche_utilisent_les_jetons_du_client() {
+        for (ambiance, fond, accent) in [
+            (Ambiance::Reglisse, 0x241225, 0xFF9ECB),
+            (Ambiance::LaitFraise, 0xFFFFFF, 0xFF6FAE),
+            (Ambiance::Cassis, 0x45143B, 0xFF9ECB),
+            (Ambiance::Caramel, 0x3F1F0D, 0xFFB92E),
+            (Ambiance::BleuNuit, 0x10225C, 0x55B4FF),
+        ] {
+            let c = Couleurs::resoudre(ambiance, ambiance == Ambiance::LaitFraise);
+            assert_eq!((hexa(c.b2), hexa(c.accent)), (fond, accent));
+            assert!(contraste(c.sur_accent, c.accent) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn les_pads_restent_lisibles_dans_les_deux_modes() {
+        use CouleurPad::*;
+        for clair in [false, true] {
+            let c = Couleurs::resoudre(Ambiance::Reglisse, clair);
+            for pad in [Ciel, Soleil, Rose, Menthe, Saumon, Lavande] {
+                assert!(contraste(c.sur_pad, pad.couleur()) >= 4.5, "{pad:?}");
+            }
         }
     }
 }

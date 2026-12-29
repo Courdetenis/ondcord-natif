@@ -11,6 +11,14 @@ struct Sortie {
 @fragment fn fs(v:Sortie)->@location(0) vec4f {
  let p=v.uv;
  let r=dot(p,p);
+ if v.mat==7 {
+    if abs(p.x)>(p.y+1.)*.5 {discard;}
+    return vec4f(v.rgb*(1.-.22*p.x),1);
+ }
+ if v.mat==8 {
+    if abs(p.x)>(p.y+1.)*.55 || r>1. {discard;}
+    return vec4f(v.rgb+vec3f(.12,.06,.02)*p.y,1);
+ }
  if v.mat==6 {
  let a=atan2(p.x,-p.y);
  if sqrt(r)>.72+.23*cos(5.*a){discard;}

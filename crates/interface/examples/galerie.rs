@@ -11,12 +11,12 @@
 use std::{path::PathBuf, time::Duration};
 
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Context, Entity, Focusable as _, FontWeight,
-    ImageSource, KeyBinding, ObjectFit, SharedString, Window, WindowBounds, WindowOptions, actions,
+    AnyElement, App, Context, Entity, Focusable as _, FontWeight, ImageSource, KeyBinding,
+    ObjectFit, SharedString, Window, WindowBounds, WindowOptions, actions,
     base::{Button, Root, input::InputState, slider::SliderState},
     div, img,
     prelude::*,
-    px, relative, rgb, size,
+    px, relative, size,
 };
 use interface::{
     Ressources,
@@ -42,28 +42,6 @@ const AMBIANCES: [(Ambiance, &str); 5] = [
 fn choisir_carte(a: Ambiance, cx: &mut App) {
     let mode = if a == Ambiance::LaitFraise { Mode::Clair } else { Mode::Sombre };
     theme::choisir(a, mode, cx);
-}
-
-// Jetons de la planche pendant la transition depuis les thèmes de l'alpha.
-fn palette_astra(a: Ambiance, clair: bool) -> Couleurs {
-    let mut c = Couleurs::resoudre(a, clair);
-    let [fond, echantillon, accent, texte, secondaire] = match (clair, a) {
-        (true, _) => [0xffffff, 0xffdce9, 0xff6fae, 0x331329, 0x643b56],
-        (_, Ambiance::Caramel) => [0x3f1f0d, 0x7b4420, 0xffb92e, 0xfdf6ee, 0xe6d2be],
-        (_, Ambiance::Cassis) => [0x45143b, 0x82306f, 0xff9ecb, 0xfdf4f9, 0xe6cbdc],
-        (_, Ambiance::BleuNuit) => [0x10225c, 0x2a4aa6, 0x55b4ff, 0xf1f5fb, 0xbbc9df],
-        _ => [0x241225, 0x502c4d, 0xff9ecb, 0xfff1f6, 0xdcc2d1],
-    };
-    c.b2 = rgb(fond).into();
-    c.b4 = rgb(echantillon).into();
-    c.accent = rgb(accent).into();
-    c.texte = rgb(texte).into();
-    c.secondaire = rgb(secondaire).into();
-    c.voix = rgb(0xf0c83f).into();
-    if !clair {
-        c.anneau = c.voix;
-    }
-    c
 }
 
 fn maquette(nom: &str) -> ImageSource {
@@ -172,7 +150,7 @@ impl Galerie {
     /// Partie droite de l'image 10, avec son visuel de gauche.
     fn planche(&self, cx: &mut Context<Self>) -> AnyElement {
         let ambiance = theme::Theme::global(cx).ambiance();
-        let c = palette_astra(ambiance, couleurs(cx).clair);
+        let c = couleurs(cx);
 
         let gauche = div()
             .relative()
@@ -201,68 +179,66 @@ impl Galerie {
                     .child(div().titre((px(44.), px(48.))).child("OndCord")),
             );
 
-        let cartes = div().flex().gap(e(3.)).children(AMBIANCES.map(|(a, nom)| {
-            let palette = palette_astra(a, a == Ambiance::LaitFraise);
-            let halo = c.focus();
-            let bord = if a == ambiance && c.clair { c.accent } else { c.filet };
-            Button::new(nom)
-                .accessibility_label(nom)
-                .flex_1()
-                .h(e(26.))
-                .p(e(3.5))
-                .rounded(jetons::RAYON_CONTROLE)
-                .bg(palette.b2)
-                .text_color(palette.texte)
-                .font_weight(FontWeight::SEMIBOLD)
-                .shadow(vec![theme::contour(bord, px(1.))])
-                .cursor_pointer()
-                .focus_visible(|s| s.shadow(halo))
-                // `Button` centre son contenu : un seul enfant qui prend toute la place.
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .justify_between()
-                        .size_full()
-                        .child(div().taille(jetons::TEXTE).child(nom))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(e(1.5))
-                                .child(
-                                    div()
-                                        .h(e(7.))
-                                        .flex_1()
-                                        .rounded(jetons::RAYON_PETIT)
-                                        .bg(palette.b4),
-                                )
-                                .child(
-                                    div()
-                                        .h(e(7.))
-                                        .w(e(13.))
-                                        .rounded(jetons::RAYON_PETIT)
-                                        .bg(palette.accent),
-                                ),
-                        ),
-                )
-                .on_click(move |_, _, cx| {
-                    choisir_carte(a, cx);
-                })
-        }));
+        let cartes =
+            div().flex().gap(e(3.)).children(AMBIANCES.map(|(a, nom)| {
+                let palette = Couleurs::resoudre(a, a == Ambiance::LaitFraise);
+                let halo = c.focus();
+                let bord = if a == ambiance && c.clair { c.accent } else { c.filet };
+                Button::new(nom)
+                    .accessibility_label(nom)
+                    .flex_1()
+                    .h(e(26.))
+                    .p(e(3.5))
+                    .rounded(jetons::RAYON_CONTROLE)
+                    .bg(palette.b2)
+                    .text_color(palette.texte)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .shadow(vec![theme::contour(bord, px(1.))])
+                    .cursor_pointer()
+                    .focus_visible(|s| s.shadow(halo))
+                    // `Button` centre son contenu : un seul enfant qui prend toute la place.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .justify_between()
+                            .size_full()
+                            .child(div().taille(jetons::TEXTE).child(nom))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(e(1.5))
+                                    .child(
+                                        div().h(e(7.)).flex_1().rounded(jetons::RAYON_PETIT).bg(
+                                            if palette.clair { palette.b3 } else { palette.b4 },
+                                        ),
+                                    )
+                                    .child(
+                                        div()
+                                            .h(e(7.))
+                                            .w(e(13.))
+                                            .rounded(jetons::RAYON_PETIT)
+                                            .bg(palette.accent),
+                                    ),
+                            ),
+                    )
+                    .on_click(move |_, _, cx| {
+                        choisir_carte(a, cx);
+                    })
+            }));
 
         let pseudos = [
-            ("Alexis", 0xff9168),
-            ("Nono", 0x5cc2ff),
-            ("Zélie", 0xf0c83f),
-            ("Baptou", 0x3fe0a6),
-            ("Kiwi", 0xff8cc6),
-            ("Marlo", 0xffe9cf),
-            ("Inès", 0xb8f05a),
-            ("Tim", 0xff7488),
+            ("Alexis", CouleurCorps::Corail),
+            ("Nono", CouleurCorps::Ciel),
+            ("Zélie", CouleurCorps::Soleil),
+            ("Baptou", CouleurCorps::Menthe),
+            ("Kiwi", CouleurCorps::Bonbon),
+            ("Marlo", CouleurCorps::Creme),
+            ("Inès", CouleurCorps::Pomme),
+            ("Tim", CouleurCorps::Lavande),
         ];
-        let visages = div().flex().justify_between().children(pseudos.map(|(qui, couleur)| {
-            let couleur = rgb(couleur).into();
-            let couleur = if c.clair { theme::melanger(couleur, c.texte, 0.4) } else { couleur };
+        let visages = div().flex().justify_between().children(pseudos.map(|(qui, corps)| {
+            let couleur = c.pseudo(corps);
             let parle = self.orateur == Some(qui);
             div()
                 .id(qui)
@@ -324,10 +300,10 @@ impl Galerie {
             "smiley",
         ];
         let pads = [
-            ("Décollage", "airplane", 0x55B4FF),
-            ("Meuh", "cow", 0xFF82BD),
-            ("Victoire", "confetti", 0x25C4C1),
-            ("Klaxon", "car-profile", 0x25C4C1),
+            ("Décollage", "airplane", CouleurPad::Ciel),
+            ("Meuh", "cow", CouleurPad::Rose),
+            ("Victoire", "confetti", CouleurPad::Menthe),
+            ("Klaxon", "car-profile", CouleurPad::Menthe),
         ];
 
         let droite = div()
@@ -369,46 +345,7 @@ impl Galerie {
             )
             .child(div().flex().gap(e(2.)).mt(e(5.)).relative().top(px(14.)).children(
                 pads.into_iter().enumerate().map(|(i, (nom, icone, couleur))| {
-                    let joue = self.pad_joue == Some(i);
-                    let fond = rgb(couleur).into();
-                    let ombre = theme::melanger(fond, rgb(0x1a0030).into(), 0.72);
-                    let encre = rgb(0x2a0f22).into();
-                    let halo = if c.clair { c.texte } else { c.blanc };
-                    let bouton = Button::new(nom)
-                        .accessibility_label(nom)
-                        .selected(joue)
-                        .w(e(32.))
-                        .h(e(13.))
-                        .px(e(3.))
-                        .justify_start()
-                        .gap(e(2.5))
-                        .cursor_pointer()
-                        .bg(fond)
-                        .rounded(jetons::RAYON_CONTROLE)
-                        .text_color(encre)
-                        .font_weight(FontWeight::BOLD)
-                        .focus_visible(move |s| s.shadow(c.focus()))
-                        .child(icone_pleine(icone, encre).size(px(21.)))
-                        .child(nom)
-                        .on_click(cx.listener(move |g, _, _, cx| {
-                            g.jouer(i, cx);
-                        }));
-                    bouton.with_animation(
-                        (nom, usize::from(joue)),
-                        Animation::new(Duration::from_millis(240)),
-                        move |b, t| {
-                            let mut relief = theme::contour(ombre, px(0.)).inset();
-                            let pression = if joue { (t * 3.).min(1.) } else { 0. };
-                            relief.offset.y = px(7. * pression - 4.);
-                            let mut ombres = vec![relief];
-                            if joue {
-                                ombres.push(theme::contour(halo.opacity(1. - t), px(5. + 10. * t)));
-                                ombres.push(theme::contour(halo, px(5.)));
-                                ombres.push(theme::contour(c.b2, px(2.)));
-                            }
-                            b.pb(px(4. * (1. - pression))).shadow(ombres)
-                        },
-                    )
+                    div().w(e(32.)).flex().flex_col().child(self.pad(i, nom, icone, couleur, cx))
                 }),
             ))
             .child(

@@ -9,7 +9,7 @@ use gpui_kit::{
 use super::{Typo, icone, icone_pleine};
 use crate::{
     jetons::{self, e},
-    theme::{couleurs, filet_interieur},
+    theme::{couleurs, filet_interieur, tranche},
 };
 
 /// Ce que dit une fonction pas encore branchée au serveur ou au média.
@@ -96,7 +96,7 @@ impl RenderOnce for Bouton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
         let (fond, texte, interieur) = match self.variante {
-            Variante::Principal => (c.accent, c.sur_accent, Vec::new()),
+            Variante::Principal => (c.accent, c.sur_accent, vec![tranche(c.accent, px(-3.))]),
             Variante::Secondaire => (c.b3, c.texte, filet_interieur(c.filet, px(1.))),
             Variante::Sortie => (c.b3, c.erreur, filet_interieur(c.filet, px(1.))),
             Variante::Danger => (c.danger, c.sur_danger, Vec::new()),
@@ -118,6 +118,9 @@ impl RenderOnce for Bouton {
             .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
             .shadow(interieur)
+            .when(self.variante == Variante::Principal, |b| {
+                b.pb(px(3.)).font_weight(FontWeight::BOLD)
+            })
             .relative()
             .when(!self.desactive, |b| {
                 b.cursor_pointer()

@@ -8611,6 +8611,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "protocole",
+ "scene3d",
  "serde",
  "serde_json",
 ]

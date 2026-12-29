@@ -12,7 +12,7 @@ use gpui_kit::{
 use super::{Avatar, Typo, anneau, bouton::Action, icone, icone_pleine, infobulle, pastille};
 use crate::{
     jetons::{self, e},
-    theme::{contour, couleurs},
+    theme::{contour, couleurs, melanger},
 };
 
 /// Clic droit, à l'endroit du curseur.
@@ -299,8 +299,7 @@ impl RenderOnce for LigneSalon {
         let halo = c.halo(c.b1, c.accent);
         let vive = !self.muette && (self.vive || self.non_lus > 0);
         let marquee = self.selectionnee || vive;
-        // En clair, la ligne choisie est blanche et son icône rose soutenu.
-        let fond_choisi = if c.clair { c.blanc } else { c.b4 };
+        let fond_choisi = melanger(c.accent, c.b1, 0.26);
         let dessin = match self.tuile {
             Some(couleur) => div()
                 .flex()

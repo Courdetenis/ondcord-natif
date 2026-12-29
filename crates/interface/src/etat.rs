@@ -570,9 +570,9 @@ pub fn image_serveur(image: &ImageServeur, cx: &App) -> ImageSource {
         return recue;
     }
     match image {
-        ImageServeur::Fromage => png!("serveurs/fromage.png"),
-        ImageServeur::Canape | ImageServeur::Envoyee(_) => png!("serveurs/canape.png"),
-        ImageServeur::Feu => png!("serveurs/feu.png"),
-        ImageServeur::Clap => png!("serveurs/clap.png"),
+        ImageServeur::Fromage => png!("serveurs/obj-cheese.png"),
+        ImageServeur::Canape | ImageServeur::Envoyee(_) => png!("serveurs/obj-couch.png"),
+        ImageServeur::Feu => png!("serveurs/obj-fire.png"),
+        ImageServeur::Clap => png!("serveurs/obj-clap.png"),
     }
 }

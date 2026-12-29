@@ -1,7 +1,23 @@
-﻿# Astra — reprise en phase 1, porte 1 ouverte
+﻿# Astra dans le client Windows — porte 1 ouverte
 
-Alpha 0.5 conservée. Contrats, CI, serveur et essais médias présents. Salon par images assemblées et ancienne interface encore actifs. À comparer aux nouvelles maquettes, porter le salon wgpu et rejouer les essais à deux. Historique avant Astra ci-dessous.
+## Intégration du 29 décembre 2026
 
+Lancer depuis PowerShell à la racine du projet. La première commande ouvre le client normal. La seconde ouvre la même fenêtre avec cinq personnes fictives, sans charger la session ni le cache du compte.
+
+    .\essais\Astra\OndCord.exe
+    .\essais\Astra\OndCord.exe --apercu-salon
+
+Copie locale vérifiée du binaire de développement target/debug/ondcord.exe. Les exécutables ne sont pas suivis dans git. Construction stéréo locale avec la copie corrigée du SDK dans target/stereo/livekit et target/stereo-astra.toml déjà préparés sur ce PC.
+
+    & 'C:/Program Files/Git/bin/bash.exe' ./outils/compiler.sh build --locked -p ondcord --config target/stereo-astra.toml
+
+Pour reproduire la copie stéréo depuis un dépôt propre, voir outils/stereo.sh et les prérequis de la CI.
+
+[Capture du client en aperçu hors ligne](images/astra/client-windows.png) à 1440 × 900 comparée à [la maquette 02](../maquettes/02-vocal-soundboard.jpg). Vérification Windows sur la copie livrée. Cinq thèmes dans les vues partagées, boutons, pads, icônes et bannières. Salon et campement wgpu dans VueSalon. Sources des participants et niveaux vocaux dans ecrans/vocal/mod.rs. Le client garde le protocole de l’alpha.
+
+Tests Windows de cette intégration, 20 réussites et un ignoré pour salon, 6 réussites de thème, 3 réussites scene3d y compris GPU. Formatage validé. Le SDK LiveKit émet 24 avertissements. Aucun appel à distance effectué avec ce binaire. Les tests précédents restent décrits dans [la recette média](essais-astra.md).
+
+Reste à mesurer la charge de la copie BGRA entre wgpu et GPUI et à remplacer cette copie par une texture partagée. Cadence plafonnée à 30 en attendant. Les familles sont provisoirement attribuées par identifiant, la couleur vient du compte. Le créateur et les petits avatars utilisent encore les anciens calques. Matières et décors simplifiés, trois autres pièces et gestes commandés à intégrer. Tester en appel réel, sous Linux et sur le NAS avant toute validation. Le bilan suivant décrit le prototype antérieur.
 ## Bilan Astra du 29 décembre 2026
 
 Prototype autonome wgpu avec formes projetées et normales calculées par shader. Les silhouettes, le tricot et le grain des poils sont approximatifs. Restent les maillages complets, la fourrure en coques, les réactions réseau et le branchement GPUI. Voix simulée.

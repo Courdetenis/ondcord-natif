@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, base::Button};
+use gpui_kit::{AnyElement, base::Button, rgb};
 use interface::markdown::{Bloc, analyser};
 use protocole::IdUtilisateur;
 

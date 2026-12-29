@@ -1,5 +1,6 @@
-//! La vue Salon. Elle ne se redessine que sur un changement : une arrivée, une voix. Au repos, rien
-//! ne bouge, sauf le décor quand [`VueSalon::animer`] le demande.
+//! La vue Salon. Une seule image Astra en préparation, hors du fil GPUI.
+
+mod astra;
 
 use std::{f32::consts::TAU, sync::Arc, time::Duration};
 
@@ -31,6 +32,7 @@ struct Present {
     /// Indice dans `places.json`, gardé tant que la personne reste.
     place: usize,
     voix: Voix,
+    niveau: f32,
 }
 
 /// Arrivée : le bonhomme rebondit sur sa place, en 350 ms environ.
@@ -43,6 +45,7 @@ const ELAN_HAUTEUR: f32 = 0.03;
 type Charge = ((Decor, bool), Option<Arc<Fond>>);
 
 pub struct VueSalon {
+    astra: astra::Astra,
     decor: Decor,
     nuit: bool,
     anime: bool,
@@ -82,7 +85,9 @@ fn attribuer(
 
 impl VueSalon {
     pub fn new(decor: Decor, nuit: bool, cx: &mut Context<Self>) -> Self {
-        let mut vue = Self {
+        cx.on_release(|vue: &mut Self, cx| vue.astra.liberer(cx)).detach();
+        Self {
+            astra: astra::Astra::default(),
             decor,
             nuit,
             anime: false,
@@ -93,9 +98,7 @@ impl VueSalon {
             ombre: images::ombre(),
             chargement: None,
             rendus: 0,
-        };
-        vue.charger(cx);
-        vue
+        }
     }
 
     /// Nombre d'appels à `render`, pour vérifier que rien ne bouge au repos.
@@ -105,7 +108,7 @@ impl VueSalon {
 
     /// Faux tant qu'une image est en cours de préparation.
     pub fn pret(&self) -> bool {
-        self.chargement.is_none()
+        self.chargement.is_none() && !self.astra.en_cours()
     }
 
     pub fn set_decor(&mut self, decor: Decor, nuit: bool, cx: &mut Context<Self>) {
@@ -153,7 +156,11 @@ impl VueSalon {
                     .find(|a| a.personne.id == personne.id && !personne.micro_coupe)
                     .map(|a| a.voix)
                     .unwrap_or_default();
-                Some(Present { personne, place: place?, voix })
+                let niveau = anciens
+                    .iter()
+                    .find(|a| a.personne.id == personne.id && !personne.micro_coupe)
+                    .map_or(0., |a| a.niveau);
+                Some(Present { personne, place: place?, voix, niveau })
             })
             .collect();
         self.charger(cx);
@@ -166,9 +173,12 @@ impl VueSalon {
         let maintenant = cx.background_executor().now();
         if let Some(p) = self.presents.iter_mut().find(|p| p.personne.id == id)
             && !p.personne.micro_coupe
-            && p.voix.niveau(niveau, maintenant)
         {
-            cx.notify();
+            p.niveau = if niveau.is_finite() { niveau.clamp(0., 1.) } else { 0. };
+            if p.voix.niveau(p.niveau, maintenant) {
+                self.astra.actualiser();
+                cx.notify();
+            }
         }
     }
 
@@ -184,6 +194,10 @@ impl VueSalon {
 
     /// Prépare hors du fil d'affichage ce qui manque, une tâche à la fois.
     fn charger(&mut self, cx: &mut Context<Self>) {
+        if !self.astra.repli {
+            self.astra.actualiser();
+            return;
+        }
         if self.chargement.is_some() {
             return;
         }
@@ -285,6 +299,7 @@ fn icone(chemin: &'static str, couleur: Rgba) -> impl IntoElement {
 }
 
 struct Etiquette {
+    limite: f32,
     /// Centre et bas, en pixels de la vue.
     x: f32,
     y: f32,
@@ -316,6 +331,7 @@ fn dessiner_etiquette(e: Etiquette, largeur: f32) -> impl IntoElement {
             div()
                 .flex()
                 .items_center()
+                .max_w(px(e.limite))
                 .gap(px(8.))
                 .h(px(30.))
                 .px(px(10.))
@@ -334,7 +350,7 @@ fn dessiner_etiquette(e: Etiquette, largeur: f32) -> impl IntoElement {
                 .text_size(px(14.))
                 .whitespace_nowrap()
                 .when(!e.parle, |d| {
-                    d.child(e.nom.clone())
+                    d.child(div().min_w_0().truncate().child(e.nom.clone()))
                         .when(e.enceinte, |d| {
                             d.child(icone("icones/fill/speaker-hifi-fill.svg", texte))
                         })
@@ -345,13 +361,19 @@ fn dessiner_etiquette(e: Etiquette, largeur: f32) -> impl IntoElement {
                             d.child(icone("icones/fill/microphone-slash-fill.svg", texte))
                         })
                 })
-                .when(e.parle, |d| d.child(e.nom.clone()).child(barres(e.nom.chars().count()))),
+                .when(e.parle, |d| {
+                    d.child(div().min_w_0().truncate().child(e.nom.clone()))
+                        .child(barres(e.nom.chars().count()))
+                }),
         )
 }
 
 impl Render for VueSalon {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.rendus += 1;
+        if !self.astra.repli {
+            return self.astra(window, cx);
+        }
         let decor = self.decor;
         let fond = self.fond.as_ref().and_then(|(_, image)| image.clone());
         let ombre = self.ombre.clone();
@@ -368,66 +390,71 @@ impl Render for VueSalon {
             .collect();
         assis.sort_by(|a, b| a.0.avant.total_cmp(&b.0.avant));
 
-        div().size_full().overflow_hidden().child(container_query(move |taille, _, _| {
-            let (largeur, hauteur) = (f32::from(taille.width), f32::from(taille.height));
-            let occupees = assis.iter().map(|(place, ..)| **place);
-            let cadre = places::recadrer(decor, largeur, hauteur, occupees);
-            let mut scene = div().relative().size_full().overflow_hidden();
-            if let Some(fond) = &fond {
-                let d = cadre.decor();
-                let [g, dr, h, b] = &fond.bords;
-                // Un recul laisse du vide : le bord voisin le comble.
-                if d.x > 0. {
-                    let droite = d.x + d.l;
+        div()
+            .size_full()
+            .overflow_hidden()
+            .child(container_query(move |taille, _, _| {
+                let (largeur, hauteur) = (f32::from(taille.width), f32::from(taille.height));
+                let occupees = assis.iter().map(|(place, ..)| **place);
+                let cadre = places::recadrer(decor, largeur, hauteur, occupees);
+                let mut scene = div().relative().size_full().overflow_hidden();
+                if let Some(fond) = &fond {
+                    let d = cadre.decor();
+                    let [g, dr, h, b] = &fond.bords;
+                    // Un recul laisse du vide : le bord voisin le comble.
+                    if d.x > 0. {
+                        let droite = d.x + d.l;
+                        scene = scene.child(poser(g, Rect { x: 0., l: d.x + 1., ..d })).child(
+                            poser(dr, Rect { x: droite - 1., l: largeur - droite + 1., ..d }),
+                        );
+                    }
+                    if d.y > 0. {
+                        let bas = d.y + d.h;
+                        scene = scene
+                            .child(poser(h, Rect { y: 0., h: d.y + 1., ..d }))
+                            .child(poser(b, Rect { y: bas - 1., h: hauteur - bas + 1., ..d }));
+                    }
                     scene = scene
-                        .child(poser(g, Rect { x: 0., l: d.x + 1., ..d }))
-                        .child(poser(dr, Rect { x: droite - 1., l: largeur - droite + 1., ..d }));
+                        .child(poser(&fond.image, d))
+                        .children(fond.lueurs.clone().map(|l| lueurs::dessiner(l, cadre, anime)));
                 }
-                if d.y > 0. {
-                    let bas = d.y + d.h;
-                    scene = scene
-                        .child(poser(h, Rect { y: 0., h: d.y + 1., ..d }))
-                        .child(poser(b, Rect { y: bas - 1., h: hauteur - bas + 1., ..d }));
+                let mut etiquettes = Vec::with_capacity(assis.len());
+                for (place, sprite, personne, voix) in &assis {
+                    let (l, h) = (OMBRE.0 * place.echelle, OMBRE.1 * place.echelle);
+                    scene = scene.child(poser(
+                        &ombre,
+                        cadre.appliquer(Rect { x: place.x - l / 2., y: place.y - h / 2., l, h }),
+                    ));
+                    let boite = places::boite(place);
+                    let [x, y, l, h] = sprite.cadre;
+                    let ouverte = voix.bouche_ouverte && personne.bonhomme.bouche_animee;
+                    scene = scene.child(bonhomme(
+                        &sprite.images[usize::from(ouverte)],
+                        cadre.appliquer(Rect {
+                            x: boite.x + x * boite.l,
+                            y: boite.y + y * boite.h,
+                            l: l * boite.l,
+                            h: h * boite.h,
+                        }),
+                        personne.id,
+                        ouverte,
+                    ));
+                    let (x, y) = places::etiquette(decor, place);
+                    etiquettes.push(Etiquette {
+                        limite: ZONE,
+                        x: cadre.x + x * cadre.echelle,
+                        y: cadre.y + y * cadre.echelle + 4.,
+                        nom: personne.nom.clone(),
+                        parle: voix.parle,
+                        micro_coupe: personne.micro_coupe,
+                        sourdine: personne.sourdine,
+                        enceinte: personne.enceinte,
+                    });
                 }
-                scene = scene
-                    .child(poser(&fond.image, d))
-                    .children(fond.lueurs.clone().map(|l| lueurs::dessiner(l, cadre, anime)));
-            }
-            let mut etiquettes = Vec::with_capacity(assis.len());
-            for (place, sprite, personne, voix) in &assis {
-                let (l, h) = (OMBRE.0 * place.echelle, OMBRE.1 * place.echelle);
-                scene = scene.child(poser(
-                    &ombre,
-                    cadre.appliquer(Rect { x: place.x - l / 2., y: place.y - h / 2., l, h }),
-                ));
-                let boite = places::boite(place);
-                let [x, y, l, h] = sprite.cadre;
-                let ouverte = voix.bouche_ouverte && personne.bonhomme.bouche_animee;
-                scene = scene.child(bonhomme(
-                    &sprite.images[usize::from(ouverte)],
-                    cadre.appliquer(Rect {
-                        x: boite.x + x * boite.l,
-                        y: boite.y + y * boite.h,
-                        l: l * boite.l,
-                        h: h * boite.h,
-                    }),
-                    personne.id,
-                    ouverte,
-                ));
-                let (x, y) = places::etiquette(decor, place);
-                etiquettes.push(Etiquette {
-                    x: cadre.x + x * cadre.echelle,
-                    y: cadre.y + y * cadre.echelle + 4.,
-                    nom: personne.nom.clone(),
-                    parle: voix.parle,
-                    micro_coupe: personne.micro_coupe,
-                    sourdine: personne.sourdine,
-                    enceinte: personne.enceinte,
-                });
-            }
-            // Les noms passent devant tout le monde.
-            scene.children(etiquettes.into_iter().map(|e| dessiner_etiquette(e, largeur)))
-        }))
+                // Les noms passent devant tout le monde.
+                scene.children(etiquettes.into_iter().map(|e| dessiner_etiquette(e, largeur)))
+            }))
+            .into_any_element()
     }
 }
 
@@ -473,6 +500,32 @@ mod tests {
         vue.update(&mut cx, |v, cx| v.set_personnes(vec![personne.clone(), personne], cx));
         cx.run_until_parked();
         assert_eq!(signaux.get(), 1, "doublon ignoré, aucun nouveau rendu");
+    }
+
+    #[test]
+    fn astra_garde_la_place_centrale_et_les_voix() {
+        let mut cx = TestAppContext::single();
+        let vue = cx.new(|cx| VueSalon::new(Decor::Salon, true, cx));
+        let personne = |id| Personne {
+            id: IdUtilisateur(id),
+            nom: format!("Ami {id}").into(),
+            bonhomme: Bonhomme::default(),
+            micro_coupe: id == 2,
+            sourdine: false,
+            enceinte: false,
+        };
+        vue.update(&mut cx, |v, cx| {
+            v.set_personnes((1..=5).map(personne).collect(), cx);
+            for id in 1..=5 {
+                v.niveau(IdUtilisateur(id), 0.7, cx);
+            }
+            v.set_personnes((1..=5).rev().map(personne).collect(), cx);
+            let places = v.places_astra();
+            assert_eq!(places[2].personne.id, IdUtilisateur(1));
+            for p in places {
+                assert_eq!(p.niveau, if p.personne.micro_coupe { 0. } else { 0.7 });
+            }
+        });
     }
 
     #[test]
