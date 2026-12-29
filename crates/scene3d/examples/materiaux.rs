@@ -223,7 +223,7 @@ fn vue<'a>(m: &'a Modele, atlas: &'a Texture, points: &'a [Point], plein: bool) 
 }
 
 fn rvba(mut p: Vec<u8>) -> Vec<u8> {
-    for c in p.chunks_exact_mut(4) {
+    for c in p.as_chunks_mut::<4>().0 {
         c.swap(0, 2);
     }
     p
@@ -244,6 +244,23 @@ fn lit(chemin: &str) -> Vec<u8> {
     v
 }
 
+/// Numéros des pixels du disque de la sphère `i`.
+fn disque(i: usize) -> impl Iterator<Item = usize> {
+    let [l, h] = TAILLE.map(f64::from);
+    let c = camera(l / h);
+    let p = (c.projection() * c.vue()).project_point3(place(i).into());
+    let (cx, cy) = ((p.x * 0.5 + 0.5) * l, (0.5 - p.y * 0.5) * h);
+    let r = 0.86 * c.projection().y_axis.y / 17. * h / 2.;
+    (0..(TAILLE[0] * TAILLE[1]) as usize).filter(move |k| {
+        let (x, y) = (k % TAILLE[0] as usize, k / TAILLE[0] as usize);
+        (x as f64 - cx).hypot(y as f64 - cy) < r
+    })
+}
+fn moyenne(pixels: &[u8], i: usize) -> [f64; 3] {
+    let n = disque(i).count() as f64;
+    [0, 1, 2].map(|k| disque(i).map(|p| f64::from(pixels[p * 4 + k])).sum::<f64>() / n)
+}
+
 /// Écart moyen par sphère, puis planche « three.js, OndCord, écart × 8 ».
 fn compare(nom: &str, dossier: &Path, ici: &[u8], reference: &[u8]) {
     let [l, h] = TAILLE;
@@ -252,25 +269,15 @@ fn compare(nom: &str, dossier: &Path, ici: &[u8], reference: &[u8]) {
         (0..4).map(|k| f64::from(ici[i + k].abs_diff(reference[i + k]))).sum::<f64>()
             / if nom == "alpha" { 4. } else { 3. }
     };
-    let c = camera(f64::from(l) / f64::from(h));
-    let vp = c.projection() * c.vue();
     println!("{nom} :");
     for (i, texte) in NOMS.iter().enumerate() {
-        let p = vp.project_point3(place(i).into());
-        let (cx, cy) = ((p.x * 0.5 + 0.5) * f64::from(l), (0.5 - p.y * 0.5) * f64::from(h));
-        let r = 0.86 * c.projection().y_axis.y / 17. * f64::from(h) / 2.;
-        let (mut somme, mut n, mut pire) = (0., 0., 0f64);
-        for y in 0..h {
-            for x in 0..l {
-                if (f64::from(x) - cx).hypot(f64::from(y) - cy) < r {
-                    let e = ecart((y * l + x) as usize * 4);
-                    somme += e;
-                    n += 1.;
-                    pire = pire.max(e);
-                }
-            }
-        }
-        println!("  {texte:<14} moyenne {:.3}  pire {pire:.0}", somme / n);
+        let e: Vec<_> = disque(i).map(|p| ecart(p * 4)).collect();
+        let pire = e.iter().copied().fold(0., f64::max);
+        println!(
+            "  {texte:<14} moyenne {:.3}  pire {pire:.0}  three.js {:.1?}",
+            e.iter().sum::<f64>() / e.len() as f64,
+            moyenne(reference, i)
+        );
     }
     let tout = (0..(l * h) as usize).map(|i| ecart(i * 4)).sum::<f64>() / f64::from(l * h);
     println!("  image entière  moyenne {tout:.3}");
@@ -405,4 +412,72 @@ fn main() {
         }
     }
     println!("{}, GPU {:?} ms", r.carte(), r.duree_gpu());
+}
+
+/// `./outils/compiler.sh test -p scene3d --example materiaux -- --ignored`
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Couleur moyenne de chaque sphère sur fond plein, relevée avec three.js r160 dans Chromium.
+    const THREE: [[f64; 3]; 15] = [
+        [114.7, 103.8, 115.1],
+        [198.5, 84.7, 91.6],
+        [147.9, 111.2, 56.6],
+        [117.3, 72.7, 168.8],
+        [140.5, 138.9, 170.6],
+        [95.6, 167.7, 91.8],
+        [201.1, 132.0, 82.4],
+        [219.1, 171.9, 53.3],
+        [74.4, 134.0, 201.8],
+        [130.0, 133.9, 208.0],
+        [164.0, 113.0, 106.7],
+        [204.1, 161.4, 156.6],
+        [111.9, 148.6, 172.4],
+        [129.2, 116.3, 142.0],
+        [175.7, 90.2, 129.7],
+    ];
+
+    #[test]
+    #[ignore = "exige une carte graphique"]
+    fn planche_comme_three_js() {
+        let (mut m, atlas, points) = planche();
+        let mut r = Rendu::new().expect("carte graphique");
+        let fond = rvba(r.image(&vue(&m, &atlas, &points, true), TAILLE).expect("image"));
+        for (i, attendu) in THREE.iter().enumerate() {
+            for (a, b) in moyenne(&fond, i).iter().zip(attendu) {
+                assert!((a - b).abs() < 1., "{} : {a:.1} au lieu de {b}", NOMS[i]);
+            }
+        }
+
+        // Une texture redessinée se voit sans rien recréer d'autre.
+        let avant = moyenne(&fond, 10);
+        let noir = m.textures[1].pixels.iter().enumerate();
+        let noir = noir.map(|(i, v)| if i % 4 == 3 { *v } else { 0 }).collect();
+        m.textures[1].pixels = Arc::new(noir);
+        m.textures[1].version += 1;
+        let v = vue(&m, &atlas, &points, true);
+        let sombre = rvba(r.image(&v, TAILLE).expect("image"));
+        assert!(moyenne(&sombre, 10)[0] < avant[0] - 60.);
+        assert!((moyenne(&sombre, 0)[0] - THREE[0][0]).abs() < 1.);
+
+        // Voie sans attente, autre taille, puis modèle oublié et renvoyé.
+        r.oublie(m.id);
+        r.envoie(&v, [300, 200]).expect("envoi");
+        let debut = Instant::now();
+        let (l, h, pixels) = loop {
+            if let Some(i) = r.recupere() {
+                break i;
+            }
+            assert!(debut.elapsed().as_secs() < 10, "image jamais prête");
+        };
+        assert_eq!((l, h, pixels.len()), (300, 200, 300 * 200 * 4));
+
+        // Sans fond, le coin est transparent. Une taille nulle est refusée.
+        let vide = r.image(&vue(&m, &atlas, &points, false), [64, 64]).expect("image");
+        assert_eq!(vide[..4], [0; 4]);
+        assert!(r.image(&v, [0, 64]).is_err());
+        r.qualite = Qualite { ombres: 0, fourrure: 0.3, echelle: 0.5 };
+        assert!(r.image(&v, TAILLE).is_ok());
+    }
 }

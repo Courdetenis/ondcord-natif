@@ -97,10 +97,18 @@ impl Retour {
     }
     /// Rend le tampon sans le lire.
     pub fn jette(&mut self) {
-        if self.etat.swap(LIBRE, Ordering::AcqRel) == PRET
-            && let Some(t) = &self.tampon
-        {
-            t.unmap();
+        match self.etat.swap(LIBRE, Ordering::AcqRel) {
+            LIBRE => {}
+            PRET => {
+                if let Some(t) = &self.tampon {
+                    t.unmap();
+                }
+            }
+            // Lecture ratée ou jamais finie : ce tampon ne resservira pas.
+            _ => {
+                self.tampon = None;
+                self.etat = Arc::new(AtomicU8::new(LIBRE));
+            }
         }
     }
     /// Pixels BVRA de haut en bas et durée brute sur le GPU, puis libère le tampon.

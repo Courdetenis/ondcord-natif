@@ -171,15 +171,22 @@ impl Champ {
     }
 }
 
-fn materiau(m: &Materiau, qualite: &Qualite) -> (MateriauGpu, u32) {
-    let rep = |c: Option<crate::graphe::Carte>| c.map_or([1.; 2], |c| c.rep);
-    let (couches, longueur, densite, visage) = match m.genre {
-        Genre::Fourrure { couches, longueur, densite, visage } => {
-            let n = (couches as f32 * qualite.fourrure.clamp(0., 1.)).round() as u32;
-            (n.max(2), longueur, densite, visage)
+/// Nombre de dessins de la maille : les couches de fourrure gardées, au moins deux.
+fn couches(m: &Materiau, qualite: &Qualite) -> u32 {
+    match m.genre {
+        Genre::Fourrure { couches, .. } => {
+            ((couches as f32 * qualite.fourrure.clamp(0., 1.)).round() as u32).max(2)
         }
-        Genre::Coque { epaisseur } => (1, epaisseur, 0., [0.; 4]),
-        _ => (1, 0., 0., [0.; 4]),
+        _ => 1,
+    }
+}
+
+fn materiau(m: &Materiau, qualite: &Qualite) -> MateriauGpu {
+    let rep = |c: Option<crate::graphe::Carte>| c.map_or([1.; 2], |c| c.rep);
+    let (longueur, densite, visage) = match m.genre {
+        Genre::Fourrure { longueur, densite, visage, .. } => (longueur, densite, visage),
+        Genre::Coque { epaisseur } => (epaisseur, 0., [0.; 4]),
+        _ => (0., 0., [0.; 4]),
     };
     // `ShaderMaterial` : ni brume ni alpha.
     let brut = matches!(m.genre, Genre::Coque { .. } | Genre::Fourrure { .. });
@@ -197,7 +204,7 @@ fn materiau(m: &Materiau, qualite: &Qualite) -> (MateriauGpu, u32) {
     let drapeaux = drapeaux.iter().enumerate().fold(0, |v, (i, b)| v | u32::from(*b) << i);
     let ([a, b], [c, d]) = (rep(m.carte), rep(m.relief));
     let [e, f] = rep(m.carte_emission);
-    let g = MateriauGpu {
+    MateriauGpu {
         couleur: v4(m.couleur, m.opacite),
         emission: v4(fois(m.emission, m.force_emission), m.env),
         lustre: v4(fois(m.couleur_lustre, m.lustre), m.rugosite_lustre),
@@ -207,9 +214,8 @@ fn materiau(m: &Materiau, qualite: &Qualite) -> (MateriauGpu, u32) {
         rep: [a, b, c, d],
         divers: [e, f, longueur, densite],
         visage,
-        drapeaux: [drapeaux, couches, 0, 0],
-    };
-    (g, couches)
+        drapeaux: [drapeaux, couches(m, qualite), 0, 0],
+    }
 }
 
 fn entree(binding: u32, visibility: ShaderStages, ty: BindingType) -> BindGroupLayoutEntry {
@@ -243,6 +249,8 @@ impl Rendu {
         let (d, q) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
             label: Some("scene3d"),
             required_features: chrono,
+            // Petits blocs : la réserve par défaut dépasse de loin les besoins de la scène.
+            memory_hints: MemoryHints::MemoryUsage,
             ..Default::default()
         }))
         .map_err(|e| e.to_string())?;
@@ -588,7 +596,7 @@ impl Rendu {
         }
         let debut = self.mats.len();
         for x in &m.mats {
-            range(&mut self.mats, &materiau(x, &self.qualite).0);
+            range(&mut self.mats, &materiau(x, &self.qualite));
         }
         let vp = projection * camera;
         let (champ, champ_ombre) = (Champ::new(vp), ombre.map(Champ::new));
@@ -686,7 +694,7 @@ impl Rendu {
             };
             let mut place = None;
             if vu {
-                let instances = materiau(x, &self.qualite).1;
+                let instances = couches(x, &self.qualite);
                 for p in passes {
                     let o = pose(
                         if *p == Cote::Arriere { -1. } else { 1. },
