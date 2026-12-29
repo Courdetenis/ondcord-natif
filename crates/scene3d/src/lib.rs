@@ -198,6 +198,9 @@ pub fn pose(t: f32, phase: f32, voix: f32, geste: &str, age: f32) -> [f32; 12] {
     }
     dernier
 }
+pub mod couleur;
+pub mod geometrie;
+pub mod graphe;
 mod rendu;
 mod scene;
 pub use rendu::Rendu;
