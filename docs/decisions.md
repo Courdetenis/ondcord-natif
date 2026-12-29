@@ -72,3 +72,6 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 - Les tirages au hasard ont une graine : une même pièce donne toujours les mêmes étoiles et les mêmes briques.
 - Un ancien bonhomme prend la couleur de même teinte parmi les douze. La distance directe ramenait tous les pastels au crème.
 - Un perso naît à la place suivante de la pièce. « Moi » occupe la première, au milieu du canapé.
+- Protocole 3 : les anciens types du bonhomme restent dans `protocole::ancien`, seulement pour la conversion. Un geste ou une réaction de son est un `protocole::Geste` ; le moteur garde pour lui les deux derniers, « arrive » et « part ».
+- L'ancien affichage à calques est retiré dès l'étape 2, pas à l'étape 4 : il ne connaît pas les recettes.
+- Hors de la vue Salon, un perso se demande avec `salon::perso(Portrait, taille)`. L'image se prépare en tâche de fond et reste en mémoire.

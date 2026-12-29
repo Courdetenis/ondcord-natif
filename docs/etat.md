@@ -5,10 +5,14 @@ Consigne : [PROMPT-CLAUDE-V8.md](../PROMPT-CLAUDE-V8.md). Branche `v8`, partie d
 | Étape | État |
 |---|---|
 | 0. Remettre le projet d'aplomb | faite |
-| 1. Le vrai salon dans le vrai client | en cours |
-| 2. Tout le monde, partout | à faire |
+| 1. Le vrai salon dans le vrai client | faite, image dans `docs/images/v8/etape-1.png` |
+| 2. Tout le monde, partout | en cours |
 | 3. La vie du reste de l'application | à faire |
 | 4. Prêt pour mes amis (Alpha 0.6) | à faire |
+
+Le travail avance sur `worktree-agent-a1097bb9f582ed1a5`, plus loin que `v8`. Étape 2 : le contrat commun (protocole 3, `salon::perso`, `VueSalon::geste`) est posé, puis trois branches partent de lui : `v8-bonhommes`, `v8-serveur` (avec `client-reseau`) et `v8-interface`.
+
+Sous Windows, un dossier `target` au chemin long casse la compilation de WebRTC : régler `CARGO_TARGET_DIR` sur un chemin court. `cmake` manque ici : le serveur se compile et se teste dans Docker.
 
 Aperçu hors ligne du client : `--apercu-salon`. Tout ce qui suit décrit l'Alpha 0.5, dont le code reste la base.
 
