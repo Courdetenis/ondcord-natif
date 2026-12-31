@@ -36,6 +36,7 @@ mod inscription;
 mod migration;
 mod personnes;
 mod salons;
+mod v8;
 
 const CODE: &str = "code-de-test-0123456789";
 const SECRET: &str = "secret-de-test-0123456789-0123456789";
@@ -134,6 +135,7 @@ impl Essai {
         let requete = Request::builder()
             .method(methode)
             .uri(format!("/api/v1{chemin}"))
+            .header("ondcord-protocole", VERSION)
             .header(header::AUTHORIZATION, format!("Bearer {jeton}"))
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(corps))
@@ -198,6 +200,7 @@ impl Essai {
         corps.extend(fichier);
         corps.extend(b"\r\n--limite--\r\n");
         let requete = Request::post(format!("/api/v1/serveurs/{serveur}/sons"))
+            .header("ondcord-protocole", VERSION)
             .header(header::AUTHORIZATION, format!("Bearer {}", qui.jeton))
             .header(header::CONTENT_TYPE, "multipart/form-data; boundary=limite")
             .body(Body::from(corps))
@@ -1907,6 +1910,7 @@ impl Essai {
         let requete = Request::builder()
             .method(methode)
             .uri(format!("/api/v1{chemin}"))
+            .header("ondcord-protocole", VERSION)
             .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
                 [127, 0, 0, 1],
                 8080,

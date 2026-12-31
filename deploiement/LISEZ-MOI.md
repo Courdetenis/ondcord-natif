@@ -34,6 +34,76 @@ Les prochaines mises à jour se font avec les mêmes commandes. Le script sauveg
 
 Si tu as modifié `livekit.yaml` ou `Caddyfile`, le script garde ta version et pose la nouvelle à côté, en `.nouveau`. Il le dit à la fin : compare les deux, reprends ce qui t'intéresse. `compose.yaml`, lui, est toujours remplacé, et ta version reste en `.ancien-…`. Pour qu'un changement y survive, mets-le dans un fichier à part et ajoute ce fichier à `COMPOSE_FILE` dans `.env` : `COMPOSE_FILE=compose.yaml:perso.yaml`.
 
+## Passer à la V8 (Alpha 0.6)
+
+L'Alpha 0.5 ne se connecte plus au serveur V8, et l'Alpha 0.6 ne se connecte pas à l'ancien. Fais donc les deux à la suite : publie l'application, puis mets le NAS à jour. Tes amis restés en 0.5 voient « Installe la dernière » ; sur la page de connexion, le message donne l'adresse du téléchargement.
+
+Les comptes, serveurs, messages et sons restent. Chaque ancien bonhomme est converti au premier démarrage, et l'application propose de le refaire.
+
+**1. Note l'image actuelle.** Elle sert au retour en arrière. **NAS :**
+
+```bash
+sudo grep ONDCORD_IMAGE /opt/ondcord/.env
+```
+
+**2. Sauvegarde. NAS :**
+
+```bash
+cd /opt/ondcord && sudo docker compose exec ondcord /ondcord-serveur sauvegarder
+```
+
+**Vérification :** « Sauvegarde 2026-12-31-101500 prête. » Note ce nom. Pour une copie hors du NAS, suis « Sauvegardes » plus bas.
+
+**3. Prépare et copie le paquet. PC**, dans Git Bash sous Windows, avec Docker Desktop ouvert :
+
+```bash
+./outils/paquet-nas.sh
+```
+
+```bash
+scp essais/ondcord-nas.tar.gz utilisateur@nas:
+```
+
+**Vérification :** la première commande finit par « Prêt ».
+
+**4. Installe. NAS :**
+
+```bash
+cd ~ && tar xzf ondcord-nas.tar.gz && sudo bash ondcord-nas/installer.sh
+```
+
+**Vérification :** « Installé », puis cette commande montre `protocole=3` :
+
+```bash
+cd /opt/ondcord && sudo docker compose logs ondcord | grep "serveur prêt"
+```
+
+Ouvre l'Alpha 0.6 : tes serveurs, tes messages et tes sons sont là.
+
+### Revenir à l'ancienne version
+
+L'ancien serveur ne sait pas lire la base V8 : il faut remettre l'ancienne image **et** la sauvegarde. Ce qui a été écrit depuis la mise à jour disparaît, chacun se reconnecte, et l'application doit revenir à l'Alpha 0.5.
+
+**NAS**, avec l'image notée à l'étape 1 et la sauvegarde de l'étape 2 :
+
+```bash
+cd /opt/ondcord && sudo docker compose stop ondcord
+```
+
+```bash
+sudo sed -i 's/^ONDCORD_IMAGE=.*/ONDCORD_IMAGE=ondcord-serveur:ANCIENNE/' .env
+```
+
+```bash
+sudo docker compose run --rm --no-deps ondcord restaurer 2026-12-31-101500
+```
+
+```bash
+sudo docker compose up -d
+```
+
+**Vérification :** la troisième commande dit « Sauvegarde … restaurée », et `sudo docker compose ps` montre `ondcord` en `healthy` après une minute. La base V8 reste dans `donnees/avant-restauration-…`.
+
 # Première installation
 
 ## 0. Avant tout : l'adresse de la box
