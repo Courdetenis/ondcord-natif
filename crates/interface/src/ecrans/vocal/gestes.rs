@@ -5,12 +5,11 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{
     ClickEvent, Context, KeyContext, Keystroke, SharedString, Window, base::Button, div,
-    prelude::*, px, size,
+    prelude::*, px,
 };
 use protocole::{
     Bouche, Couleur, Famille, Geste, IdUtilisateur, MessageClient, Recette, Signature, Yeux,
 };
-use salon::{Cadrage, Fond, Portrait};
 
 use super::Vocal;
 use crate::{
@@ -98,12 +97,6 @@ impl Vocal {
             .enumerate()
             .map(|(i, &geste)| {
                 let chiffre: SharedString = ((i + 1) % 10).to_string().into();
-                let portrait = Portrait {
-                    cadrage: Cadrage::Geste,
-                    fond: Fond::Transparent,
-                    geste: Some(geste),
-                    ..Portrait::tete(modele(geste))
-                };
                 Button::new(("geste", i))
                     .accessibility_label(geste.nom())
                     .relative()
@@ -118,12 +111,11 @@ impl Vocal {
                     .cursor_pointer()
                     .hover(|s| s.bg(c.b4))
                     .focus_visible(|s| s.bg(c.b4).shadow(c.focus()))
-                    .child(
-                        div()
-                            .mt(-e(1.))
-                            .mb(-e(1.5))
-                            .child(salon::perso(portrait, size(e(28.5), e(28.5)))),
-                    )
+                    .child(div().mt(-e(1.)).mb(-e(1.5)).child(salon::geste(
+                        modele(geste),
+                        geste,
+                        e(28.5),
+                    )))
                     .child(
                         div()
                             .taille(jetons::TEXTE_SECONDAIRE)
