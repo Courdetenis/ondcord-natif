@@ -225,7 +225,7 @@ pub async fn creer(
     .bind(mot_de_passe_hache)
     .bind(email)
     .bind(email_cle)
-    .bind(texte(&protocole::Bonhomme::default())?)
+    .bind(texte(&protocole::Recette::default())?)
     .bind(texte(&protocole::EtatVocal::default())?)
     .bind(maintenant())
     .fetch_optional(&mut **a)
@@ -439,6 +439,12 @@ pub async fn etat_complet(State(etat): App, moi: Moi) -> Resultat<Json<EtatCompl
             "SELECT json FROM vocaux_json
              WHERE salon IN (SELECT salon FROM acces WHERE utilisateur = ?)"
         ),
+        bonhomme_converti: existe(
+            &mut cx,
+            "SELECT 1 FROM utilisateurs WHERE id = ? AND bonhomme_converti",
+            &[moi],
+        )
+        .await?,
         dernier_evenement: base::dernier_numero(&mut cx).await?.try_into()?,
     }))
 }
