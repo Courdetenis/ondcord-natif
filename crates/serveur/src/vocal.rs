@@ -130,6 +130,39 @@ async fn plein(cx: &mut SqliteConnection, salon: i64, sauf: i64) -> sqlx::Result
     .await
 }
 
+/// Qui vient d'être exclu ne reçoit plus rien, même si LiveKit ne l'a pas encore sorti.
+pub async fn presents(cx: &mut SqliteConnection, salon: i64) -> sqlx::Result<Vec<i64>> {
+    sqlx::query_scalar(
+        "SELECT utilisateur FROM vocaux WHERE salon = ?1 AND utilisateur IN
+         (SELECT utilisateur FROM acces WHERE salon = ?1)",
+    )
+    .bind(salon)
+    .fetch_all(cx)
+    .await
+}
+
+/// Diffuse aux présents, auteur compris. Un geste de trop dans la seconde ne fait rien.
+pub async fn faire_geste(etat: &Etat, moi: Moi, geste: Geste) -> Resultat<()> {
+    let mut cx = etat.base.lire().await?;
+    let salon: Option<i64> = sqlx::query_scalar("SELECT salon FROM vocaux WHERE utilisateur = ?")
+        .bind(moi.id)
+        .fetch_optional(&mut *cx)
+        .await?;
+    let presents = match salon {
+        Some(salon) => presents(&mut cx, salon).await?,
+        None => vec![],
+    };
+    let Some(salon) = salon.filter(|_| presents.contains(&moi.id)) else {
+        return refus(CodeErreur::Interdit, "Rejoins un salon vocal pour faire un geste.");
+    };
+    let par = IdUtilisateur(moi.id);
+    let cle = format!("geste {}", moi.id);
+    if etat.limites_membres.compter(cle, 1, Duration::from_secs(1)).is_err() {
+        return Ok(());
+    }
+    diffuser(etat, presents, Ephemere::Geste { salon: IdSalon(salon), par, geste })
+}
+
 const PRESENCE: &str = "SELECT json FROM vocaux_json WHERE utilisateur = ?";
 
 struct Arrivee {

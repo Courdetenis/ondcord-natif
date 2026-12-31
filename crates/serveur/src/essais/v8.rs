@@ -88,3 +88,67 @@ async fn recettes_controlees() {
     let garde = e.etat_de(&alice).await.utilisateurs[0].bonhomme;
     assert_eq!(garde.style, Famille::Esprit);
 }
+
+#[tokio::test]
+async fn gestes_du_salon_vocal() {
+    let Salon8 { e, gens: [alice, bob, chloe], vocal, serveur, mut chez } = Salon8::nouveau().await;
+    let [chez_alice, chez_bob, chez_chloe] = &mut chez;
+    let faire = |geste: &str| json!({"type": "geste", "geste": geste});
+    let vu = |par: &Personne, geste| MessageServeur::Ephemere {
+        contenu: Ephemere::Geste { salon: IdSalon(vocal), par: IdUtilisateur(par.id), geste },
+    };
+    let interdit = |recus: Vec<MessageServeur>| {
+        assert!(
+            matches!(&recus[..], [MessageServeur::Erreur { erreur }] if erreur.code == CodeErreur::Interdit),
+            "{recus:?}"
+        );
+    };
+
+    // Trois d'un coup : un seul part, les autres se perdent sans erreur. Chloé, dehors, ne voit rien.
+    let debut = std::time::Instant::now();
+    for geste in ["danse", "gg", "rire"] {
+        chez_bob.envoyer(faire(geste)).await;
+    }
+    assert_eq!(chez_alice.recevoir().await, Some(vu(&bob, Geste::Danse)));
+    println!("geste vu {:?} après l'envoi", debut.elapsed());
+    assert_eq!(suite(chez_bob).await, [vu(&bob, Geste::Danse)]);
+    assert!(suite(chez_alice).await.is_empty());
+    assert!(suite(chez_chloe).await.is_empty());
+
+    // La limite est par personne, et par seconde.
+    chez_alice.envoyer(faire("coeur")).await;
+    chez_bob.envoyer(faire("facepalm")).await;
+    let mut recus = suite(chez_alice).await;
+    recus.sort_by_key(|m| *m != vu(&alice, Geste::Coeur));
+    assert_eq!(recus, [vu(&alice, Geste::Coeur), vu(&bob, Geste::Facepalm)]);
+    suite(chez_bob).await;
+
+    // Hors de tout salon vocal : refusé, et personne ne reçoit rien.
+    chez_chloe.envoyer(faire("salut")).await;
+    interdit(suite(chez_chloe).await);
+    assert!(suite(chez_alice).await.is_empty());
+
+    // Dans un autre salon vocal, il reste là-bas.
+    let demande = json!({"nom": "Toit", "genre": {"type": "vocal", "decor": "toit"}});
+    let autre: Salon =
+        lu(e.faire(&alice, "POST", &format!("/serveurs/{serveur}/salons"), demande).await);
+    entrer(&e, &chloe, autre.id.0, "PA_C").await;
+    suite(chez_chloe).await;
+    chez_chloe.envoyer(faire("salut")).await;
+    assert_eq!(suite(chez_chloe).await.len(), 1);
+    assert!(suite(chez_alice).await.is_empty());
+
+    // Exclu mais encore dans LiveKit, Bob ne fait plus rien et ne voit plus rien.
+    let mut a = e.etat.base.ecrire().await.unwrap();
+    sqlx::query("DELETE FROM membres WHERE utilisateur = ?")
+        .bind(bob.id)
+        .execute(&mut *a)
+        .await
+        .unwrap();
+    a.valider().await.unwrap();
+    chez_bob.envoyer(faire("salut")).await;
+    interdit(suite(chez_bob).await);
+    chez_alice.envoyer(faire("saut")).await;
+    assert!(suite(chez_bob).await.is_empty());
+    assert_eq!(suite(chez_alice).await, [vu(&alice, Geste::Saut)]);
+}

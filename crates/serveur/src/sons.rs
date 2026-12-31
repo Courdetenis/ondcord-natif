@@ -9,6 +9,7 @@ use crate::{
     echec::{Echec, Resultat, echec, introuvable, refus},
     fichiers::{self, Usage},
     serveurs::{exiger, nom_valide},
+    vocal,
 };
 use axum::{
     Json,
@@ -172,14 +173,7 @@ pub async fn jouer(etat: &Etat, moi: Moi, son: IdSon) -> Resultat<()> {
             "Rejoins un salon vocal de ce serveur pour jouer un son.",
         );
     };
-    // Qui vient d'être exclu n'entend plus rien, même si LiveKit ne l'a pas encore sorti.
-    let presents: Vec<i64> = sqlx::query_scalar(
-        "SELECT utilisateur FROM vocaux WHERE salon = ?1 AND utilisateur IN
-         (SELECT utilisateur FROM acces WHERE salon = ?1)",
-    )
-    .bind(salon)
-    .fetch_all(&mut *cx)
-    .await?;
+    let presents = vocal::presents(&mut cx, salon).await?;
     let intervalle = Duration::from_millis(SON_INTERVALLE_MS);
     if etat.limites_membres.compter(format!("son {}", moi.id), 1, intervalle).is_err() {
         return refus(CodeErreur::TropRapide, "Un son par seconde au plus.");
