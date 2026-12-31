@@ -152,3 +152,39 @@ async fn gestes_du_salon_vocal() {
     assert!(suite(chez_bob).await.is_empty());
     assert_eq!(suite(chez_alice).await, [vu(&alice, Geste::Saut)]);
 }
+
+#[tokio::test]
+async fn reaction_des_sons() {
+    let Salon8 { e, gens: [alice, bob, _], serveur, mut chez, .. } = Salon8::nouveau().await;
+    let ajouter = async |reaction: Option<Value>| {
+        let mut infos = infos_son();
+        if let Some(reaction) = reaction {
+            infos["reaction"] = reaction;
+        }
+        e.ajouter_son(&bob, serveur, infos, SON.into()).await
+    };
+    let mut attendus = Vec::new();
+    for geste in Geste::TOUS {
+        let son: Son = lu(ajouter(Some(json!(geste))).await);
+        assert_eq!(son.reaction, *geste);
+        attendus.push(son);
+    }
+    // Sans choix, selon la durée.
+    for reaction in [None, Some(Value::Null)] {
+        let son: Son = lu(ajouter(reaction).await);
+        assert_eq!(son.reaction, Geste::Sursaut);
+        attendus.push(son);
+    }
+    refuse(ajouter(Some(json!("arrive"))).await, CodeErreur::Invalide);
+    assert_eq!(e.etat_de(&alice).await.sons, attendus);
+    let annonces: Vec<_> = chez[0]
+        .evenements()
+        .await
+        .into_iter()
+        .filter_map(|e| match e.contenu {
+            ContenuEvenement::SonChange { son } => Some(son),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(annonces, attendus);
+}
