@@ -1,7 +1,16 @@
 use crate::Echec;
-use protocole::{CodeErreur, Erreur, Secret, limites::PIECE_JOINTE_MAX_OCTETS, routes::PREFIXE};
-use reqwest::{Client, Method, Response, StatusCode, Upgraded, Url, header, multipart, redirect};
-use serde::{Serialize, de::DeserializeOwned};
+use protocole::{
+    CodeErreur, Erreur, Secret, VERSION, limites::PIECE_JOINTE_MAX_OCTETS, routes::PREFIXE,
+};
+use reqwest::{
+    Client, Method, Response, StatusCode, Upgraded, Url,
+    header::{self, HeaderMap, HeaderName},
+    multipart, redirect,
+};
+use serde::{
+    Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 use std::{error::Error, fmt::Display, sync::OnceLock, time::Duration};
 use tokio_tungstenite::{
     WebSocketStream,
@@ -145,6 +154,11 @@ impl Http {
         }
         let client = Client::builder()
             .user_agent(concat!("OndCord/", env!("CARGO_PKG_VERSION")))
+            // Le serveur refuse une autre version avant de lire la demande.
+            .default_headers(HeaderMap::from_iter([(
+                HeaderName::from_static(protocole::ENTETE_VERSION),
+                VERSION.into(),
+            )]))
             // Une redirection emporterait le jeton ailleurs ; l'API n'en fait aucune.
             .redirect(redirect::Policy::none())
             .no_proxy()
@@ -204,7 +218,14 @@ impl Http {
         let octets = self.envoyer(base, jeton, appel).await?;
         // `()` se lit depuis « null ».
         let json = if octets.is_empty() { b"null" } else { octets.as_slice() };
-        serde_json::from_slice(json).map_err(|_| illisible())
+        serde_json::from_slice(json).map_err(|_| match serde_json::from_slice::<IgnoredAny>(json) {
+            // Du JSON, mais pas le nôtre : un serveur d'avant n'annonce pas sa version.
+            Ok(_) => refus(
+                CodeErreur::VersionIncompatible,
+                "OndCord et ce serveur n'ont pas la même version. Il faut mettre à jour l'un des deux.",
+            ),
+            Err(_) => illisible(),
+        })
     }
 
     pub async fn websocket(

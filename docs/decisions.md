@@ -75,3 +75,5 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 - Protocole 3 : les anciens types du bonhomme restent dans `protocole::ancien`, seulement pour la conversion. Un geste ou une réaction de son est un `protocole::Geste` ; le moteur garde pour lui les deux derniers, « arrive » et « part ».
 - L'ancien affichage à calques est retiré dès l'étape 2, pas à l'étape 4 : il ne connaît pas les recettes.
 - Hors de la vue Salon, un perso se demande avec `salon::perso(Portrait, taille)`. L'image se prépare en tâche de fond et reste en mémoire.
+- Le 31 décembre, Alexis demande le plus d'agents possible : huit en parallèle au lieu de quatre. Sonnet pour les écrans et les portraits, Opus pour les pièces, les performances et le serveur.
+- L'étape 3 est répartie avec l'étape 2 : chaque agent d'écrans anime ses propres écrans.
