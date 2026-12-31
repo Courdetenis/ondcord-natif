@@ -72,7 +72,8 @@ impl Cache {
         }
     }
 
-    /// Pour l'ouverture hors ligne : personne n'y est présent ni en vocal.
+    /// Pour l'ouverture hors ligne : personne n'y est présent ni en vocal. Rien si une version
+    /// précédente l'a écrit autrement : le serveur le redonne.
     pub async fn etat(&self) -> Resultat<Option<EtatComplet>> {
         let mut base = self.ouverte().await?;
         let json: Option<String> =
@@ -80,6 +81,8 @@ impl Cache {
         let etat: Option<EtatComplet> = json.and_then(|json| serde_json::from_str(&json).ok());
         Ok(etat.map(|mut etat| {
             etat.vocaux.clear();
+            // Peut-être refait depuis : seul le serveur le sait.
+            etat.bonhomme_converti = false;
             for utilisateur in &mut etat.utilisateurs {
                 utilisateur.presence = Presence::HorsLigne;
                 utilisateur.activite = None;
