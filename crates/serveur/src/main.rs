@@ -150,7 +150,6 @@ fn diagnostic(url_livekit: &str) -> anyhow::Result<Router<Arc<Etat>>> {
 
 fn application(etat: Arc<Etat>) -> anyhow::Result<Router> {
     let api = Router::new()
-        .route("/ws", get(direct::ouvrir))
         .route(
             "/invitations/{code}",
             get(serveurs::apercu).post(serveurs::rejoindre).delete(serveurs::supprimer_invitation),
@@ -209,7 +208,6 @@ fn application(etat: Arc<Etat>) -> anyhow::Result<Router> {
         .route("/salons/{id}", patch(salons::modifier_salon).delete(salons::supprimer_salon))
         .route("/salons/{id}/messages", get(messages::messages).post(messages::envoyer))
         .route("/salons/{id}/lecture/{message}", put(messages::lire))
-        .route("/salons/{id}/vocal", post(vocal::demander_acces))
         .route("/messages/{id}", patch(messages::modifier).delete(messages::supprimer))
         .route("/messages/{id}/epingle", put(messages::epingler).delete(messages::desepingler))
         .route("/salons/{id}/epingles", get(messages::epingles))
@@ -220,7 +218,12 @@ fn application(etat: Arc<Etat>) -> anyhow::Result<Router> {
         .route("/recherche", get(messages::rechercher))
         .route("/fichiers", post(fichiers::envoyer))
         .route("/fichiers/{empreinte}", get(fichiers::lire))
-        .route("/gifs/cle", get(messages::cle_gifs));
+        .route("/gifs/cle", get(messages::cle_gifs))
+        .route_layer(from_fn(echec::meme_version))
+        // Ces deux-là contrôlent la version eux-mêmes : l'une dans son Bonjour, l'autre seulement
+        // avec une session, car le logiciel d'essais n'a que son code d'accès.
+        .route("/ws", get(direct::ouvrir))
+        .route("/salons/{id}/vocal", post(vocal::demander_acces));
     let mut routes = Router::new()
         .nest(PREFIXE, api)
         .route("/sante", get(async || "ok"))

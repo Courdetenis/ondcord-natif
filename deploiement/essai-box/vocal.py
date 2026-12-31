@@ -30,7 +30,11 @@ def appeler(jeton, methode, chemin, corps=None):
     requete = urllib.request.Request(
         API + chemin,
         json.dumps(corps).encode(),
-        {"Authorization": f"Bearer {jeton}", "Content-Type": "application/json"},
+        {
+            "Authorization": f"Bearer {jeton}",
+            "Content-Type": "application/json",
+            "OndCord-Protocole": "3",
+        },
         method=methode,
     )
     with urllib.request.urlopen(requete, timeout=20) as reponse:

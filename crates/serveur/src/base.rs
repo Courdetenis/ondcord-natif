@@ -1,7 +1,7 @@
 //! Base SQLite : ouverture, lectures en JSON, et écritures qui publient leurs événements.
 
 use crate::echec::Resultat;
-use protocole::{ContenuEvenement, Utilisateur};
+use protocole::{ContenuEvenement, Recette, Utilisateur, ancien::AncienBonhomme};
 use serde::de::DeserializeOwned;
 use sqlx::{
     ConnectOptions, Connection, Executor, Sqlite, SqliteConnection, SqlitePool, Transaction,
@@ -31,6 +31,31 @@ fn options(chemin: &Path) -> SqliteConnectOptions {
         .disable_statement_logging()
 }
 
+/// Un bonhomme d'avant la V8 n'a pas de `version`. Déjà convertis, tous sont laissés tels quels.
+async fn convertir_bonshommes(cx: &mut SqliteConnection) -> anyhow::Result<()> {
+    // IMMEDIATE : une commande d'administration peut ouvrir la base au même moment.
+    let mut lot = cx.begin_with("BEGIN IMMEDIATE").await?;
+    let comptes: Vec<(i64, String)> =
+        sqlx::query_as("SELECT id, bonhomme FROM utilisateurs").fetch_all(&mut *lot).await?;
+    for (id, json) in comptes {
+        let lu: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+        if !lu["version"].is_null() {
+            continue;
+        }
+        let ancien = serde_json::from_value::<AncienBonhomme>(lu).unwrap_or_else(|_| {
+            // Mieux vaut un bonhomme de départ qu'un compte perdu.
+            tracing::warn!(id, "ancien bonhomme illisible, remplacé");
+            AncienBonhomme::default()
+        });
+        sqlx::query("UPDATE utilisateurs SET bonhomme = ?, bonhomme_converti = 1 WHERE id = ?")
+            .bind(serde_json::to_string(&Recette::from(ancien))?)
+            .bind(id)
+            .execute(&mut *lot)
+            .await?;
+    }
+    Ok(lot.commit().await?)
+}
+
 #[derive(Clone)]
 pub struct Base {
     /// Une seule connexion : elle sert aussi de file d'attente aux écritures.
@@ -56,6 +81,7 @@ impl Base {
         // Avant les vues, qui ont besoin des tables.
         let mut cx = ecriture.connect().await?;
         sqlx::migrate!().run(&mut cx).await?;
+        convertir_bonshommes(&mut cx).await?;
         cx.close().await?;
         Ok(Self {
             ecrits: avec_vues().max_connections(1).connect_with(ecriture).await?,

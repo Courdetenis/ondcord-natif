@@ -7,7 +7,7 @@ use crate::{
     App, Etat,
     base::dernier_numero,
     comptes::{self, Moi},
-    echec::{Echec, Resultat, echec},
+    echec::{Echec, Resultat, echec, version_refusee},
     limites::Ip,
     messages, sons, vocal,
 };
@@ -120,10 +120,7 @@ async fn accueillir(etat: &Etat, prise: &mut WebSocket) -> Resultat<Option<(Moi,
     // La version d'abord : un autre client peut écrire son Bonjour autrement.
     let version = serde_json::from_str::<serde_json::Value>(&trame).map_err(|_| illisible())?;
     if version["type"] == "bonjour" && version["version"] != VERSION {
-        return Err(echec(
-            CodeErreur::VersionIncompatible,
-            "OndCord et le serveur n'ont pas la même version. Mets l'application à jour.",
-        ));
+        return Err(version_refusee(version["version"].as_u64()));
     }
     let Ok(MessageClient::Bonjour { jeton, dernier_evenement, .. }) = serde_json::from_str(&trame)
     else {
@@ -304,6 +301,7 @@ async fn traiter(etat: &Etat, moi: Moi, message: MessageClient) -> Resultat<()> 
         }
         MessageClient::RefuserAppel { salon } => vocal::refuser_appel(etat, moi, salon).await,
         MessageClient::JouerSon { son } => sons::jouer(etat, moi, son).await,
+        MessageClient::Geste { geste } => vocal::faire_geste(etat, moi, geste).await,
         MessageClient::Activite { activite } => {
             let activite = activite.map(|a| a.trim().to_owned()).filter(|a| !a.is_empty());
             if activite.as_ref().is_some_and(|a| a.chars().count() > ACTIVITE_MAX) {

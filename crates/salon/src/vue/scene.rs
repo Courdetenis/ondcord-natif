@@ -159,7 +159,8 @@ impl VueSalon {
         if (calme || !self.anime) && self.scene.affichee == Some((revision, taille)) {
             return;
         }
-        let maintenant = Instant::now();
+        // L'horloge de GPUI : en test elle ne bouge pas seule, sinon la boucle ne finirait jamais.
+        let maintenant = cx.background_executor().now();
         if let Some(debut) = self.scene.debut {
             let active = window.is_window_active() && !reduites;
             let pas = match (reduites, active) {
