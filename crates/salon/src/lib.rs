@@ -1,15 +1,40 @@
 //! Vue Salon, portraits et avatars, dessinés par le moteur 3D de `scene3d`.
 //!
+//! # Ce qu'une interface appelle
+//!
+//! Les tailles sont en pixels logiques : le rendu suit l'échelle de l'écran. Les images fixes se
+//! préparent en tâche de fond ; la vue qui les demande est redessinée à leur arrivée. Elles sont
+//! partagées par recette et par taille, sous un plafond de mémoire. Tout élément rendu ici
+//! accepte les arrondis de `div` (`.rounded_full()`, `.rounded(px(12.))`).
+//!
+//! - [`avatar`]`(id, recette, parle, cote)` : avatar rond, sur le fond de sa famille. `parle`
+//!   vrai : la bouche bouge, 15 images par seconde au plus. `parle` vient de [`Voix`], qui prend
+//!   les niveaux de 0 à 1. Personne ne parle : rien n'est redessiné.
+//! - [`perso`]`(Portrait, taille)` : une image fixe. [`Portrait::tete`] (avatar, profil),
+//!   [`Portrait::entier`] (carte de choix du créateur), ou les champs à la main.
+//! - [`geste`]`(recette, geste, cote)` : case du menu des gestes, fond transparent.
+//! - [`vignette_piece`]`(decor, nuit, taille)` : carte du choix de la pièce.
+//! - [`image`]`(&Portrait, [l, h], vue, cx)` : l'image brute, en pixels réels.
+//! - [`VuePerso`] : l'aperçu vivant du créateur, à créer avec `cx.new`. `set_recette`,
+//!   `set_cadrage`, `niveau` (voix, 0 à 1), `joue` (un geste), `animer`. Glisser à la souris la
+//!   fait tourner. 60 images par seconde fenêtre active, 30 sans le focus, aucune cachée. Fond
+//!   transparent.
+//! - [`VueSalon`] : la pièce en appel.
+//!
+//! Exemple : `salon::avatar(("membre", id), recette, voix.parle, px(36.))`.
+//!
 //! L'application doit enregistrer la police « OndCord Figtree »
 //! (`interface::charger_polices`) pour les étiquettes de nom.
 
 mod bouche;
+mod createur;
 mod moteur;
 mod persos;
 mod vue;
 
 pub use bouche::Voix;
-pub use persos::{Cadrage, Fond, Portrait, image, perso};
+pub use createur::VuePerso;
+pub use persos::{Cadrage, Fond, Portrait, avatar, geste, image, perso, vignette_piece};
 pub use scene3d::vie::{Etat, Geste as GesteAnime};
 pub use vue::{Personne, VueSalon};
 
