@@ -1031,6 +1031,10 @@ impl Render for Discussion {
             .min_h_0()
             .on_any_mouse_down(fermer_panneau)
             .children((!self.privee && !self.etroit).then(|| self.entete(window, cx)))
+            .children({
+                let ici = crate::application::bandeau_dans_le_fil(self.etat.read(cx));
+                ici.then(|| crate::application::bandeau(&self.etat, window, cx)).flatten()
+            })
             .children(self.barre_nouveaux(cx))
             .child(div().flex_1().min_h_0().child(self.contenu(cx)));
 

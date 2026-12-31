@@ -175,6 +175,8 @@ pub fn scenes() -> Vec<Scene> {
             clair: false,
             preparer: |etat, cx| {
                 etat.liaison = Some(Liaison::Reconnexion);
+                let dans = std::time::Duration::from_secs(12);
+                etat.essai = Some((2, cx.background_executor().now() + dans));
                 etat.aller(Ecran::Texte(exemple::GENERAL), cx);
             },
             clics: &[],

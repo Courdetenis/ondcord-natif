@@ -615,6 +615,9 @@ impl Interieur {
             };
             suivi.essais += 1;
             let attente = attente.mul_f64(0.5 + (hasard() % 1000) as f64 / 2000.0);
+            if suivi.liaison == Some(Liaison::Reconnexion) {
+                self.annoncer(Nouvelle::ProchainEssai { essai: suivi.essais, delai: attente });
+            }
             let _ = timeout(attente, self.relier.notified()).await;
         }
     }

@@ -923,6 +923,22 @@ async fn version_incompatible() {
     en_ligne(&mut nouvelles).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn les_essais_sont_annonces() {
+    let banc = Banc::new().await;
+    let (_client, mut nouvelles) = banc.connecte(1).await;
+    banc.mode.send_replace(Mode::Eteint);
+    let mut essais = Vec::new();
+    while essais.len() < 3 {
+        if let Nouvelle::ProchainEssai { essai, delai } = suivante(&mut nouvelles).await {
+            // `reprise_max` du banc.
+            assert!(!delai.is_zero() && delai <= Duration::from_millis(40), "{delai:?}");
+            essais.push(essai);
+        }
+    }
+    assert_eq!(essais, [1, 2, 3]);
+}
+
 /// L'application est à jour avant le serveur : c'est la version, pas une coupure.
 #[tokio::test(flavor = "multi_thread")]
 async fn serveur_trop_ancien() {

@@ -5,9 +5,9 @@ use std::{sync::Arc, time::Duration};
 use crate::composants::mouvement;
 use gpui_kit::{
     AnyView, App, Context, Div, Entity, KeystrokeEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PlatformInput, QuitMode, SharedString, TitlebarOptions, Window,
-    WindowBounds, WindowDecorations, WindowOptions, base::Button, div, point, prelude::*, px, rgb,
-    size,
+    MouseMoveEvent, MouseUpEvent, PlatformInput, QuitMode, SharedString, Task, TitlebarOptions,
+    Window, WindowBounds, WindowDecorations, WindowOptions, base::Button, div, point, prelude::*,
+    px, rgb, size,
 };
 
 use client_reseau::{Client, Liaison, Nouvelle};
@@ -309,9 +309,11 @@ pub(crate) fn accorder(etat: &Entity<Etat>, cx: &mut App) {
 /// Bas de la colonne de gauche, commun aux serveurs et aux messages privés.
 pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElement + use<> {
     let c = couleurs(cx);
-    let (nom, image, presence, appel, salon, detail, dans_le_vocal) =
+    let (nom, image, presence, appel, salon, detail, dans_le_vocal, essai) =
         etat.update(cx, |etat, cx| {
             let moi = etat.moi;
+            // Coupé en plein appel : la carte dit où en est la reprise (maquette 43).
+            let essai = etat.essai.filter(|_| etat.liaison == Some(Liaison::Reconnexion));
             (
                 etat.nom(moi),
                 etat.avatar(moi, e(8.), false, window, cx),
@@ -320,6 +322,9 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
                 etat.vocal.and_then(|id| etat.salon(id)).cloned(),
                 etat.vocal.map_or_else(String::new, |id| {
                     let nombre = etat.presents_dans(id).count();
+                    if let Some((essai, _)) = essai {
+                        return format!("Reconnexion, essai {essai}");
+                    }
                     match (etat.client.is_some(), nombre) {
                         (false, _) => format!("18 ms, {nombre} personnes"),
                         (true, _) if etat.phase() != Some(Phase::Dedans) => match etat.phase() {
@@ -332,6 +337,7 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
                     }
                 }),
                 matches!(etat.ecran, Ecran::Vocal(_) | Ecran::Partage(..)),
+                essai,
             )
         });
     let agir = |f: fn(&mut Etat, &mut Context<Etat>)| {
@@ -360,7 +366,10 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
                     .h(e(15.))
                     .pl(e(3.))
                     .pr(e(2.))
-                    .child(icone("waveform", c.succes).size(e(5.)))
+                    .child(
+                        icone("waveform", if essai.is_some() { c.voix } else { c.succes })
+                            .size(e(5.)),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -463,23 +472,60 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
         )
 }
 
-/// Ce que la personne doit savoir sur sa connexion, sous la barre de titre.
-fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<Div> {
+/// Coupé avec un salon écrit ouvert : le bandeau va sous son en-tête (maquette 43).
+pub(crate) fn bandeau_dans_le_fil(etat: &Etat) -> bool {
+    etat.liaison == Some(Liaison::Reconnexion) && matches!(etat.ecran, Ecran::Texte(_))
+}
+
+/// Redessine à la prochaine seconde pleine du décompte, et seulement tant que le bandeau est
+/// dessiné : la minuterie disparaît avec lui.
+fn decompter(reste: Duration, window: &mut Window, cx: &mut App) {
+    let minuterie = window.use_keyed_state("decompte", cx, |_, _| None::<Task<()>>);
+    minuterie.update(cx, |tache, cx| {
+        if tache.is_some() {
+            return;
+        }
+        let ms = (reste.as_millis() as u64).saturating_sub(1) % 1000 + 1;
+        *tache = Some(cx.spawn(async move |tache, cx| {
+            cx.background_executor().timer(Duration::from_millis(ms)).await;
+            _ = tache.update(cx, |tache, cx| {
+                *tache = None;
+                cx.notify();
+            });
+        }));
+    });
+}
+
+/// Ce que la personne doit savoir sur sa connexion.
+pub(crate) fn bandeau(etat: &Entity<Etat>, window: &mut Window, cx: &mut App) -> Option<Div> {
     let c = couleurs(cx);
+    let maintenant = cx.background_executor().now();
     let lu = etat.read(cx);
     let dehors = matches!(lu.ecran, Ecran::Connexion | Ecran::Ouverture | Ecran::Bienvenue(_));
+    let mut reste = None;
     let (dessin, texte): (_, SharedString) = match (lu.liaison, &lu.avis) {
         (Some(Liaison::VersionIncompatible), _) => (
             "warning-circle",
             "OndCord et ton serveur n'ont pas la même version. Installe la dernière.".into(),
         ),
         (Some(Liaison::Reconnexion), _) if !dehors => {
-            ("wifi-slash", "Connexion perdue. Nouvel essai en cours…".into())
+            reste = lu
+                .essai
+                .map(|(_, quand)| quand.saturating_duration_since(maintenant))
+                .filter(|r| !r.is_zero());
+            let quand = match reste {
+                Some(r) => format!("dans {} s.", r.as_millis().div_ceil(1000)),
+                None => "en cours…".into(),
+            };
+            ("wifi-slash", format!("Connexion perdue. Nouvel essai {quand}").into())
         }
         (_, Some(avis)) => ("warning-circle", avis.clone()),
         _ => return None,
     };
     let fermable = lu.avis.as_ref() == Some(&texte);
+    if let Some(reste) = reste {
+        decompter(reste, window, cx);
+    }
     let manque = manque(&texte);
     let remede = |id: &'static str, nom: &'static str, agir: fn(&mut Etat, &mut Context<Etat>)| {
         let etat = etat.clone();
@@ -490,9 +536,14 @@ fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<Div> {
     let voix = manque.map(|_| remede("a-la-voix", "Ouvrir quand je parle", Etat::passer_a_la_voix));
     let coupe = dessin == "wifi-slash";
     let relier = coupe.then(|| {
-        remede("relier", "Réessayer", |etat, _| {
+        remede("relier", "Réessayer", |etat, cx| {
             if let Some(client) = &etat.client {
                 client.relier();
+            }
+            // L'essai part maintenant : le décompte s'arrête.
+            if let Some((_, quand)) = &mut etat.essai {
+                *quand = cx.background_executor().now();
+                cx.notify();
             }
         })
     });
@@ -510,12 +561,18 @@ fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<Div> {
             .bg(c.b3)
             // La maquette 43 : ambre dans tous les thèmes.
             .when(coupe, |d| {
-                d.py(e(1.))
+                d.min_h(e(11.))
+                    .gap(e(3.))
+                    .pl(e(6.))
+                    .pr(e(3.))
                     .bg(rgb(0xFFC861))
                     .text_color(rgb(0x2B1025))
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             })
-            .child(icone(dessin, if coupe { rgb(0x2B1025).into() } else { c.voix }))
+            .child(match coupe {
+                true => icone_pleine(dessin, rgb(0x2B1025).into()),
+                false => icone(dessin, c.voix),
+            })
             .child(div().min_w_0().when(coupe, |d| d.flex_1()).child(texte))
             .children(relier)
             .children(encore)
@@ -602,7 +659,12 @@ impl Render for Application {
             .flex_col()
             .bg(c.b0)
             .child(BarreTitre)
-            .children(bandeau(&self.etat, cx).map(|b| mouvement::entree(b, "bandeau")))
+            .children(
+                (!bandeau_dans_le_fil(self.etat.read(cx)))
+                    .then(|| bandeau(&self.etat, window, cx))
+                    .flatten()
+                    .map(|b| mouvement::entree(b, "bandeau")),
+            )
             .children(bandeau_appel(&self.etat, window, cx))
             .child(
                 div()

@@ -4,7 +4,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use client_reseau::{Client, Liaison};
@@ -131,6 +131,8 @@ pub struct Etat {
     /// Absent : données d'exemple, chaque action reste sur cet écran.
     pub(crate) client: Option<Client>,
     pub(crate) liaison: Option<Liaison>,
+    /// Coupé : le numéro du prochain essai, et quand il part.
+    pub(crate) essai: Option<(u32, Instant)>,
     /// Phrase montrée en haut de la fenêtre jusqu'à ce qu'on la ferme.
     pub(crate) avis: Option<SharedString>,
     /// Vrai quand la fenêtre est devant : seul ce qui se voit est marqué lu.
@@ -194,6 +196,7 @@ impl Etat {
         Self {
             client: None,
             liaison: None,
+            essai: None,
             avis: None,
             fenetre_active: false,
             fenetre_visible: false,

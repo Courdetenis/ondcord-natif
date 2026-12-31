@@ -25,7 +25,7 @@ use protocole::{limites::PIECE_JOINTE_MAX_OCTETS, *};
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use session::{Delais, Interieur};
-use std::{fmt, path::PathBuf, sync::Arc};
+use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
     runtime::{Builder, Handle},
     sync::oneshot,
@@ -44,6 +44,12 @@ pub enum Nouvelle {
     Evenement(ContenuEvenement),
     Ephemere(Ephemere),
     Liaison(Liaison),
+    /// Avec `Liaison::Reconnexion` : le numéro de l'essai qui vient, compté depuis la coupure, et
+    /// l'attente avant lui.
+    ProchainEssai {
+        essai: u32,
+        delai: Duration,
+    },
     /// Jeton refusé ou révoqué : retour à l'écran de connexion.
     SessionPerdue,
 }
