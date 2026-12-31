@@ -1,9 +1,12 @@
 //! La vue Salon toute seule.
 //!
 //! ```text
-//! salon [--decor salon|campement] [--nuit] [--personnes 0..10] [--parle 0,2]
-//!       [--anime] [--capture dossier] [--mesure secondes] [--taille LxH]
+//! salon [--decor salon|campement|toit|station|lagon] [--nuit] [--reduites] [--personnes 0..10] [--parle 0,2]
+//!       [--anime] [--capture dossier] [--mesure secondes] [--taille LxH] [--direct]
 //! ```
+//!
+//! `--direct` joue une étape toutes les trois secondes : autre pièce, arrivée, départ, danse,
+//! salut, animations réduites.
 //!
 //! Dans la fenêtre : D change de décor, N jour ou nuit, + et - le nombre de
 //! personnes, 1 à 9 et 0 font parler quelqu'un, Q ferme.
@@ -12,7 +15,7 @@ use std::{borrow::Cow, collections::BTreeSet, error::Error, sync::Arc, time::Dur
 
 use gpui_kit::{platform::current_platform, *};
 use protocole::{Decor, Famille, IdUtilisateur, Recette};
-use salon::{Personne, VueSalon};
+use salon::{GesteAnime, Personne, Reglages, VueSalon};
 
 /// Les six de la maquette, puis quatre autres.
 fn personnes(n: usize) -> Vec<Personne> {
@@ -38,6 +41,8 @@ struct Options {
     decor: Decor,
     nuit: bool,
     anime: bool,
+    reduites: bool,
+    direct: bool,
     n: usize,
     parle: BTreeSet<usize>,
     capture: Option<String>,
@@ -50,6 +55,8 @@ fn options() -> Result<Options, Box<dyn Error>> {
         decor: Decor::Salon,
         nuit: false,
         anime: false,
+        reduites: false,
+        direct: false,
         n: 5,
         parle: BTreeSet::new(),
         capture: None,
@@ -62,6 +69,8 @@ fn options() -> Result<Options, Box<dyn Error>> {
         match a.as_str() {
             "--nuit" => o.nuit = true,
             "--anime" => o.anime = true,
+            "--reduites" => o.reduites = true,
+            "--direct" => o.direct = true,
             "--decor" => {
                 o.decor = match valeur()?.as_str() {
                     "campement" => Decor::Campement,
@@ -112,10 +121,10 @@ fn capturer(o: &Options, dossier: &str) -> Result<(), Box<dyn Error>> {
     let taille = size(px(o.taille.0), px(o.taille.1));
     let fenetre =
         cx.open_window(taille, |_, cx| cx.new(|cx| VueSalon::new(Decor::Salon, false, cx)))?;
-    // La maquette : Zélie et Nono parlent au salon, Zélie et Alexis au campement.
-    for (decor, nom, parle) in
-        [(Decor::Salon, "salon", [1, 2]), (Decor::Campement, "campement", [0, 1])]
-    {
+    // La maquette : Zélie et Nono parlent au salon, Zélie et Alexis ailleurs.
+    for decor in Decor::TOUS.iter().copied() {
+        let nom = format!("{decor:?}").to_lowercase();
+        let parle = if decor == Decor::Salon { [1, 2] } else { [0, 1] };
         for (nuit, moment) in [(false, "jour"), (true, "nuit")] {
             for n in [5, 10] {
                 fenetre.update(&mut cx, |vue, _, cx| {
@@ -173,6 +182,7 @@ impl Exemple {
         self.vue.update(cx, |vue, cx| {
             vue.set_decor(o.decor, o.nuit, cx);
             vue.animer(o.anime, cx);
+            vue.regler(Reglages { reduites: o.reduites, ..Reglages::default() }, cx);
             vue.set_personnes(personnes(o.n), cx);
             for i in 0..o.n {
                 let niveau = if o.parle.contains(&i) { 0.5 } else { 0. };
@@ -224,13 +234,13 @@ fn ouvrir(o: Options) {
         }
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let taille = size(px(o.taille.0), px(o.taille.1));
+        let interactif = !o.direct && (o.mesure.is_none() || o.anime);
         let reglages = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, taille, cx))),
             // Une mesure ne prend pas le clavier à qui travaille, sauf pour la scène à 60 images.
-            focus: o.mesure.is_none() || o.anime,
+            focus: interactif,
             ..Default::default()
         };
-        let interactif = o.mesure.is_none() || o.anime;
         let ouverture = cx.open_window(reglages, move |fenetre, cx| {
             let vue = cx.new(|cx| VueSalon::new(o.decor, o.nuit, cx));
             let exemple = cx.new(|cx| {
@@ -240,6 +250,9 @@ fn ouvrir(o: Options) {
                 e.appliquer(cx);
                 e
             });
+            if o.direct {
+                en_direct(vue.clone(), cx);
+            }
             if let Some(secondes) = o.mesure {
                 mesurer(vue, o.n, secondes, cx);
             }
@@ -250,6 +263,26 @@ fn ouvrir(o: Options) {
             cx.activate(true);
         }
     });
+}
+
+fn en_direct(vue: Entity<VueSalon>, cx: &mut App) {
+    type Action = fn(&mut VueSalon, &mut Context<VueSalon>);
+    const ETAPES: [Action; 6] = [
+        |v, cx| v.set_decor(Decor::Toit, true, cx),
+        |v, cx| v.set_personnes(personnes(6), cx),
+        |v, cx| v.set_personnes(personnes(6).split_off(1), cx),
+        |v, cx| v.geste(None, GesteAnime::Danse, cx),
+        |v, cx| v.geste(Some(IdUtilisateur(3)), GesteAnime::Salut, cx),
+        |v, cx| v.regler(Reglages { reduites: true, ..v.reglages() }, cx),
+    ];
+    cx.spawn(async move |cx| {
+        for action in ETAPES {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            println!("{:?}", std::time::SystemTime::now());
+            vue.update(cx, action);
+        }
+    })
+    .detach();
 }
 
 fn mesurer(vue: Entity<VueSalon>, n: usize, secondes: u64, cx: &mut App) {

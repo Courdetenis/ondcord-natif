@@ -3,7 +3,7 @@
 //!
 //! `familles.png` : les onze familles, en avatar puis en carte. `avatars.png` : les amis des
 //! maquettes, les nôtres au-dessus des leurs. `gestes.png` : les dix gestes, pareil.
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
 use protocole::{Famille, Geste, Recette};
 use scene3d::{
@@ -81,6 +81,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         familles.pose(x, 1, &d.image(&mut rendu, pose, Cadrage::Entier, taille, true)?, true);
     }
     familles.ecrit(&sortie.join("familles.png"))?;
+
+    // Ce que coûtent un avatar de 72 pixels et les douze images de sa bouche.
+    for (nom, recette) in [("laine", amis()[1]), ("poils", amis()[0])] {
+        let debut = Instant::now();
+        let mut d = Dessin::new(recette);
+        d.image(&mut rendu, pose, Cadrage::Tete, [72; 2], true)?;
+        let fixe = debut.elapsed();
+        for i in 0..12 {
+            let q = [1.1 + f64::from(i) / 15., 0.6, 0.12];
+            d.image(&mut rendu, q, Cadrage::Tete, [72; 2], true)?;
+        }
+        println!("{nom} : avatar {fixe:?}, bouche en plus {:?}", debut.elapsed() - fixe);
+    }
 
     let noms = ["Alexis", "Zélie", "Nono", "Baptou", "Kiwi", "Marlo", "Inès", "Tim"];
     let autres = ["Doudou", "Turbo", "Zappy"];
