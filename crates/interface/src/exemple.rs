@@ -193,7 +193,11 @@ pub(crate) fn etat() -> Etat {
             (FEU, ALEXIS, Role::Proprietaire),
             (CINE, ALEXIS, Role::Proprietaire),
         ]
-        .map(|(serveur, utilisateur, role)| Membre { serveur, utilisateur, role, arrive_le: 0 })
+        .map(|(serveur, utilisateur, role)| {
+            // Arrivés début décembre 2026, comme sur la maquette 39.
+            let arrive_le = 1_796_299_200_000 + utilisateur.0 * 86_400_000 / 2;
+            Membre { serveur, utilisateur, role, arrive_le }
+        })
         .to_vec(),
         salons,
         non_lus: vec![(IdSalon(2), 3), (IdSalon(8), 5)],

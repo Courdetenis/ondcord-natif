@@ -3,7 +3,8 @@
 
 Le moteur de texte de GPUI sous Linux dessine une police variable à son instance par défaut
 (Figtree 300, Bricolage 800) quelle que soit la graisse demandée. À relancer seulement si les
-fichiers de assets/polices changent. Demande fontTools. L'italique de Figtree est une oblique
+fichiers de assets/polices changent. Demande fontTools. Les deux Bricolage que l'application charge
+viennent de `bricolage.py` ; `bricolage-600.ttf` lui sert de source de crénage. L'italique de Figtree est une oblique
 fabriquée ici : la police d'origine n'en a pas.
 """
 import math

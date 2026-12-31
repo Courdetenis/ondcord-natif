@@ -52,9 +52,16 @@ pub trait Typo: gpui_kit::Styled + Sized {
         self.text_size(a_l_echelle(taille)).line_height(a_l_echelle(ligne))
     }
 
-    /// Bricolage Grotesque 600 : titres, pseudos, noms de serveur.
+    /// Bricolage Grotesque 750, largeur 84 % : titres, pseudos, noms de serveur.
     fn titre(self, taille: (Pixels, Pixels)) -> Self {
-        self.font_family(ressources::TITRE).font_weight(FontWeight::SEMIBOLD).taille(taille)
+        self.font_family(ressources::TITRE).font_weight(FontWeight(750.)).taille(taille)
+    }
+
+    /// Bricolage Grotesque 800, largeur 78 % : étiquettes jaunes et grands titres du parcours.
+    fn titre_etroit(self, taille: (Pixels, Pixels)) -> Self {
+        self.font_family(ressources::TITRE_ETROIT)
+            .font_weight(FontWeight::EXTRA_BOLD)
+            .taille(taille)
     }
 }
 
