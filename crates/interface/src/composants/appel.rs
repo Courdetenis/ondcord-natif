@@ -147,10 +147,19 @@ impl RenderOnce for Pad {
             return bouton.pb(px(4.)).shadow(vec![tranche(fond, px(-4.))]).into_any_element();
         }
         // Une onde part du pad tant que le son joue. Animations réduites : l'anneau reste seul.
-        let onde = div().absolute().inset_0().rounded(jetons::RAYON_CONTROLE).with_animation(
+        // Une bordure : l'ombre de GPUI remplirait aussi l'intérieur du pad.
+        let onde = div().absolute().border_2().with_animation(
             "onde",
             Animation::new(Duration::from_millis(900)).repeat(),
-            move |d, t| d.shadow(vec![contour(anneau.opacity(0.6 * (1. - t)), px(5. + 9. * t))]),
+            move |d, t| {
+                let ecart = px(5. + 9. * t);
+                d.top(-ecart)
+                    .bottom(-ecart)
+                    .left(-ecart)
+                    .right(-ecart)
+                    .rounded(jetons::RAYON_CONTROLE + ecart)
+                    .border_color(anneau.opacity(0.6 * (1. - t)))
+            },
         );
         bouton
             .relative()
