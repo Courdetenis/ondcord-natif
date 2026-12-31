@@ -25,7 +25,7 @@ use crate::{
 /// Fenêtre active, puis visible sans le focus : 60 et 30 images par seconde. Un peu moins de
 /// temps que la durée exacte, pour qu'un écran à 60,2 images ne saute jamais un tour.
 pub(crate) const ACTIVE: Duration = Duration::from_micros(16_400);
-pub(crate) const VISIBLE: Duration = Duration::from_micros(32_800);
+pub(crate) const VISIBLE: Duration = Duration::from_micros(33_300);
 /// Animations réduites : la bouche suit la voix, comme la démo.
 const REDUITE: Duration = Duration::from_millis(110);
 /// Temps pour qu'une bouche ou une pose se referme.

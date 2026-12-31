@@ -120,7 +120,7 @@ mod tests {
             (144., crate::vue::ACTIVE, 61.),
             (280., crate::vue::ACTIVE, 61.),
             (60., crate::vue::VISIBLE, 30.),
-            (280., crate::vue::VISIBLE, 30.5),
+            (280., crate::vue::VISIBLE, 30.),
         ] {
             let (mut c, debut) = (Cadence::default(), Instant::now());
             let images = (0..(ecran * 20.) as u32)
