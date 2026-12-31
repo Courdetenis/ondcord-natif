@@ -8,7 +8,7 @@ use crate::{
     base::{existe, texte, un},
     comptes::{Moi, porteur},
     direct::diffuser,
-    echec::{Resultat, introuvable, refus},
+    echec::{Resultat, exiger_version, introuvable, refus},
     limites::Ip,
     messages::{lecteurs, publier},
 };
@@ -71,6 +71,7 @@ pub async fn demander_acces(
     let Some(moi) = Moi::trouver(&mut *etat.base.lire().await?, jeton).await? else {
         return acces_essai(&etat, &ip, salon, jeton);
     };
+    exiger_version(&entetes)?;
     let mut a = etat.base.ecrire().await?;
     if !moi.encore_valide(&mut a).await? {
         return refus(CodeErreur::NonConnecte, SESSION_EXPIREE);

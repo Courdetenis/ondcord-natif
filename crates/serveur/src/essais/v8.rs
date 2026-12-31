@@ -218,3 +218,58 @@ async fn les_cinq_pieces_changent_en_appel() {
     // Personne n'est sorti de l'appel.
     assert_eq!(e.etat_de(&alice).await.vocaux.len(), 2);
 }
+
+/// Ce que l'Alpha 0.5 envoie vraiment : aucune version par HTTP, 2 dans son Bonjour.
+#[tokio::test]
+async fn ancienne_application_refusee() {
+    let Salon8 { e, gens: [alice, ..], vocal, .. } = Salon8::nouveau().await;
+    let demander = async |methode: &str, chemin: &str, version: Option<&str>| -> Reponse {
+        let mut requete = Request::builder()
+            .method(methode)
+            .uri(format!("/api/v1{chemin}"))
+            .header(header::AUTHORIZATION, format!("Bearer {}", alice.jeton))
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(version) = version {
+            requete = requete.header("ondcord-protocole", version);
+        }
+        let reponse =
+            e.routes.clone().oneshot(requete.body(Body::from("{}")).unwrap()).await.unwrap();
+        let statut = reponse.status();
+        let octets = axum::body::to_bytes(reponse.into_body(), usize::MAX).await.unwrap();
+        (statut, serde_json::from_slice(&octets).unwrap_or(Value::Null))
+    };
+    let page = client_reseau::PAGE_TELECHARGEMENT;
+    let vocal = format!("/salons/{vocal}/vocal");
+    for (methode, chemin) in [
+        ("GET", "/etat"),
+        ("PATCH", "/moi"),
+        ("POST", "/connexion"),
+        ("POST", "/inscription"),
+        ("GET", "/inscription/options"),
+        ("GET", "/invitations/ABCD-EFGH-JKLM"),
+        ("GET", "/pseudos/bob"),
+        ("POST", &vocal),
+    ] {
+        for version in [None, Some("2"), Some("x")] {
+            let reponse = demander(methode, chemin, version).await;
+            assert_eq!(reponse.0, StatusCode::UPGRADE_REQUIRED, "{methode} {chemin}");
+            assert!(reponse.1["message"].as_str().unwrap().contains(page), "{reponse:?}");
+            refuse(reponse, CodeErreur::VersionIncompatible);
+        }
+        // Une application plus récente n'a rien à télécharger.
+        let reponse = demander(methode, chemin, Some("4")).await;
+        assert!(!reponse.1["message"].as_str().unwrap().contains(page), "{reponse:?}");
+        refuse(reponse, CodeErreur::VersionIncompatible);
+    }
+    reussi(demander("GET", "/etat", Some("3")).await);
+
+    let (prise, _) = tokio_tungstenite::connect_async(&e.adresse().await).await.unwrap();
+    let mut ancien = Direct(prise);
+    let bonjour =
+        json!({"type": "bonjour", "version": 2, "jeton": alice.jeton, "dernier_evenement": 1});
+    ancien.envoyer(bonjour).await;
+    let Some(MessageServeur::Erreur { erreur }) = ancien.recevoir().await else { panic!() };
+    assert_eq!(erreur.code, CodeErreur::VersionIncompatible);
+    assert!(erreur.message.contains(page));
+    assert_eq!(ancien.recevoir().await, None);
+}
