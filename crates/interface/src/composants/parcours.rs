@@ -41,12 +41,12 @@ impl RenderOnce for Etapes {
                 };
                 div()
                     .flex_1()
-                    .taille(jetons::TEXTE_SECONDAIRE)
+                    .taille(jetons::TEXTE_PASTILLE)
                     .text_color(c.discret)
                     .when(i == self.courante, |d| {
                         d.text_color(c.texte).font_weight(FontWeight::SEMIBOLD)
                     })
-                    .child(div().h(e(1.5)).mb(e(2.)).rounded(e(0.75)).bg(barre))
+                    .child(div().h(e(1.5)).mb(e(2.5)).rounded(e(0.75)).bg(barre))
                     .child(nom)
             },
         ))

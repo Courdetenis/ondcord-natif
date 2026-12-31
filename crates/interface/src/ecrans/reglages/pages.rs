@@ -21,7 +21,7 @@ use crate::{
     branchement::{agir, attendre, attendre_dans},
     bureau::{ACTIONS, SONS, ecriture, lisible},
     composants::*,
-    ecrans::partage::texte_du_son,
+    ecrans::{createur::Apercu, partage::texte_du_son},
     etat::{Ecran, Etat, Superposition},
     jetons::{self, e},
     sons::FAMILLES,
@@ -249,23 +249,28 @@ impl Reglages {
             .into_any_element()
     }
 
-    pub(super) fn bonhomme(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let image =
-            self.etat.update(cx, |etat, cx| etat.avatar(etat.moi, e(44.), false, window, cx));
+    pub(super) fn bonhomme(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // Le rail, la colonne et les marges de la page.
         let autour = jetons::RAIL + jetons::COLONNE_SALONS + e(30.);
         let largeur = window.viewport_size().width - autour;
         self.choix.update(cx, |choix, _| choix.tenir_dans(largeur));
+        let (etat, choix) = (self.etat.clone(), self.choix.clone());
+        // Gardé tant que la page est affichée : en partir libère la scène 3D.
+        let apercu = window.use_keyed_state("apercu-bonhomme", cx, |_, cx| {
+            let mut apercu = Apercu::new(etat, choix, cx);
+            apercu.carte = true;
+            apercu
+        });
         page("Mon bonhomme")
+            // Au format du parcours, pour que le perso soit cadré pareil.
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .justify_center()
-                    .py(e(6.))
-                    .mb(e(6.))
-                    .rounded(jetons::RAYON_MODALE)
-                    .bg(couleurs(cx).b1)
-                    .child(Avatar::new(e(44.), image)),
+                    .w(largeur.min(e(153.25)))
+                    .mb(e(5.))
+                    .child(div().w(e(104.)).h(e(130.)).child(apercu)),
             )
             .child(self.choix.clone())
             .into_any_element()
