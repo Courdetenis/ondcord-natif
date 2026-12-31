@@ -246,7 +246,7 @@ impl CreerServeur {
         for id in amis {
             let (nom, avatar) = self
                 .etat
-                .update(cx, |etat, _| (etat.nom(id), etat.avatar(id, e(8.), false, window)));
+                .update(cx, |etat, cx| (etat.nom(id), etat.avatar(id, e(8.), false, window, cx)));
             let vue = cx.entity();
             lignes.push(
                 Case::new(("ami", id.0 as usize), nom.clone(), self.invites.contains(&id))

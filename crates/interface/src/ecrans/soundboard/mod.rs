@@ -338,6 +338,7 @@ mod tests {
 
     fn recu(id: i64, nom: &str, icone: &str) -> protocole::Son {
         protocole::Son {
+            reaction: protocole::Geste::Sursaut,
             id: IdSon(id),
             serveur: protocole::IdServeur(1),
             nom: nom.into(),

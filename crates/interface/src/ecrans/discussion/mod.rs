@@ -411,7 +411,7 @@ impl Discussion {
         let etat = self.etat.clone();
         self.saisie.update(cx, |s, cx| {
             let portrait = move |id, window: &mut Window, cx: &mut App| {
-                etat.update(cx, |etat, _| etat.avatar(id, e(7.), false, window))
+                etat.update(cx, |etat, cx| etat.avatar(id, e(7.), false, window, cx))
             };
             s.mentions(membres, portrait, cx);
         });

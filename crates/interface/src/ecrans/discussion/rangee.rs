@@ -90,12 +90,12 @@ impl Discussion {
 
         let auteur = message.auteur;
         let coupe = self.etat.read(cx).liaison == Some(Liaison::Reconnexion);
-        let (nom, couleur, image, moi) = self.etat.update(cx, |etat, _| {
-            let couleur = etat.utilisateur(auteur).map(|u| c.pseudo(u.bonhomme.corps));
+        let (nom, couleur, image, moi) = self.etat.update(cx, |etat, cx| {
+            let couleur = etat.utilisateur(auteur).map(|u| c.pseudo(u.bonhomme.c1));
             (
                 etat.nom(auteur),
                 couleur.unwrap_or(c.discret),
-                etat.avatar(auteur, e(10.), false, window),
+                etat.avatar(auteur, e(10.), false, window, cx),
                 etat.moi,
             )
         });
@@ -134,7 +134,7 @@ impl Discussion {
             let etat = self.etat.read(cx);
             let couleur = qui
                 .and_then(|q| etat.utilisateur(q))
-                .map_or(c.discret, |u| c.pseudo(u.bonhomme.corps));
+                .map_or(c.discret, |u| c.pseudo(u.bonhomme.c1));
             let qui: SharedString = qui.map_or("Inconnu".into(), |q| etat.nom(q));
             ligne = ligne.reponse(qui, couleur, extrait);
         }

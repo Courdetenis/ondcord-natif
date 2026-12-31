@@ -258,30 +258,31 @@ pub(crate) fn accorder(etat: &Entity<Etat>, cx: &mut App) {
 /// Bas de la colonne de gauche, commun aux serveurs et aux messages privés.
 pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElement + use<> {
     let c = couleurs(cx);
-    let (nom, image, presence, appel, salon, detail, dans_le_vocal) = etat.update(cx, |etat, _| {
-        let moi = etat.moi;
-        (
-            etat.nom(moi),
-            etat.avatar(moi, e(8.), false, window),
-            etat.utilisateur(moi).map(|u| u.presence),
-            etat.appel,
-            etat.vocal.and_then(|id| etat.salon(id)).cloned(),
-            etat.vocal.map_or_else(String::new, |id| {
-                let nombre = etat.presents_dans(id).count();
-                match (etat.client.is_some(), nombre) {
-                    (false, _) => format!("18 ms, {nombre} personnes"),
-                    (true, _) if etat.phase() != Some(Phase::Dedans) => match etat.phase() {
-                        Some(Phase::Entree) => "Connexion…".into(),
-                        Some(_) => "Nouvel essai en cours…".into(),
-                        None => "Connexion perdue".into(),
-                    },
-                    (true, 2..) => format!("{nombre} personnes"),
-                    (true, _) => "Tu es seul pour l'instant".into(),
-                }
-            }),
-            matches!(etat.ecran, Ecran::Vocal(_) | Ecran::Partage(..)),
-        )
-    });
+    let (nom, image, presence, appel, salon, detail, dans_le_vocal) =
+        etat.update(cx, |etat, cx| {
+            let moi = etat.moi;
+            (
+                etat.nom(moi),
+                etat.avatar(moi, e(8.), false, window, cx),
+                etat.utilisateur(moi).map(|u| u.presence),
+                etat.appel,
+                etat.vocal.and_then(|id| etat.salon(id)).cloned(),
+                etat.vocal.map_or_else(String::new, |id| {
+                    let nombre = etat.presents_dans(id).count();
+                    match (etat.client.is_some(), nombre) {
+                        (false, _) => format!("18 ms, {nombre} personnes"),
+                        (true, _) if etat.phase() != Some(Phase::Dedans) => match etat.phase() {
+                            Some(Phase::Entree) => "Connexion…".into(),
+                            Some(_) => "Nouvel essai en cours…".into(),
+                            None => "Connexion perdue".into(),
+                        },
+                        (true, 2..) => format!("{nombre} personnes"),
+                        (true, _) => "Tu es seul pour l'instant".into(),
+                    }
+                }),
+                matches!(etat.ecran, Ecran::Vocal(_) | Ecran::Partage(..)),
+            )
+        });
     let agir = |f: fn(&mut Etat, &mut Context<Etat>)| {
         let etat = etat.clone();
         move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| etat.update(cx, f)

@@ -140,7 +140,8 @@ impl Reglages {
 
     /// Mon avatar : la photo, sinon le bonhomme.
     fn portrait(&self, cote: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let image = self.etat.update(cx, |etat, _| etat.avatar(etat.moi, e(cote), false, window));
+        let image =
+            self.etat.update(cx, |etat, cx| etat.avatar(etat.moi, e(cote), false, window, cx));
         Avatar::new(e(cote), image).into_any_element()
     }
 
@@ -249,7 +250,8 @@ impl Reglages {
     }
 
     pub(super) fn bonhomme(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let image = self.etat.update(cx, |etat, _| etat.avatar(etat.moi, e(44.), false, window));
+        let image =
+            self.etat.update(cx, |etat, cx| etat.avatar(etat.moi, e(44.), false, window, cx));
         // Le rail, la colonne et les marges de la page.
         let autour = jetons::RAIL + jetons::COLONNE_SALONS + e(30.);
         let largeur = window.viewport_size().width - autour;
@@ -625,9 +627,9 @@ impl Reglages {
         let personnes: Vec<_> = bloques
             .into_iter()
             .map(|id| {
-                let (nom, image) = self
-                    .etat
-                    .update(cx, |etat, _| (etat.nom(id), etat.avatar(id, e(8.), false, window)));
+                let (nom, image) = self.etat.update(cx, |etat, cx| {
+                    (etat.nom(id), etat.avatar(id, e(8.), false, window, cx))
+                });
                 (id, nom, image)
             })
             .collect();

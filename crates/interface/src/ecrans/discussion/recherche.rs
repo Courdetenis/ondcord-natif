@@ -512,7 +512,7 @@ impl Discussion {
                 let etat = self.etat.read(cx);
                 let nom = etat.nom(m.auteur);
                 let couleur =
-                    etat.utilisateur(m.auteur).map_or(c.discret, |u| c.pseudo(u.bonhomme.corps));
+                    etat.utilisateur(m.auteur).map_or(c.discret, |u| c.pseudo(u.bonhomme.c1));
                 let lieu: SharedString = etat
                     .salon(*salon)
                     .map_or_else(SharedString::default, |s| format!("# {}", s.nom).into());

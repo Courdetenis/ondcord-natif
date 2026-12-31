@@ -313,8 +313,8 @@ impl CreerSalon {
     fn prive(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         let choisis: Vec<_> = self.choisis.iter().take(5).copied().collect();
-        let avatars: Vec<_> = self.etat.update(cx, |etat, _| {
-            choisis.iter().map(|id| etat.avatar(*id, e(7.), false, window)).collect()
+        let avatars: Vec<_> = self.etat.update(cx, |etat, cx| {
+            choisis.iter().map(|id| etat.avatar(*id, e(7.), false, window, cx)).collect()
         });
         let halo = c.halo(c.b2, c.accent);
         let vue = cx.entity();
@@ -386,6 +386,9 @@ impl Render for CreerSalon {
             (false, _) => "hash",
             (true, Decor::Salon) => "couch",
             (true, Decor::Campement) => "campfire",
+            (true, Decor::Toit) => "buildings",
+            (true, Decor::Station) => "planet",
+            (true, Decor::Lagon) => "fish",
         };
         let decors = self.vocal.then(|| {
             div().flex().flex_col().child(libelle("Décor")).child(

@@ -118,8 +118,8 @@ fn infobulle_serveur(
         .shadow(vec![contour(c.filet, px(1.))])
         .child(div().titre(jetons::TITRE_16).child(nom));
     for (salon, dessin, ici) in vocaux {
-        let avatars: Vec<Option<ImageSource>> = etat.update(cx, |etat, _| {
-            ici.iter().take(5).map(|p| etat.avatar(*p, e(6.), false, window)).collect()
+        let avatars: Vec<Option<ImageSource>> = etat.update(cx, |etat, cx| {
+            ici.iter().take(5).map(|p| etat.avatar(*p, e(6.), false, window, cx)).collect()
         });
         bulle = bulle.child(
             div()
@@ -286,8 +286,8 @@ fn salon(etat: &Entity<Etat>, salon: &Salon, window: &Window, cx: &mut App) -> V
     ];
     let vide = presents.is_empty();
     for p in presents {
-        let (nom, image) = etat.update(cx, |etat, _| {
-            (etat.nom(p.id), etat.avatar(p.id, e(6.), p.niveau > 0., window))
+        let (nom, image) = etat.update(cx, |etat, cx| {
+            (etat.nom(p.id), etat.avatar(p.id, e(6.), p.niveau > 0., window, cx))
         });
         let (profil, souris, clavier) = (etat.clone(), etat.clone(), etat.clone());
         let ligne = LigneMembreVocal::new(("present", p.id.0 as usize), nom, image)

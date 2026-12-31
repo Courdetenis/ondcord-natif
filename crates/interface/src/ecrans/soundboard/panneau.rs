@@ -458,7 +458,7 @@ impl Soundboard {
         let joue = joue.map(|(qui, son)| {
             let (nom, avatar) = self
                 .etat
-                .update(cx, |etat, _| (etat.nom(qui), etat.avatar(qui, e(6.), false, window)));
+                .update(cx, |etat, cx| (etat.nom(qui), etat.avatar(qui, e(6.), false, window, cx)));
             (nom, avatar, son)
         });
         let touche = |t: &'static str| {

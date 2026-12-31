@@ -523,6 +523,7 @@ impl AjoutSon {
                 // L'arrondi ne doit pas dépasser les dix secondes.
                 fin_ms: ms(f.decoupe.1).min(debut_ms + SON_DUREE_MAX_MS),
                 volume,
+                reaction: None,
             };
             let octets = lu.octets.to_vec();
             let demande = client.ajouter_son(etat.serveur_des_sons(), infos, octets);
@@ -957,6 +958,7 @@ mod tests {
                 return refuser(CodeErreur::TropRapide, "Attends une minute.");
             }
             repondre(&protocole::Son {
+                reaction: protocole::Geste::Sursaut,
                 id: IdSon(7),
                 serveur: IdServeur(1),
                 nom: "Trompette".into(),
