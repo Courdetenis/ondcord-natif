@@ -20,6 +20,20 @@ Consigne : [PROMPT-CLAUDE-V8.md](../PROMPT-CLAUDE-V8.md). Branche `v8`, partie d
 - Les 57 maquettes, voir [maquettes-v8.md](maquettes-v8.md). Les planches ont été relues par un agent qui n'avait pas écrit le code.
 - Les critères de `docs/09-animation.md` par des tests, sauf la fenêtre masquée : le rendu s'y arrête avant tout calcul, et la mesure est plus bas.
 
+- Tests sous Windows, sans échec ; Clippy sans avertissement. Sous Linux dans Docker : serveur 66, protocole 10, moteur 3D 14, vue Salon 16. Le client complet sous Linux et macOS attend la CI.
+
+**Mesures, RTX 3060 Ti, 1440 × 900, version livrée :**
+
+| | Images/s | Carte graphique | CPU de la machine | Mémoire |
+|---|---|---|---|---|
+| Scène seule, 1 perso | 61 | 23 % à 1215 MHz | 1,1 % | 312 Mo |
+| Scène seule, 5 persos | 61 | 24 % à 750 MHz | 1,0 % | 332 Mo |
+| Scène seule, 10 persos | 61 | 26 % à 855 MHz | 1,7 % | 414 Mo |
+| Application entière, 5 persos | non relevé | 15 % | 3,6 % | 362 Mo |
+| Application entière, réduite | 0 | 0 % | 0,02 % | non relevé |
+
+La carte ralentit d'elle-même : ramenée à 2100 MHz, la scène coûte 7 à 10 %, mais l'objectif de 15 % affichés n'est pas tenu. L'application entière dépasse aussi de peu ses objectifs à cinq (3 % de CPU, 350 Mo) : GPUI redessine toute la fenêtre à chaque image de la scène. Piste : garder les colonnes en cache.
+
 **À tester par Alexis :** la voix et le partage entre deux vraies machines, le créateur avec le vrai micro, les cartes graphiques AMD et Intel, un vrai Linux et un vrai Mac. `crates/audio` et `crates/video` n'ont pas changé depuis l'Alpha 0.5 ; leurs mesures demandent Linux et n'ont pas été rejouées.
 
 **Limites connues :** liste dans [les notes de l'Alpha 0.6](versions/alpha-0.6.md) et écarts dans `maquettes-v8.md`. L'aperçu du créateur tourne à 69 images par seconde au lieu de 60.
