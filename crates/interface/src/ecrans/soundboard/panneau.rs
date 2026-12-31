@@ -29,7 +29,7 @@ use crate::{
     bureau::{rang_du_son, signe},
     composants::*,
     etat::{Etat, Superposition},
-    exemple::KIWI,
+    exemple::{KIWI, MARLO},
     jetons::{self, e},
     preferences::{modifier, preferences},
     theme::{contour, couleurs, filet_interieur},
@@ -157,7 +157,9 @@ impl Soundboard {
         // La maquette montre Kiwi en train de jouer Klaxon : sans serveur, il reste allumé.
         let klaxon =
             vue.banque.read(cx).sons.iter().find(|s| s.nom == "Klaxon" && !reel).map(|s| s.id);
-        vue.joue = klaxon.map(|id| (KIWI, id));
+        // Au campement (maquette 09), c'est Marlo.
+        let marlo = vue.etat.read(cx).presents.iter().any(|p| p.id == MARLO);
+        vue.joue = klaxon.map(|id| (if marlo { MARLO } else { KIWI }, id));
         vue
     }
 

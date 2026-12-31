@@ -570,8 +570,10 @@ pub fn scenes() -> Vec<Scene> {
         scene("31-partages-clair", true, exemple::partages, TOUS),
         scene("32-qualite-connexion", false, exemple::connexion, &[]),
         scene("32-qualite-connexion-clair", true, exemple::connexion, &[]),
-        scene("29-menu-micro", false, exemple::canape, &[(-729., 562.)]),
-        scene("29-menu-casque", false, exemple::canape, &[(-777., 562.)]),
+        scene("29-menu-micro", false, exemple::canape, &[(-214., 872.)]),
+        scene("29-menu-casque", false, exemple::canape, &[(-254., 872.)]),
+        // Clic droit sur Baptou dans la colonne : le bonhomme de la 3D ne se vise pas.
+        scene("30-clic-droit-en-vocal", false, exemple::canape, &[(-178., 508.)]),
         scene("30-menu-personne-clair", true, exemple::canape, CLAIR),
         scene("appel-entrant", false, exemple::appel_entrant, &[]),
         scene("appel-sonne", false, exemple::appel_sonne, &[]),
