@@ -8,7 +8,9 @@ use std::{
 };
 
 use client_reseau::{Client, Liaison};
-use gpui_kit::{App, Context, ImageSource, Keystroke, Pixels, SharedString, Task, WeakEntity, Window};
+use gpui_kit::{
+    App, Context, ImageSource, Keystroke, Pixels, SharedString, Task, WeakEntity, Window,
+};
 use media_api::InfosEncodeur;
 use protocole::{
     Autocollant, Categorie, ConversationPrivee, Decor, EtatRelation, GenreSalon, GroupeSalons,
@@ -442,7 +444,8 @@ impl Etat {
 
     /// Les raccourcis de toute la fenêtre, hors des écrans de connexion.
     pub(crate) fn raccourci_global(&mut self, touche: &Keystroke, cx: &mut Context<Self>) {
-        let dedans = !matches!(self.ecran, Ecran::Connexion | Ecran::Ouverture | Ecran::Bienvenue(_));
+        let dedans =
+            !matches!(self.ecran, Ecran::Connexion | Ecran::Ouverture | Ecran::Bienvenue(_));
         if !dedans || !touche.modifiers.secondary(cx) {
             return;
         }

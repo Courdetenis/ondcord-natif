@@ -989,7 +989,13 @@ impl Discussion {
             )
             .when(attend, |d| {
                 d.child(
-                    div().absolute().top(e(1.)).right(e(1.)).size(e(2.)).rounded_full().bg(c.accent),
+                    div()
+                        .absolute()
+                        .top(e(1.))
+                        .right(e(1.))
+                        .size(e(2.))
+                        .rounded_full()
+                        .bg(c.accent),
                 )
             });
         EnTete::new(Some("hash"), self.nom.clone())

@@ -87,9 +87,7 @@ fn une_faute(d: &[char], mot: &str) -> bool {
     if egal == d.len() {
         return true;
     }
-    let reste = |i: usize, j: usize| {
-        i <= d.len() && m.len() >= j && m[j..].starts_with(&d[i..])
-    };
+    let reste = |i: usize, j: usize| i <= d.len() && m.len() >= j && m[j..].starts_with(&d[i..]);
     let inversees = egal + 1 < d.len()
         && m.get(egal + 1) == Some(&d[egal])
         && m.get(egal) == Some(&d[egal + 1])
@@ -109,9 +107,8 @@ impl AllerA {
     pub fn new(etat: Entity<Etat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&etat, |_, _, cx| cx.notify()).detach();
         let modale = cx.new(|cx| EtatModale::new(cx));
-        let champ = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Salon, serveur ou personne")
-        });
+        let champ =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Salon, serveur ou personne"));
         modale.update(cx, |m, cx| m.ouvrir(window, cx));
         window.focus(&champ.focus_handle(cx), cx);
         let _abonnements = [

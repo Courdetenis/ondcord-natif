@@ -402,36 +402,37 @@ impl Render for CarteProfil {
                 }))
                 .into_any_element()
         };
-        let contenu = div().flex().flex_col().child(bandeau(decor, e(26.), LARGEUR, c.clair)).child(
-            div()
-                .px(e(5.))
-                .pb(e(4.5))
-                .child(tete)
-                .child(div().mt(e(3.)).titre(TITRE_24).truncate().child(nom.clone()))
-                .child(div().text_color(c.secondaire).child(format!("@{}", cle_pseudo(&nom))))
-                .children(ecrit.map(|s| div().mt(e(2.5)).child(s)))
-                .children(vocal)
-                .when(!bio.is_empty(), |d| {
-                    d.child(div().mt(e(3.)).text_color(c.secondaire).child(bio))
-                })
-                .children(role.map(|(nom, couleur)| {
-                    div().flex().mt(e(3.5)).child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(e(2.))
-                            .h(e(7.))
-                            .px(e(2.5))
-                            .rounded(jetons::RAYON_LIGNE)
-                            .bg(c.b3)
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(div().size(e(2.5)).rounded_full().bg(couleur))
-                            .child(nom),
-                    )
-                }))
-                .children(note)
-                .child(fin),
-        );
+        let contenu =
+            div().flex().flex_col().child(bandeau(decor, e(26.), LARGEUR, c.clair)).child(
+                div()
+                    .px(e(5.))
+                    .pb(e(4.5))
+                    .child(tete)
+                    .child(div().mt(e(3.)).titre(TITRE_24).truncate().child(nom.clone()))
+                    .child(div().text_color(c.secondaire).child(format!("@{}", cle_pseudo(&nom))))
+                    .children(ecrit.map(|s| div().mt(e(2.5)).child(s)))
+                    .children(vocal)
+                    .when(!bio.is_empty(), |d| {
+                        d.child(div().mt(e(3.)).text_color(c.secondaire).child(bio))
+                    })
+                    .children(role.map(|(nom, couleur)| {
+                        div().flex().mt(e(3.5)).child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(e(2.))
+                                .h(e(7.))
+                                .px(e(2.5))
+                                .rounded(jetons::RAYON_LIGNE)
+                                .bg(c.b3)
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(div().size(e(2.5)).rounded_full().bg(couleur))
+                                .child(nom),
+                        )
+                    }))
+                    .children(note)
+                    .child(fin),
+            );
         let (vue, place) = (cx.entity(), self.place);
         let bas = window.viewport_size().height - place.y - e(3.);
         flottante(

@@ -91,7 +91,12 @@ pub(super) fn flottante(
 }
 
 /// La pièce en bandeau, en haut de la carte.
-pub(super) fn bandeau(decor: Decor, hauteur: Pixels, largeur: Pixels, clair: bool) -> impl IntoElement {
+pub(super) fn bandeau(
+    decor: Decor,
+    hauteur: Pixels,
+    largeur: Pixels,
+    clair: bool,
+) -> impl IntoElement {
     salon::vignette_piece(decor, !clair, size(largeur, hauteur)).rounded_t(jetons::RAYON_CONTROLE)
 }
 

@@ -119,7 +119,8 @@ impl Reception {
     /// Va au salon ou à la conversation.
     fn aller(&mut self, salon: IdSalon, window: &mut Window, cx: &mut Context<Self>) {
         self.clavier.rendre(window, cx);
-        let prive = self.etat.read(cx).conversations.iter().find(|c| c.salon == salon).map(|c| c.avec);
+        let prive =
+            self.etat.read(cx).conversations.iter().find(|c| c.salon == salon).map(|c| c.avec);
         match prive {
             Some(qui) => ecrire_a(&self.etat, qui, cx),
             None => self.etat.update(cx, |etat, cx| etat.aller(Ecran::Texte(salon), cx)),
@@ -127,7 +128,12 @@ impl Reception {
     }
 
     /// Marque le salon lu, jusqu'à `message` s'il est connu.
-    fn lire(&mut self, salon: IdSalon, message: Option<protocole::IdMessage>, cx: &mut Context<Self>) {
+    fn lire(
+        &mut self,
+        salon: IdSalon,
+        message: Option<protocole::IdMessage>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(client) = self.etat.read(cx).client.clone() {
             match message {
                 // Sans réponse, le compteur reviendra avec le prochain état.
@@ -250,8 +256,13 @@ impl Reception {
             .enumerate()
             .map(|(rang, (salon, nombre))| {
                 let (image, lieu) = self.lieu(salon, c, cx);
-                let prive =
-                    self.etat.read(cx).conversations.iter().find(|x| x.salon == salon).map(|x| x.avec);
+                let prive = self
+                    .etat
+                    .read(cx)
+                    .conversations
+                    .iter()
+                    .find(|x| x.salon == salon)
+                    .map(|x| x.avec);
                 let lieu = prive.map_or(lieu, |qui| self.etat.read(cx).nom(qui));
                 let halo = c.halo(c.pop, c.accent);
                 Button::new(("non-lu", rang))
@@ -365,12 +376,7 @@ impl Render for Reception {
         let non_lues = self.etat.read(cx).mentions.iter().map(|(_, n)| *n).sum();
         let vide = |texte: &'static str| {
             vec![
-                div()
-                    .py(e(6.))
-                    .text_center()
-                    .text_color(c.discret)
-                    .child(texte)
-                    .into_any_element(),
+                div().py(e(6.)).text_center().text_color(c.discret).child(texte).into_any_element(),
             ]
         };
         let lignes: Vec<AnyElement> = match self.onglet {
@@ -379,7 +385,13 @@ impl Render for Reception {
                 let mut lignes = match &self.mentions {
                     Chargement::EnCours => vide("Chargement…"),
                     Chargement::Erreur(erreur) => {
-                        vec![div().py(e(6.)).text_color(c.erreur).child(erreur.clone()).into_any_element()]
+                        vec![
+                            div()
+                                .py(e(6.))
+                                .text_color(c.erreur)
+                                .child(erreur.clone())
+                                .into_any_element(),
+                        ]
                     }
                     Chargement::Pret(mentions) if mentions.is_empty() && demandes.is_empty() => {
                         vide("Personne ne t'a mentionné.")
@@ -418,7 +430,12 @@ impl Render for Reception {
                     .items_center()
                     .justify_between()
                     .mb(e(3.))
-                    .child(div().titre(jetons::TITRE_20).font_weight(FontWeight::BOLD).child("Boîte de réception"))
+                    .child(
+                        div()
+                            .titre(jetons::TITRE_20)
+                            .font_weight(FontWeight::BOLD)
+                            .child("Boîte de réception"),
+                    )
                     .child(tout_lire),
             )
             .child(

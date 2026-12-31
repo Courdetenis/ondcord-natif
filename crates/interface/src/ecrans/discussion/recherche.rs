@@ -532,9 +532,9 @@ impl Discussion {
                 let nom = etat.nom(m.auteur);
                 let couleur =
                     etat.utilisateur(m.auteur).map_or(c.discret, |u| c.pseudo(u.bonhomme.c1));
-                let image = self.etat.update(cx, |etat, cx| {
-                    etat.avatar(m.auteur, e(8.), false, window, cx)
-                });
+                let image = self
+                    .etat
+                    .update(cx, |etat, cx| etat.avatar(m.auteur, e(8.), false, window, cx));
                 // La première image ou vidéo déjà chargée.
                 let vignette = m.pieces.iter().find_map(|p| {
                     p.source.clone().filter(|_| matches!(p.genre, Genre::Image | Genre::Video))
@@ -585,10 +585,7 @@ impl Discussion {
                                     .flex_1()
                                     .min_w_0()
                                     .child(
-                                        div()
-                                            .titre(jetons::TEXTE)
-                                            .text_color(couleur)
-                                            .child(nom),
+                                        div().titre(jetons::TEXTE).text_color(couleur).child(nom),
                                     )
                                     .child(
                                         div()

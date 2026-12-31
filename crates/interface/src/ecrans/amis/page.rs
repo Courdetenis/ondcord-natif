@@ -56,7 +56,8 @@ impl Amis {
         let colonne = cx.new(|cx| Colonne::new(etat.clone(), cx));
         let premier = etat.read(cx).amis.first().copied().unwrap_or(etat.read(cx).moi);
         let menu = cx.new(|_| Menu::new(etat.clone(), premier));
-        let pseudo = cx.new(|cx| InputState::new(window, cx).placeholder("Ajouter un ami avec son pseudo"));
+        let pseudo =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Ajouter un ami avec son pseudo"));
         cx.observe(&etat, |_, _, cx| cx.notify()).detach();
         cx.observe(&relations, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&pseudo, |vue: &mut Self, _, ev: &InputEvent, cx| match ev {

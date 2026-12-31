@@ -23,10 +23,6 @@ fn auteur(qui: &str, corps: Couleur, c: Couleurs) -> Auteur {
     }
 }
 
-fn salon_recadre() -> ImageSource {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/galerie_pages/salon.png").into()
-}
-
 fn rail(cx: &App) -> RailServeurs {
     RailServeurs::default()
         .child(PastilleServeur::new("mp", "Messages").icone("chats-circle").non_lus(2))
@@ -157,7 +153,11 @@ fn membres(cx: &App) -> AnyElement {
         .child(
             div().mb(e(5.)).child(
                 CarteSalonVocal::new("canape", "Le Canapé", 5)
-                    .visuel(gpui_kit::img(salon_recadre()).w_full().h(e(31.)))
+                    .visuel(salon::vignette_piece(
+                        protocole::Decor::Salon,
+                        false,
+                        gpui_kit::size(jetons::PANNEAU_DROIT - e(8.), e(31.)),
+                    ))
                     .on_ouvrir(|_, _, _| {}),
             ),
         )

@@ -9,9 +9,7 @@ use gpui_kit::{
 };
 use protocole::IdUtilisateur;
 
-use super::{
-    Avatar, BoutonIcone, Changement, ImageAnimee, Typo, icone, icone_pleine, infobulle,
-};
+use super::{Avatar, BoutonIcone, Changement, ImageAnimee, Typo, icone, icone_pleine, infobulle};
 use crate::{
     jetons::{self, e},
     markdown::{Bloc, Mention, Texte, lien_sur},
@@ -491,9 +489,12 @@ impl RenderOnce for LigneMessage {
                 .taille(jetons::TEXTE_SECONDAIRE)
                 .text_color(c.erreur)
                 .child(icone_pleine("warning-circle", c.erreur).size(e(4.)))
-                .child(div().min_w_0().max_w_full().child(self.refus.unwrap_or_else(|| {
-                    "Pas envoyé.".into()
-                })))
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w_full()
+                        .child(self.refus.unwrap_or_else(|| "Pas envoyé.".into())),
+                )
                 .child(lien("reessayer", "Réessayer", ActionMessage::Reessayer))
                 .child(lien("abandonner", "Supprimer", ActionMessage::Abandonner))
         });
