@@ -459,6 +459,44 @@ mod tests {
         passe(&mut s, 1.);
         assert_eq!(s.presents(), [3, 4, 2]);
     }
+    /// Critères 1 et 2 de `docs/09-animation.md`.
+    #[test]
+    fn personne_n_est_immobile_et_on_se_regarde() {
+        let mut s = Scene::new(Piece::Salon, true);
+        for (id, famille) in (1..).zip(Famille::TOUS.iter().copied().take(5)) {
+            s.entre(id, Recette::de(famille), false);
+        }
+        passe(&mut s, 1.);
+        let tetes =
+            |s: &Scene| -> Vec<_> { s.gens.iter().map(|a| a.v.m.noeuds[a.v.tete].monde).collect() };
+        let mut clins = [false; 5];
+        for seconde in 0..10 {
+            let avant = tetes(&s);
+            let mut bouge = [false; 5];
+            for _ in 0..30 {
+                s.avance(1. / 30.);
+                for (i, (a, t)) in s.gens.iter().zip(&avant).enumerate() {
+                    clins[i] |= a.v.clin_fin > 0.;
+                    bouge[i] |= !a.v.m.noeuds[a.v.tete].monde.abs_diff_eq(*t, 2e-3);
+                }
+            }
+            assert_eq!(bouge, [true; 5], "immobile pendant la seconde {seconde}");
+        }
+        assert_eq!(clins, [true; 5], "chacun a cligné");
+
+        let avant = poses(&s.gens[0].v.m);
+        s.etat(1, Etat { parle: 0.6, ..Etat::default() });
+        passe(&mut s, 0.9);
+        assert_eq!(s.qui, Some(1));
+        let vers = |s: &Scene| s.gens[1..].iter().filter(|a| a.v.cible != 0.).count();
+        assert!(vers(&s) >= 3, "{} le regardent", vers(&s));
+        let bouges = poses(&s.gens[0].v.m)
+            .iter()
+            .zip(&avant)
+            .filter(|(a, b)| !a.abs_diff_eq(**b, 1e-3))
+            .count();
+        assert!(bouges > avant.len() / 2, "tout le corps suit la voix");
+    }
     #[test]
     fn changer_de_piece() {
         let mut s = trois(Piece::Salon);

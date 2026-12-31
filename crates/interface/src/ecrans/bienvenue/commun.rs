@@ -220,7 +220,8 @@ pub(super) fn lien(
                 .accessibility_label(texte)
                 .rounded(e(1.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c.accent)
+                // Le rose ne se lit pas sur le fond clair.
+                .text_color(if c.clair { c.texte } else { c.accent })
                 .cursor_pointer()
                 .focus_visible(|s| s.shadow(halo))
                 .child(texte)

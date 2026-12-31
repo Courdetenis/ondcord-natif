@@ -5,16 +5,24 @@ Consigne : [PROMPT-CLAUDE-V8.md](../PROMPT-CLAUDE-V8.md). Branche `v8`, partie d
 | Étape | État |
 |---|---|
 | 0. Remettre le projet d'aplomb | faite |
-| 1. Le vrai salon dans le vrai client | faite, image dans `docs/images/v8/etape-1.png` |
-| 2. Tout le monde, partout | en cours |
-| 3. La vie du reste de l'application | à faire |
-| 4. Prêt pour mes amis (Alpha 0.6) | à faire |
+| 1. Le vrai salon dans le vrai client | faite, image dans `docs/images/v8/etape-1.jpg` |
+| 2. Tout le monde, partout | faite |
+| 3. La vie du reste de l'application | faite |
+| 4. Prêt pour mes amis (Alpha 0.6) | faite sous Windows, rien de publié |
 
-Le travail avance sur `worktree-agent-a1097bb9f582ed1a5`, plus loin que `v8`. Les étapes 2 et 3 se font ensemble. **Arrêt du 31 décembre 2026, limite d'utilisation atteinte.**
+**31 décembre 2026.** Version 0.6.0. Reste à faire, avec l'accord d'Alexis : envoyer la branche sur GitHub, laisser la CI construire Linux et macOS, puis publier avec l'étiquette `alpha-0.6` et mettre le NAS à jour.
 
-- **Fusionné et testé ici** : `v8-serveur`, `v8-portraits`, `v8-bonhommes`, `v8-reste` (premier passage).
-- **À reprendre puis fusionner** : `v8-perf` (GPU sous 15 %, 60 images/s à dix persos, mémoire vers 550 Mo, secours sans carte graphique), `v8-parcours` (créateur à huit onglets, accueil, version refusée), `v8-vocal` (gestes, pièces, sons, Grille), `v8-discussion` (messages, amis, profils), `v8-reste` (second passage : image `rally.jpg`, bandeau 43, infobulle 37, mode clair). Un dernier commit « Met de côté le travail en cours » n'est pas vérifié : le relire d'abord.
-- **Ensuite** : compléter `docs/maquettes-v8.md`, retirer les anciennes images, premier rang coupé à dix en vue large, étape 4, puis les huit critères de fin. L'essai de mise à jour depuis l'image de l'Alpha 0.5 est à refaire, la migration 0008 a changé depuis.
+**Testé ici, sous Windows 11 :**
+
+- Deux applications contre un vrai serveur et un vrai LiveKit, par `crates/interface/essai-a-deux.sh` : compte et bonhomme créés par l'un et identiques chez l'autre dans la liste, le vocal, la Grille et le profil ; voix, coucou reçu en 11 à 68 ms, son, réaction sur un message, changement de pièce et de tenue, départ, puis tout retrouvé après relance. Sa voix est un son fabriqué, et le serveur tourne dans Docker sur la même machine.
+- Mise à jour d'un vrai serveur Alpha 0.5 : comptes, messages et sons gardés, bonshommes convertis, retour en arrière possible.
+- Installeur : installation, ouverture, mise à jour et désinstallation avec l'application ouverte. Les réglages restent.
+- Les 57 maquettes, voir [maquettes-v8.md](maquettes-v8.md). Les planches ont été relues par un agent qui n'avait pas écrit le code.
+- Les critères de `docs/09-animation.md` par des tests, sauf la fenêtre masquée : le rendu s'y arrête avant tout calcul, et la mesure est plus bas.
+
+**À tester par Alexis :** la voix et le partage entre deux vraies machines, le créateur avec le vrai micro, les cartes graphiques AMD et Intel, un vrai Linux et un vrai Mac. `crates/audio` et `crates/video` n'ont pas changé depuis l'Alpha 0.5 ; leurs mesures demandent Linux et n'ont pas été rejouées.
+
+**Limites connues :** liste dans [les notes de l'Alpha 0.6](versions/alpha-0.6.md) et écarts dans `maquettes-v8.md`. L'aperçu du créateur tourne à 69 images par seconde au lieu de 60.
 
 Sous Windows, un dossier `target` au chemin long casse la compilation de WebRTC : régler `CARGO_TARGET_DIR` sur un chemin court. `cmake` manque ici : le serveur se compile et se teste dans Docker.
 

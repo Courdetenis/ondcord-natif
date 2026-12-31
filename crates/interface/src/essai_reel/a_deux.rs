@@ -53,7 +53,8 @@ use crate::{
 struct Voix {
     parle: Arc<AtomicBool>,
     niveaux: Arc<Mutex<HashMap<i64, f32>>>,
-    _salon: Arc<Room>,
+    salon: Arc<Room>,
+    fil: tokio::runtime::Handle,
 }
 
 impl Voix {
@@ -109,7 +110,15 @@ impl Voix {
                 }
             }
         });
-        Self { parle, niveaux, _salon: salon }
+        Self { parle, niveaux, salon, fil: tokio::runtime::Handle::current() }
+    }
+}
+
+impl Drop for Voix {
+    /// Raccroche comme le vrai moteur : le serveur l'apprend tout de suite.
+    fn drop(&mut self) {
+        let salon = self.salon.clone();
+        self.fil.spawn(async move { salon.close().await });
     }
 }
 
@@ -453,6 +462,22 @@ fn a_deux() {
     // Le bouton « Grille » de l'en-tête.
     a.cliquer(1374. - 88., 58.);
     a.photo("9-grille-vue-par-a", Duration::from_secs(1));
+
+    // Il se change en plein appel, puis s'en va.
+    let voulue = Recette { chapeau: Chapeau::Rien, ..voulue };
+    let demande = ModificationProfil {
+        pseudo: None,
+        description: None,
+        bonhomme: Some(voulue),
+        presence: None,
+        presence_jusqu_a: None,
+        statut: None,
+    };
+    let reponse = b.client.modifier_profil(demande);
+    b.demander(reponse);
+    a.attendre("nouvelle tenue", |a| recette(a, moi_b) == Some(voulue));
+    b.cx.update_entity(&b.etat, |e, _| e.quitter_ligne());
+    a.attendre("départ", |a| a.lire(|e| e.presents_dans(vocal).count()) == 1);
 
     // Fermer, rouvrir : la session, le serveur, les messages et les bonshommes sont là.
     drop((a, b));

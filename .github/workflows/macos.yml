@@ -34,7 +34,7 @@ jobs:
       # Le serveur ne tourne que sous Linux, et les prototypes ont fini leur travail.
       CRATES: >-
         -p ondcord -p interface -p audio -p video -p client-reseau -p capture-macos -p media-api
-        -p rendu-video -p salon -p protocole
+        -p rendu-video -p salon -p scene3d -p protocole
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

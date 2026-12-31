@@ -79,3 +79,8 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 - L'étape 3 est répartie avec l'étape 2 : chaque agent d'écrans anime ses propres écrans.
 - La couronne des farceurs dépasse du cadre en avatar : la démo la coupe aussi, on garde son cadrage.
 - Dans une pièce, chacun garde sa place jusqu'à son départ et un nouveau prend la première libre, comme dans l'Alpha 0.5. La démo, elle, resserre tout le monde à chaque départ.
+- Une réaction rire, cœur ou GG fait réagir l'auteur du message s'il est en vocal. Chaque client le décide seul, et seulement si le message est déjà chargé chez lui : pas d'événement de plus au protocole.
+- Un bonhomme tape au clavier quand la personne écrit dans n'importe quel salon.
+- Pendant que je partage mon écran, ma scène passe à 30 images par seconde et à 75 % de sa résolution.
+- L'essai à deux clients sans fenêtre prête à Windows le rendu wgpu de GPUI, pour les essais seulement. La voix y est un son fabriqué : aucun micro ne s'ouvre.
+- En mode clair, les liens « Se connecter » et « Créer un compte » prennent la couleur du texte : le rose ne s'y lisait pas.

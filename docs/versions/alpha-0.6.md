@@ -43,3 +43,10 @@ Les empreintes des fichiers sont dans `SHA256SUMS.txt`.
 ## Ce qui ne change pas
 
 Les comptes, les serveurs, les messages, les fichiers et les sons restent.
+
+## À savoir
+
+- La scène 3D demande une carte graphique. Sans elle, la pièce s'affiche en image fixe et les portraits manquent.
+- Si le pilote graphique redémarre pendant un appel, l'image reste figée jusqu'à la relance de l'application.
+- À dix, le premier rang est un peu coupé en bas de l'image.
+- Essayé sous Windows 11. Sous Linux et macOS, les nouveaux bonshommes sont construits par la CI, sans essai sur une vraie machine.
