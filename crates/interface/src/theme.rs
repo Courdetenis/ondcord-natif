@@ -38,6 +38,8 @@ pub struct Couleurs {
     /// Réservé à la voix et à la mention de soi.
     pub voix: Hsla,
     pub succes: Hsla,
+    /// Absence, avertissement.
+    pub absent: Hsla,
     /// Anneau de voix : le jaune, foncé en clair pour rester visible.
     pub anneau: Hsla,
     /// Fond d'un message qui mentionne la personne.
@@ -135,6 +137,7 @@ impl Couleurs {
             anneau: rgb(if clair { 0xE3A500 } else { 0xF0C83F }).into(),
             fond_mention: melanger(rgb(if clair { 0xE3A500 } else { 0xF0C83F }).into(), c(2), 0.09),
             succes: rgb(if clair { 0x1F8F67 } else { 0x4FE3A5 }).into(),
+            absent: rgb(0xFFB92E).into(),
             danger: rgb(0xE0303F).into(),
             // Assombrir le rouge de trois niveaux pour atteindre 4,5 sur le fond rose b0.
             erreur: rgb(if clair { 0xB1232E } else { 0xFF8F95 }).into(),
@@ -180,11 +183,25 @@ impl Couleurs {
     }
 
     /// Couleur du pseudo, celle du bonhomme. En clair : 40 % de la couleur, le reste en texte.
+    /// Contraste de 4,5 sur tous les fonds : en sombre la couleur s'éclaircit, en clair le jaune
+    /// et la crème en gardent moins de 40 %.
     pub fn pseudo(&self, corps: Couleur) -> Hsla {
         let couleur = Hsla::from(rgb(corps.rvb()));
         // Marron, nuit et bleu disparaîtraient sur un fond sombre.
-        let couleur = Hsla { l: couleur.l.max(0.68), ..couleur };
-        if self.clair { melanger(couleur, self.texte, 0.40) } else { couleur }
+        let mut couleur = Hsla { l: couleur.l.max(0.68), ..couleur };
+        let fonds = [self.b0, self.b1, self.b2, self.b3, self.pop];
+        let lisible = |c: Hsla| fonds.iter().all(|fond| contraste(c, *fond) >= 4.5);
+        if self.clair {
+            let mut part = 0.40;
+            while part > 0. && !lisible(melanger(couleur, self.texte, part)) {
+                part -= 0.05;
+            }
+            return melanger(couleur, self.texte, part.max(0.));
+        }
+        while couleur.l < 1. && !lisible(couleur) {
+            couleur.l += 0.02;
+        }
+        couleur
     }
 
     /// Anneau de 4 px séparé de l'élément par 2 px de fond : focus clavier et sélection.
@@ -276,6 +293,17 @@ pub fn melanger(a: Hsla, b: Hsla, p: f32) -> Hsla {
     let (a, b) = (vers_oklab(a.into()), vers_oklab(b.into()));
     let m: [f32; 3] = std::array::from_fn(|i| a[i] * p + b[i] * (1. - p));
     depuis_oklab(m).into()
+}
+
+/// Rapport de contraste des WCAG.
+fn contraste(a: Hsla, b: Hsla) -> f32 {
+    let luminance = |c: Hsla| {
+        let c = Rgba::from(c);
+        let l = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * l(c.r) + 0.7152 * l(c.g) + 0.0722 * l(c.b)
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 fn vers_oklab(c: Rgba) -> [f32; 3] {
@@ -433,17 +461,6 @@ mod tests {
         assert_eq!(hexa(Couleurs::resoudre(Ambiance::LaitFraise, false).b0), 0x140A15);
     }
 
-    /// Rapport de contraste des WCAG.
-    fn contraste(a: Hsla, b: Hsla) -> f32 {
-        let luminance = |c: Hsla| {
-            let c = Rgba::from(c);
-            let l = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
-            0.2126 * l(c.r) + 0.7152 * l(c.g) + 0.0722 * l(c.b)
-        };
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
-
     #[test]
     fn les_textes_se_lisent_dans_les_cinq_ambiances() {
         for (ambiance, clair) in [
@@ -465,6 +482,30 @@ mod tests {
                     assert!(lu >= 4.5, "{ambiance:?}, {nom} : {lu:.2}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn les_douze_couleurs_de_pseudo_se_lisent() {
+        for (ambiance, clair) in [
+            (Ambiance::Reglisse, false),
+            (Ambiance::Cassis, false),
+            (Ambiance::Caramel, false),
+            (Ambiance::BleuNuit, false),
+            (Ambiance::LaitFraise, true),
+        ] {
+            let c = Couleurs::resoudre(ambiance, clair);
+            let mut faibles = Vec::new();
+            for couleur in protocole::Couleur::TOUS {
+                let lu = [c.b0, c.b1, c.b2, c.b3, c.pop]
+                    .map(|fond| contraste(c.pseudo(*couleur), fond))
+                    .into_iter()
+                    .fold(f32::MAX, f32::min);
+                if lu < 4.5 {
+                    faibles.push(format!("{} {lu:.2}", couleur.cle()));
+                }
+            }
+            assert!(faibles.is_empty(), "{ambiance:?} : {faibles:?}");
         }
     }
 

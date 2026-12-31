@@ -2,13 +2,13 @@
 //! `avant:`, `après:` et `épinglé`.
 
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, HighlightStyle, SharedString, Stateful, StyledText,
-    Window, base::Button, div, prelude::*, px,
+    AnyElement, Context, Div, FontWeight, HighlightStyle, ObjectFit, SharedString, Stateful,
+    StyledText, Window, base::Button, div, img, prelude::*, px,
 };
 use jiff::{civil::Date, tz::TimeZone};
 use protocole::{GenreContenu, GenreSalon, IdSalon, IdUtilisateur, Recherche, limites::cle_pseudo};
 
-use super::{Discussion, RECHERCHE, fil, panneaux::Droite};
+use super::{Discussion, RECHERCHE, fil, fil::Genre, panneaux::Droite};
 use crate::{
     composants::*,
     etat::{Ecran, Etat},
@@ -29,13 +29,13 @@ type Personnes = Vec<(IdUtilisateur, String)>;
 type Salons = Vec<(IdSalon, String)>;
 
 /// Les filtres proposés : ce qui s'écrit, ce qu'on attend, l'icône.
-const AFFINER: [(&str, &str, &str); 7] = [
+const AFFINER: [(&str, &str, &str); 6] = [
     ("de:", "une personne", "user"),
     ("dans:", "un salon", "hash"),
     ("contient:", "image, vidéo, lien, fichier", "paperclip"),
     ("mentionne:", "une personne", "at"),
-    ("avant:", "une date, 31/12/2026", "calendar-blank"),
-    ("après:", "une date", "calendar-blank"),
+    // « après: » se tape de la même façon ; une seule ligne les annonce (maquette 48).
+    ("avant:", "une date", "calendar-blank"),
     ("épinglé", "", "push-pin"),
 ];
 
@@ -350,7 +350,11 @@ impl Discussion {
                     true => (*filtre).to_string(),
                     false => format!("{filtre} "),
                 };
-                self.proposition(i, icone_de, filtre.replace(':', " :"), detail, suite, cx)
+                let titre = match *filtre {
+                    "avant:" => "avant ou après :".into(),
+                    f => f.replace(':', " :"),
+                };
+                self.proposition(i, icone_de, titre, detail, suite, cx)
             })
             .collect()
     }
@@ -445,6 +449,7 @@ impl Discussion {
     pub(super) fn panneau_recherche(
         &mut self,
         cadre: Stateful<Div>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let c = couleurs(cx);
@@ -477,11 +482,25 @@ impl Discussion {
         let nombre = self.trouves.len();
         let tri = (nombre > 0).then(|| {
             let onglet = |id: &'static str, nom: &'static str, anciens: bool| {
-                let bouton = Bouton::new(id, nom).on_click(cx.listener(move |vue, _, _, cx| {
-                    vue.anciens = anciens;
-                    cx.notify();
-                }));
-                if self.anciens == anciens { bouton.principal() } else { bouton }
+                let choisi = self.anciens == anciens;
+                let halo = c.halo(c.b1, c.accent);
+                Button::new(id)
+                    .accessibility_label(nom)
+                    .flex()
+                    .items_center()
+                    .h(jetons::CONTROLE)
+                    .px(e(3.))
+                    .rounded(jetons::RAYON_CONTROLE)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .when(choisi, |b| b.bg(c.b4))
+                    .when(!choisi, |b| b.text_color(c.secondaire).hover(|s| s.bg(c.b3)))
+                    .focus_visible(|s| s.shadow(halo))
+                    .child(nom)
+                    .on_click(cx.listener(move |vue, _, _, cx| {
+                        vue.anciens = anciens;
+                        cx.notify();
+                    }))
             };
             div()
                 .flex()
@@ -513,6 +532,14 @@ impl Discussion {
                 let nom = etat.nom(m.auteur);
                 let couleur =
                     etat.utilisateur(m.auteur).map_or(c.discret, |u| c.pseudo(u.bonhomme.c1));
+                let image = self
+                    .etat
+                    .update(cx, |etat, cx| etat.avatar(m.auteur, e(8.), false, window, cx));
+                // La première image ou vidéo déjà chargée.
+                let vignette = m.pieces.iter().find_map(|p| {
+                    p.source.clone().filter(|_| matches!(p.genre, Genre::Image | Genre::Video))
+                });
+                let etat = self.etat.read(cx);
                 let lieu: SharedString = etat
                     .salon(*salon)
                     .map_or_else(SharedString::default, |s| format!("# {}", s.nom).into());
@@ -544,13 +571,38 @@ impl Discussion {
                             .child(discret().child(lieu))
                             .child(discret().child(quand)),
                     )
-                    .child(div().titre(jetons::TEXTE).text_color(couleur).child(nom))
                     .child(
                         div()
+                            .flex()
+                            .gap(e(2.5))
                             .w_full()
-                            .taille(jetons::TEXTE_SECONDAIRE)
-                            .line_clamp(3)
-                            .child(surligne(&extrait, &mot, style)),
+                            .mt(e(1.5))
+                            .child(Avatar::new(e(8.), image))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div().titre(jetons::TEXTE).text_color(couleur).child(nom),
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .taille(jetons::TEXTE_SECONDAIRE)
+                                            .line_clamp(3)
+                                            .child(surligne(&extrait, &mot, style)),
+                                    )
+                                    .children(vignette.map(|source| {
+                                        img(source)
+                                            .w_full()
+                                            .h(e(30.))
+                                            .mt(e(1.5))
+                                            .rounded(jetons::RAYON_CONTROLE)
+                                            .object_fit(ObjectFit::Cover)
+                                    })),
+                            ),
                     )
                     .on_click(move |_, _, cx| {
                         vue.update(cx, |vue, cx| vue.aller_au_resultat(salon, id, cx));

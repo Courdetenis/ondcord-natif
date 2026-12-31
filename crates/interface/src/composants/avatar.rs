@@ -3,9 +3,10 @@
 use std::{f32::consts::TAU, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, Context, Hsla, ImageSource, ObjectFit, PathBuilder, Pixels, Render,
-    Subscription, Task, Window, canvas, div, img, point, prelude::*, px, rgb,
+    AnyElement, App, Context, ElementId, Hsla, ImageSource, ObjectFit, PathBuilder, Pixels, Render,
+    Subscription, Task, Window, canvas, div, img, point, prelude::*, px,
 };
+use protocole::Recette;
 
 use super::icone;
 use crate::theme::{contour, couleurs};
@@ -21,6 +22,23 @@ const PERIODE: Duration = Duration::from_millis(34);
 /// Rayon à l'angle `t` : `R + a · sin(12t) · (0,65 + 0,35 · sin(3t + 1))`.
 fn rayon(amplitude: f32, t: f32) -> f32 {
     RAYON + amplitude * (12. * t).sin() * (0.65 + 0.35 * (3. * t + 1.).sin())
+}
+
+/// L'onde d'une voix, `niveau` de 0 à 1, dans la couleur de l'ambiance.
+fn anneau_voix(taille: Pixels, niveau: f32) -> impl IntoElement {
+    Voix { taille, amplitude: niveau.clamp(0., 1.) * AMPLITUDE_MAX }
+}
+
+#[derive(IntoElement)]
+struct Voix {
+    taille: Pixels,
+    amplitude: f32,
+}
+
+impl RenderOnce for Voix {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        anneau(self.taille, self.amplitude, couleurs(cx).anneau)
+    }
 }
 
 /// L'onde autour d'un avatar de côté `taille`, à placer dans un parent `relative` de ce côté.
@@ -147,11 +165,22 @@ pub struct Avatar {
     image: Option<ImageSource>,
     statut: Option<(Statut, Option<Hsla>)>,
     anneau: Option<AnyElement>,
+    /// Le bonhomme qui parle, à la place de l'image fixe.
+    parlant: Option<(ElementId, Recette)>,
 }
 
 impl Avatar {
     pub fn new(taille: Pixels, image: Option<ImageSource>) -> Self {
-        Self { taille, image, statut: None, anneau: None }
+        Self { taille, image, statut: None, anneau: None, parlant: None }
+    }
+
+    /// La personne parle : sa bouche bouge et l'onde tourne. Ne pas l'appeler pour une photo.
+    pub fn parle(mut self, id: impl Into<ElementId>, recette: Recette, niveau: f32) -> Self {
+        if niveau > 0. {
+            self.anneau = Some(anneau_voix(self.taille, niveau).into_any_element());
+            self.parlant = Some((id.into(), recette));
+        }
+        self
     }
 
     pub fn statut(mut self, statut: Statut) -> Self {
@@ -182,13 +211,16 @@ impl RenderOnce for Avatar {
             .flex_none()
             .size(self.taille)
             .children(self.anneau)
-            .child(match self.image {
-                Some(source) => img(source)
+            .child(match (self.parlant, self.image) {
+                (Some((id, recette)), _) => {
+                    salon::avatar(id, recette, true, self.taille).into_any_element()
+                }
+                (None, Some(source)) => img(source)
                     .size_full()
                     .rounded_full()
                     .object_fit(ObjectFit::Cover)
                     .into_any_element(),
-                None => div()
+                (None, None) => div()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -208,7 +240,7 @@ impl RenderOnce for Avatar {
                         .rounded_full()
                         .bg(match statut {
                             Statut::EnLigne => c.succes,
-                            Statut::Absent => rgb(0xFFC861).into(),
+                            Statut::Absent => c.absent,
                             Statut::Occupe => c.danger,
                             Statut::HorsLigne => fond.unwrap_or(c.b1),
                         })

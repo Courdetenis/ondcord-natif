@@ -164,6 +164,8 @@ impl Render for Colonne {
                     .h(jetons::ENTETE)
                     .pl(e(3.))
                     .pr(e(2.))
+                    .border_b_1()
+                    .border_color(c.filet)
                     .child(div().titre(jetons::TITRE_18).child("Messages"))
                     .child(
                         BoutonIcone::new(

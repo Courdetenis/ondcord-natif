@@ -46,3 +46,6 @@ pub const TITRE_44: (Pixels, Pixels) = (px(44.), px(46.));
 pub const TITRE_48: (Pixels, Pixels) = (px(48.), px(56.));
 /// Nom d'un onglet du créateur.
 pub const TEXTE_ONGLET: (Pixels, Pixels) = (px(13.), px(16.));
+
+/// Fond du sticker « Frais » (maquette 24) : aucun corps de bonhomme n'a ce citron pâle.
+pub const STICKER_CITRON: u32 = 0xcdeb9b;

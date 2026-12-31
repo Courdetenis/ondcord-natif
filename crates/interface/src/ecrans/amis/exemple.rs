@@ -1,8 +1,8 @@
 //! Données d'exemple de la maquette 06, pour les photos et les essais.
 
-use protocole::{IdServeur, IdUtilisateur};
+use protocole::{IdSalon, IdServeur, IdUtilisateur};
 
-use crate::exemple::{BAPTOU, CANAPES, FEU, INES, KIWI, MARLO, NONO, TIM, ZELIE};
+use crate::exemple::{BAPTOU, CANAPES, FEU, GENERAL, INES, KIWI, MARLO, NONO, TIM, ZELIE};
 
 /// Demandes reçues, avec ce qui les présente.
 pub(super) const RECUES: [(IdUtilisateur, &str); 2] =
@@ -80,4 +80,14 @@ pub(super) fn en_commun(qui: IdUtilisateur) -> &'static [IdServeur] {
         INES | TIM => &[],
         _ => &[CANAPES],
     }
+}
+
+/// Salon, auteur, heure, texte : la boîte de réception de la maquette 34.
+pub(super) fn mentions() -> [(IdSalon, IdUtilisateur, &'static str, &'static str); 3] {
+    let veillee = IdSalon(8);
+    [
+        (GENERAL, KIWI, "21:02", "<@1> à toi de lancer, on t'attend"),
+        (veillee, MARLO, "19:47", "<@tous> qui apporte les chamallows samedi ?"),
+        (veillee, INES, "Hier", "c'est <@1> qui avait la tente, non ?"),
+    ]
 }

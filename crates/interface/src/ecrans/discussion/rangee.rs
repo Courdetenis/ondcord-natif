@@ -112,7 +112,10 @@ impl Discussion {
         let mut ligne = LigneMessage::new(
             ("message", id as usize),
             Auteur { nom: nom.clone(), couleur, image },
-            message.heure.clone(),
+            match message.jour().as_ref() {
+                "Hier" => format!("Hier, {}", message.heure).into(),
+                _ => message.heure.clone(),
+            },
             message.blocs.clone().unwrap_or_default(),
         )
         .moi(moi)
@@ -200,12 +203,19 @@ impl Discussion {
             };
             ligne = ligne.piece(composants::Piece::Gif { image, nom, taille });
         }
+        let focus = self.focus.entry(id).or_insert_with(|| cx.focus_handle()).clone();
+        let montrer = self.survole == Some(id)
+            || self.reagir == Some(id)
+            || focus.contains_focused(window, cx);
         for (i, reaction) in message.reactions.iter().enumerate() {
             let qui = message.qui.get(&reaction.0).cloned().unwrap_or_default();
-            ligne = ligne.reaction(self.pastille(id, i, reaction.clone(), qui, cx));
+            ligne = ligne.reaction(self.pastille(id, i, reaction.clone(), qui, window, cx));
         }
-        if !message.reactions.is_empty() && id > 0 {
-            ligne = ligne.reaction(self.ajouter_reaction(id, cx));
+        // Le « + » ne se montre que sur la rangée visée (maquettes 01 et 46).
+        if montrer && !message.reactions.is_empty() && id > 0 {
+            // Plus haut que les pastilles : sans cette boîte, la rangée bougerait au survol.
+            let ajout = self.ajouter_reaction(id, cx);
+            ligne = ligne.reaction(div().flex().items_center().h(e(7.)).child(ajout));
         }
         let vue = cx.entity();
         ligne = ligne.on_action(move |action, window, cx| {
@@ -235,10 +245,6 @@ impl Discussion {
             .map(|(i, piece, raison)| self.carte_fichier(id, i, piece, raison, cx))
             .collect();
 
-        let focus = self.focus.entry(id).or_insert_with(|| cx.focus_handle()).clone();
-        let montrer = self.survole == Some(id)
-            || self.reagir == Some(id)
-            || focus.contains_focused(window, cx);
         let actions = (montrer && id > 0).then(|| self.actions(id, cx));
         let nouveaux = (self.premier_nouveau == Some(id)).then(|| {
             div()
@@ -282,6 +288,7 @@ impl Discussion {
                     .flex_col()
                     .w_full()
                     .track_focus(&focus.tab_stop(true))
+                    .when(montrer, |d| d.bg(c.b3.opacity(0.35)))
                     .when(self.surligne == Some(id), |d| d.bg(c.b3.opacity(0.6)))
                     .focus_visible(|s| s.bg(c.b3.opacity(0.4)))
                     .on_hover(cx.listener(move |vue, dessus: &bool, _, cx| {

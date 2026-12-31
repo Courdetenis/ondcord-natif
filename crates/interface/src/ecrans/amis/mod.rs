@@ -1,5 +1,6 @@
 //! Amis, demandes, conversations privées et profil (maquette 06).
 
+mod aller_a;
 mod carte;
 mod colonne;
 mod commun;
@@ -8,12 +9,15 @@ mod flottante;
 mod page;
 mod prive;
 mod profil;
+mod reception;
 mod relations;
 mod statut;
 
+pub use aller_a::AllerA;
 pub use carte::CarteProfil;
 pub use page::Amis;
 pub use prive::Prive;
+pub use reception::Reception;
 pub(crate) use relations::oublier;
 pub use statut::MonStatut;
 

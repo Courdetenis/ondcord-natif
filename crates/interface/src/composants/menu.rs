@@ -11,7 +11,7 @@ use gpui_kit::{
     anchored, base::slider::SliderState, deferred, div, prelude::*, px,
 };
 
-use super::{Typo as _, icone, infobulle, mouvement, racine};
+use super::{Typo as _, icone, icone_pleine, infobulle, mouvement, racine};
 use crate::{
     jetons::{self, e},
     theme::{Couleurs, contour, couleurs, filet_interieur},
@@ -54,6 +54,8 @@ enum Marque {
 pub struct Entree {
     texte: SharedString,
     icone: Option<&'static str>,
+    /// Couleur propre de l'icône, alors dessinée pleine : la présence.
+    teinte: Option<gpui_kit::Hsla>,
     raccourci: Option<SharedString>,
     marque: Marque,
     detail: Option<SharedString>,
@@ -69,6 +71,7 @@ impl Entree {
         Self {
             texte: texte.into(),
             icone: None,
+            teinte: None,
             raccourci: None,
             marque: Marque::Aucune,
             detail: None,
@@ -115,6 +118,12 @@ impl Entree {
 
     pub fn icone(mut self, nom: &'static str) -> Self {
         self.icone = Some(nom);
+        self
+    }
+
+    /// Une icône pleine qui garde sa couleur, même sur la ligne choisie.
+    pub fn icone_teinte(mut self, nom: &'static str, couleur: gpui_kit::Hsla) -> Self {
+        (self.icone, self.teinte) = (Some(nom), Some(couleur));
         self
     }
 
@@ -602,7 +611,10 @@ impl Menu {
                                 },
                             ))
                         })
-                        .when_some(entree.icone, |d, nom| d.child(icone(nom, dessin)))
+                        .when_some(entree.icone, |d, nom| match entree.teinte {
+                            Some(teinte) => d.child(icone_pleine(nom, teinte)),
+                            None => d.child(icone(nom, dessin)),
+                        })
                         .when_some(rond(entree.marque, choisie, c), |d, rond| d.child(rond))
                         .when_some(
                             match entree.marque {

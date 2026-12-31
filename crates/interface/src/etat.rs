@@ -8,7 +8,9 @@ use std::{
 };
 
 use client_reseau::{Client, Liaison};
-use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Task, WeakEntity, Window};
+use gpui_kit::{
+    App, Context, ImageSource, Keystroke, Pixels, SharedString, Task, WeakEntity, Window,
+};
 use media_api::InfosEncodeur;
 use protocole::{
     Autocollant, Categorie, ConversationPrivee, Decor, EtatRelation, GenreSalon, GroupeSalons,
@@ -84,6 +86,10 @@ pub enum PageReglages {
 /// Fenêtre posée par-dessus l'écran.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Superposition {
+    /// « Aller à », Ctrl+K.
+    AllerA,
+    /// La boîte de réception, Ctrl+I.
+    Reception,
     AjoutSon,
     LancerPartage,
     CreerServeur,
@@ -436,6 +442,30 @@ impl Etat {
                     .collect(),
             })
             .collect()
+    }
+
+    /// Les raccourcis de toute la fenêtre, hors des écrans de connexion.
+    pub(crate) fn raccourci_global(&mut self, touche: &Keystroke, cx: &mut Context<Self>) {
+        let dedans =
+            !matches!(self.ecran, Ecran::Connexion | Ecran::Ouverture | Ecran::Bienvenue(_));
+        if !dedans || !touche.modifiers.secondary(cx) {
+            return;
+        }
+        match touche.key.as_str() {
+            "," => self.aller(Ecran::Reglages(PageReglages::VoixEtSon), cx),
+            "k" => self.ouvrir(Superposition::AllerA, cx),
+            "i" => self.ouvrir(Superposition::Reception, cx),
+            _ => {}
+        }
+    }
+
+    /// La pièce où est cette personne, ou le salon s'il n'est dans aucune.
+    pub(crate) fn decor_de(&self, qui: IdUtilisateur) -> Decor {
+        let salon = self.presents.iter().find(|p| p.id == qui).and_then(|p| self.salon(p.salon));
+        match salon.map(|s| s.genre) {
+            Some(GenreSalon::Vocal { decor }) => decor,
+            _ => Decor::Salon,
+        }
     }
 
     /// Le serveur dont on montre la soundboard : celui du salon vocal, ou de la page ouverte.

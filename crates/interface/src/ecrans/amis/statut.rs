@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use jiff::{ToSpan as _, ZonedDateTime};
 use protocole::{
-    Horodatage, ModificationProfil, Presence,
+    Decor, Horodatage, ModificationProfil, Presence,
     limites::{STATUT_MAX, cle_pseudo},
 };
 
@@ -29,12 +29,12 @@ use crate::{
     dates,
     etat::{Ecran, Etat, PageReglages},
     jetons::{self, e},
-    theme::couleurs,
+    theme::{Couleurs, couleurs, filet_interieur},
 };
 
 const LARGEUR: gpui_kit::Pixels = px(300.);
 const MINUTE: Horodatage = 60_000;
-/// À poser devant le statut.
+/// À poser devant le statut, ou dans un message depuis la carte de profil.
 const EMOJIS: [&str; 16] =
     ["🎮", "🏎", "🎧", "🎬", "🍕", "🍿", "🍺", "☕", "😴", "🌙", "💼", "📚", "🏃", "🔥", "🎉", "👀"];
 
@@ -86,13 +86,15 @@ fn modifier(etat: &Entity<Etat>, demande: ModificationProfil, cx: &mut gpui_kit:
     });
 }
 
-fn presences(etat: &Entity<Etat>, actuelle: Option<Presence>) -> Vec<Entree> {
+fn presences(etat: &Entity<Etat>, actuelle: Option<Presence>, c: Couleurs) -> Vec<Entree> {
     let choix = |texte: &'static str, presence, jusqu_a: fn() -> Option<Horodatage>| {
         let etat = etat.clone();
         Entree::action(texte, move |_, cx| choisir_presence(&etat, presence, jusqu_a(), cx))
     };
-    let simple = |texte, presence, image| {
-        choix(texte, presence, || None).icone(image).coche(actuelle == Some(presence))
+    let simple = |texte, presence, image, teinte| {
+        choix(texte, presence, || None)
+            .icone_teinte(image, teinte)
+            .coche(actuelle == Some(presence))
     };
     let pendant = vec![
         Entree::titre("Pendant"),
@@ -104,10 +106,10 @@ fn presences(etat: &Entity<Etat>, actuelle: Option<Presence>) -> Vec<Entree> {
         choix("Jusqu'à ce que je change", Presence::NePasDeranger, || None),
     ];
     vec![
-        simple("En ligne", Presence::EnLigne, "record"),
-        simple("Absent", Presence::Absent, "moon"),
+        simple("En ligne", Presence::EnLigne, "record", c.succes),
+        simple("Absent", Presence::Absent, "moon", c.absent),
         Entree::sous_menu("Ne pas déranger", pendant)
-            .icone("prohibit")
+            .icone_teinte("prohibit", c.danger)
             .coche(actuelle == Some(Presence::NePasDeranger)),
         Entree::libre(|_, cx| {
             div()
@@ -119,8 +121,30 @@ fn presences(etat: &Entity<Etat>, actuelle: Option<Presence>) -> Vec<Entree> {
                 .child("Aucun son ni bulle, les mentions attendent")
                 .into_any_element()
         }),
-        simple("Invisible", Presence::Invisible, "eye-slash"),
+        simple("Invisible", Presence::Invisible, "record", c.discret),
     ]
+}
+
+pub(super) fn grille_emojis(
+    c: Couleurs,
+    choisir: impl Fn(&'static str, &mut Window, &mut gpui_kit::App) + 'static,
+) -> gpui_kit::Div {
+    let choisir = std::rc::Rc::new(choisir);
+    div().flex().flex_wrap().gap(e(0.5)).mt(e(1.5)).children(EMOJIS.map(|emoji| {
+        let choisir = choisir.clone();
+        Button::new(emoji)
+            .accessibility_label(emoji)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(e(7.5))
+            .rounded(jetons::RAYON_PETIT)
+            .cursor_pointer()
+            .hover(move |s| s.bg(c.b3))
+            .focus_visible(move |s| s.shadow(c.focus()))
+            .child(emoji)
+            .on_click(move |_, window, cx| choisir(emoji, window, cx))
+    }))
 }
 
 pub struct MonStatut {
@@ -228,6 +252,10 @@ impl Render for MonStatut {
         let moi = self.etat.read(cx).moi;
         let portrait = avatar(&self.etat, moi, e(17.), None, window, cx);
         let lu = self.etat.read(cx);
+        let decor = match lu.presents.iter().any(|p| p.id == moi) {
+            true => lu.decor_de(moi),
+            false => Decor::Campement,
+        };
         let nom = lu.nom(moi);
         let presence = lu.utilisateur(moi).map(|u| u.presence);
         let dit = match presence {
@@ -237,7 +265,7 @@ impl Render for MonStatut {
         };
         let point = match presence {
             Some(Presence::EnLigne) => c.succes,
-            Some(Presence::Absent) => c.voix,
+            Some(Presence::Absent) => c.absent,
             Some(Presence::NePasDeranger) => c.danger,
             _ => c.discret,
         };
@@ -278,25 +306,15 @@ impl Render for MonStatut {
                 }))
                 .into_any_element()
         });
+        let vue = cx.entity();
         let grille = self.choix_emoji.then(|| {
-            div().flex().flex_wrap().gap(e(0.5)).mt(e(1.5)).children(EMOJIS.map(|emoji| {
-                Button::new(emoji)
-                    .accessibility_label(emoji)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(e(7.5))
-                    .rounded(jetons::RAYON_PETIT)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(c.b3))
-                    .focus_visible(|s| s.shadow(c.focus()))
-                    .child(emoji)
-                    .on_click(cx.listener(move |vue, _, _, cx| {
-                        (vue.emoji, vue.choix_emoji) = (Some(emoji.into()), false);
-                        vue.enregistrer(cx);
-                        cx.notify();
-                    }))
-            }))
+            grille_emojis(c, move |emoji, _, cx| {
+                vue.update(cx, |vue, cx| {
+                    (vue.emoji, vue.choix_emoji) = (Some(emoji.into()), false);
+                    vue.enregistrer(cx);
+                    cx.notify();
+                });
+            })
         });
 
         let rond = div()
@@ -306,7 +324,7 @@ impl Render for MonStatut {
             .justify_center()
             .child(div().size(e(2.5)).rounded_full().bg(point));
         let etat = self.etat.clone();
-        let entete = div().child(bandeau(e(21.), LARGEUR - e(3.), c.clair)).child(
+        let entete = div().child(bandeau(decor, e(21.), LARGEUR - e(3.), c.clair)).child(
             div()
                 .px(e(2.5))
                 .pb(e(2.5))
@@ -316,7 +334,7 @@ impl Render for MonStatut {
                         .size(e(19.))
                         .p(e(1.))
                         .rounded_full()
-                        .bg(c.b1)
+                        .bg(c.pop)
                         .relative()
                         .child(portrait),
                 )
@@ -356,7 +374,7 @@ impl Render for MonStatut {
                 self.ligne("presence", rond, dit, false, cx)
                     .child(icone("caret-right", c.discret).size(e(3.5)))
                     .on_click(move |ev, window, cx| {
-                        let entrees = presences(&etat, presence);
+                        let entrees = presences(&etat, presence, couleurs(cx));
                         // À droite de la carte, à la hauteur de la ligne.
                         let x = e(20.) + LARGEUR + px(6.);
                         let y = ev.position().y - e(22.);
@@ -393,6 +411,16 @@ impl Render for MonStatut {
             )
             .child(
                 self.ligne("reglages", icone("gear-six", c.secondaire), "Réglages", false, cx)
+                    .children(["Ctrl", ","].map(|touche| {
+                        div()
+                            .flex_none()
+                            .px(e(1.75))
+                            .rounded(jetons::RAYON_PETIT)
+                            .shadow(filet_interieur(c.discret.opacity(0.35), px(1.)))
+                            .taille(jetons::TEXTE_SECONDAIRE)
+                            .text_color(c.discret)
+                            .child(touche)
+                    }))
                     .on_click(regler(PageReglages::VoixEtSon)),
             )
             .child(

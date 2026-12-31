@@ -4,21 +4,22 @@ use std::time::Duration;
 
 use gpui_kit::{
     AnyElement, App, Context, Div, ExternalPaths, Focusable as _, FontWeight, ImageSource,
-    ObjectFit, SharedString, Stateful, Window, base::Button, div, img, prelude::*, px,
+    ObjectFit, SharedString, Stateful, Window, base::Button, div, img, prelude::*, px, size,
 };
 use protocole::{
-    Autocollant, Decor, GenreSalon, Gif,
+    Autocollant, Decor, GenreSalon, Gif, Recette,
     limites::{AUTOCOLLANTS_PAR_SERVEUR, MESSAGE_MAX},
 };
 
 use super::{
-    Discussion, exemple,
+    Discussion,
     fil::{self, GIFS_RECENTS, Genre, Joint, Piece},
     gifs::Refus,
     klipy::Place,
 };
 use crate::{
     composants::*,
+    dates,
     etat::{Superposition, statut},
     jetons::{self, e},
     preferences::preferences,
@@ -164,6 +165,9 @@ fn vignette(
             div().size(e(20.)).child(ImageAnimee::new(source, jetons::RAYON_LIGNE, pose))
         }))
 }
+
+/// Une ligne de la liste des membres : qui, son nom, son activité, son statut, sa voix.
+type Membre = (protocole::IdUtilisateur, String, Option<String>, Statut, (Recette, f32));
 
 impl Discussion {
     pub(super) fn ouvrir_fenetre(
@@ -412,11 +416,11 @@ impl Discussion {
                 .w(e(largeur))
                 // Panneau étroit : le sélecteur garde ses marges.
                 .max_w(gpui_kit::relative(0.96))
-                .max_h(e(122.))
+                .max_h(e(136.))
                 .overflow_y_scroll()
                 .p(e(3.))
                 .rounded(jetons::RAYON_CONTROLE)
-                .bg(c.b1)
+                .bg(c.pop)
                 .shadow(vec![ombre, contour(c.filet, px(1.))])
         };
         let reel = self.etat.read(cx).client.is_some();
@@ -473,7 +477,7 @@ impl Discussion {
                     .child(choix("joindre-fichier", "file", "Fichier", cx))
                     .into_any_element()
             }
-            Panneau::Gif if reel => boite(101.)
+            Panneau::Gif if reel => boite(118.)
                 .right(bord)
                 .child(self.onglets(panneau, cx))
                 .child(self.recherche_gifs(window, cx))
@@ -492,7 +496,7 @@ impl Discussion {
                         )
                     })
                     .collect();
-                boite(101.)
+                boite(118.)
                     .right(bord)
                     .child(self.onglets(panneau, cx))
                     .child(titre("Tes GIF récents"))
@@ -504,14 +508,22 @@ impl Discussion {
             Panneau::Autocollant => {
                 let serveur: Vec<AnyElement> =
                     if reel { self.autocollants_recus(window, cx) } else { Vec::new() };
-                boite(101.)
+                boite(118.)
                     .right(bord)
-                    .child(self.onglets(panneau, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_between()
+                            .child(self.onglets(panneau, cx))
+                            .children(self.creer_autocollant(cx)),
+                    )
                     .children(serveur)
                     .children(self.stickers(cx))
                     .into_any_element()
             }
-            Panneau::Emoji => boite(101.)
+            Panneau::Emoji => boite(118.)
                 .right(bord)
                 .child(self.onglets(panneau, cx))
                 .children(self.emojis(cx))
@@ -593,6 +605,21 @@ impl Discussion {
             .into_any_element()
     }
 
+    /// « + Créer » : un autocollant de plus pour le serveur (maquette 24). Rien en privé.
+    fn creer_autocollant(&self, cx: &mut Context<Self>) -> Option<Bouton> {
+        let etat = self.etat.read(cx);
+        let serveur = etat.salon(self.salon)?.serveur;
+        let nombre = etat.autocollants.iter().filter(|a| a.serveur == serveur).count();
+        Some(
+            Bouton::new("ajouter-autocollant", "Créer")
+                .icone("plus")
+                .desactive(nombre >= AUTOCOLLANTS_PAR_SERVEUR)
+                .on_click(cx.listener(|vue, _, window, cx| {
+                    vue.choisir(Panneau::Autocollant, window, cx);
+                })),
+        )
+    }
+
     /// Ceux du serveur ; en privé, ceux de tous mes serveurs.
     pub(super) fn autocollants_recus(
         &mut self,
@@ -650,16 +677,6 @@ impl Discussion {
             })
             .collect();
         contenu.push(div().flex().flex_wrap().gap(e(2.)).children(vignettes).into_any_element());
-        if serveur.is_some() {
-            contenu.push(
-                Bouton::new("ajouter-autocollant", "Ajouter un autocollant")
-                    .desactive(nombre >= AUTOCOLLANTS_PAR_SERVEUR)
-                    .on_click(cx.listener(|vue, _, window, cx| {
-                        vue.choisir(Panneau::Autocollant, window, cx);
-                    }))
-                    .into_any_element(),
-            );
-        }
         contenu
     }
 
@@ -743,7 +760,7 @@ impl Discussion {
         match droite {
             Droite::Rien => None,
             Droite::Membres => Some(self.membres(cadre, window, cx)),
-            Droite::Recherche => Some(self.panneau_recherche(cadre, cx)),
+            Droite::Recherche => Some(self.panneau_recherche(cadre, window, cx)),
             Droite::Epingles => Some(self.epingles(cadre, cx)),
         }
     }
@@ -761,15 +778,26 @@ impl Discussion {
             let occupe =
                 etat.salons_de(serveur, true).find(|s| etat.presents_dans(s.id).next().is_some());
             occupe.or_else(|| etat.salons_de(serveur, true).next()).map(|s| {
-                let campement = s.genre == GenreSalon::Vocal { decor: Decor::Campement };
-                (s.id, s.nom.clone(), campement, etat.presents_dans(s.id).count())
+                let decor = match s.genre {
+                    GenreSalon::Vocal { decor } => decor,
+                    GenreSalon::Texte => Decor::Salon,
+                };
+                let premier = etat.presents_dans(s.id).map(|p| p.depuis).min();
+                let depuis = premier.map(|depuis| match etat.client {
+                    Some(_) => dates::duree(depuis),
+                    None => "1 h 12".into(),
+                });
+                (s.id, s.nom.clone(), decor, etat.presents_dans(s.id).count(), depuis)
             })
         };
-        let carte = carte.map(|(id, nom, campement, presents)| {
+        let carte = carte.map(|(id, nom, decor, presents, depuis)| {
             let etat = self.etat.clone();
+            let taille = size(jetons::PANNEAU_DROIT - e(8.), e(31.));
+            let piece = salon::vignette_piece(decor, !c.clair, taille);
             div().flex_none().mb(e(5.)).child(
                 CarteSalonVocal::new("salon-vocal", nom, presents)
-                    .visuel(exemple::carte_salon(campement, presents == 0))
+                    .visuel(piece.rounded_t(jetons::RAYON_IMAGE))
+                    .depuis(depuis)
                     .on_ouvrir(move |_, _, cx| etat.update(cx, |e, cx| e.rejoindre(id, cx))),
             )
         });
@@ -780,12 +808,18 @@ impl Discussion {
             etat.utilisateurs
                 .iter()
                 .filter(|u| etat.client.is_none() || etat.role(etat.serveur, u.id).is_some())
-                .map(|u| (u.id, u.pseudo.clone(), u.activite.clone(), statut(u.presence)))
+                .map(|u| {
+                    // La voix ne se montre que sur le bonhomme, pas sur une photo.
+                    let voix = etat.presents.iter().find(|p| p.id == u.id && u.photo.is_none());
+                    let voix = voix.map_or(0., |p| p.niveau);
+                    let parle = (u.bonhomme, voix);
+                    (u.id, u.pseudo.clone(), u.activite.clone(), statut(u.presence), parle)
+                })
                 .collect()
         };
         let (presents, absents): (Vec<_>, Vec<_>) =
             personnes.into_iter().partition(|p| p.3 != Statut::HorsLigne);
-        let mut groupe = |titre: &str, personnes: Vec<(_, String, Option<String>, Statut)>| {
+        let mut groupe = |titre: &str, personnes: Vec<Membre>| {
             let titre = div()
                 .flex_none()
                 .mb(e(1.))
@@ -794,7 +828,7 @@ impl Discussion {
                 .child(format!("{titre}, {}", personnes.len()));
             let lignes: Vec<_> = personnes
                 .into_iter()
-                .map(|(id, nom, activite, statut)| {
+                .map(|(id, nom, activite, statut, (recette, voix))| {
                     let image =
                         self.etat.update(cx, |etat, cx| etat.avatar(id, e(8.), false, window, cx));
                     let etat = self.etat.clone();
@@ -813,7 +847,11 @@ impl Discussion {
                         .hover(|s| s.bg(c.b3))
                         .focus_visible(|s| s.shadow(halo))
                         .when(statut == Statut::HorsLigne, |d| d.opacity(0.72))
-                        .child(Avatar::new(e(8.), image).statut(statut))
+                        .child(
+                            Avatar::new(e(8.), image)
+                                .parle(("voix", id.0 as usize), recette, voix)
+                                .statut(statut),
+                        )
                         .child(
                             div()
                                 .flex_1()

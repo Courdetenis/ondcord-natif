@@ -4,12 +4,12 @@ Les 57 images de `maquettes/` comparées à l’application (`ondcord --apercu <
 
 | Maquette | État |
 |---|---|
-| 01-chat | à compléter à la fusion |
+| 01-chat | conforme ; absents : les salons vocaux d’exemple en plus (colonne), cadenas d’un salon privé ; la couleur des pseudos vient du bonhomme d’exemple (Nono plus violet) |
 | 02-vocal-soundboard | à compléter à la fusion |
 | 03-ajout-son | à compléter à la fusion |
 | 04-lancer-partage | conforme (Windows) |
 | 05-partage-ecran | conforme ; seuls ceux qui parlent sont nommés, « Retour au salon » apparaît au survol |
-| 06-amis-profil | à compléter à la fusion |
+| 06-amis-profil | conforme ; en plus : la carte du vocal en cours sous les conversations |
 | 07-reglages-audio | conforme ; en plus : la croix et la page Confidentialité |
 | 08-creation-serveur | conforme ; en plus : « J’ai un code » ; le fond du fromage est plus pâle en bas que sur l’image |
 | 09-feu-de-camp-clair | à compléter à la fusion |
@@ -25,20 +25,20 @@ Les 57 images de `maquettes/` comparées à l’application (`ondcord --apercu <
 | 19-salon-clair | à compléter à la fusion |
 | 20-reglage-apparence | conforme ; vignettes peintes par le moteur |
 | 21-menu-serveur | conforme sauf « Mon profil sur ce serveur » et « Copier le lien du serveur » (absents du protocole) |
-| 22-menu-message | à compléter à la fusion |
-| 23-emojis | à compléter à la fusion |
-| 24-stickers | à compléter à la fusion |
-| 25-ecrire-un-message | à compléter à la fusion |
-| 26-types-de-messages | à compléter à la fusion |
-| 27-carte-de-profil | à compléter à la fusion |
-| 28-mon-statut | à compléter à la fusion |
+| 22-menu-message | conforme sauf « Marquer comme non lu » (le serveur n’avance que le repère), « Copier le lien » et « Garder pour plus tard » (absents du protocole) |
+| 23-emojis | conforme sauf les émojis du serveur et le « + » (pas d’émojis maison au protocole) |
+| 24-stickers | conforme ; le « + » de « Créer » est plein |
+| 25-ecrire-un-message | conforme sauf masquer ou renommer une pièce, et l’avancement de l’envoi (données absentes) |
+| 26-types-de-messages | bandeau, lien d’échec, « Révéler » conformes ; absents : message vocal, sondage, ligne « a épinglé » (protocole) ; code sans couleurs |
+| 27-carte-de-profil | conforme sauf les pronoms et « + » de rôle (absents du protocole) |
+| 28-mon-statut | conforme ; bandeau : la pièce où l’on est (l’image montre le campement) ; icônes de présence « record » et « prohibit » faute de disque et de sens interdit dans `assets/icones` |
 | 29-menu-micro | à compléter à la fusion |
 | 30-clic-droit-en-vocal | à compléter à la fusion |
 | 31-vue-grille | à compléter à la fusion |
 | 32-qualite-connexion | à compléter à la fusion |
-| 33-recherche | à compléter à la fusion |
-| 34-boite-de-reception | à compléter à la fusion |
-| 35-aller-a | à compléter à la fusion |
+| 33-recherche | résultats conformes ; les puces restent sous le champ, pas dedans |
+| 34-boite-de-reception | conforme ; « Pour plus tard » est vide (rien au protocole pour garder un message) |
+| 35-aller-a | conforme |
 | 36-menu-salon | conforme |
 | 37-infobulle-serveur | carte conforme ; sans la ligne du vocal en cours (`serveurs/colonne.rs`) ni les dossiers (phase 3) |
 | 38-inviter | conforme ; les amis n’affichent pas « en commun » ni « ami de » |
@@ -48,10 +48,10 @@ Les 57 images de `maquettes/` comparées à l’application (`ondcord --apercu <
 | 42-raccourcis | absente (phase 3) ; les raccourcis réels sont dans les réglages |
 | 43-coupure-reseau | bandeau ambre et « Réessayer » ; il reste au-dessus de toute la fenêtre, sans compte à rebours ni « essai 2 » (le client ne les donne pas). Fil de discussion : à compléter à la fusion |
 | 44-planche-des-etats | composants conformes (exemple `galerie`, page 6) ; la planche ne reprend pas la présence, les bulles ni l’état vide |
-| 45-menu-message-clair | à compléter à la fusion |
-| 46-reactions | à compléter à la fusion |
+| 45-menu-message-clair | comme 22 |
+| 46-reactions | conforme ; l’infobulle s’ouvre sous le curseur, pas au-dessus |
 | 47-menu-dossier | absente : les dossiers de serveurs ne sont pas au protocole (phase 3) |
-| 48-recherche-filtres | à compléter à la fusion |
+| 48-recherche-filtres | conforme |
 | 49-bonhomme-couleurs | écart : douze couleurs au protocole, donc douze crans au lieu d’un dégradé libre ; « Motif » en plus |
 | 50-vocal-toit | à compléter à la fusion |
 | 51-vocal-station | à compléter à la fusion |

@@ -119,6 +119,8 @@ pub(crate) fn superposition(
 ) -> AnyView {
     let etat = etat.clone();
     match superposition {
+        Superposition::AllerA => cx.new(|cx| amis::AllerA::new(etat, window, cx)).into(),
+        Superposition::Reception => cx.new(|cx| amis::Reception::new(etat, window, cx)).into(),
         Superposition::AjoutSon => cx.new(|cx| soundboard::AjoutSon::new(etat, window, cx)).into(),
         Superposition::LancerPartage => {
             cx.new(|cx| partage::LancerPartage::new(etat, window, cx)).into()
