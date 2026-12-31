@@ -158,9 +158,7 @@ fn parole(recette: Recette, taille: [u32; 2]) -> Result<Vec<Frame>, String> {
 
 /// Une pièce avec ses habitués, posée comme dans `piece()` de `reference/images.js`.
 fn piece(decor: Decor, nuit: bool, taille: [u32; 2]) -> Result<Vec<Frame>, String> {
-    // shortcut: les quatre autres pièces se branchent ici dès que le moteur les a.
-    let _ = decor;
-    let mut scene = Scene::new(Piece::Salon, nuit);
+    let mut scene = Scene::new(Piece::from(decor), nuit);
     for (i, recette) in amis().into_iter().take(5).enumerate() {
         scene.entre(i as i64, recette, false);
     }

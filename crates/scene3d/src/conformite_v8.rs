@@ -1,9 +1,9 @@
 //! Compare chaque maille à `reference/geometrie.json` : sommets, triangles, boîte, matière.
 use glam::DVec3;
-use protocole::Recette;
+use protocole::{Decor, Recette};
 use serde_json::Value;
 
-use crate::{couleur::C, graphe::*, pieces::Piece, vie::Perso};
+use crate::{couleur::C, graphe::*, pieces::Piece, vie::Perso, vivante::Scene};
 
 pub fn reference() -> Value {
     serde_json::from_str(include_str!("../../../reference/geometrie.json")).unwrap()
@@ -147,16 +147,33 @@ fn chaque_perso_a_les_mailles_de_la_reference() {
 }
 
 #[test]
-fn le_salon_a_les_mailles_de_la_reference() {
+fn chaque_piece_a_les_mailles_de_la_reference() {
     let r = reference();
     let mut mauvais = Vec::new();
-    for (nom, piece, nuit) in
-        [("salon/nuit", Piece::Salon, true), ("salon/jour", Piece::Salon, false)]
-    {
+    let pieces = Decor::TOUS.iter().flat_map(|d| [(*d, true), (*d, false)]);
+    for (decor, nuit) in pieces {
+        let nom = format!("{decor:?}/{}", if nuit { "nuit" } else { "jour" }).to_lowercase();
+        let piece = Piece::from(decor);
         let mut u = piece.batit(nuit).0;
         u.m.maj();
-        let a = &r["pieces"][nom];
-        let mut e = ecarts(&u.m, &a["mailles"], 0.012);
+        let a = &r["pieces"][&nom];
+        assert_eq!(piece.fond(nuit), C::lit(a["fond"].as_str().unwrap()).unwrap(), "{nom}");
+        let camera = [0, 1, 2, 4, 5].map(|i| a["camera"][i].as_f64().unwrap());
+        assert_eq!(piece.camera(), camera, "{nom}");
+        let mut attendu = a["mailles"].clone();
+        for m in attendu.as_array_mut().unwrap() {
+            // Fleurs et vermicelles, tirés au hasard à chaque ouverture dans la référence.
+            if (decor, &m[0]) == (Decor::Campement, &99.into())
+                || (decor, &m[0]) == (Decor::Station, &966.into())
+            {
+                m[5] = Value::Null;
+            }
+            // L'hologramme en fil de fer : ses trente arêtes, une fois chacune.
+            if decor == Decor::Station && m[0] == 240 {
+                (m[0], m[1], m[4]) = (240.into(), 80.into(), "LineBasic".into());
+            }
+        }
+        let mut e = ecarts(&u.m, &attendu, 0.012);
         for (i, p) in a["places"].as_array().unwrap().iter().enumerate() {
             for (j, v) in piece.places()[i].iter().enumerate() {
                 assert_eq!(p[j].as_f64().unwrap(), *v, "{nom}, place {i}");
@@ -169,4 +186,42 @@ fn le_salon_a_les_mailles_de_la_reference() {
         }
     }
     assert!(mauvais.is_empty(), "{}", mauvais.join("\n"));
+}
+
+#[test]
+fn chaque_piece_a_les_lumieres_de_la_reference() {
+    let r = reference();
+    for (nom, a) in r["pieces"].as_object().unwrap() {
+        let (decor, moment) = nom.split_once('/').unwrap();
+        let decor: Decor = serde_json::from_value(decor.into()).unwrap();
+        let mut s = Scene::new(decor.into(), moment == "nuit");
+        s.avance(0.);
+        // Le feu danse déjà à l'instant zéro : sa force se compare à part.
+        let lampes: Vec<([f32; 3], f32, DVec3)> = s
+            .decor()
+            .noeuds
+            .iter()
+            .filter_map(|n| {
+                let Objet::Lumiere(l) = &n.objet else { return None };
+                let (Lumiere::Ambiante { couleur: c, force }
+                | Lumiere::Hemisphere { ciel: c, force, .. }
+                | Lumiere::Directionnelle { couleur: c, force, .. }
+                | Lumiere::Ponctuelle { couleur: c, force, .. }) = *l;
+                Some((c, force, n.monde.w_axis.truncate()))
+            })
+            .collect();
+        let attendues = a["lumieres"].as_array().unwrap();
+        assert_eq!(lampes.len(), attendues.len(), "{nom}");
+        for l in attendues {
+            let c = C::lit(l[1].as_str().unwrap()).unwrap().lineaire();
+            let p = DVec3::from([0, 1, 2].map(|i| l[3][i].as_f64().unwrap()));
+            let force = l[2].as_f64().unwrap() as f32;
+            let trouve = lampes.iter().any(|(c2, f, p2)| {
+                (0..3).all(|i| (c[i] - c2[i]).abs() < 0.006)
+                    && (f - force).abs() <= 0.16 * force
+                    && p.distance(*p2) < 0.01
+            });
+            assert!(trouve, "{nom} : {l} absente de {lampes:?}");
+        }
+    }
 }
