@@ -23,6 +23,21 @@ struct Assis {
     /// Temps restant avant de quitter la scène.
     sortie: Option<f64>,
 }
+/// Ce que la personne accepte de voir bouger dans la pièce.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reglages {
+    /// Bulles, braises, pétales, et les effets autour des persos.
+    pub particules: bool,
+    /// Train, robot, poissons, feu : à l'arrêt, ils restent à leur place.
+    pub objets: bool,
+    /// Animations réduites : bouches, états et étiquettes seulement.
+    pub reduites: bool,
+}
+impl Default for Reglages {
+    fn default() -> Self {
+        Self { particules: true, objets: true, reduites: false }
+    }
+}
 /// Étiquette d'une personne, en part de l'image.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Nom {
@@ -43,6 +58,9 @@ pub struct Scene {
     atlas: Texture,
     camera: Camera,
     t: f64,
+    /// Temps des objets de la pièce, qui s'arrête avec eux.
+    t_objets: f64,
+    reglages: Reglages,
     qui: Option<i64>,
     silence: f64,
     inactif: f64,
@@ -99,6 +117,8 @@ impl Scene {
                 loin: 90.,
             },
             t: 0.,
+            t_objets: 0.,
+            reglages: Reglages::default(),
             qui: None,
             silence: 0.,
             inactif: 5.,
@@ -116,11 +136,27 @@ impl Scene {
         if self.piece() == (piece, nuit) {
             return;
         }
+        // De jour ou de nuit, personne ne bouge ; dans une autre pièce, tout le monde arrive.
+        let change = self.piece != piece;
         self.jetes.push(self.decor.id);
         (self.decor, self.ups, self.ambiance) = monte(piece, nuit);
         (self.piece, self.nuit) = (piece, nuit);
-        self.particules = Particules::new(1100);
+        self.particules.vide();
         self.pose();
+        if change {
+            self.joue_tous(Geste::Arrive);
+        }
+    }
+    pub fn regle(&mut self, r: Reglages) {
+        self.reglages = r;
+        let actives = r.particules && !r.reduites;
+        if self.particules.actives && !actives {
+            self.particules.vide();
+        }
+        self.particules.actives = actives;
+        for a in &mut self.gens {
+            a.v.calme = r.reduites;
+        }
     }
     pub fn presents(&self) -> Vec<i64> {
         self.gens.iter().filter(|a| a.sortie.is_none()).map(|a| a.id).collect()
@@ -173,16 +209,25 @@ impl Scene {
             self.jetes.push(self.gens.remove(i).v.m.id);
         }
         let mut v = Perso::new(recette, id as u64 ^ numero() << 32);
-        if anime {
+        v.calme = self.reglages.reduites;
+        if anime && !v.calme {
             v.joue(Geste::Arrive);
+            // Tout le monde se tourne vers lui, et plus d'un sur deux fait coucou.
+            (self.qui, self.silence) = (Some(id), 0.);
+            for a in self.gens.iter_mut().filter(|a| !a.v.etat.absent) {
+                if self.h.tire() < 0.6 {
+                    a.attente = Some((Geste::Salut, 0.5 + self.h.tire() * 0.7));
+                }
+            }
         }
         self.gens.push(Assis { id, v, base: DVec3::ZERO, attente: None, sortie: None });
         self.pose();
     }
     pub fn sort(&mut self, id: i64) {
+        let duree = if self.reglages.reduites { 0. } else { 0.62 };
         if let Some(a) = self.trouve(id) {
             a.v.joue(Geste::Part);
-            a.sortie = Some(0.62);
+            a.sortie = Some(duree);
         }
     }
     /// Nouvelle tenue, même place.
@@ -193,6 +238,7 @@ impl Scene {
         }
         let mut v = Perso::new(recette, id as u64 ^ numero() << 32);
         v.etat = a.v.etat;
+        v.calme = a.v.calme;
         v.joue(Geste::Saut);
         let ancien = std::mem::replace(&mut a.v, v);
         self.jetes.push(ancien.m.id);
@@ -216,7 +262,13 @@ impl Scene {
     }
 
     pub fn avance(&mut self, dt: f64) {
-        self.t += dt;
+        let Reglages { objets, reduites, .. } = self.reglages;
+        if !reduites {
+            self.t += dt;
+            if objets {
+                self.t_objets += dt;
+            }
+        }
         let t = self.t;
         // Les départs finis libèrent leur place.
         let mut parti = false;
@@ -260,12 +312,21 @@ impl Scene {
             }
         }
         let vise = self.gens.iter().find(|a| Some(a.id) == self.qui).map(|a| (a.id, a.base));
-        let mut tic = Tic { t, dt, p: &mut self.particules, h: &mut self.h };
+        let mut tic = Tic { t: self.t_objets, dt, p: &mut self.particules, h: &mut self.h };
         for f in &mut self.ups {
             f(&mut self.decor, &mut tic);
         }
         self.decor.maj();
         for a in &mut self.gens {
+            let (mut dy, mut rz) = (0., 0.);
+            if self.piece.flotte() {
+                dy = 0.12 + (t * 0.9 + a.v.ph).sin() * 0.1;
+                rz = (t * 0.6 + a.v.ph).sin() * 0.035;
+            }
+            let racine = a.v.racine;
+            let n = a.v.m.n(racine);
+            n.pos.y = a.base.y + dy;
+            n.angles()[2] = rz;
             let regarde = vise.filter(|(id, _)| *id != a.id).map(|(id, p)| {
                 let d = p - a.base;
                 let angle = d.x.atan2(d.z) - a.v.ry;
@@ -278,7 +339,7 @@ impl Scene {
         }
         // Une envie passe de temps en temps.
         self.inactif -= dt;
-        if self.inactif < 0. {
+        if self.inactif < 0. && !reduites {
             self.inactif = self.h.al(5., 11.);
             let libres: Vec<usize> = (0..self.gens.len())
                 .filter(|i| {
@@ -330,12 +391,125 @@ impl Scene {
             points: self.particules.points(),
             atlas: Some(&self.atlas),
             camera: self.camera,
-            fond: Some(self.ambiance.fond.lineaire()),
+            fond: Some(self.piece.fond(self.nuit).lineaire()),
             brume: self.ambiance.brume,
         }
     }
     #[cfg(test)]
     pub fn decor(&self) -> &Modele {
         &self.decor
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn passe(s: &mut Scene, secondes: f64) {
+        for _ in 0..(secondes * 30.).round() as usize {
+            s.avance(1. / 30.);
+        }
+    }
+    fn trois(piece: Piece) -> Scene {
+        let mut s = Scene::new(piece, true);
+        for id in 1..=3 {
+            s.entre(id, Recette::de(Famille::Laine), false);
+        }
+        s
+    }
+    fn gestes(s: &Scene) -> Vec<Option<Geste>> {
+        s.gens.iter().map(|a| a.v.geste()).collect()
+    }
+    /// Toutes les matrices, pour voir ce qui bouge.
+    fn poses(m: &Modele) -> Vec<glam::DMat4> {
+        m.noeuds.iter().map(|n| n.monde).collect()
+    }
+
+    #[test]
+    fn on_arrive_et_on_part() {
+        let mut s = trois(Piece::Salon);
+        assert_eq!(gestes(&s), [None; 3], "déjà là : personne ne tombe du plafond");
+        s.entre(4, Recette::default(), true);
+        assert_eq!(gestes(&s)[3], Some(Geste::Arrive));
+        s.avance(1. / 30.);
+        assert_eq!(s.qui, Some(4), "tout le monde regarde le nouveau");
+        let place = s.gens[3].base;
+        s.sort(1);
+        assert_eq!(s.presents(), [2, 3, 4]);
+        assert_eq!(s.gens.len(), 4, "il disparaît sous nos yeux");
+        passe(&mut s, 0.7);
+        assert_eq!(s.gens.len(), 3);
+        assert_eq!(s.jetes().len(), 1);
+        assert_ne!(s.gens[2].base, place, "les suivants avancent d'une place");
+        // Le même revient pendant son départ.
+        s.sort(2);
+        s.entre(2, Recette::default(), true);
+        passe(&mut s, 1.);
+        assert_eq!(s.presents(), [3, 4, 2]);
+    }
+    #[test]
+    fn changer_de_piece() {
+        let mut s = trois(Piece::Salon);
+        s.change_piece(Piece::Salon, false);
+        s.avance(1. / 30.);
+        assert_eq!(gestes(&s), [None; 3], "du jour à la nuit, personne ne bouge");
+        s.change_piece(Piece::Station, false);
+        passe(&mut s, 0.2);
+        assert_eq!(gestes(&s), [Some(Geste::Arrive); 3]);
+        assert_eq!(s.jetes().len(), 2, "les deux décors quittés");
+        for (a, p) in s.gens.iter().zip(Piece::Station.places()) {
+            assert_eq!([a.base.x, a.base.y, a.base.z], p[..3]);
+        }
+        passe(&mut s, 2.);
+        let haut = |s: &Scene| s.gens[0].v.m.noeuds[s.gens[0].v.racine].monde.w_axis.y;
+        let (a, _) = (haut(&s), passe(&mut s, 1.));
+        assert!((a - haut(&s)).abs() > 0.005, "la station flotte");
+    }
+    #[test]
+    fn reglages() {
+        let mut s = trois(Piece::Lagon);
+        passe(&mut s, 2.);
+        assert!(!s.particules.points().is_empty());
+        s.regle(Reglages { particules: false, ..Reglages::default() });
+        assert!(s.particules.points().is_empty());
+        let decor = poses(&s.decor);
+        passe(&mut s, 1.);
+        assert!(s.particules.points().is_empty());
+        assert!(decor != poses(&s.decor), "les poissons nagent encore");
+
+        s.regle(Reglages { objets: false, ..Reglages::default() });
+        passe(&mut s, 3.);
+        let (decor, perso) = (poses(&s.decor), poses(&s.gens[0].v.m));
+        passe(&mut s, 1.);
+        // Le couvercle du coffre finit de se poser, puis s'arrête.
+        for (a, b) in decor.iter().zip(&poses(&s.decor)) {
+            assert!(a.abs_diff_eq(*b, 2e-3), "un objet bouge encore");
+        }
+        assert!(perso != poses(&s.gens[0].v.m), "les persos vivent toujours");
+        assert!(!s.particules.points().is_empty());
+
+        // Animations réduites : la bouche et l'étiquette, rien d'autre.
+        s.regle(Reglages { reduites: true, ..Reglages::default() });
+        passe(&mut s, 5.);
+        let vues = |s: &mut Scene| {
+            s.cadre(2.);
+            let gens: Vec<_> = s.gens.iter().map(|a| poses(&a.v.m)).collect();
+            (poses(&s.decor), gens, s.camera.position)
+        };
+        let avant = vues(&mut s);
+        s.joue_tous(Geste::Danse);
+        passe(&mut s, 12.);
+        let (decor, gens, camera) = vues(&mut s);
+        assert_eq!(camera, avant.2);
+        let pareil = |a: &[glam::DMat4], b: &[glam::DMat4]| {
+            a.iter().zip(b).all(|(a, b)| a.abs_diff_eq(*b, 1e-4))
+        };
+        assert!(pareil(&decor, &avant.0), "un objet bouge");
+        for (a, b) in gens.iter().zip(&avant.1) {
+            assert!(pareil(a, b), "un corps bouge");
+        }
+        s.etat(1, Etat { parle: 0.8, ..Etat::default() });
+        passe(&mut s, 1.);
+        assert!(s.noms()[0].parle && s.present(1).is_some_and(|v| v.vol() > 0.7));
     }
 }
