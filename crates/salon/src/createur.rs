@@ -170,7 +170,7 @@ impl VuePerso {
         if !self.anime && self.affichee == Some((revision, taille)) {
             return;
         }
-        let maintenant = Instant::now();
+        let maintenant = cx.background_executor().now();
         if let Some(debut) = self.debut {
             let reste = pas.saturating_sub(maintenant.duration_since(debut));
             if reste > AVANCE {

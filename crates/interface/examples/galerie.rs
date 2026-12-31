@@ -24,7 +24,7 @@ use interface::{
     jetons::{self, e},
     theme::{self, CouleurPad, Couleurs, Mode, couleurs},
 };
-use protocole::{Ambiance, CouleurCorps};
+use protocole::{Ambiance, Couleur};
 
 #[path = "galerie_pages/discussion.rs"]
 mod discussion;
@@ -228,14 +228,14 @@ impl Galerie {
             }));
 
         let pseudos = [
-            ("Alexis", CouleurCorps::Corail),
-            ("Nono", CouleurCorps::Ciel),
-            ("Zélie", CouleurCorps::Soleil),
-            ("Baptou", CouleurCorps::Menthe),
-            ("Kiwi", CouleurCorps::Bonbon),
-            ("Marlo", CouleurCorps::Creme),
-            ("Inès", CouleurCorps::Pomme),
-            ("Tim", CouleurCorps::Lavande),
+            ("Alexis", Couleur::Orange),
+            ("Nono", Couleur::Ciel),
+            ("Zélie", Couleur::Jaune),
+            ("Baptou", Couleur::Turquoise),
+            ("Kiwi", Couleur::Rose),
+            ("Marlo", Couleur::Creme),
+            ("Inès", Couleur::Vert),
+            ("Tim", Couleur::Violet),
         ];
         let visages = div().flex().justify_between().children(pseudos.map(|(qui, corps)| {
             let couleur = c.pseudo(corps);

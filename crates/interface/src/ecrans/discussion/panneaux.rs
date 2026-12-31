@@ -243,7 +243,7 @@ impl Discussion {
         let cite = self.reponse.and_then(|id| {
             let auteur = self.depot.update(cx, |d, _| d.message(salon, id).map(|m| m.auteur))?;
             let etat = self.etat.read(cx);
-            let couleur = etat.utilisateur(auteur).map(|u| c.pseudo(u.bonhomme.corps));
+            let couleur = etat.utilisateur(auteur).map(|u| c.pseudo(u.bonhomme.c1));
             Some((etat.nom(auteur), couleur.unwrap_or(c.texte)))
         });
         let pieces = self.depot.read(cx).fils.get(&salon).map(|f| f.pieces.clone());
@@ -796,7 +796,7 @@ impl Discussion {
                 .into_iter()
                 .map(|(id, nom, activite, statut)| {
                     let image =
-                        self.etat.update(cx, |etat, _| etat.avatar(id, e(8.), false, window));
+                        self.etat.update(cx, |etat, cx| etat.avatar(id, e(8.), false, window, cx));
                     let etat = self.etat.clone();
                     let halo = c.halo(c.b1, c.accent);
                     Button::new(("membre", id.0 as usize))
@@ -886,7 +886,7 @@ impl Discussion {
                 let etat = self.etat.read(cx);
                 let nom = etat.nom(auteur);
                 let couleur =
-                    etat.utilisateur(auteur).map_or(c.discret, |u| c.pseudo(u.bonhomme.corps));
+                    etat.utilisateur(auteur).map_or(c.discret, |u| c.pseudo(u.bonhomme.c1));
                 let vue = cx.entity();
                 let halo = c.halo(c.b1, c.accent);
                 Button::new(("epingle", id as usize))

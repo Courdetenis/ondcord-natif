@@ -104,6 +104,7 @@ pub(crate) fn recevoir(etat: &Entity<Etat>, nouvelle: Nouvelle, cx: &mut App) {
         Nouvelle::Ephemere(Ephemere::SonJoue { salon, son, par }) => {
             etat.update(cx, |etat, cx| etat.son_joue(salon, son, par, cx));
         }
+        Nouvelle::Ephemere(Ephemere::Geste { .. }) => {}
         Nouvelle::Ephemere(Ephemere::AppelEntrant { salon, par }) => {
             etat.update(cx, |etat, cx| etat.appel_entrant(salon, par, cx));
         }
@@ -587,7 +588,7 @@ mod tests {
             id,
             pseudo: pseudo.into(),
             description: String::new(),
-            bonhomme: Bonhomme::default(),
+            bonhomme: Recette::default(),
             photo: None,
             presence: Presence::EnLigne,
             activite: None,
@@ -638,6 +639,7 @@ mod tests {
 
     fn vide() -> EtatComplet {
         EtatComplet {
+            bonhomme_converti: false,
             dernier_evenement: 1,
             moi: MOI,
             utilisateurs: vec![personne(MOI, "Moi")],

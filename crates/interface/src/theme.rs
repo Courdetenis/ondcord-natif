@@ -3,7 +3,7 @@
 use gpui_kit::{
     App, BoxShadow, Global, Hsla, Pixels, Rgba, Window, WindowAppearance, point, px, rgb, rgba,
 };
-use protocole::{Ambiance, CouleurCorps};
+use protocole::{Ambiance, Couleur};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Mode {
@@ -177,17 +177,10 @@ impl Couleurs {
     }
 
     /// Couleur du pseudo, celle du bonhomme. En clair : 40 % de la couleur, le reste en texte.
-    pub fn pseudo(&self, corps: CouleurCorps) -> Hsla {
-        let couleur = Hsla::from(rgb(match corps {
-            CouleurCorps::Corail => 0xFF9168,
-            CouleurCorps::Ciel => 0x5CC2FF,
-            CouleurCorps::Soleil => 0xF0C83F,
-            CouleurCorps::Menthe => 0x3FE0A6,
-            CouleurCorps::Bonbon => 0xFF8CC6,
-            CouleurCorps::Creme => 0xFFE9CF,
-            CouleurCorps::Pomme => 0xB8F05A,
-            CouleurCorps::Lavande => 0xFF7488,
-        }));
+    pub fn pseudo(&self, corps: Couleur) -> Hsla {
+        let couleur = Hsla::from(rgb(corps.rvb()));
+        // Marron, nuit et bleu disparaîtraient sur un fond sombre.
+        let couleur = Hsla { l: couleur.l.max(0.68), ..couleur };
         if self.clair { melanger(couleur, self.texte, 0.40) } else { couleur }
     }
 

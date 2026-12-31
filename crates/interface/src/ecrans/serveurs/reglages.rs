@@ -766,7 +766,7 @@ impl ReglagesServeur {
         for (id, son_role, arrive) in membres {
             let (nom, avatar) = self
                 .etat
-                .update(cx, |etat, _| (etat.nom(id), etat.avatar(id, e(10.), false, window)));
+                .update(cx, |etat, cx| (etat.nom(id), etat.avatar(id, e(10.), false, window, cx)));
             let cle = id.0 as usize;
             let utilisateur = self.etat.read(cx).utilisateur(id);
             let vu = match utilisateur.map(|u| (u.presence, u.vu_le)) {
@@ -895,7 +895,7 @@ impl ReglagesServeur {
             let recu = self.bannis.iter().flatten().find(|u| u.id == id).map(|u| u.pseudo.clone());
             let (nom, avatar) = self
                 .etat
-                .update(cx, |etat, _| (etat.nom(id), etat.avatar(id, e(8.), false, window)));
+                .update(cx, |etat, cx| (etat.nom(id), etat.avatar(id, e(8.), false, window, cx)));
             let nom = recu.map_or(nom, SharedString::from);
             page = page.child(
                 rangee(cx)

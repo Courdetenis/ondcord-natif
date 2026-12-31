@@ -11,11 +11,12 @@ use client_reseau::{Client, Liaison};
 use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Task, WeakEntity, Window};
 use media_api::InfosEncodeur;
 use protocole::{
-    Autocollant, Bonhomme, Categorie, ConversationPrivee, Decor, EtatRelation, GenreSalon,
-    GroupeSalons, Horodatage, IdCategorie, IdFichier, IdSalon, IdServeur, IdUtilisateur,
-    ImageServeur, Membre, ModificationProfil, Presence, ReglageNotification, Relation, Role, Salon,
-    Serveur, Son, Utilisateur,
+    Autocollant, Categorie, ConversationPrivee, Decor, EtatRelation, GenreSalon, GroupeSalons,
+    Horodatage, IdCategorie, IdFichier, IdSalon, IdServeur, IdUtilisateur, ImageServeur, Membre,
+    ModificationProfil, Presence, Recette, ReglageNotification, Relation, Role, Salon, Serveur,
+    Son, Utilisateur,
 };
+use salon::Portrait;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -172,7 +173,6 @@ pub struct Etat {
     pub(crate) sonnerie: Option<Sonnerie>,
     /// Dernier bonhomme choisi, pas encore envoyé.
     pub(crate) bonhomme_en_route: Option<Task<()>>,
-    pub(crate) avatars: salon::Avatars,
     /// Photos de profil ; vide pendant le téléchargement ou après un échec.
     pub(crate) photos: HashMap<IdFichier, Option<Photo>>,
     /// Les soundboards de tous les serveurs, dans l'ordre des pads.
@@ -222,7 +222,6 @@ impl Etat {
             appel_prive: None,
             sonnerie: None,
             bonhomme_en_route: None,
-            avatars: salon::Avatars::default(),
             photos: HashMap::new(),
             sons: Vec::new(),
             autocollants: Vec::new(),
@@ -483,12 +482,13 @@ impl Etat {
         taille: Pixels,
         parle: bool,
         window: &Window,
+        cx: &mut App,
     ) -> Option<ImageSource> {
         if let Some(photo) = self.photo(id, taille, window) {
             return Some(photo);
         }
         let bonhomme = self.utilisateur(id)?.bonhomme;
-        self.avatar_de(&bonhomme, taille, parle, window)
+        self.avatar_de(&bonhomme, taille, parle, window, cx)
     }
 
     /// La photo de cette personne, si elle en a une et qu'elle est arrivée.
@@ -507,13 +507,15 @@ impl Etat {
     /// Le même, pour quelqu'un que le serveur n'a pas encore présenté.
     pub(crate) fn avatar_de(
         &mut self,
-        bonhomme: &Bonhomme,
+        bonhomme: &Recette,
         taille: Pixels,
         parle: bool,
         window: &Window,
+        cx: &mut App,
     ) -> Option<ImageSource> {
         let pixels = (f32::from(taille) * window.scale_factor()).ceil() as u32;
-        self.avatars.obtenir(bonhomme, parle, pixels).map(ImageSource::Render)
+        let portrait = Portrait { parle, ..Portrait::tete(*bonhomme) };
+        salon::image(&portrait, [pixels; 2], window.current_view(), cx).map(ImageSource::Render)
     }
 }
 
@@ -543,6 +545,9 @@ pub fn icone_salon(salon: &Salon) -> &'static str {
         GenreSalon::Texte => "hash",
         GenreSalon::Vocal { decor: Decor::Salon } => "couch",
         GenreSalon::Vocal { decor: Decor::Campement } => "campfire",
+        GenreSalon::Vocal { decor: Decor::Toit } => "buildings",
+        GenreSalon::Vocal { decor: Decor::Station } => "planet",
+        GenreSalon::Vocal { decor: Decor::Lagon } => "fish",
     }
 }
 

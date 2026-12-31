@@ -25,8 +25,8 @@ pub(super) fn avatar(
     window: &Window,
     cx: &mut App,
 ) -> Avatar {
-    let (image, presence) = etat.update(cx, |e, _| {
-        (e.avatar(qui, taille, false, window), e.utilisateur(qui).map(|u| u.presence))
+    let (image, presence) = etat.update(cx, |e, cx| {
+        (e.avatar(qui, taille, false, window, cx), e.utilisateur(qui).map(|u| u.presence))
     });
     let avatar = Avatar::new(taille, image);
     match (fond, presence) {
@@ -48,7 +48,8 @@ pub(super) fn portrait(
     }
     let b = etat.read(cx).utilisateur(qui)?.bonhomme;
     let pixels = (f32::from(taille) * window.scale_factor()).ceil() as u32;
-    crate::ecrans::createur::calques::profil(&b, pixels, cx).map(ImageSource::Render)
+    salon::image(&salon::Portrait::tete(b), [pixels; 2], window.current_view(), cx)
+        .map(ImageSource::Render)
 }
 
 /// Ce que la personne fait, en une ligne.

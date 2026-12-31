@@ -218,7 +218,7 @@ fn tete(
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let c = couleurs(cx);
-    let image = etat.update(cx, |etat, _| etat.avatar(id, e(10.), false, window));
+    let image = etat.update(cx, |etat, cx| etat.avatar(id, e(10.), false, window, cx));
     div()
         .flex()
         .flex_col()

@@ -11,7 +11,7 @@ use gpui_kit::{
     test::TestWindowExt as _,
 };
 use interface::{composants::*, markdown::analyser, theme::couleurs};
-use protocole::{CouleurCorps, limites::MESSAGE_MAX};
+use protocole::{Couleur, limites::MESSAGE_MAX};
 
 #[derive(Default)]
 struct Releve {
@@ -30,11 +30,8 @@ struct Banc {
 impl Render for Banc {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let releve = self.releve.clone();
-        let auteur = Auteur {
-            nom: "Nono".into(),
-            couleur: couleurs(cx).pseudo(CouleurCorps::Ciel),
-            image: None,
-        };
+        let auteur =
+            Auteur { nom: "Nono".into(), couleur: couleurs(cx).pseudo(Couleur::Ciel), image: None };
         racine(cx)
             .flex()
             .flex_col()

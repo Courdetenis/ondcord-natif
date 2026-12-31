@@ -5,13 +5,12 @@ use gpui_kit::{
     base::Button, div, img, prelude::*, px, rgb,
 };
 
-use protocole::CouleurCorps;
+use protocole::Couleur;
 use video::GenreVideo;
 
 use super::{Vocal, centre, menu_personne};
 use crate::{
     composants::*,
-    ecrans::createur::calques,
     etat::{Ecran, Present},
     images::regarder,
     jetons::{self, e},
@@ -29,13 +28,14 @@ pub(super) fn colonnes(tuiles: usize) -> usize {
 }
 
 /// Fond vif de la maquette 31, qui tranche avec le corps.
-fn fond_tuile(corps: CouleurCorps) -> Hsla {
+fn fond_tuile(corps: Couleur) -> Hsla {
+    use Couleur::*;
     Hsla::from(rgb(match corps {
-        CouleurCorps::Soleil => 0xFFB48A,
-        CouleurCorps::Corail | CouleurCorps::Creme => 0x8FD3FF,
-        CouleurCorps::Ciel | CouleurCorps::Lavande => 0xFFDD7E,
-        CouleurCorps::Menthe | CouleurCorps::Pomme => 0xC9B0FF,
-        CouleurCorps::Bonbon => 0xA5EBCB,
+        Jaune | Orange | Chocolat => 0xFFB48A,
+        Rouge | Creme => 0x8FD3FF,
+        Bleu | Ciel | Violet => 0xFFDD7E,
+        Vert | Turquoise => 0xC9B0FF,
+        Rose | Nuit => 0xA5EBCB,
     }))
 }
 
@@ -127,8 +127,13 @@ impl Vocal {
             let bonhomme = etat.utilisateur(id).map(|u| u.bonhomme).unwrap_or_default();
             (etat.nom(id), bonhomme, etat.photo(id, taille, window))
         });
-        let fond = if p.camera && !simulee { c.b0 } else { fond_tuile(bonhomme.corps) };
+        let fond = if p.camera && !simulee { c.b0 } else { fond_tuile(bonhomme.c1) };
         let halo = c.halo(c.b2, c.accent);
+        let portrait = salon::Portrait {
+            fond: salon::Fond::Transparent,
+            parle,
+            ..salon::Portrait::tete(bonhomme)
+        };
         // Une photo de profil passe avant le bonhomme.
         let visage: AnyElement = match photo {
             Some(photo) => div().child(Avatar::new(taille, Some(photo))).into_any_element(),
@@ -143,7 +148,7 @@ impl Vocal {
                 .justify_center()
                 .child(
                     div().w_full().aspect_square().max_h_full().children(
-                        calques::buste(&bonhomme, parle, cx)
+                        salon::image(&portrait, [512; 2], window.current_view(), cx)
                             .map(|image| img(image).size_full().object_fit(ObjectFit::Contain)),
                     ),
                 )
