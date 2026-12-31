@@ -297,7 +297,13 @@ fn mesurer(vue: Entity<VueSalon>, n: usize, secondes: u64, cx: &mut App) {
         attendre(2000).await;
         let images = cx.update(|cx| vue.read(cx).images());
         let avant = cx.update(|cx| vue.read(cx).rendus());
-        attendre(secondes * 1000).await;
+        // Une ligne par seconde : la cadence se vérifie en changeant l'état de la fenêtre.
+        let mut faites = images;
+        for _ in 0..secondes {
+            attendre(1000).await;
+            let total = cx.update(|cx| vue.read(cx).images());
+            println!("  {} images", total - std::mem::replace(&mut faites, total));
+        }
         let apres = cx.update(|cx| vue.read(cx).rendus());
         let images = cx.update(|cx| vue.read(cx).images()) - images;
         println!("{:.1} images par seconde", images as f64 / secondes as f64);

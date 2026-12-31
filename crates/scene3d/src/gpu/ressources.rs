@@ -147,21 +147,22 @@ impl Ressources {
                         couleur: g.couleurs.get(i).copied().unwrap_or([1.; 3]),
                     }));
                 }
-                let neuf = |usage| {
+                // À la taille juste : une géométrie bouge, mais ne grandit pas.
+                let neuf = |usage, octets: usize| {
                     d.create_buffer(&BufferDescriptor {
                         label: None,
-                        size: 4,
+                        size: octets.max(4) as u64,
                         usage: usage | BufferUsages::COPY_DST,
                         mapped_at_creation: false,
                     })
                 };
                 let (mut sommets, indices) = match ancien {
                     Some(m) => (m.sommets, m.indices),
-                    None => (neuf(BufferUsages::VERTEX), None),
+                    None => (neuf(BufferUsages::VERTEX, self.transit.len()), None),
                 };
                 verse(d, q, &mut sommets, &self.transit);
                 let indices = g.indices.as_ref().map(|v| {
-                    let mut b = indices.unwrap_or_else(|| neuf(BufferUsages::INDEX));
+                    let mut b = indices.unwrap_or_else(|| neuf(BufferUsages::INDEX, 4 * v.len()));
                     verse(d, q, &mut b, bytemuck::cast_slice(v));
                     b
                 });

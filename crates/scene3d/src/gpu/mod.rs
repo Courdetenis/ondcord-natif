@@ -16,7 +16,7 @@ use wgpu::*;
 
 use crate::graphe::{Cote, Genre, Lumiere, Materiau, Modele, Objet, Vue};
 use ressources::{Cartes, Ressources, verse};
-use retour::{FORMAT, Retour};
+use retour::{BORNES, Bornes, FORMAT, Retour};
 use tuyaux::{Cle, Forme, LISSAGE, Melange, PROFONDEUR, Tuyaux};
 
 const RENDU: &str = concat!(include_str!("cube.wgsl"), include_str!("rendu.wgsl"));
@@ -40,6 +40,23 @@ pub struct Qualite {
 impl Default for Qualite {
     fn default() -> Self {
         Self { ombres: 2048, fourrure: 1., echelle: 1. }
+    }
+}
+
+/// Millisecondes de la carte graphique pour chaque partie de l'image.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Durees {
+    pub ombres: f32,
+    pub matieres: f32,
+    pub fourrure: f32,
+    /// Transparents, particules et réunion des échantillons du lissage.
+    pub fin: f32,
+    /// Vers la mémoire du processeur.
+    pub copie: f32,
+}
+impl Durees {
+    pub fn total(&self) -> f32 {
+        self.ombres + self.matieres + self.fourrure + self.fin + self.copie
     }
 }
 
@@ -98,6 +115,8 @@ struct Trace {
 
 struct Cible {
     taille: [u32; 2],
+    /// Numéro de la dernière image dessinée ici.
+    vue_le: u64,
     lisse: TextureView,
     profondeur: TextureView,
     image: Texture,
@@ -109,6 +128,7 @@ pub struct Rendu {
     d: Device,
     q: Queue,
     carte: String,
+    logiciel: bool,
     erreur: Arc<Mutex<Option<String>>>,
     env: TextureView,
     env_filtre: Sampler,
@@ -132,7 +152,7 @@ pub struct Rendu {
     numero: u64,
     /// Requêtes, tampon et nanosecondes par unité.
     temps: Option<(QuerySet, Buffer, f32)>,
-    duree: Option<f32>,
+    durees: Option<Durees>,
     // Listes gardées d'une image à l'autre pour ne rien allouer.
     objets: Vec<u8>,
     mats: Vec<u8>,
@@ -239,18 +259,39 @@ fn image_2d(sample_type: TextureSampleType) -> BindingType {
 impl Rendu {
     /// Ouvre la carte graphique et prépare l'environnement. À faire une seule fois.
     pub fn new() -> Result<Self, String> {
-        let instance = Instance::new(InstanceDescriptor::new_without_display_handle_from_env());
-        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
-            power_preference: PowerPreference::HighPerformance,
-            ..Default::default()
-        }))
+        // Chaque interface graphique ouverte garde son pilote en mémoire, 40 Mo sous Windows pour
+        // DirectX et OpenGL : les autres ne se chargent que si la première ne trouve rien.
+        let cherche = |interfaces| {
+            let mut d = InstanceDescriptor::new_without_display_handle();
+            d.backends = interfaces;
+            let instance = Instance::new(d);
+            pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+                power_preference: PowerPreference::HighPerformance,
+                ..Default::default()
+            }))
+        };
+        // `WGPU_BACKEND` impose une interface, pour les essais.
+        let adapter = match Backends::from_env() {
+            Some(b) => cherche(b),
+            None => match cherche(Backends::VULKAN | Backends::METAL) {
+                Ok(a) if a.get_info().device_type != DeviceType::Cpu => Ok(a),
+                _ => cherche(Backends::all()),
+            },
+        }
         .map_err(|e| e.to_string())?;
-        let chrono = adapter.features() & Features::TIMESTAMP_QUERY;
+        // Les horodatages au milieu d'une passe manquent à certaines cartes : tout ou rien.
+        let chrono = Features::TIMESTAMP_QUERY
+            | Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
+            | Features::TIMESTAMP_QUERY_INSIDE_PASSES;
+        let chrono = if adapter.features().contains(chrono) { chrono } else { Features::empty() };
         let (d, q) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
             label: Some("scene3d"),
             required_features: chrono,
-            // Petits blocs : la réserve par défaut dépasse de loin les besoins de la scène.
-            memory_hints: MemoryHints::MemoryUsage,
+            // Petits blocs : la réserve par défaut double à chaque fois, jusqu'à dépasser de 70 Mo
+            // les besoins de la scène, et ne se rend qu'une fois un bloc entièrement vide.
+            memory_hints: MemoryHints::Manual {
+                suballocated_device_memory_block_size: 4 << 20..8 << 20,
+            },
             ..Default::default()
         }))
         .map_err(|e| e.to_string())?;
@@ -311,14 +352,16 @@ impl Rendu {
             let requetes = d.create_query_set(&QuerySetDescriptor {
                 label: None,
                 ty: QueryType::Timestamp,
-                count: 2,
+                count: BORNES as u32,
             });
-            let b = tampon(16, BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC);
+            let b =
+                tampon(size_of::<Bornes>(), BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC);
             (requetes, b, q.get_timestamp_period())
         });
         Ok(Self {
             qualite: Qualite::default(),
             carte: format!("{} ({})", info.name, info.backend),
+            logiciel: info.device_type == DeviceType::Cpu,
             erreur,
             env: environnement::cree(&d, &q),
             env_filtre: d.create_sampler(&lineaire),
@@ -350,7 +393,7 @@ impl Rendu {
             retours: std::array::from_fn(|_| Retour::new()),
             numero: 0,
             temps,
-            duree: None,
+            durees: None,
             objets: Vec::new(),
             mats: Vec::new(),
             opaques: Vec::new(),
@@ -383,9 +426,17 @@ impl Rendu {
     pub fn carte(&self) -> &str {
         &self.carte
     }
-    /// Millisecondes de calcul de la dernière image lue, si la carte sait les mesurer.
+    /// Vrai si le processeur fait tout le travail, faute de carte graphique.
+    pub fn logiciel(&self) -> bool {
+        self.logiciel
+    }
+    /// Temps de calcul de la dernière image lue, si la carte sait les mesurer.
+    pub fn durees(&self) -> Option<Durees> {
+        self.durees
+    }
+    /// Millisecondes de calcul de la dernière image lue.
     pub fn duree_gpu(&self) -> Option<f32> {
-        self.duree
+        self.durees.map(|d| d.total())
     }
     /// Libère les géométries et les textures d'un modèle disparu.
     pub fn oublie(&mut self, id_modele: u64) {
@@ -398,7 +449,7 @@ impl Rendu {
         self.dessine(vue, taille, 0)?;
         self.d.poll(PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
         let (pixels, temps) = self.retours[0].lit()?;
-        self.note_duree(temps);
+        self.note_durees(temps);
         self.echec().map_or(Ok(pixels), Err)
     }
     /// Lance une image sans attendre. Si trois images sont déjà en route, celle-ci est sautée.
@@ -423,18 +474,30 @@ impl Rendu {
         }
         let [l, h] = self.retours[i].taille();
         let (pixels, temps) = self.retours[i].lit().ok()?;
-        self.note_duree(temps);
+        self.note_durees(temps);
         Some((l, h, pixels))
     }
-    fn note_duree(&mut self, unites: u64) {
-        self.duree = self.temps.as_ref().map(|t| (unites as f64 * f64::from(t.2) / 1e6) as f32);
+    fn note_durees(&mut self, bornes: Bornes) {
+        self.durees = self.temps.as_ref().map(|t| {
+            let ms = |i: usize| {
+                let unites = bornes[i + 1].saturating_sub(bornes[i]);
+                (unites as f64 * f64::from(t.2) / 1e6) as f32
+            };
+            let (ombres, matieres, fourrure, fin, copie) = (ms(0), ms(1), ms(2), ms(3), ms(4));
+            Durees { ombres, matieres, fourrure, fin, copie }
+        });
     }
     fn echec(&self) -> Option<String> {
         self.erreur.lock().ok()?.take()
     }
 
     fn cible(&mut self, taille: [u32; 2]) -> usize {
+        // Une cible de la taille d'une fenêtre pèse 50 Mo : après un redimensionnement, les
+        // anciennes partent en quelques secondes.
+        let numero = self.numero;
+        self.cibles.retain(|c| c.taille == taille || numero - c.vue_le < 240);
         if let Some(i) = self.cibles.iter().position(|c| c.taille == taille) {
+            self.cibles[i].vue_le = numero;
             // La plus récente reste à la fin.
             self.cibles[i..].rotate_left(1);
             return self.cibles.len() - 1;
@@ -456,6 +519,7 @@ impl Rendu {
         let image = cree(FORMAT, 1, TextureUsages::COPY_SRC | TextureUsages::TEXTURE_BINDING);
         let c = Cible {
             taille,
+            vue_le: numero,
             lisse: vue(cree(FORMAT, LISSAGE, TextureUsages::empty())),
             profondeur: vue(cree(PROFONDEUR, LISSAGE, TextureUsages::empty())),
             vue: image.create_view(&Default::default()),
@@ -775,10 +839,8 @@ impl Rendu {
 
         // `painterSortStable` et `reversePainterSortStable`
         self.opaques.sort_by(|a, b| {
-            (a.ordre, a.rang)
-                .cmp(&(b.ordre, b.rang))
-                .then(a.z.total_cmp(&b.z))
-                .then(a.noeud.cmp(&b.noeud))
+            let cle = |t: &Trace| (t.cle.forme == Forme::Fourrure, t.ordre, t.rang);
+            cle(a).cmp(&cle(b)).then(a.z.total_cmp(&b.z)).then(a.noeud.cmp(&b.noeud))
         });
         self.transparents.sort_by(|a, b| {
             a.ordre
@@ -810,13 +872,12 @@ impl Rendu {
         let Some((vue_ombre, groupe_image)) = self.ombres.get(&taille_ombre) else {
             return Err("Carte d'ombre perdue".into());
         };
-        let chrono = |debut: Option<u32>, fin: Option<u32>| {
-            self.temps.as_ref().map(|t| RenderPassTimestampWrites {
-                query_set: &t.0,
-                beginning_of_pass_write_index: debut,
-                end_of_pass_write_index: fin,
-            })
+        let borne = |enc: &mut CommandEncoder, i| {
+            if let Some((requetes, ..)) = &self.temps {
+                enc.write_timestamp(requetes, i);
+            }
         };
+        borne(&mut enc, 0);
         if ombre.is_some() {
             let mut p = enc.begin_render_pass(&RenderPassDescriptor {
                 label: Some("ombre"),
@@ -825,12 +886,12 @@ impl Rendu {
                     depth_ops: Some(Operations { load: LoadOp::Clear(1.), store: StoreOp::Store }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: chrono(Some(0), None),
                 ..Default::default()
             });
             p.set_bind_group(0, &self.groupe_ombre, &[]);
             self.trace(&mut p, &self.portent);
         }
+        borne(&mut enc, 1);
         {
             let c = &self.cibles[cible];
             let fond = vue.fond.map_or(Color::TRANSPARENT, |f| {
@@ -853,13 +914,23 @@ impl Rendu {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: chrono(ombre.is_none().then_some(0), Some(1)),
                 ..Default::default()
             });
             p.set_bind_group(0, groupe_image, &[]);
-            self.trace(&mut p, &self.opaques);
+            // La fourrure passe après les autres opaques : ce qu'ils cachent n'est pas calculé.
+            let poils = self.opaques.partition_point(|t| t.cle.forme != Forme::Fourrure);
+            let borne = |p: &mut RenderPass, i| {
+                if let Some((requetes, ..)) = &self.temps {
+                    p.write_timestamp(requetes, i);
+                }
+            };
+            self.trace(&mut p, &self.opaques[..poils]);
+            borne(&mut p, 2);
+            self.trace(&mut p, &self.opaques[poils..]);
+            borne(&mut p, 3);
             self.trace(&mut p, &self.transparents);
         }
+        borne(&mut enc, 4);
         let source = match agrandie {
             Some(i) => {
                 self.agrandit.copy(&self.d, &mut enc, &self.cibles[cible].vue, &self.cibles[i].vue);
@@ -867,14 +938,10 @@ impl Rendu {
             }
             None => &self.cibles[cible].image,
         };
-        let temps = self.temps.as_ref().map(|(requetes, tampon, _)| {
-            enc.resolve_query_set(requetes, 0..2, tampon, 0);
-            tampon
-        });
         self.numero += 1;
         let r = &mut self.retours[retour];
         r.numero = self.numero;
-        r.copie(&self.d, &mut enc, source, temps, vue.fond.is_some());
+        r.copie(&self.d, &mut enc, source, self.temps.as_ref(), vue.fond.is_some());
         self.q.submit([enc.finish()]);
         r.demande();
         Ok(())

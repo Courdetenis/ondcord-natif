@@ -338,13 +338,15 @@ fn irisation(indice: f32, c1: f32, epaisseur: f32, f0: vec3f) -> vec3f {
         } else {
             l = ponctuelle(i - image.nombres.x, e.p);
         }
-        let h = normalize(l.dir + v);
         let nl = sature(dot(n, l.dir));
+        let k = sature(dot(n0, l.dir));
+        // Trop loin, dans l'ombre ou de dos : cette lampe n'ajoute rien.
+        if all(l.couleur == vec3f(0.)) || max(nl, k) == 0. { continue; }
+        let h = normalize(l.dir + v);
         let nh = sature(dot(n, h));
         let vh = sature(dot(v, h));
         let recu = nl * l.couleur;
         if vernis > 0. {
-            let k = sature(dot(n0, l.dir));
             spec_vernis += k * l.couleur * schlick(vec3f(.04), 1., vh)
                 * v_ggx(alpha_vernis, k, nv_vernis) * d_ggx(alpha_vernis, sature(dot(n0, h)));
         }

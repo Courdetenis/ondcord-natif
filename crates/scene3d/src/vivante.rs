@@ -163,6 +163,14 @@ impl Scene {
     pub fn presents(&self) -> Vec<i64> {
         self.gens.iter().filter(|a| a.sortie.is_none()).map(|a| a.id).collect()
     }
+    /// Jette les pixels que la carte graphique vient de recevoir. Une texture repeinte en apporte
+    /// de nouveaux, entiers.
+    pub fn allege(&mut self) {
+        let gens = self.gens.iter_mut().map(|a| &mut a.v.m);
+        for t in gens.chain([&mut self.decor]).flat_map(|m| &mut m.textures) {
+            t.pixels = Default::default();
+        }
+    }
     /// Tous les modèles, pour libérer la carte graphique quand la scène disparaît.
     pub fn modeles(&self) -> Vec<u64> {
         let gens = self.gens.iter().map(|a| a.v.m.id);

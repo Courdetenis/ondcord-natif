@@ -1,5 +1,8 @@
 //! La vie des persos : traduction de `reference/ondvie.js`.
-use std::f64::consts::{PI, TAU};
+use std::{
+    f64::consts::{PI, TAU},
+    sync::LazyLock,
+};
 
 use glam::DVec3;
 use protocole::{Effet, Famille, Finition, Recette, Signature};
@@ -215,8 +218,13 @@ fn dessine_forme(g: &mut Toile, f: Forme) {
         F::Rond => disque(g, 0., 0., 44.),
     }
 }
-/// Atlas de 512 × 512, une forme par case de 128.
+/// Atlas de 512 × 512, une forme par case de 128. Le même pour toutes les scènes : la carte
+/// graphique n'en garde qu'un.
 pub fn atlas() -> Texture {
+    static ATLAS: LazyLock<Texture> = LazyLock::new(peint_atlas);
+    ATLAS.clone()
+}
+fn peint_atlas() -> Texture {
     let mut g = Toile::new(512, 512);
     for (i, f) in FORMES.into_iter().enumerate() {
         let (x, y) = ((i % 4 * 128) as f64, (i / 4 * 128) as f64);

@@ -1,6 +1,8 @@
 //! La vue Salon. Une seule image 3D en préparation, hors du fil GPUI.
 
 mod scene;
+#[cfg(test)]
+pub(crate) use scene::{ACTIVE, VISIBLE};
 
 use std::{f32::consts::TAU, time::Duration};
 

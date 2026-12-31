@@ -44,6 +44,9 @@ mod bouche;
 mod createur;
 mod moteur;
 mod persos;
+mod qualite;
+#[doc(hidden)]
+pub mod secours;
 mod vue;
 
 pub use bouche::Voix;
