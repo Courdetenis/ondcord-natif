@@ -534,6 +534,7 @@ impl Galerie {
                         ActionAppel::Partage => a.partage = !a.partage,
                         ActionAppel::Soundboard => a.soundboard = !a.soundboard,
                         ActionAppel::Raccrocher => *a = EtatAppel::default(),
+                        ActionAppel::Gestes => {}
                     }
                     cx.notify();
                 })

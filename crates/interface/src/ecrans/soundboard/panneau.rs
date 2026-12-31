@@ -5,8 +5,9 @@ use std::time::Duration;
 use crate::composants::mouvement;
 use client_reseau::Liaison;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, KeystrokeEvent,
-    MouseButton, MouseDownEvent, Pixels, Point, SharedString, Subscription, Task, Window, anchored,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, FontWeight, KeyDownEvent,
+    KeystrokeEvent, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Subscription, Task,
+    Window, anchored,
     base::{
         Button,
         input::{InputEvent, InputState},
@@ -17,7 +18,7 @@ use gpui_kit::{
     px,
 };
 use protocole::{
-    IdSon, IdUtilisateur, MessageClient,
+    Geste, IdSon, IdUtilisateur, MessageClient,
     limites::{SON_INTERVALLE_MS, SONS_PAR_SERVEUR},
 };
 
@@ -28,7 +29,7 @@ use crate::{
     bureau::{rang_du_son, signe},
     composants::*,
     etat::{Etat, Superposition},
-    exemple::KIWI,
+    exemple::{KIWI, MARLO},
     jetons::{self, e},
     preferences::{modifier, preferences},
     theme::{contour, couleurs, filet_interieur},
@@ -67,6 +68,21 @@ struct Modification {
     icone: &'static str,
     couleur: crate::theme::CouleurPad,
     _abonnement: Subscription,
+}
+
+/// Un son vient de partir dans mon salon.
+pub struct Lance {
+    pub reaction: Option<Geste>,
+}
+
+impl EventEmitter<Lance> for Soundboard {}
+
+/// « Kiwi joue Klaxon », sous la soundboard (maquettes 02 et 50).
+fn phrase(qui: &str, son: &str, reaction: Option<Geste>) -> String {
+    match reaction {
+        Some(Geste::Danse) => format!("{qui} lance {son}, tout le monde danse"),
+        _ => format!("{qui} joue {son}"),
+    }
 }
 
 fn colonnes(largeur: Pixels) -> u16 {
@@ -138,12 +154,12 @@ impl Soundboard {
             modale,
             _abonnements,
         };
-        // La maquette montre Kiwi en train de jouer Klaxon.
+        // La maquette montre Kiwi en train de jouer Klaxon : sans serveur, il reste allumé.
         let klaxon =
             vue.banque.read(cx).sons.iter().find(|s| s.nom == "Klaxon" && !reel).map(|s| s.id);
-        if let Some(id) = klaxon {
-            vue.allumer(KIWI, id, cx);
-        }
+        // Au campement (maquette 09), c'est Marlo.
+        let marlo = vue.etat.read(cx).presents.iter().any(|p| p.id == MARLO);
+        vue.joue = klaxon.map(|id| (if marlo { MARLO } else { KIWI }, id));
         vue
     }
 
@@ -163,21 +179,25 @@ impl Soundboard {
         self.enregistrer(window, cx);
     }
 
+    /// Le pad reste allumé le temps du son, et la vue Salon apprend quelle réaction jouer.
     fn allumer(&mut self, qui: IdUtilisateur, id: i64, cx: &mut Context<Self>) {
+        let son = self.banque.read(cx).son(id);
+        let (reaction, duree) = son.map_or((None, 0), |s| (s.reaction, s.duree_ms));
         self.joue = Some((qui, id));
         self.avis = None;
-        self.eteindre_bientot(cx);
+        self.eteindre_dans(ALLUME.max(Duration::from_millis(duree.into())), cx);
+        cx.emit(Lance { reaction });
     }
 
     fn prevenir(&mut self, avis: &'static str, cx: &mut Context<Self>) {
         self.avis = Some(avis);
-        self.eteindre_bientot(cx);
+        self.eteindre_dans(ALLUME, cx);
     }
 
-    fn eteindre_bientot(&mut self, cx: &mut Context<Self>) {
+    fn eteindre_dans(&mut self, delai: Duration, cx: &mut Context<Self>) {
         // Remplacer la tâche annule la précédente.
         self.fin = Some(cx.spawn(async move |vue, cx| {
-            cx.background_executor().timer(ALLUME).await;
+            cx.background_executor().timer(delai).await;
             let _ = vue.update(cx, |v, cx| {
                 v.joue = None;
                 v.avis = None;
@@ -452,14 +472,14 @@ impl Soundboard {
             if banque.chargement != Chargement::Pret {
                 return None;
             }
-            let son = banque.son(*id)?.nom.clone();
-            Some((*qui, son))
+            let son = banque.son(*id)?;
+            Some((*qui, son.nom.clone(), son.reaction))
         });
-        let joue = joue.map(|(qui, son)| {
+        let joue = joue.map(|(qui, son, reaction)| {
             let (nom, avatar) = self
                 .etat
                 .update(cx, |etat, cx| (etat.nom(qui), etat.avatar(qui, e(6.), false, window, cx)));
-            (nom, avatar, son)
+            (phrase(&nom, &son, reaction), avatar)
         });
         let touche = |t: &'static str| {
             div()
@@ -475,12 +495,12 @@ impl Soundboard {
         let ligne = || div().flex().flex_none().items_center().gap(e(2.5));
         let gauche = if let Some(avis) = self.avis {
             ligne().child(icone("warning", c.voix).size(e(4.))).child(avis)
-        } else if let Some((qui, avatar, son)) = joue {
+        } else if let Some((texte, avatar)) = joue {
             let barres = exemple::COURBE_JOUE
                 .map(|n| Barre { niveau: f32::from(n) / 100., couleur: c.accent });
             ligne()
                 .child(Avatar::new(e(6.), avatar))
-                .child(format!("{qui} joue {son}"))
+                .child(texte)
                 .child(CourbeAudio::new(barres.to_vec(), e(3.5)))
         } else {
             ligne()

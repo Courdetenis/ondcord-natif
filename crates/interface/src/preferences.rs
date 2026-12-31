@@ -53,6 +53,12 @@ pub(crate) struct Preferences {
     pub decors_animes: bool,
     /// Ils se figent quand une autre fenêtre est devant.
     pub decors_en_pause: bool,
+    /// La pièce du salon vocal suit mon thème, jour ou nuit ; sinon elle reste de nuit.
+    pub piece_suit_theme: bool,
+    /// Bulles, braises, pétales et effets autour des persos.
+    pub particules: bool,
+    /// Train, robot, poissons.
+    pub objets_animes: bool,
     /// Personnes coupées pour moi seul.
     pub muets: BTreeSet<i64>,
     /// Leur soundboard ne sonne pas chez moi.
@@ -108,6 +114,9 @@ impl Default for Preferences {
             decors_animes: true,
             // Sur un second écran, tout continue (décision d'Alexis).
             decors_en_pause: false,
+            piece_suit_theme: true,
+            particules: true,
+            objets_animes: true,
             muets: BTreeSet::new(),
             sons_coupes: BTreeSet::new(),
             camera: None,

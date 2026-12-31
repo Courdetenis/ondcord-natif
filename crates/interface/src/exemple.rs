@@ -20,12 +20,16 @@ pub(crate) const CINE: IdServeur = IdServeur(3);
 
 pub(crate) const GENERAL: IdSalon = IdSalon(1);
 pub(crate) const LE_CANAPE: IdSalon = IdSalon(5);
+pub(crate) const LE_TOIT: IdSalon = IdSalon(6);
+/// Ajoutés après coup : leurs identifiants sont à part.
+pub(crate) const LA_STATION: IdSalon = IdSalon(20);
+pub(crate) const LE_LAGON: IdSalon = IdSalon(21);
 #[allow(dead_code, reason = "pour les scènes du campement")]
 pub(crate) const LE_CAMP: IdSalon = IdSalon(9);
 
 /// La recette d'une personne. Les amis des maquettes ont la leur, en attendant que le protocole
 /// transporte les recettes.
-fn ami(id: IdUtilisateur) -> Option<Recette> {
+pub(crate) fn ami(id: IdUtilisateur) -> Option<Recette> {
     Some(match id {
         ALEXIS => Recette {
             c1: Couleur::Orange,
@@ -143,12 +147,24 @@ pub(crate) fn etat() -> Etat {
             ("bons-plans", texte),
             ("musique", texte),
             ("Le Canapé", vocal(Decor::Salon)),
-            ("Ranked", vocal(Decor::Salon)),
+            ("Le Toit", vocal(Decor::Toit)),
             ("AFK", vocal(Decor::Salon)),
         ],
     );
     ajouter(FEU, &[("veillée", texte), ("Le Feu", vocal(Decor::Campement))]);
     ajouter(CINE, &[("séances", texte), ("Projection", vocal(Decor::Salon))]);
+    // La Station et Le Lagon se rangent avant AFK, sans décaler les identifiants des autres.
+    let avant = salons.iter().position(|s: &Salon| s.nom == "AFK").unwrap_or(salons.len());
+    let pieces = [(LA_STATION, "La Station", Decor::Station), (LE_LAGON, "Le Lagon", Decor::Lagon)];
+    for (rang, (id, nom, decor)) in pieces.into_iter().enumerate() {
+        let mut salon = salons[avant + rang - 1].clone();
+        (salon.id, salon.nom, salon.genre) = (id, nom.into(), vocal(decor));
+        salon.position += 1;
+        salons.insert(avant + rang, salon);
+    }
+    for s in salons.iter_mut().filter(|s| s.nom == "AFK") {
+        s.position += 2;
+    }
     let present = |id, salon, niveau, micro_coupe, enceintes, partage| Present {
         id,
         salon,

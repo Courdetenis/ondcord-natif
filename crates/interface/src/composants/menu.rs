@@ -6,9 +6,9 @@
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Global, KeyDownEvent,
-    MouseButton, MouseDownEvent, Pixels, Point, Render, Role, SharedString, Task, Window, WindowId,
-    anchored, base::slider::SliderState, deferred, div, prelude::*, px,
+    AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, Global,
+    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, Role, SharedString, Task,
+    Window, WindowId, anchored, base::slider::SliderState, deferred, div, prelude::*, px,
 };
 
 use super::{Typo as _, icone, icone_pleine, infobulle, mouvement, racine};
@@ -216,6 +216,14 @@ pub struct Menu {
 #[derive(Default)]
 struct Menus(HashMap<WindowId, Entity<Menu>>);
 impl Global for Menus {}
+
+/// Ombre et filet d'un panneau qui flotte.
+pub(crate) fn ombre(c: &Couleurs) -> Vec<BoxShadow> {
+    let mut ombre = contour(c.ombre.opacity(0.5), px(0.));
+    ombre.offset.y = e(3.);
+    ombre.blur_radius = e(8.);
+    vec![ombre, contour(c.filet, px(1.))]
+}
 
 /// Rend immédiatement le focus à la vue qui avait ouvert le menu.
 pub fn fermer(window: &mut Window, cx: &mut App) {
@@ -670,12 +678,6 @@ impl Menu {
             };
             lignes.push(element);
         }
-        let ombre = {
-            let mut ombre = contour(c.ombre.opacity(0.5), px(0.));
-            ombre.offset.y = e(3.);
-            ombre.blur_radius = e(8.);
-            ombre
-        };
         let panneau = div()
             .id(if sous { "sous-menu" } else { "menu" })
             .when(self.ouvert.is_some(), |d| d.role(Role::Menu).occlude())
@@ -692,7 +694,7 @@ impl Menu {
             .p(px(6.))
             .rounded(jetons::RAYON_IMAGE)
             .bg(c.fond_menu())
-            .shadow(vec![ombre, contour(c.filet, px(1.))])
+            .shadow(ombre(&c))
             .children(lignes);
         if self.ouvert.is_none() {
             mouvement::fermeture_menu(panneau).into_any_element()

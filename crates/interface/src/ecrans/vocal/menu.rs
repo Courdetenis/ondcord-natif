@@ -31,7 +31,8 @@ pub(crate) fn menu_personne(
     cx: &mut App,
 ) {
     let entrees = entrees_personne(etat, id, cx);
-    menu::ouvrir(position, entrees, window, cx);
+    // Les largeurs des maquettes 30 et 29.
+    menu::ouvrir_large(position, e(75.), entrees, window, cx);
 }
 
 fn entrees_personne(etat: &Entity<Etat>, id: IdUtilisateur, cx: &mut App) -> Vec<Entree> {
@@ -92,10 +93,10 @@ fn entrees_personne(etat: &Entity<Etat>, id: IdUtilisateur, cx: &mut App) -> Vec
         profil,
         Entree::action("Couper pour moi", basculer(|p| &mut p.muets))
             .icone("speaker-slash")
-            .coche(muet),
+            .case(muet),
         Entree::action("Couper sa soundboard", basculer(|p| &mut p.sons_coupes))
             .icone("music-notes")
-            .coche(sons_coupes),
+            .case(sons_coupes),
     ];
     if admin {
         entrees.push(Entree::filet());
@@ -301,7 +302,7 @@ pub(crate) fn menu_son(
 ) {
     if etat.read(cx).client.is_none() {
         let entrees = entrees_son(etat, sortie, super::exemple::appareils(sortie), cx);
-        return menu::ouvrir(position, entrees, window, cx);
+        return menu::ouvrir_large(position, e(85.), entrees, window, cx);
     }
     let recherche = cx.background_executor().spawn(async { audio::peripheriques() });
     let etat = etat.clone();
@@ -311,7 +312,7 @@ pub(crate) fn menu_son(
             let appareils = if sortie { trouves.sorties } else { trouves.micros };
             _ = cx.update(|window, cx| {
                 let entrees = entrees_son(&etat, sortie, appareils, cx);
-                menu::ouvrir(position, entrees, window, cx);
+                menu::ouvrir_large(position, e(85.), entrees, window, cx);
             });
         })
         .detach();
@@ -370,13 +371,15 @@ fn entrees_son(
             let id = id.clone();
             regler_son(&etat, cx, |p| *if sortie { &mut p.sortie } else { &mut p.micro } = id);
         })
-        .coche(coche)
+        .radio(coche)
     };
     let mut entrees = vec![Entree::titre(if sortie { "Sortie" } else { "Micro" })];
-    entrees.push(choisir("Celui du système".into(), None));
     for a in appareils {
         entrees.push(choisir(a.nom.into(), Some(a.id)));
     }
+    let defaut =
+        if sortie { "Sortie par défaut du système" } else { "Micro par défaut du système" };
+    entrees.push(choisir(defaut.into(), None));
     if sortie {
         let depart = preferences(cx).volumes[0];
         let curseur = curseur(depart, 200., cx, |v, p| p.volumes[0] = v, etat);
@@ -417,7 +420,7 @@ fn entrees_son(
         let mut ligne = Entree::action("Appuyer pour parler", move |_, cx| {
             regler_son(&etat, cx, |p| p.touche_parler = !p.touche_parler);
         })
-        .coche(parler);
+        .case_devant(parler);
         if let Some(touche) = touche {
             ligne = ligne.raccourci(crate::bureau::lisible(&touche));
         }

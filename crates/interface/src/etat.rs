@@ -107,6 +107,10 @@ pub enum Superposition {
     MonStatut,
     /// Après la mise à jour : refaire son bonhomme converti.
     RefaireBonhomme,
+    /// La pièce d'un salon vocal (maquette 53).
+    ChoisirPiece(IdSalon),
+    /// La qualité de la connexion au vocal (maquette 32).
+    Connexion,
 }
 
 /// Ce qui ne se fait qu'après un second clic.

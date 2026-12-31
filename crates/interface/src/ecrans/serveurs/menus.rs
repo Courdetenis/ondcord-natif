@@ -254,6 +254,10 @@ pub(crate) fn entrees_salon(etat: &Entity<Etat>, id: IdSalon, cx: &App) -> Vec<E
     let modifier = Superposition::ModifierSalon(id);
     lignes.push(Entree::filet());
     lignes.push(ouvrir(etat, "Modifier le salon", salon.serveur, modifier).icone("pencil-simple"));
+    if !texte {
+        let piece = Superposition::ChoisirPiece(id);
+        lignes.push(ouvrir(etat, "Changer de pièce", salon.serveur, piece).icone("couch"));
+    }
     let suivi = etat.clone();
     lignes.push(Entree::action("Dupliquer", move |_, cx| dupliquer(&suivi, id, cx)).icone("copy"));
     let creer = Superposition::CreerSalonDans(salon.categorie, !texte);

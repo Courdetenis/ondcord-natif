@@ -9,9 +9,9 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, DragMoveEvent, Empty, Entity, ExternalPaths, FocusHandle,
-    FontWeight, KeyDownEvent, PathPromptOptions, Pixels, Role, SharedString, Subscription, Task,
-    Window,
+    AnyElement, App, ClickEvent, Context, Div, DragMoveEvent, Empty, Entity, ExternalPaths,
+    FocusHandle, FontWeight, KeyDownEvent, PathPromptOptions, Pixels, Point, Role, SharedString,
+    Subscription, Task, Window,
     base::{
         Button,
         input::{InputEvent, InputState},
@@ -21,16 +21,22 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use protocole::limites::{SON_DUREE_MAX_MS, SON_VOLUME_MAX, SONS_PAR_SERVEUR};
+use protocole::{
+    Geste,
+    limites::{SON_DUREE_MAX_MS, SON_VOLUME_MAX, SONS_PAR_SERVEUR},
+};
 
 use super::{
-    Banque, COULEURS, ICONES, NOM_MAX, accorder, banque, couleur_envoyee, exemple,
+    Banque, COULEURS, ICONES, NOM_MAX, Son, accorder, banque, couleur_envoyee, exemple,
     mesure::{self, Volume},
 };
 use crate::{
     appel::Phase,
     branchement::attendre_dans,
-    composants::*,
+    composants::{
+        menu::{self, Entree},
+        *,
+    },
     etat::Etat,
     jetons::{self, e},
     preferences::preferences,
@@ -211,10 +217,29 @@ pub struct AjoutSon {
     volume: Entity<SliderState>,
     icone: &'static str,
     couleur: CouleurPad,
+    /// Choisie à la main ; sinon elle suit la durée du passage. `Some(None)` : aucune.
+    reaction: Option<Option<Geste>>,
     apparence_ouverte: bool,
     poignees: [FocusHandle; 2],
     zone: FocusHandle,
     _abonnements: Vec<Subscription>,
+}
+
+/// Les réactions proposées (`docs/01-produit.md`), « aucune » en dernier.
+const REACTIONS: [Option<Geste>; 9] = [
+    Some(Geste::Danse),
+    Some(Geste::Sursaut),
+    Some(Geste::Rire),
+    Some(Geste::Applaudir),
+    Some(Geste::Gg),
+    Some(Geste::Facepalm),
+    Some(Geste::Coeur),
+    Some(Geste::Saut),
+    None,
+];
+
+fn nom_reaction(reaction: Option<Geste>) -> &'static str {
+    reaction.map_or("Aucune", Geste::nom)
 }
 
 /// Ce que le serveur fera du volume.
@@ -278,6 +303,7 @@ impl AjoutSon {
             volume,
             icone: ICONES[0].0,
             couleur: CouleurPad::Ciel,
+            reaction: None,
             apparence_ouverte: false,
             poignees: [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)],
             zone: cx.focus_handle().tab_stop(true),
@@ -445,6 +471,33 @@ impl AjoutSon {
         self.volume.read(cx).value().end() / 100.
     }
 
+    /// Celle qui partira : le choix, ou la proposition selon la durée du passage.
+    fn reaction(&self) -> Option<Geste> {
+        self.reaction.unwrap_or_else(|| {
+            let f = self.fichier.as_ref()?;
+            Some(Geste::d_un_son(((f.decoupe.1 - f.decoupe.0) * 1000.).round() as u32))
+        })
+    }
+
+    fn choisir_reaction(&mut self, a: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let actuelle = self.reaction();
+        let vue = cx.entity();
+        let entrees = REACTIONS
+            .map(|r| {
+                let vue = vue.clone();
+                Entree::action(nom_reaction(r), move |_, cx| {
+                    vue.update(cx, |v, cx| {
+                        v.reaction = Some(r);
+                        cx.notify();
+                    });
+                })
+                .radio(r == actuelle)
+            })
+            .into_iter()
+            .collect();
+        menu::ouvrir(a, entrees, window, cx);
+    }
+
     /// Fait entendre le passage comme il sonnera, au volume choisi pour la soundboard.
     fn faire_entendre(&mut self, lu: &Lu, cx: &mut Context<Self>) {
         let Some(f) = &self.fichier else { return };
@@ -509,6 +562,7 @@ impl AjoutSon {
         let nom = self.nom.read(cx).value().trim().to_string();
         let (icone, couleur) = (self.icone, self.couleur);
         let volume = self.choisi(cx);
+        let reaction = self.reaction();
         let etat = self.etat.read(cx);
         if let (Some(client), Some(f)) = (&etat.client, &self.fichier)
             && let Some(lu) = &f.lu
@@ -523,7 +577,7 @@ impl AjoutSon {
                 // L'arrondi ne doit pas dépasser les dix secondes.
                 fin_ms: ms(f.decoupe.1).min(debut_ms + SON_DUREE_MAX_MS),
                 volume,
-                reaction: None,
+                reaction,
             };
             let octets = lu.octets.to_vec();
             let demande = client.ajouter_son(etat.serveur_des_sons(), infos, octets);
@@ -544,8 +598,12 @@ impl AjoutSon {
             cx.notify();
             return;
         }
+        let duree_ms = self
+            .fichier
+            .as_ref()
+            .map_or(0, |f| ((f.decoupe.1 - f.decoupe.0) * 1000.).round() as u32);
         self.banque.update(cx, |b, cx| {
-            b.ajouter(nom, icone, couleur);
+            b.ajouter(Son { id: 0, nom, icone, couleur, reaction, duree_ms });
             cx.notify();
         });
         self.modale.update(cx, |m, cx| m.fermer(window, cx));
@@ -821,6 +879,21 @@ impl AjoutSon {
             .child(volumes)
             .child(nom)
             .children(apparence)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(e(3.))
+                    .mt(e(3.))
+                    .child(petit().flex_1().child("Réaction des bonshommes"))
+                    .child(
+                        Bouton::new("reaction", nom_reaction(self.reaction()))
+                            .icone("hand-waving")
+                            .on_click(cx.listener(|v, ev: &ClickEvent, window, cx| {
+                                v.choisir_reaction(ev.position(), window, cx);
+                            })),
+                    ),
+            )
             .into_any_element()
     }
 }

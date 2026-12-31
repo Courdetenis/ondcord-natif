@@ -148,5 +148,9 @@ pub(crate) fn superposition(
         Superposition::RefaireBonhomme => {
             cx.new(|cx| bienvenue::Refaire::new(etat, window, cx)).into()
         }
+        Superposition::Connexion => cx.new(|cx| vocal::Connexion::new(etat, window, cx)).into(),
+        Superposition::ChoisirPiece(salon) => {
+            cx.new(|cx| vocal::ChoixPiece::new(etat, salon, window, cx)).into()
+        }
     }
 }

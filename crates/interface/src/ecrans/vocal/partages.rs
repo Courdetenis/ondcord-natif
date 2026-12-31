@@ -1,9 +1,10 @@
-//! Regarder tous les partages en même temps (maquette 31), et la carte de la vue Salon.
+//! Les partages en grand dans la vue Grille (maquette 31).
 
 use std::collections::HashSet;
 
 use gpui_kit::{
-    AnyElement, Context, Entity, Pixels, Window, base::slider::SliderState, div, prelude::*,
+    AnyElement, Context, Entity, ObjectFit, Pixels, Window, base::slider::SliderState, div, img,
+    prelude::*,
 };
 use protocole::IdUtilisateur;
 use video::GenreVideo;
@@ -68,53 +69,11 @@ impl Vocal {
         self.etat.update(cx, |e, cx| e.aller(Ecran::Partage(salon, qui), cx));
     }
 
-    /// Vue Salon : le partage se rejoint d'ici, sans passer par la Grille.
-    pub(super) fn carte_partages(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let etat = self.etat.read(cx);
-        let qui = partageurs(etat, self.salon);
-        let premier = *qui.first()?;
-        let c = couleurs(cx);
-        let titre = match qui.len() {
-            1 => format!("{} partage son écran", etat.nom(premier)),
-            n => format!("{n} personnes partagent leur écran"),
-        };
-        let boutons: Vec<AnyElement> = match qui.len() {
-            1 => vec![
-                Bouton::new("regarder-direct", "Regarder")
-                    .principal()
-                    .on_click(cx.listener(move |v, _, _, cx| v.voir(premier, cx)))
-                    .into_any_element(),
-            ],
-            _ => vec![
-                Bouton::new("regarder-tous", "Tout regarder")
-                    .principal()
-                    .on_click(cx.listener(|v, _, _, cx| v.tout_regarder(cx)))
-                    .into_any_element(),
-            ],
-        };
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap(e(3.))
-                .pl(e(4.))
-                .pr(e(2.))
-                .py(e(2.))
-                .rounded(jetons::RAYON_MODALE)
-                .bg(c.b1)
-                .child(
-                    div()
-                        .px(e(2.))
-                        .rounded(jetons::RAYON_LIGNE)
-                        .bg(c.danger)
-                        .text_color(c.sur_danger)
-                        .taille(jetons::TEXTE_PASTILLE)
-                        .child("Direct"),
-                )
-                .child(titre)
-                .children(boutons)
-                .into_any_element(),
-        )
+    /// Ce partage seul, en grand au-dessus des tuiles.
+    pub(super) fn regarder_ici(&mut self, qui: IdUtilisateur, cx: &mut Context<Self>) {
+        let autres = partageurs(self.etat.read(cx), self.salon);
+        self.tout_regarder(cx);
+        self.fermes.extend(autres.into_iter().filter(|&id| id != qui));
     }
 
     /// Les partages en grand, chacun avec sa coupure.
@@ -197,6 +156,11 @@ impl Vocal {
             .bg(c.b0)
             .child(match self.partages.get(&qui) {
                 Some(video) => video.clone().into_any_element(),
+                None if etat.client.is_none() => img(super::exemple::image_du_jeu())
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .rounded(jetons::RAYON_IMAGE)
+                    .into_any_element(),
                 None => {
                     centre().child(icone("screencast", c.secondaire).size(e(8.))).into_any_element()
                 }
@@ -232,7 +196,7 @@ impl Vocal {
 
 /// Hauteur des tuiles sous les partages.
 pub(super) fn hauteur_bande() -> Pixels {
-    e(36.)
+    e(42.5)
 }
 
 fn visibles(tous: Vec<IdUtilisateur>, fermes: &HashSet<IdUtilisateur>) -> Vec<IdUtilisateur> {

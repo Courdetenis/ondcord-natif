@@ -236,7 +236,6 @@ fn titre(
 fn icone_vocal(salon: &Salon) -> &'static str {
     // Les noms usuels ont leur icône dans la maquette 01.
     match (salon.nom.as_str(), salon.genre) {
-        ("Ranked", _) => "trophy",
         ("AFK", _) => "moon",
         (_, GenreSalon::Vocal { .. } | GenreSalon::Texte) => icone_salon(salon),
     }

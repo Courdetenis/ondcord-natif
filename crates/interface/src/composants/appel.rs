@@ -146,7 +146,24 @@ impl RenderOnce for Pad {
         if !joue {
             return bouton.pb(px(4.)).shadow(vec![tranche(fond, px(-4.))]).into_any_element();
         }
+        // Une onde part du pad tant que le son joue. Animations réduites : l'anneau reste seul.
+        // Une bordure : l'ombre de GPUI remplirait aussi l'intérieur du pad.
+        let onde = div().absolute().border_2().with_animation(
+            "onde",
+            Animation::new(Duration::from_millis(900)).repeat(),
+            move |d, t| {
+                let ecart = px(5. + 9. * t);
+                d.top(-ecart)
+                    .bottom(-ecart)
+                    .left(-ecart)
+                    .right(-ecart)
+                    .rounded(jetons::RAYON_CONTROLE + ecart)
+                    .border_color(anneau.opacity(0.6 * (1. - t)))
+            },
+        );
         bouton
+            .relative()
+            .child(onde)
             .with_animation(animation, Animation::new(Duration::from_millis(240)), move |b, t| {
                 let pression = (t * 3.).min(1.);
                 b.pb(px(4. * (1. - pression))).shadow(vec![
@@ -255,6 +272,7 @@ pub enum ActionAppel {
     Partage,
     Soundboard,
     Raccrocher,
+    Gestes,
 }
 
 /// Barre d'appel flottante.
@@ -400,6 +418,7 @@ impl RenderOnce for BarreAppel {
                 false,
             ))
             .child(bouton(ActionAppel::Partage, "Partager l'écran", "screencast", s.partage, false))
+            .child(bouton(ActionAppel::Gestes, "Gestes", "hand-waving", false, false))
             .child(bouton(
                 ActionAppel::Soundboard,
                 "Soundboard",

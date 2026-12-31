@@ -104,7 +104,9 @@ pub(crate) fn recevoir(etat: &Entity<Etat>, nouvelle: Nouvelle, cx: &mut App) {
         Nouvelle::Ephemere(Ephemere::SonJoue { salon, son, par }) => {
             etat.update(cx, |etat, cx| etat.son_joue(salon, son, par, cx));
         }
-        Nouvelle::Ephemere(Ephemere::Geste { .. }) => {}
+        Nouvelle::Ephemere(Ephemere::Geste { salon, par, geste }) => {
+            etat.update(cx, |etat, cx| etat.geste_recu(salon, par, geste, cx));
+        }
         Nouvelle::Ephemere(Ephemere::AppelEntrant { salon, par }) => {
             etat.update(cx, |etat, cx| etat.appel_entrant(salon, par, cx));
         }
@@ -565,6 +567,7 @@ impl Etat {
                     Superposition::CreerSalon
                         | Superposition::CreerSalonDans(..)
                         | Superposition::ModifierSalon(_)
+                        | Superposition::ChoisirPiece(_)
                         | Superposition::NomCategorie(_)
                         | Superposition::Confirmer(_)
                         | Superposition::Inviter
