@@ -44,6 +44,8 @@ enum Marque {
     Radio(bool),
     /// Interrupteur : case à droite, vide ou cochée.
     Case(bool),
+    /// Une option parmi d'autres à cocher : case à gauche, comme les ronds.
+    CaseDevant(bool),
 }
 
 /// Une ligne de menu. Une action interdite par le rôle ne s'ajoute pas ; une action
@@ -133,6 +135,11 @@ impl Entree {
 
     pub fn case(mut self, cochee: bool) -> Self {
         self.marque = Marque::Case(cochee);
+        self
+    }
+
+    pub fn case_devant(mut self, cochee: bool) -> Self {
+        self.marque = Marque::CaseDevant(cochee);
         self
     }
 
@@ -511,8 +518,8 @@ impl Menu {
                 Contenu::Filet => div().my(px(6.)).mx(px(4.)).h(px(1.)).bg(c.filet).into_any(),
                 Contenu::Titre => div()
                     .px(px(10.))
-                    .pt(px(6.))
-                    .pb(px(2.))
+                    .pt(px(8.))
+                    .pb(px(4.))
                     .taille(jetons::TEXTE_SECONDAIRE)
                     .text_color(c.discret)
                     .child(entree.texte.clone())
@@ -597,6 +604,13 @@ impl Menu {
                         })
                         .when_some(entree.icone, |d, nom| d.child(icone(nom, dessin)))
                         .when_some(rond(entree.marque, choisie, c), |d, rond| d.child(rond))
+                        .when_some(
+                            match entree.marque {
+                                Marque::CaseDevant(cochee) => Some(cochee),
+                                _ => None,
+                            },
+                            |d, cochee| d.child(case(cochee, choisie, c)),
+                        )
                         .child(
                             div()
                                 .flex_1()

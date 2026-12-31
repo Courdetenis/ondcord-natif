@@ -50,7 +50,7 @@ impl Render for PetitLecteur {
         let c = couleurs(cx);
         let (salon, qui) = self.partage;
         let nom = self.etat.read(cx).nom(qui);
-        let halo = c.halo(c.sur_pad, c.accent);
+        let halo = c.halo(c.sur_pad, c.texte);
         div()
             .id("petit-lecteur")
             .group("petit")

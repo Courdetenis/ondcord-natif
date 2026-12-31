@@ -48,6 +48,8 @@ pub struct Couleurs {
     pub erreur: Hsla,
     pub sur_accent: Hsla,
     pub sur_danger: Hsla,
+    /// Bouton de suppression survolé.
+    pub danger_survol: Hsla,
     /// Boutons d'interrupteur, curseur, contour des éléments posés sur un décor.
     pub blanc: Hsla,
     /// Fond des étiquettes de nom et de la barre d'appel, identique partout.
@@ -138,8 +140,9 @@ impl Couleurs {
             erreur: rgb(if clair { 0xB1232E } else { 0xFF8F95 }).into(),
             sur_accent: rgb(0x2A0F22).into(),
             sur_danger: rgb(0xFFFFFF).into(),
+            danger_survol: rgb(0xF0666B).into(),
             blanc: rgb(0xFFFFFF).into(),
-            bulle: rgb(0x17121A).into(),
+            bulle: rgb(0x1D0C1C).into(),
             sur_bulle: rgb(0xFFF1F6).into(),
             sur_pad: rgb(0x2A0F22).into(),
             voile: rgba(0x050307A6).into(),
@@ -200,9 +203,9 @@ impl Couleurs {
         rgb(0xD63C7E).into()
     }
 
-    /// Anneau de focus clavier posé sur le contenu.
+    /// Anneau de focus clavier posé sur le contenu : blanc en sombre, encre en clair.
     pub fn focus(&self) -> Vec<BoxShadow> {
-        self.halo(self.b2, self.accent)
+        self.halo(self.b2, self.texte)
     }
 }
 
@@ -211,6 +214,20 @@ pub fn tranche(fond: Hsla, hauteur: Pixels) -> BoxShadow {
     let mut relief = contour(melanger(fond, rgb(0x1A0030).into(), 0.72), px(0.)).inset();
     relief.offset.y = hauteur;
     relief
+}
+
+/// `filter: brightness(p)` du CSS.
+pub fn eclaircir(couleur: Hsla, p: f32) -> Hsla {
+    let c = Rgba::from(couleur);
+    let f = |v: f32| (v * p).min(1.);
+    Rgba { r: f(c.r), g: f(c.g), b: f(c.b), a: c.a }.into()
+}
+
+/// Relief d'un bouton plein : tranche sombre en bas, filet de lumière en haut.
+pub fn relief(fond: Hsla) -> Vec<BoxShadow> {
+    let mut lumiere = contour(Hsla::from(rgb(0xFFFFFF)).opacity(0.3), px(0.)).inset();
+    lumiere.offset.y = px(1.);
+    vec![tranche(fond, px(-3.)), lumiere]
 }
 
 /// Contour plein autour d'un élément, comme `box-shadow: 0 0 0 Npx` en CSS.

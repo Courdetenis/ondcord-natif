@@ -10,7 +10,11 @@ Consigne : [PROMPT-CLAUDE-V8.md](../PROMPT-CLAUDE-V8.md). Branche `v8`, partie d
 | 3. La vie du reste de l'application | à faire |
 | 4. Prêt pour mes amis (Alpha 0.6) | à faire |
 
-Le travail avance sur `worktree-agent-a1097bb9f582ed1a5`, plus loin que `v8`. Les étapes 2 et 3 se font ensemble, sur huit branches à fusionner ici : `v8-bonhommes` (pièces, réglages, planches), `v8-portraits` (avatars vivants), `v8-perf`, `v8-serveur` (avec `client-reseau`), `v8-parcours` (créateur, accueil), `v8-vocal` (vocal, gestes, sons), `v8-discussion` (discussion, amis), `v8-reste` (serveurs, réglages, partage, police). Une fusion se vérifie avec les tests de tout le workspace.
+Le travail avance sur `worktree-agent-a1097bb9f582ed1a5`, plus loin que `v8`. Les étapes 2 et 3 se font ensemble. **Arrêt du 31 décembre 2026, limite d'utilisation atteinte.**
+
+- **Fusionné et testé ici** : `v8-serveur`, `v8-portraits`, `v8-bonhommes`, `v8-reste` (premier passage).
+- **À reprendre puis fusionner** : `v8-perf` (GPU sous 15 %, 60 images/s à dix persos, mémoire vers 550 Mo, secours sans carte graphique), `v8-parcours` (créateur à huit onglets, accueil, version refusée), `v8-vocal` (gestes, pièces, sons, Grille), `v8-discussion` (messages, amis, profils), `v8-reste` (second passage : image `rally.jpg`, bandeau 43, infobulle 37, mode clair). Un dernier commit « Met de côté le travail en cours » n'est pas vérifié : le relire d'abord.
+- **Ensuite** : compléter `docs/maquettes-v8.md`, retirer les anciennes images, premier rang coupé à dix en vue large, étape 4, puis les huit critères de fin. L'essai de mise à jour depuis l'image de l'Alpha 0.5 est à refaire, la migration 0008 a changé depuis.
 
 Sous Windows, un dossier `target` au chemin long casse la compilation de WebRTC : régler `CARGO_TARGET_DIR` sur un chemin court. `cmake` manque ici : le serveur se compile et se teste dans Docker.
 
@@ -71,7 +75,7 @@ Mis à jour le 28 décembre 2026. L'historique des sessions précédentes est da
   - Voix, onde, webcams, partages et GIF continuent quand la fenêtre est visible sans être active, par exemple sur un second écran pendant un jeu. Ils s'arrêtent fenêtre réduite. Windows ne dit pas quand une fenêtre est entièrement recouverte : elle compte alors comme visible.
   - À trancher par Alexis : l'icône de l'application (onde sur fond rose), et F8 au lieu de « Verr. maj » pour la touche pour parler, que Windows ne sait pas réserver.
 - **Premier essai à deux réussi le 27 décembre 2026** : connexion, voix, partage et second écran validés par Alexis. Reste l'ami sur enceintes. Défaut relevé : la voix s'abîme un peu pendant un partage avec le son du système. Ses demandes et les maquettes 21 à 48 sont réparties dans les vagues D et E de [06-plan.md](06-plan.md). **Vague D finie, fusionnée.** Le protocole passe en version 2 : serveur du NAS et applications se mettent à jour ensemble.
-- **Maquettes V6** appliquées : thème Réglisse par défaut, cinq ambiances. Ce qui manque écran par écran : [maquettes-v6.md](maquettes-v6.md).
+- **Maquettes V6** appliquées : thème Réglisse par défaut, cinq ambiances. Ce qui manque écran par écran : [maquettes-v8.md](maquettes-v8.md).
 - **Vague D, à savoir** :
   - Voix hachée pendant un partage : en « Casque », l'anti-écho écoutait tout le son du PC. Il n'écoute plus que ce qu'OndCord joue. Appel local avec musique : 33 % de voix perdue avant, 0 % après.
   - Notifications d'un salon ou d'un serveur sans réglage : les mentions seulement. En silence : ni son ni bulle, la pastille garde les mentions. Une seule règle, `Etat::previent`.
