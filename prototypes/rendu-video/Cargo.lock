@@ -667,7 +667,7 @@ dependencies = [
 
 [[package]]
 name = "audio"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "capture-macos",
@@ -1031,7 +1031,7 @@ dependencies = [
 
 [[package]]
 name = "capture-linux"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "ashpd 0.14.3",
@@ -1055,7 +1055,7 @@ dependencies = [
 
 [[package]]
 name = "capture-macos"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
@@ -1075,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "capture-windows"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "media-api",
@@ -1286,7 +1286,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "client-reseau"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "futures",
  "keyring-core",
@@ -1982,6 +1982,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
+name = "earcut"
+version = "0.4.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eeedff622a1014acd2094dd0f58bedf1b9ca88ecac19f268bcfac61ee51eaecb"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2673,6 +2682,12 @@ dependencies = [
  "log",
  "xml-rs",
 ]
+
+[[package]]
+name = "glam"
+version = "0.34.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b93da4f759d49f7398a60c73c09a2a417115ca8056950037a3a7a8fa236ae73c"
 
 [[package]]
 name = "glob"
@@ -4293,7 +4308,7 @@ dependencies = [
 
 [[package]]
 name = "interface"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "audio",
  "capture-linux",
@@ -5128,7 +5143,7 @@ dependencies = [
 
 [[package]]
 name = "media-api"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "raw-window-handle",
  "thiserror 2.0.24",
@@ -6842,7 +6857,7 @@ dependencies = [
 
 [[package]]
 name = "protocole"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "thiserror 2.0.24",
@@ -7271,7 +7286,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rendu-video"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "gpui-kit",
  "image",
@@ -7589,13 +7604,12 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "salon"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "gpui-kit",
  "image",
  "protocole",
- "serde",
- "serde_json",
+ "scene3d",
 ]
 
 [[package]]
@@ -7605,6 +7619,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "scene3d"
+version = "0.6.0"
+dependencies = [
+ "bytemuck",
+ "earcut",
+ "glam",
+ "pollster 0.4.0",
+ "protocole",
+ "tiny-skia",
+ "wgpu",
 ]
 
 [[package]]
@@ -9231,7 +9258,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "video"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "capture-linux",
  "capture-macos",
