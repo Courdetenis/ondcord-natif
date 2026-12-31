@@ -146,7 +146,15 @@ impl RenderOnce for Pad {
         if !joue {
             return bouton.pb(px(4.)).shadow(vec![tranche(fond, px(-4.))]).into_any_element();
         }
+        // Une onde part du pad tant que le son joue. Animations réduites : l'anneau reste seul.
+        let onde = div().absolute().inset_0().rounded(jetons::RAYON_CONTROLE).with_animation(
+            "onde",
+            Animation::new(Duration::from_millis(900)).repeat(),
+            move |d, t| d.shadow(vec![contour(anneau.opacity(0.6 * (1. - t)), px(5. + 9. * t))]),
+        );
         bouton
+            .relative()
+            .child(onde)
             .with_animation(animation, Animation::new(Duration::from_millis(240)), move |b, t| {
                 let pression = (t * 3.).min(1.);
                 b.pb(px(4. * (1. - pression))).shadow(vec![

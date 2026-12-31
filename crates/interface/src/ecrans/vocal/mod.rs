@@ -30,7 +30,7 @@ use crate::{
     ecrans::{
         Scene,
         discussion::{Discussion, LARGEUR_PANNEAU, panneau_de_salon},
-        soundboard::Soundboard,
+        soundboard::{Lance, Soundboard},
     },
     etat::{Etat, Superposition, icone_salon},
     images::VueVideo,
@@ -85,6 +85,13 @@ impl Vocal {
                     vue.niveau(id, niveau, cx);
                 }
             });
+        })
+        .detach();
+        // Un son part : tout le monde y réagit, en vague.
+        cx.subscribe(&soundboard, |vocal, _, ev: &Lance, cx| {
+            if let Some(geste) = ev.reaction {
+                vocal.vue.update(cx, |vue, cx| vue.geste(None, geste, cx));
+            }
         })
         .detach();
         cx.subscribe(&etat, |vocal, _, ev: &GesteRecu, cx| {
