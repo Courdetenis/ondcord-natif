@@ -40,13 +40,13 @@ Les 57 images de `maquettes/` comparées à l’application (`ondcord --apercu <
 | 34-boite-de-reception | à compléter à la fusion |
 | 35-aller-a | à compléter à la fusion |
 | 36-menu-salon | conforme |
-| 37-infobulle-serveur | carte conforme ; sans la ligne du vocal en cours (`serveurs/colonne.rs`) ni les dossiers (phase 3) |
+| 37-infobulle-serveur | carte et ligne du vocal conformes ; sans les dossiers (phase 3) |
 | 38-inviter | conforme ; les amis n’affichent pas « en commun » ni « ami de » |
 | 39-membres-et-roles | conforme ; « Journal » et « Sauvegarde » absents, « Autocollants » au lieu de « Émojis et stickers » (pas d’émojis maison) |
 | 40-creer-un-salon | à compléter à la fusion |
 | 41-notifications-bureau | écart : notifications du système, pas la mise en page dessinée ; zone de notification et réponse directe en phase 3 |
 | 42-raccourcis | absente (phase 3) ; les raccourcis réels sont dans les réglages |
-| 43-coupure-reseau | bandeau ambre et « Réessayer » ; il reste au-dessus de toute la fenêtre, sans compte à rebours ni « essai 2 » (le client ne les donne pas). Fil de discussion : à compléter à la fusion |
+| 43-coupure-reseau | bandeau sous l’en-tête du salon, compte à rebours et « Reconnexion, essai 2 ». Fil de discussion (envoi en attente) : pas traité ici |
 | 44-planche-des-etats | composants conformes (exemple `galerie`, page 6) ; la planche ne reprend pas la présence, les bulles ni l’état vide |
 | 45-menu-message-clair | à compléter à la fusion |
 | 46-reactions | à compléter à la fusion |

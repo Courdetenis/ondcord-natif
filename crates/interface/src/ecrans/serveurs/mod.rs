@@ -25,8 +25,8 @@ pub use reglages::ReglagesServeur;
 
 use crate::{
     ecrans::Scene,
-    etat::{Confirmer, Ecran, Etat, Superposition},
-    exemple::{CANAPES, GENERAL},
+    etat::{Confirmer, Ecran, Etat, Present, Superposition},
+    exemple::{CANAPES, FEU, GENERAL, INES, LE_CAMP, MARLO},
 };
 use client_reseau::Reponse;
 use gpui_kit::{App, Context, Entity};
@@ -66,6 +66,25 @@ fn salon(etat: &mut Etat, cx: &mut Context<Etat>) {
 
 fn general(etat: &mut Etat, cx: &mut Context<Etat>) {
     etat.aller(Ecran::Texte(GENERAL), cx);
+}
+
+/// La maquette 37 : deux personnes autour du feu, des mentions qui attendent.
+fn campement(etat: &mut Etat, cx: &mut Context<Etat>) {
+    general(etat, cx);
+    if let Some(serveur) = etat.serveurs.iter_mut().find(|s| s.id == FEU) {
+        serveur.nom = "Le Campement".into();
+    }
+    if let Some(salon) = etat.salons.iter_mut().find(|s| s.id == LE_CAMP) {
+        salon.nom = "Autour du feu".into();
+    }
+    if let Some(ici) = etat.presents.first().cloned() {
+        for id in [MARLO, INES] {
+            etat.presents.push(Present { id, salon: LE_CAMP, ..ici.clone() });
+        }
+    }
+    etat.non_lus.retain(|(salon, _)| *salon != IdSalon(8));
+    etat.non_lus.push((IdSalon(8), 12));
+    etat.mentions = vec![(IdSalon(8), 5)];
 }
 
 fn salon_vocal(etat: &mut Etat, cx: &mut Context<Etat>) {
@@ -121,8 +140,8 @@ pub fn scenes() -> Vec<Scene> {
         scene("36-categories", false, categories, &[]),
         scene("36-menu-categorie", false, categories, &[(-100., 470.)]),
         scene("36-fermeture", false, categories, &[(-100., 470.), (700., 500.)]),
-        scene("37-infobulle-serveur", false, general, &[(36., -193.)]),
-        scene("37-infobulle-serveur-clair", true, general, &[(36., -193.)]),
+        scene("37-infobulle-serveur", false, campement, &[(36., -193.)]),
+        scene("37-infobulle-serveur-clair", true, campement, &[(36., -193.)]),
         scene("40-creer-un-salon", false, salon_vocal, &[]),
         scene("40-creer-un-salon-clair", true, salon_vocal, &[]),
         scene("38-confirmer-quitter", false, quitter, &[]),
