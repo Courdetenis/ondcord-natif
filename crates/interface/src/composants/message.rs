@@ -10,7 +10,7 @@ use gpui_kit::{
 use protocole::IdUtilisateur;
 
 use super::{
-    Avatar, Bouton, BoutonIcone, Changement, ImageAnimee, Typo, icone, icone_pleine, infobulle,
+    Avatar, BoutonIcone, Changement, ImageAnimee, Typo, icone, icone_pleine, infobulle,
 };
 use crate::{
     jetons::{self, e},
@@ -380,10 +380,19 @@ impl RenderOnce for LigneMessage {
             corps.push(
                 div()
                     .flex()
-                    .child(
-                        Bouton::new("reveler", "Révéler")
-                            .on_click(demander(ActionMessage::Reveler)),
-                    )
+                    .child({
+                        let (halo, texte) = (c.focus(), c.texte);
+                        Button::new("reveler")
+                            .accessibility_label("Révéler")
+                            .cursor_pointer()
+                            .rounded(jetons::RAYON_PETIT)
+                            .taille(jetons::TEXTE_SECONDAIRE)
+                            .text_color(c.discret)
+                            .hover(move |s| s.text_color(texte))
+                            .focus_visible(move |s| s.shadow(halo))
+                            .child("Révéler")
+                            .on_click(demander(ActionMessage::Reveler))
+                    })
                     .into_any_element(),
             );
         }
@@ -454,6 +463,23 @@ impl RenderOnce for LigneMessage {
                 .child("Partira tout seul au retour du réseau")
         });
         let echec = (self.envoi == Envoi::Echec).then(|| {
+            // Deux liens soulignés à la suite de la raison (maquette 26).
+            let halo = c.focus();
+            let lien = |id: &'static str, texte: &'static str, action: ActionMessage| {
+                let demander = demander(action);
+                Button::new(id)
+                    .accessibility_label(texte)
+                    .cursor_pointer()
+                    .rounded(jetons::RAYON_PETIT)
+                    .font_weight(FontWeight::BOLD)
+                    .underline()
+                    .focus_visible({
+                        let halo = halo.clone();
+                        move |s| s.shadow(halo)
+                    })
+                    .child(texte)
+                    .on_click(demander)
+            };
             div()
                 .flex()
                 .flex_wrap()
@@ -461,26 +487,15 @@ impl RenderOnce for LigneMessage {
                 .max_w_full()
                 .items_center()
                 .gap(e(2.))
-                .mt(e(2.))
+                .mt(e(1.))
                 .taille(jetons::TEXTE_SECONDAIRE)
                 .text_color(c.erreur)
+                .child(icone_pleine("warning-circle", c.erreur).size(e(4.)))
                 .child(div().min_w_0().max_w_full().child(self.refus.unwrap_or_else(|| {
-                    "Message non envoyé. Vérifie ta connexion, puis réessaie.".into()
+                    "Pas envoyé.".into()
                 })))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(e(2.))
-                        .child(
-                            Bouton::new("reessayer", "Réessayer")
-                                .on_click(demander(ActionMessage::Reessayer)),
-                        )
-                        .child(
-                            Bouton::new("abandonner", "Supprimer")
-                                .on_click(demander(ActionMessage::Abandonner)),
-                        ),
-                )
+                .child(lien("reessayer", "Réessayer", ActionMessage::Reessayer))
+                .child(lien("abandonner", "Supprimer", ActionMessage::Abandonner))
         });
 
         const SURVOL: &str = "message";
@@ -557,6 +572,15 @@ impl RenderOnce for LigneMessage {
                     .children(echec),
             )
     }
+}
+
+/// Le texte d'un message hors du fil : boîte de réception.
+pub fn corps(blocs: &[Bloc], moi: Option<IdUtilisateur>, cx: &App) -> impl IntoElement + use<> {
+    let lecture = Lecture { moi, revele: false, c: couleurs(cx) };
+    div()
+        .flex()
+        .flex_col()
+        .children(blocs.iter().enumerate().map(|(i, b)| dessiner_bloc(i, b, None, lecture, cx)))
 }
 
 /// Comment lire le texte d'un message.

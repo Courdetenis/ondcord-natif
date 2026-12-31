@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use gpui_kit::{
     AnyElement, App, AssetSource as _, Context, FontWeight, Image, ImageFormat, ImageSource,
-    ObjectFit, SharedString, Window, base::Button, div, img, prelude::*,
+    ObjectFit, SharedString, Window, base::Button, div, img, prelude::*, rgb,
 };
-use protocole::{Ambiance, Couleur};
+use protocole::Couleur;
 
 use super::{
     Discussion,
@@ -19,23 +19,23 @@ use crate::{
     composants::*,
     jetons::{self, e},
     preferences::{modifier, preferences},
-    theme::{Couleurs, couleurs},
+    theme::couleurs,
 };
 
 /// Récents gardés : une rangée.
 const RECENTS: usize = 9;
 
 /// Les stickers fournis avec l'application : fichier, nom, couleur de fond.
-const STICKERS: [(&str, &str, Couleur); 9] = [
-    ("gg", "GG", Couleur::Orange),
-    ("rage", "Rage", Couleur::Rose),
-    ("dodo", "Dodo", Couleur::Violet),
-    ("miaou", "Miaou", Couleur::Jaune),
-    ("chut", "Chut", Couleur::Turquoise),
-    ("bzz", "Bzz", Couleur::Ciel),
-    ("pousse", "Frais", Couleur::Vert),
-    ("intello", "En fait", Couleur::Creme),
-    ("chic", "Chic", Couleur::Rose),
+const STICKERS: [(&str, &str, u32); 9] = [
+    ("gg", "GG", Couleur::Orange.rvb()),
+    ("rage", "Rage", Couleur::Rose.rvb()),
+    ("dodo", "Dodo", Couleur::Violet.rvb()),
+    ("miaou", "Miaou", Couleur::Jaune.rvb()),
+    ("chut", "Chut", Couleur::Turquoise.rvb()),
+    ("bzz", "Bzz", Couleur::Ciel.rvb()),
+    ("pousse", "Frais", jetons::STICKER_CITRON),
+    ("intello", "En fait", Couleur::Creme.rvb()),
+    ("chic", "Chic", Couleur::Rose.rvb()),
 ];
 
 /// Le sticker comme une image à envoyer. Rien s'il manque au binaire.
@@ -133,10 +133,15 @@ impl Discussion {
         self.panneau = Some(panneau);
         // Seuls les émojis servent à réagir.
         self.reagir = cible.filter(|_| panneau == Panneau::Emoji);
+        let invite = match panneau {
+            Panneau::Autocollant => "Chercher un sticker",
+            _ => "Chercher un émoji",
+        };
         match panneau {
             Panneau::Gif => self.ouvrir_gifs(window, cx),
             Panneau::Emoji | Panneau::Autocollant => {
                 self.filtre.update(cx, |champ, cx| {
+                    champ.set_placeholder(invite, window, cx);
                     champ.set_value("", window, cx);
                     champ.focus(window, cx);
                 });
@@ -182,12 +187,12 @@ impl Discussion {
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(e(10.))
+                .size(e(11.5))
                 .rounded(jetons::RAYON_LIGNE)
                 .cursor_pointer()
                 .hover(|s| s.bg(c.b3))
                 .focus_visible(|s| s.shadow(halo))
-                .child(img(emoji.image).size(e(6.5)))
+                .child(img(emoji.image).size(e(7.)))
                 .on_hover(cx.listener(move |vue, dessus: &bool, _, cx| {
                     if *dessus {
                         vue.vise = Some(emoji);
@@ -279,7 +284,7 @@ impl Discussion {
             div()
                 .flex()
                 .gap(e(2.))
-                .h(e(62.))
+                .h(e(90.))
                 .child(div().flex().flex_col().flex_none().gap(e(1.)).children(rail))
                 .child(
                     div()
@@ -297,15 +302,24 @@ impl Discussion {
                         }),
                 )
                 .into_any_element(),
-            div().flex_none().h(e(8.)).children(pied).into_any_element(),
+            // Le pied va d'un bord à l'autre du sélecteur.
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .mx(-e(3.))
+                .mb(-e(3.))
+                .px(e(4.))
+                .h(e(13.))
+                .bg(c.b1)
+                .children(pied.map(|p| p.flex_1()))
+                .into_any_element(),
         ]
     }
 
     /// Les neuf fournis, envoyés comme des images.
     pub(super) fn stickers(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let c = couleurs(cx);
-        // Des couleurs de contenu : les mêmes en clair.
-        let palette = Couleurs::resoudre(Ambiance::Cassis, false);
         let mot = protocole::limites::cle_pseudo(self.filtre.read(cx).value().trim());
         let cartes: Vec<_> = STICKERS
             .iter()
@@ -325,13 +339,14 @@ impl Discussion {
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .size(e(30.))
-                        .rounded(jetons::RAYON_CONTROLE)
-                        .bg(palette.pseudo(*couleur))
+                        .w(e(36.))
+                        .h(e(31.))
+                        .rounded(jetons::RAYON_IMAGE)
+                        .bg(rgb(*couleur))
                         .cursor_pointer()
                         .focus_visible(|s| s.shadow(halo.clone()))
                         .hover(|s| s.shadow(halo.clone()))
-                        .child(img(source).size(e(28.)).object_fit(ObjectFit::Contain))
+                        .child(img(source).size(e(30.)).object_fit(ObjectFit::Contain))
                         .child(
                             div()
                                 .absolute()

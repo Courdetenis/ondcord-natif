@@ -32,7 +32,8 @@ use gpui_kit::{
     px,
 };
 use protocole::{
-    IdMessage, IdSalon, IdUtilisateur, MessageClient, Presence, Role, Utilisateur,
+    Cible, IdMessage, IdSalon, IdUtilisateur, MessageClient, NiveauNotification, Presence, Role,
+    Utilisateur,
     limites::{MESSAGE_MAX, cle_pseudo},
 };
 
@@ -45,19 +46,33 @@ pub(crate) use self::{
     panneaux::{actions, annonce},
 };
 use crate::{
-    branchement::{attendre, marquer_lu},
+    branchement::{agir, attendre, marquer_lu},
     composants::*,
     ecrans::{
         Scene,
         serveurs::{lire_autocollant, nom_autocollant},
     },
-    etat::{Ecran, Etat},
+    etat::{Ecran, Etat, Superposition},
     exemple::GENERAL,
     jetons::{self, e},
     theme::couleurs,
 };
 #[cfg(test)]
 pub(crate) use klipy::FauxKlipy;
+
+/// Change le niveau de notification sans toucher au reste du réglage.
+fn regler(etat: &Entity<Etat>, cible: Cible, niveau: Option<NiveauNotification>, cx: &mut App) {
+    let mut reglage = etat.read(cx).reglage(cible);
+    reglage.niveau = niveau;
+    match etat.read(cx).client.clone() {
+        Some(client) => agir(etat, client.regler_notifications(reglage), cx, |_, (), _| {}),
+        None => etat.update(cx, |etat, cx| {
+            etat.reglages.retain(|r| r.cible != cible);
+            etat.reglages.push(reglage);
+            cx.notify();
+        }),
+    }
+}
 
 /// Délais qui imitent le serveur.
 const ENVOI: Duration = Duration::from_millis(600);
@@ -950,6 +965,7 @@ impl Discussion {
 
     fn entete(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let droite = self.droite(window);
+        let (c, cloche) = (couleurs(cx), self.cloche(cx));
         let bouton = |cible: Droite, icone, nom| {
             let vue = cx.entity();
             BoutonIcone::new(nom, icone, nom).actif(droite == cible).on_click(
@@ -958,10 +974,53 @@ impl Discussion {
                 },
             )
         };
+        let etat = self.etat.read(cx);
+        let attend = etat.mentions.iter().any(|(_, n)| *n > 0);
+        let reception = etat.superposition == Some(Superposition::Reception);
+        let etat = self.etat.clone();
+        let boite = div()
+            .relative()
+            .child(
+                BoutonIcone::new("reception", "tray", "Boîte de réception")
+                    .actif(reception)
+                    .on_click(move |_, _, cx| {
+                        etat.update(cx, |e, cx| e.ouvrir(Superposition::Reception, cx));
+                    }),
+            )
+            .when(attend, |d| {
+                d.child(
+                    div().absolute().top(e(1.)).right(e(1.)).size(e(2.)).rounded_full().bg(c.accent),
+                )
+            });
         EnTete::new(Some("hash"), self.nom.clone())
+            .child(cloche)
             .child(bouton(Droite::Epingles, "push-pin", "Messages épinglés"))
             .child(bouton(Droite::Recherche, "magnifying-glass", "Rechercher"))
+            .child(boite)
             .child(bouton(Droite::Membres, "users-three", "Membres"))
+    }
+
+    /// Quand prévenir pour ce salon : « comme le serveur », ou un des trois niveaux.
+    fn cloche(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let cible = Cible::Salon(self.salon);
+        let coupe = self.etat.read(cx).niveau(self.salon) == NiveauNotification::Rien;
+        let etat = self.etat.clone();
+        let image = if coupe { "bell-slash" } else { "bell" };
+        BoutonIcone::new("cloche", image, "Notifications").on_click(move |ev, window, cx| {
+            let actuel = etat.read(cx).reglage(cible).niveau;
+            let entrees = [
+                ("Comme le serveur", None),
+                ("Tous les messages", Some(NiveauNotification::Tout)),
+                ("Mentions seulement", Some(NiveauNotification::Mentions)),
+                ("Rien", Some(NiveauNotification::Rien)),
+            ]
+            .map(|(nom, niveau)| {
+                let etat = etat.clone();
+                menu::Entree::action(nom, move |_, cx| regler(&etat, cible, niveau, cx))
+                    .radio(actuel == niveau)
+            });
+            menu::ouvrir(ev.position(), entrees.to_vec(), window, cx);
+        })
     }
 
     fn contenu(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
@@ -1192,9 +1251,49 @@ pub fn scenes() -> Vec<Scene> {
         },
         demonstration!("25-mention-etroit", false, true, "@"),
         demonstration!("23-emojis-etroit", false, true, "", (1409., 852.)),
-        scene!("22-menu-message", GENERAL, false, &[(700., 334.), (1127., 292.)]),
+        Scene {
+            nom: "34-boite",
+            clair: false,
+            preparer: |etat, cx| {
+                etat.definir_mentions(GENERAL, 1);
+                etat.definir_mentions(IdSalon(8), 2);
+                etat.aller(Ecran::Texte(GENERAL), cx);
+                etat.ouvrir(Superposition::Reception, cx);
+            },
+            clics: &[],
+        },
+        Scene {
+            nom: "35-aller-a",
+            clair: false,
+            preparer: |etat, cx| {
+                etat.aller(Ecran::Texte(GENERAL), cx);
+                etat.ouvrir(Superposition::AllerA, cx);
+            },
+            clics: &[],
+        },
+        Scene {
+            nom: "34-boite-clair",
+            clair: true,
+            preparer: |etat, cx| {
+                etat.definir_mentions(GENERAL, 1);
+                etat.definir_mentions(IdSalon(8), 2);
+                etat.aller(Ecran::Texte(GENERAL), cx);
+                etat.ouvrir(Superposition::Reception, cx);
+            },
+            clics: &[],
+        },
+        Scene {
+            nom: "35-aller-a-clair",
+            clair: true,
+            preparer: |etat, cx| {
+                etat.aller(Ecran::Texte(GENERAL), cx);
+                etat.ouvrir(Superposition::AllerA, cx);
+            },
+            clics: &[],
+        },
+        scene!("22-menu-message", GENERAL, false, &[(700., 384.), (1127., 336.)]),
         scene!("22-barre-message", GENERAL, false, &[(700., 334.)]),
-        scene!("45-menu-message-clair", GENERAL, true, &[(700., 334.), (1127., 292.)]),
+        scene!("45-menu-message-clair", GENERAL, true, &[(700., 384.), (1127., 336.)]),
         scene!("26-types", IdSalon(2), false, &[]),
         scene!("26-types-clair", IdSalon(2), true, &[]),
         Scene {
@@ -1209,10 +1308,10 @@ pub fn scenes() -> Vec<Scene> {
         scene!("23-emojis", GENERAL, false, &[(1121., 852.)]),
         scene!("23-emojis-clair", GENERAL, true, &[(1121., 852.)]),
         scene!("24-stickers", GENERAL, false, &[(1091., 852.)]),
-        scene!("48-filtres", GENERAL, false, &[(1090., 62.)]),
-        scene!("48-filtres-clair", GENERAL, true, &[(1090., 62.)]),
+        scene!("48-filtres", GENERAL, false, &[(1042., 62.)]),
+        scene!("48-filtres-clair", GENERAL, true, &[(1042., 62.)]),
         // Le premier filtre, « de : », puis la première personne proposée.
-        scene!("33-resultats", GENERAL, false, &[(1090., 62.), (850., 145.), (850., 145.)]),
+        scene!("33-resultats", GENERAL, false, &[(1042., 62.), (850., 145.), (850., 145.)]),
         scene!("01-chat", GENERAL, false, &[]),
         scene!("01-chat-clair", GENERAL, true, &[]),
         scene!("01-medias", IdSalon(2), false, &[]),
@@ -1225,7 +1324,7 @@ pub fn scenes() -> Vec<Scene> {
         scene!("01-plus", GENERAL, false, &[(368., 852.)]),
         scene!("01-gif", GENERAL, false, &[(1061., 852.)]),
         scene!("01-autocollants", GENERAL, false, &[(1091., 852.)]),
-        scene!("01-epingles", IdSalon(2), false, &[(1042., 62.)]),
+        scene!("01-epingles", IdSalon(2), false, &[(994., 62.)]),
         scene!("01-image", GENERAL, false, &[(688., 530.)]),
         scene!("01-sans-membres", GENERAL, false, &[(1138., 62.)]),
     ]

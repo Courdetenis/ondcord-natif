@@ -16,7 +16,7 @@ use gpui_kit::{
 use protocole::Decor;
 
 use crate::{
-    composants::*,
+    composants::{mouvement, *},
     jetons::{self, e},
     theme::{contour, couleurs, filet_interieur},
 };
@@ -86,7 +86,7 @@ pub(super) fn flottante(
             cx.stop_propagation();
             fermer(window, cx);
         }))
-        .child(carte);
+        .child(mouvement::fondu(carte));
     deferred(anchored().position(point(px(0.), px(0.))).child(fond)).with_priority(1).into_any()
 }
 
@@ -96,7 +96,7 @@ pub(super) fn bandeau(decor: Decor, hauteur: Pixels, largeur: Pixels, clair: boo
 }
 
 /// Habille le champ aux couleurs de l'ambiance.
-fn habiller(etat: &Entity<InputState>, cx: &mut App) {
+pub(super) fn habiller(etat: &Entity<InputState>, cx: &mut App) {
     let c = couleurs(cx);
     etat.update(cx, |etat, _| {
         nommer(etat);

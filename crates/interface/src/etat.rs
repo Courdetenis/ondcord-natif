@@ -84,6 +84,10 @@ pub enum PageReglages {
 /// Fenêtre posée par-dessus l'écran.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Superposition {
+    /// « Aller à », Ctrl+K.
+    AllerA,
+    /// La boîte de réception, Ctrl+I.
+    Reception,
     AjoutSon,
     LancerPartage,
     CreerServeur,
@@ -442,8 +446,11 @@ impl Etat {
         if !dedans || !touche.modifiers.secondary(cx) {
             return;
         }
-        if touche.key == "," {
-            self.aller(Ecran::Reglages(PageReglages::VoixEtSon), cx);
+        match touche.key.as_str() {
+            "," => self.aller(Ecran::Reglages(PageReglages::VoixEtSon), cx),
+            "k" => self.ouvrir(Superposition::AllerA, cx),
+            "i" => self.ouvrir(Superposition::Reception, cx),
+            _ => {}
         }
     }
 

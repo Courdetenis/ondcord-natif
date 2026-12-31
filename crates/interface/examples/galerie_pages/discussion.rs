@@ -157,7 +157,7 @@ fn membres(cx: &App) -> AnyElement {
         .child(
             div().mb(e(5.)).child(
                 CarteSalonVocal::new("canape", "Le Canapé", 5)
-                    .visuel(salon_recadre())
+                    .visuel(gpui_kit::img(salon_recadre()).w_full().h(e(31.)))
                     .on_ouvrir(|_, _, _| {}),
             ),
         )

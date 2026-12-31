@@ -166,6 +166,9 @@ fn vignette(
         }))
 }
 
+/// Une ligne de la liste des membres : qui, son nom, son activité, son statut, sa voix.
+type Membre = (protocole::IdUtilisateur, String, Option<String>, Statut, (Recette, f32));
+
 impl Discussion {
     pub(super) fn ouvrir_fenetre(
         &mut self,
@@ -413,11 +416,11 @@ impl Discussion {
                 .w(e(largeur))
                 // Panneau étroit : le sélecteur garde ses marges.
                 .max_w(gpui_kit::relative(0.96))
-                .max_h(e(122.))
+                .max_h(e(136.))
                 .overflow_y_scroll()
                 .p(e(3.))
                 .rounded(jetons::RAYON_CONTROLE)
-                .bg(c.b1)
+                .bg(c.pop)
                 .shadow(vec![ombre, contour(c.filet, px(1.))])
         };
         let reel = self.etat.read(cx).client.is_some();
@@ -474,7 +477,7 @@ impl Discussion {
                     .child(choix("joindre-fichier", "file", "Fichier", cx))
                     .into_any_element()
             }
-            Panneau::Gif if reel => boite(101.)
+            Panneau::Gif if reel => boite(118.)
                 .right(bord)
                 .child(self.onglets(panneau, cx))
                 .child(self.recherche_gifs(window, cx))
@@ -493,7 +496,7 @@ impl Discussion {
                         )
                     })
                     .collect();
-                boite(101.)
+                boite(118.)
                     .right(bord)
                     .child(self.onglets(panneau, cx))
                     .child(titre("Tes GIF récents"))
@@ -505,14 +508,14 @@ impl Discussion {
             Panneau::Autocollant => {
                 let serveur: Vec<AnyElement> =
                     if reel { self.autocollants_recus(window, cx) } else { Vec::new() };
-                boite(101.)
+                boite(118.)
                     .right(bord)
                     .child(self.onglets(panneau, cx))
                     .children(serveur)
                     .children(self.stickers(cx))
                     .into_any_element()
             }
-            Panneau::Emoji => boite(101.)
+            Panneau::Emoji => boite(118.)
                 .right(bord)
                 .child(self.onglets(panneau, cx))
                 .children(self.emojis(cx))
@@ -744,7 +747,7 @@ impl Discussion {
         match droite {
             Droite::Rien => None,
             Droite::Membres => Some(self.membres(cadre, window, cx)),
-            Droite::Recherche => Some(self.panneau_recherche(cadre, cx)),
+            Droite::Recherche => Some(self.panneau_recherche(cadre, window, cx)),
             Droite::Epingles => Some(self.epingles(cadre, cx)),
         }
     }
@@ -803,8 +806,7 @@ impl Discussion {
         };
         let (presents, absents): (Vec<_>, Vec<_>) =
             personnes.into_iter().partition(|p| p.3 != Statut::HorsLigne);
-        let mut groupe = |titre: &str,
-                          personnes: Vec<(_, String, Option<String>, Statut, (Recette, f32))>| {
+        let mut groupe = |titre: &str, personnes: Vec<Membre>| {
             let titre = div()
                 .flex_none()
                 .mb(e(1.))

@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, FontWeight, IntoElement, Keystroke, MouseButton,
-    MouseDownEvent, Pixels, Point, SharedString, Window,
+    MouseDownEvent, Pixels, Point, Render, SharedString, Window,
     base::{Button, Toggle},
     div, img,
     prelude::*,
@@ -12,7 +12,7 @@ use protocole::{IdMessage, IdUtilisateur, Role};
 
 use super::{Discussion, Fenetre, emojis, fil, selecteur};
 use crate::{
-    composants::{menu, menu::Entree, *},
+    composants::{menu, menu::Entree, mouvement, *},
     etat::Superposition,
     jetons::{self, e},
     theme::{contour, couleurs, filet_interieur},
@@ -33,6 +33,38 @@ fn enumerer(mut noms: Vec<SharedString>, mienne: bool) -> String {
     }
 }
 
+/// Au survol d'une réaction : l'émoji en grand, puis qui l'a mis (maquette 46).
+struct Bulle {
+    symbole: SharedString,
+    dits: String,
+    liste: bool,
+}
+
+impl Render for Bulle {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = couleurs(cx);
+        racine(cx)
+            .flex()
+            .items_center()
+            .gap(e(3.))
+            .px(e(3.))
+            .py(e(2.5))
+            .rounded(jetons::RAYON_IMAGE)
+            .bg(c.texte)
+            .text_color(c.b0)
+            .taille(jetons::TEXTE_SECONDAIRE)
+            .children(emojis::image(&self.symbole).map(|image| img(image).size(e(8.))))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .max_w(e(90.))
+                    .child(div().font_weight(FontWeight::BOLD).child(self.dits.clone()))
+                    .children(self.liste.then_some("Clic droit pour voir la liste")),
+            )
+    }
+}
+
 impl Discussion {
     /// Une réaction : clic pour ajouter ou retirer, survol pour les noms, clic droit pour la liste.
     pub(super) fn pastille(
@@ -41,19 +73,20 @@ impl Discussion {
         rang: usize,
         (symbole, nombre, mienne): (SharedString, u32, bool),
         qui: Vec<IdUtilisateur>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = couleurs(cx);
         let etat = self.etat.read(cx);
         let noms: Vec<SharedString> = qui.iter().map(|q| etat.nom(*q)).collect();
         let dits = enumerer(noms, mienne);
-        let bulle = if dits.is_empty() {
-            format!("{nombre} fois")
-        } else {
-            format!("{dits}. Clic droit pour voir la liste.")
-        };
+        let liste = !dits.is_empty();
+        let bulle = if liste { dits.clone() } else { format!("{nombre} fois") };
+        let survol = symbole.clone();
         let lu = format!("{symbole}, {nombre}, {dits}");
         let halo = c.focus();
+        let cle = format!("compte-{id}-{symbole}").into();
+        let fois = mouvement::changements(cle, nombre, window, cx);
         let (vue, choisi) = (cx.entity(), symbole.clone());
         let dessin = match emojis::image(&symbole) {
             Some(image) => img(image).size(e(4.5)).into_any_element(),
@@ -79,15 +112,18 @@ impl Discussion {
             .cursor_pointer()
             .when(mienne, |t| t.shadow(filet_interieur(c.accent, px(1.5))))
             .focus_visible(|s| s.shadow(halo))
-            .child(dessin)
-            .child(nombre.to_string())
+            .child(mouvement::saut(dessin, fois, e(1.5)))
+            .child(mouvement::roule(nombre.to_string(), fois, e(2.)))
             .on_change(move |_, _, _, cx| {
                 vue.update(cx, |vue, cx| vue.reagir_a(id, &choisi, cx));
             });
         div()
             .id(("pastille", rang))
             .flex_none()
-            .tooltip(infobulle(bulle))
+            .tooltip(move |_, cx| {
+                let (symbole, dits) = (survol.clone(), bulle.clone());
+                cx.new(|_| Bulle { symbole, dits, liste }).into()
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |vue, ev: &MouseDownEvent, window, cx| {
@@ -282,7 +318,9 @@ impl Discussion {
             .child(BoutonIcone::new("autres", "dots-three", "Autres actions").on_click(
                 move |ev, window, cx| {
                     let entrees = vue.update(cx, |vue, cx| vue.menu_du_message(id, cx));
-                    menu::ouvrir(ev.position(), entrees, window, cx);
+                    // Sous la barre, aligné sur son bord droit (maquette 22).
+                    let position = ev.position() + gpui_kit::point(-e(57.), e(5.));
+                    menu::ouvrir(position, entrees, window, cx);
                 },
             ))
             .into_any_element()

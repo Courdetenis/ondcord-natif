@@ -91,6 +91,29 @@ pub fn modale(
     contenu: impl IntoElement,
     cx: &mut App,
 ) -> impl IntoElement {
+    dresser(etat, nom.into(), largeur, None, contenu, cx)
+}
+
+/// La même, accrochée à `haut` au lieu d'être centrée : « Aller à », dont la hauteur change.
+pub fn modale_haute(
+    etat: &Entity<EtatModale>,
+    nom: impl Into<SharedString>,
+    largeur: Pixels,
+    haut: Pixels,
+    contenu: impl IntoElement,
+    cx: &mut App,
+) -> impl IntoElement {
+    dresser(etat, nom.into(), largeur, Some(haut), contenu, cx)
+}
+
+fn dresser(
+    etat: &Entity<EtatModale>,
+    nom: SharedString,
+    largeur: Pixels,
+    haut: Option<Pixels>,
+    contenu: impl IntoElement,
+    cx: &mut App,
+) -> gpui_kit::AnyElement {
     let c = couleurs(cx);
     let (ouverte, focus, debut, fin) = {
         let etat = etat.read(cx);
@@ -121,6 +144,7 @@ pub fn modale(
                 .top(px(16. * (1. - t)))
                 .opacity(t)
                 .w(largeur)
+                .when_some(haut, |p, haut| p.self_start().mt(haut))
                 .rounded(jetons::RAYON_MODALE)
                 .bg(c.b2)
                 .shadow(vec![ombre, contour(c.filet, px(1.))])

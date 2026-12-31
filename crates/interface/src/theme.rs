@@ -455,6 +455,30 @@ mod tests {
     }
 
     #[test]
+    fn les_douze_couleurs_de_pseudo_se_lisent() {
+        for (ambiance, clair) in [
+            (Ambiance::Reglisse, false),
+            (Ambiance::Cassis, false),
+            (Ambiance::Caramel, false),
+            (Ambiance::BleuNuit, false),
+            (Ambiance::LaitFraise, true),
+        ] {
+            let c = Couleurs::resoudre(ambiance, clair);
+            let mut faibles = Vec::new();
+            for couleur in protocole::Couleur::TOUS {
+                let lu = [c.b0, c.b1, c.b2, c.b3, c.pop]
+                    .map(|fond| contraste(c.pseudo(*couleur), fond))
+                    .into_iter()
+                    .fold(f32::MAX, f32::min);
+                if lu < 4.5 {
+                    faibles.push(format!("{} {lu:.2}", couleur.cle()));
+                }
+            }
+            assert!(faibles.is_empty(), "{ambiance:?} : {faibles:?}");
+        }
+    }
+
+    #[test]
     fn plus_de_contraste_se_voit_et_ne_nuit_jamais() {
         for (ambiance, clair) in [
             (Ambiance::Cassis, false),
