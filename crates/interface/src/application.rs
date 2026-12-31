@@ -1,11 +1,12 @@
 //! La fenêtre : barre de titre, rail, colonne des salons, écran courant et fenêtre superposée.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use crate::composants::mouvement;
 use gpui_kit::{
-    AnyView, App, Context, Div, Entity, KeystrokeEvent, QuitMode, SharedString, TitlebarOptions,
-    Window, WindowBounds, WindowDecorations, WindowOptions, base::Button, div, prelude::*, px, rgb,
+    AnyView, App, Context, Div, Entity, KeystrokeEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PlatformInput, QuitMode, SharedString, TitlebarOptions, Window,
+    WindowBounds, WindowDecorations, WindowOptions, base::Button, div, point, prelude::*, px, rgb,
     size,
 };
 
@@ -44,7 +45,8 @@ pub fn lancer() {
             return cx.quit();
         }
         // L'aperçu utilise les mêmes vues, sans ouvrir la session ni le cache du compte.
-        let session = if std::env::args_os().any(|a| a == "--apercu-salon") {
+        let apercu = scene_demandee(std::env::args().skip(1));
+        let session = if apercu.is_some() {
             None
         } else {
             let (config, cache) = branchement::dossiers();
@@ -74,7 +76,7 @@ pub fn lancer() {
             inactive_frame_interval: None,
             ..Default::default()
         };
-        let fenetre = gpui_kit::open_window(options, cx, |window, cx| {
+        let fenetre = gpui_kit::open_window(options, cx, move |window, cx| {
             window.set_window_title("OndCord");
             theme::suivre_systeme(window, cx);
             if let Some((client, nouvelles)) = session {
@@ -87,10 +89,9 @@ pub fn lancer() {
                     etat.fenetre_visible = true;
                     etat.fenetre_active = true;
                 });
-                if let Some(scene) =
-                    ecrans::scenes().into_iter().find(|scene| scene.nom == "02-vocal")
-                {
-                    etat.update(cx, scene.preparer);
+                match ecrans::scenes().into_iter().find(|s| Some(s.nom) == apercu.as_deref()) {
+                    Some(scene) => montrer_scene(&etat, &scene, window, cx),
+                    None => eprintln!("scène d'aperçu inconnue"),
                 }
                 cx.on_window_closed(|cx, _| cx.quit()).detach();
                 vue
@@ -106,6 +107,56 @@ pub fn lancer() {
         })
         .detach();
     });
+}
+
+/// `--apercu <scène>` montre un écran d'exemple ; `--apercu-salon`, la maquette 02.
+fn scene_demandee(mut mots: impl Iterator<Item = String>) -> Option<String> {
+    while let Some(mot) = mots.next() {
+        match mot.as_str() {
+            "--apercu-salon" => return Some("02-vocal".into()),
+            "--apercu" => return Some(mots.next().unwrap_or_default()),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Prépare une scène puis rejoue ses clics, comme l'exemple `ecrans`.
+fn montrer_scene(etat: &Entity<Etat>, scene: &ecrans::Scene, window: &mut Window, cx: &mut App) {
+    let mode = if scene.clair { theme::Mode::Clair } else { theme::Mode::Sombre };
+    theme::choisir(protocole::Ambiance::Reglisse, mode, cx);
+    etat.update(cx, scene.preparer);
+    let clics = scene.clics;
+    window
+        .spawn(cx, async move |cx| {
+            for (x, y) in clics {
+                cx.background_executor().timer(Duration::from_millis(700)).await;
+                // `x` négatif : clic droit. `y` négatif : survol sans clic.
+                let position = point(px(x.abs()), px(y.abs()));
+                let button = if *x < 0. { MouseButton::Right } else { MouseButton::Left };
+                let clic = [
+                    PlatformInput::MouseMove(MouseMoveEvent { position, ..Default::default() }),
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button,
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button,
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                ];
+                let _ = cx.update(|window, cx| {
+                    for evenement in clic.into_iter().take(if *y < 0. { 1 } else { 3 }) {
+                        window.dispatch_event(evenement, cx);
+                    }
+                });
+            }
+        })
+        .detach();
 }
 
 impl Application {
