@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, Div, ElementId, Hsla, ParentElement, Pixels,
-    SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled, Window, div, ease_out_quint,
-    prelude::*, px,
+    SharedString, SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled, Window, div,
+    ease_out_quint, prelude::*, px,
 };
 
 /// Ouverture d'une fenêtre ou d'un panneau (`docs/02-design.md`).
@@ -15,6 +15,8 @@ pub(crate) const OUVERTURE: Duration = Duration::from_millis(200);
 pub(crate) const FERMETURE: Duration = Duration::from_millis(120);
 /// Menus et petites bulles.
 const MENU: Duration = Duration::from_millis(150);
+/// Un message qui se pose depuis le champ (`docs/09-animation.md`).
+const ARRIVEE: Duration = Duration::from_millis(180);
 
 /// Vif, avec à peine de rebond : interrupteurs, repères.
 const VIF: SpringConfig = SpringConfig::new(700., 42., 1.);
@@ -59,7 +61,59 @@ pub(crate) fn panneau(element: AnyElement, id: impl Into<ElementId>) -> impl Int
 
 /// Un message qui vient d'arriver.
 pub(crate) fn message(element: AnyElement, id: i64) -> impl IntoElement {
-    glisser(div().w_full().child(element), ("arrivee", id as u64), OUVERTURE, 14.)
+    glisser(div().w_full().child(element), ("arrivee", id as u64), ARRIVEE, 14.)
+}
+
+/// Une carte posée en `absolute` : en fondu, sans toucher à sa place.
+pub(crate) fn fondu<T: Styled + IntoElement + 'static>(element: T) -> impl IntoElement {
+    element.with_animation("fondu", Animation::new(MENU), |d, t| d.opacity(t))
+}
+
+/// Compte les changements de `valeur` après la première vue : 0, il n'y a rien à jouer.
+fn compter<T: PartialEq>((avant, fois): &mut (Option<T>, u64), valeur: T) -> u64 {
+    if avant.as_ref() != Some(&valeur) {
+        *fois += u64::from(avant.is_some());
+        *avant = Some(valeur);
+    }
+    *fois
+}
+
+/// [`compter`] gardé d'un dessin à l'autre sous `cle`. Sorti de l'écran, il repart de zéro.
+pub(crate) fn changements<T: PartialEq + 'static>(
+    cle: SharedString,
+    valeur: T,
+    window: &mut Window,
+    cx: &mut App,
+) -> u64 {
+    let etat = window.use_keyed_state(ElementId::Name(cle), cx, |_, _| (None, 0));
+    etat.update(cx, |etat, _| compter(etat, valeur))
+}
+
+/// L'émoji saute de `hauteur` puis se repose, à chaque nouveau `fois`.
+pub(crate) fn saut(element: impl IntoElement, fois: u64, hauteur: Pixels) -> AnyElement {
+    let element = div().relative().child(element);
+    if fois == 0 {
+        return element.into_any_element();
+    }
+    element
+        .with_animation(("saut", fois), Animation::new(OUVERTURE), move |d, t| {
+            d.top(-hauteur * (t * std::f32::consts::PI).sin())
+        })
+        .into_any_element()
+}
+
+/// Le nouveau compte roule à sa place, depuis le bas.
+pub(crate) fn roule(element: impl IntoElement, fois: u64, hauteur: Pixels) -> AnyElement {
+    let element = div().relative().child(element);
+    if fois == 0 {
+        return element.into_any_element();
+    }
+    let animation = Animation::new(MENU).with_easing(ease_out_quint());
+    element
+        .with_animation(("roule", fois), animation, move |d, t| {
+            d.opacity(t).top(hauteur * (1. - t))
+        })
+        .into_any_element()
 }
 
 /// Une valeur qui rejoint sa cible par un ressort, sans bouger au premier dessin.
@@ -121,4 +175,16 @@ pub(crate) fn battement(fermeture: bool) -> impl IntoElement {
         Animation::new(if fermeture { FERMETURE } else { OUVERTURE }),
         |d, _| d,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn seul_un_changement_fait_bouger() {
+        let mut etat = (None, 0);
+        assert_eq!(super::compter(&mut etat, 3), 0);
+        assert_eq!(super::compter(&mut etat, 3), 0);
+        assert_eq!(super::compter(&mut etat, 4), 1);
+        assert_eq!(super::compter(&mut etat, 3), 2);
+    }
 }

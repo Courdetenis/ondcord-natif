@@ -41,3 +41,11 @@ pub const TITRE_18: (Pixels, Pixels) = (px(18.), px(24.));
 pub const TITRE_20: (Pixels, Pixels) = (px(20.), px(28.));
 pub const TITRE_28: (Pixels, Pixels) = (px(28.), px(36.));
 pub const TITRE_36: (Pixels, Pixels) = (px(36.), px(42.));
+/// Titre des écrans d'arrivée, et nom de la famille sur le grand perso.
+pub const TITRE_44: (Pixels, Pixels) = (px(44.), px(46.));
+pub const TITRE_48: (Pixels, Pixels) = (px(48.), px(56.));
+/// Nom d'un onglet du créateur.
+pub const TEXTE_ONGLET: (Pixels, Pixels) = (px(13.), px(16.));
+
+/// Fond du sticker « Frais » (maquette 24) : aucun corps de bonhomme n'a ce citron pâle.
+pub const STICKER_CITRON: u32 = 0xcdeb9b;

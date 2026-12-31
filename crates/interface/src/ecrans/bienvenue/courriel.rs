@@ -302,7 +302,7 @@ impl Bienvenue {
                     cx.listener(|vue, _, window, cx| vue.recommencer(None, window, cx)),
                     cx,
                 ));
-        deux_colonnes(image!("bienvenue/hero.png"), None, true, formulaire, cx)
+        deux_colonnes(image!("bienvenue/hero.jpg", Jpeg), None, true, formulaire, cx)
     }
 }
 

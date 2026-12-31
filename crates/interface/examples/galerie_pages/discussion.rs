@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, base::Button};
+use gpui_kit::{AnyElement, base::Button, rgb};
 use interface::markdown::{Bloc, analyser};
 use protocole::IdUtilisateur;
 
@@ -15,16 +15,12 @@ fn blocs(source: &str) -> Rc<[Bloc]> {
     analyser(source, |id| (id == MOI).then(|| "Alexis".into())).into()
 }
 
-fn auteur(qui: &str, corps: CouleurCorps, c: Couleurs) -> Auteur {
+fn auteur(qui: &str, corps: Couleur, c: Couleurs) -> Auteur {
     Auteur {
         nom: qui.to_string().into(),
         couleur: c.pseudo(corps),
         image: Some(avatar(qui, false)),
     }
-}
-
-fn salon_recadre() -> ImageSource {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/galerie_pages/salon.png").into()
 }
 
 fn rail(cx: &App) -> RailServeurs {
@@ -157,7 +153,11 @@ fn membres(cx: &App) -> AnyElement {
         .child(
             div().mb(e(5.)).child(
                 CarteSalonVocal::new("canape", "Le Canapé", 5)
-                    .visuel(salon_recadre())
+                    .visuel(salon::vignette_piece(
+                        protocole::Decor::Salon,
+                        false,
+                        gpui_kit::size(jetons::PANNEAU_DROIT - e(8.), e(31.)),
+                    ))
                     .on_ouvrir(|_, _, _| {}),
             ),
         )
@@ -192,14 +192,14 @@ impl Galerie {
             .child(SeparateurDate::new("Aujourd'hui"))
             .child(LigneMessage::new(
                 "m1",
-                auteur("Zélie", CouleurCorps::Soleil, c),
+                auteur("Zélie", Couleur::Jaune, c),
                 "20:41",
                 blocs("qui est chaud pour une course ce soir ? j'ai enfin réparé mon volant"),
             ))
             .child(
                 LigneMessage::new(
                     "m2",
-                    auteur("Baptou", CouleurCorps::Menthe, c),
+                    auteur("Baptou", Couleur::Turquoise, c),
                     "20:43",
                     blocs("moi, mais je reste sur les enceintes, flemme du casque"),
                 )
@@ -208,7 +208,7 @@ impl Galerie {
             .child(
                 LigneMessage::new(
                     "m3",
-                    auteur("Nono", CouleurCorps::Ciel, c),
+                    auteur("Nono", Couleur::Ciel, c),
                     "20:58",
                     blocs("le dépassement de l'année, je m'en remets pas"),
                 )
@@ -224,7 +224,7 @@ impl Galerie {
             .child(
                 LigneMessage::new(
                     "m4",
-                    auteur("Kiwi", CouleurCorps::Bonbon, c),
+                    auteur("Kiwi", Couleur::Rose, c),
                     "21:02",
                     blocs("<@1> à toi de lancer, on t'attend"),
                 )
@@ -281,7 +281,7 @@ impl Galerie {
             .child(
                 LigneMessage::new(
                     "e1",
-                    auteur("Nono", CouleurCorps::Ciel, c),
+                    auteur("Nono", Couleur::Ciel, c),
                     "18:02",
                     blocs(
                         "**gras**, *italique*, ***les deux***, `code` et [un lien](https://exemple.fr) puis \
@@ -294,11 +294,11 @@ impl Galerie {
             .child(
                 LigneMessage::new(
                     "e2",
-                    auteur("Zélie", CouleurCorps::Soleil, c),
+                    auteur("Zélie", Couleur::Jaune, c),
                     "18:04",
                     blocs("oui, et [ce lien](javascript:alert(1)) reste du texte"),
                 )
-                .reponse("Nono", c.pseudo(CouleurCorps::Ciel), "gras, italique, code et un lien")
+                .reponse("Nono", c.pseudo(Couleur::Ciel), "gras, italique, code et un lien")
                 .piece(Piece::Image {
                     source: maquette("camp.png"),
                     nom: "campement.png".into(),
@@ -309,7 +309,7 @@ impl Galerie {
             .child(
                 LigneMessage::new(
                     "e3",
-                    auteur("Alexis", CouleurCorps::Corail, c),
+                    auteur("Alexis", Couleur::Orange, c),
                     "18:05",
                     blocs("ce message part"),
                 )
@@ -318,7 +318,7 @@ impl Galerie {
             .child(
                 LigneMessage::new(
                     "e4",
-                    auteur("Alexis", CouleurCorps::Corail, c),
+                    auteur("Alexis", Couleur::Orange, c),
                     "18:05",
                     blocs("celui-ci n'est pas parti"),
                 )

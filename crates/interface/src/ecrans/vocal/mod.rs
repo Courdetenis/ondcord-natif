@@ -1,32 +1,38 @@
 //! Salon vocal, vues Salon et Grille (maquettes 02, 09, 18, 19).
 
+mod connexion;
 mod exemple;
+mod gestes;
 mod grille;
 mod menu;
 mod partages;
+mod piece;
 
+pub use connexion::Connexion;
 pub(crate) use menu::{avec_menu, menu_personne, menu_son};
+pub use piece::ChoixPiece;
+pub(crate) use piece::decrire;
 
 use std::{
     collections::{HashMap, HashSet},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, SharedString, Window, base::slider::SliderState,
     div, prelude::*, px, relative,
 };
-use protocole::{Decor, GenreSalon, IdSalon, IdUtilisateur};
-use salon::{Personne, VueSalon};
+use protocole::{Decor, GenreSalon, IdSalon, IdUtilisateur, Presence};
+use salon::{Personne, Reglages, VueSalon};
 
 use crate::{
-    appel::{Mesure, Phase},
+    appel::{GesteRecu, Mesure, Phase},
     composants::*,
     dates,
     ecrans::{
         Scene,
-        discussion::{Discussion, LARGEUR_PANNEAU, panneau_de_salon},
-        soundboard::Soundboard,
+        discussion::{Depot, Discussion, LARGEUR_PANNEAU, panneau_de_salon},
+        soundboard::{Lance, Soundboard},
     },
     etat::{Etat, Superposition, icone_salon},
     images::VueVideo,
@@ -50,6 +56,9 @@ pub struct Vocal {
     volumes: HashMap<IdUtilisateur, Entity<SliderState>>,
     /// Les webcams de la vue Grille, abonnées tant qu'elles sont là.
     webcams: HashMap<IdUtilisateur, Entity<VueVideo>>,
+    /// Le menu des gestes est ouvert.
+    gestes: bool,
+    dernier_geste: Option<Instant>,
 }
 
 impl Vocal {
@@ -60,7 +69,7 @@ impl Vocal {
         cx: &mut Context<Self>,
     ) -> Self {
         let decor = decor(etat.read(cx), salon);
-        let nuit = !couleurs(cx).clair;
+        let nuit = nuit(cx);
         let vue = cx.new(|cx| VueSalon::new(decor, nuit, cx));
         let soundboard = cx.new(|cx| Soundboard::new(etat.clone(), window, cx));
         cx.observe(&etat, |vocal, _, cx| {
@@ -78,6 +87,24 @@ impl Vocal {
                     vue.niveau(id, niveau, cx);
                 }
             });
+        })
+        .detach();
+        // Un son part : tout le monde y réagit, en vague.
+        cx.subscribe(&soundboard, |vocal, _, ev: &Lance, cx| {
+            if let Some(geste) = ev.reaction {
+                vocal.vue.update(cx, |vue, cx| vue.geste(None, geste, cx));
+            }
+        })
+        .detach();
+        // Qui se met à écrire, ou s'arrête.
+        let depot = Depot::de(&etat, cx);
+        cx.observe(&depot, |vocal, _, cx| vocal.asseoir(cx)).detach();
+        cx.subscribe(&etat, |vocal, _, ev: &GesteRecu, cx| {
+            vocal.vue.update(cx, |vue, cx| vue.geste(Some(ev.par), ev.geste, cx));
+        })
+        .detach();
+        cx.observe_keystrokes(|vocal, ev, _, cx| {
+            vocal.clavier(&ev.keystroke, &ev.context_stack, cx);
         })
         .detach();
         let reel = etat.read(cx).client.is_some();
@@ -106,6 +133,8 @@ impl Vocal {
             partages: HashMap::new(),
             volumes: HashMap::new(),
             webcams: HashMap::new(),
+            gestes: false,
+            dernier_geste: None,
         };
         vocal.asseoir(cx);
         vocal
@@ -122,7 +151,8 @@ impl Vocal {
 
     /// Recopie les présents dans la vue Salon, qui ne redessine que ce qui change.
     fn asseoir(&mut self, cx: &mut Context<Self>) {
-        let etat = self.etat.read(cx);
+        let depot = Depot::de(&self.etat, cx);
+        let (etat, depot) = (self.etat.read(cx), depot.read(cx));
         let decor = decor(etat, self.salon);
         let mut presents: Vec<_> = etat.presents_dans(self.salon).copied().collect();
         // Moi au milieu, sur la première place ; les autres dans l'ordre d'arrivée.
@@ -130,17 +160,21 @@ impl Vocal {
         let personnes: Vec<_> = presents
             .iter()
             .filter_map(|p| {
+                let qui = etat.utilisateur(p.id)?;
                 Some(Personne {
                     id: p.id,
                     nom: etat.nom(p.id),
-                    bonhomme: etat.utilisateur(p.id)?.bonhomme,
+                    recette: qui.bonhomme,
                     micro_coupe: p.micro_coupe,
                     sourdine: p.sourdine,
                     enceinte: p.enceintes,
+                    absent: qui.presence == Presence::Absent,
+                    ecrit: depot.ecrit_quelque_part(p.id),
+                    partage: p.partage,
                 })
             })
             .collect();
-        let nuit = !couleurs(cx).clair;
+        let nuit = nuit(cx);
         self.vue.update(cx, |vue, cx| {
             vue.set_decor(decor, nuit, cx);
             vue.set_personnes(personnes, cx);
@@ -151,6 +185,11 @@ impl Vocal {
     }
 
     fn appel(&mut self, action: ActionAppel, cx: &mut Context<Self>) {
+        if action == ActionAppel::Gestes {
+            self.gestes = !self.gestes;
+            cx.notify();
+            return;
+        }
         self.etat.update(cx, |etat, cx| match action {
             ActionAppel::Micro => etat.couper_micro(cx),
             ActionAppel::Casque => etat.couper_casque(cx),
@@ -162,6 +201,7 @@ impl Vocal {
                 cx.notify();
             }
             ActionAppel::Raccrocher => etat.raccrocher(cx),
+            ActionAppel::Gestes => {}
         });
     }
 
@@ -348,8 +388,24 @@ impl Vocal {
                 menu_son(&son, sortie, position, window, cx);
             })
         });
-        // La grille a ses propres boutons ; la vue Salon montre le partage d'ici.
-        let direct = (!grille && carte.is_none()).then(|| self.carte_partages(cx)).flatten();
+
+        let gestes = (self.gestes && barre.is_some()).then(|| self.menu_gestes(cx));
+        // Le menu et la barre ensemble : un clic ailleurs ferme le menu.
+        let barre = barre.map(|barre| {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(e(3.))
+                .when(gestes.is_some(), |d| {
+                    d.on_mouse_down_out(cx.listener(|v, _, _, cx| {
+                        v.gestes = false;
+                        cx.notify();
+                    }))
+                })
+                .children(gestes)
+                .child(barre)
+        });
 
         div()
             .relative()
@@ -360,10 +416,6 @@ impl Vocal {
             .children(carte.map(|carte| centre().absolute().top_0().left_0().child(carte)))
             .children(inviter.map(|b| {
                 div().absolute().top(e(4.)).left_0().w_full().flex().justify_center().child(b)
-            }))
-            // Juste au-dessus de la barre d'appel : en haut, elle cacherait les noms.
-            .children(direct.map(|b| {
-                div().absolute().bottom(e(19.)).left_0().w_full().flex().justify_center().child(b)
             }))
             .children(barre.map(|b| {
                 div().absolute().bottom(e(4.)).left_0().w_full().flex().justify_center().child(b)
@@ -404,6 +456,11 @@ impl Vocal {
     }
 }
 
+/// La pièce suit le thème, sauf si je l'ai voulue toujours de nuit.
+fn nuit(cx: &gpui_kit::App) -> bool {
+    !preferences(cx).piece_suit_theme || !couleurs(cx).clair
+}
+
 /// Bloc qui occupe son parent et centre son contenu.
 fn centre() -> gpui_kit::Div {
     div().flex().items_center().justify_center().size_full()
@@ -420,16 +477,24 @@ impl Render for Vocal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = couleurs(cx);
         // Le passage clair ou sombre ne change pas l'état : sans effet si le décor est le même.
-        let nuit = !c.clair;
+        let nuit = nuit(cx);
         let decor = decor(self.etat.read(cx), self.salon);
+        let reglages = {
+            let choix = preferences(cx);
+            let (particules, objets) = (choix.particules, choix.objets_animes);
+            Reglages { particules, objets, reduites: cx.reduce_motion() }
+        };
         let anime = {
             let (etat, choix) = (self.etat.read(cx), preferences(cx));
             choix.decors_animes
                 && etat.fenetre_visible
                 && (etat.fenetre_active || !choix.decors_en_pause)
         };
+        let emet = self.etat.read(cx).appel.partage;
         self.vue.update(cx, |vue, cx| {
             vue.set_decor(decor, nuit, cx);
+            vue.regler(reglages, cx);
+            vue.alleger(emet, cx);
             vue.animer(anime, cx);
         });
         let etat = self.etat.read(cx);
@@ -480,10 +545,23 @@ pub fn scenes() -> Vec<Scene> {
     const TOUS: &[(f32, f32)] = &[(1035., 798.)];
     const GRILLE: &[(f32, f32)] = &[(1285., 62.)];
     const MENU: &[(f32, f32)] = &[(1285., 62.), (880., 200.)];
+    // Bouton main de la barre d'appel.
+    const MAIN: &[(f32, f32)] = &[(922., 562.)];
+    // La carte de la station dans le choix de la pièce.
+    const STATION: &[(f32, f32)] = &[(402., 545.)];
+    // La grille, puis « Regarder » sur la tuile du partage de Nono.
+    const REGARDER: &[(f32, f32)] = &[(1285., 62.), (513., 305.)];
     const DISCUSSION: &[(f32, f32)] = &[(1361., 62.)];
     vec![
         scene("02-vocal", false, exemple::canape, &[]),
         scene("19-salon-clair", true, exemple::canape, &[]),
+        scene("50-vocal-toit", false, exemple::toit, &[]),
+        scene("51-vocal-station", false, exemple::station, &[]),
+        scene("52-vocal-lagon", false, exemple::lagon, &[]),
+        scene("53-choix-piece", false, exemple::choix, STATION),
+        scene("53-choix-piece-clair", true, exemple::choix, STATION),
+        scene("55-gestes", false, exemple::canape, MAIN),
+        scene("55-gestes-clair", true, exemple::canape, MAIN),
         scene("18-feu-nuit", false, exemple::campement, &[]),
         scene("09-feu-clair", true, exemple::campement, &[]),
         scene("vocal-grille", false, exemple::canape, GRILLE),
@@ -496,10 +574,16 @@ pub fn scenes() -> Vec<Scene> {
         scene("vocal-perdue", false, exemple::perdue, &[]),
         scene("vocal-discussion", false, exemple::canape, DISCUSSION),
         scene("vocal-sourd", false, exemple::sourd, &[]),
+        scene("31-vue-grille", false, exemple::un_partage, REGARDER),
+        scene("31-vue-grille-clair", true, exemple::un_partage, REGARDER),
         scene("31-partages", false, exemple::partages, TOUS),
         scene("31-partages-clair", true, exemple::partages, TOUS),
-        scene("29-menu-micro", false, exemple::canape, &[(-753., 562.)]),
-        scene("29-menu-casque", false, exemple::canape, &[(-801., 562.)]),
+        scene("32-qualite-connexion", false, exemple::connexion, &[]),
+        scene("32-qualite-connexion-clair", true, exemple::connexion, &[]),
+        scene("29-menu-micro", false, exemple::canape, &[(-214., 872.)]),
+        scene("29-menu-casque", false, exemple::canape, &[(-254., 872.)]),
+        // Clic droit sur Baptou dans la colonne : le bonhomme de la 3D ne se vise pas.
+        scene("30-clic-droit-en-vocal", false, exemple::canape, &[(-178., 508.)]),
         scene("30-menu-personne-clair", true, exemple::canape, CLAIR),
         scene("appel-entrant", false, exemple::appel_entrant, &[]),
         scene("appel-sonne", false, exemple::appel_sonne, &[]),

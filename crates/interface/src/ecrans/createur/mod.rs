@@ -1,25 +1,24 @@
-//! Créateur de bonhomme (maquettes 12 à 14).
+//! Créateur de bonhomme (maquettes 12 à 14, 49, 54 et 57).
 
-pub(crate) mod calques;
+mod apercu;
+mod cartes;
 mod choix;
-mod exemple;
-
-use std::hash::{BuildHasher as _, RandomState};
+mod options;
 
 use gpui_kit::{
-    Context, ElementId, Entity, FontWeight, ImageSource, ObjectFit, Pixels, Window, base::Button,
-    div, img, prelude::*, px, relative,
+    ClickEvent, Context, ElementId, Entity, FontWeight, Window, base::Button, div, prelude::*, px,
 };
-use protocole::{Accessoire, Bonhomme, CouleurAccessoire, CouleurCorps, CouleurJoues, Regard};
+use protocole::{Chapeau, Couleur, Effet, Famille, Nez, Oreilles, Recette, Tenue, Yeux};
 
+pub use apercu::Apercu;
 pub use choix::Choix;
 
 use crate::{
-    composants::{Typo as _, cerne, icone},
+    composants::{Typo as _, icone},
     ecrans::{Scene, bienvenue::etapes},
     etat::{Ecran, Etape, Etat},
     jetons::{self, e},
-    theme::couleurs,
+    theme::{couleurs, tranche},
 };
 
 /// Largeur sur hauteur du grand aperçu.
@@ -28,78 +27,25 @@ const FORMAT: f32 = 864. / 1080.;
 pub struct Createur {
     etat: Entity<Etat>,
     choix: Entity<Choix>,
+    apercu: Entity<Apercu>,
 }
 
 impl Createur {
     pub fn new(etat: Entity<Etat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&etat, |_, _, cx| cx.notify()).detach();
         let choix = cx.new(|cx| Choix::new(etat.clone(), window, cx));
-        Self { etat, choix }
+        choix.update(cx, |choix, _| choix.defile = true);
+        let apercu = cx.new(|cx| Apercu::new(etat.clone(), choix.clone(), cx));
+        Self { etat, choix, apercu }
     }
 
-    fn scene(&self, largeur: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn pied(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = couleurs(cx);
-        let b = choix::bonhomme(self.etat.read(cx));
-        let etat = self.etat.clone();
-        let halo = c.halo(c.b0, c.accent);
-        div()
-            .relative()
-            .flex_none()
-            .w(largeur)
-            .h_full()
-            .map(|d| match calques::debout(&b, false, cx) {
-                Some(image) => d.child(
-                    img(ImageSource::Render(image))
-                        .size_full()
-                        .object_fit(ObjectFit::Fill)
-                        .rounded_tr(e(6.)),
-                ),
-                None => d.child(
-                    div()
-                        .absolute()
-                        .top(relative(0.5))
-                        .w_full()
-                        .text_center()
-                        .text_color(c.sur_bulle)
-                        .child("Impossible de dessiner ton bonhomme. Relance OndCord."),
-                ),
-            })
-            .child(
-                div().absolute().left_0().right_0().bottom(e(7.)).flex().justify_center().child(
-                    Button::new("hasard")
-                        .accessibility_label("Au hasard")
-                        .flex()
-                        .items_center()
-                        .gap(e(2.))
-                        .h(px(42.))
-                        .px(e(4.))
-                        .rounded(jetons::RAYON_CONTROLE)
-                        .bg(c.bulle)
-                        .text_color(c.sur_bulle)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .relative()
-                        .child(cerne(jetons::RAYON_CONTROLE, px(0.), px(1.), c.blanc.opacity(0.15)))
-                        .cursor_pointer()
-                        .hover(|s| s.opacity(0.92))
-                        .focus_visible(|s| s.shadow(halo))
-                        .child(icone("shuffle", c.sur_bulle))
-                        .child("Au hasard")
-                        .on_click(move |_, _, cx| {
-                            let de = RandomState::new().hash_one(0);
-                            choix::modifier(&etat, cx, |b| *b = au_hasard(*b, de));
-                        }),
-                ),
-            )
-    }
-
-    fn pied(&self, etape: Etape, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let c = couleurs(cx);
-        let halo = c.halo(c.b0, c.accent);
-        let (avant, apres) = voisines(etape);
+        let halo = c.halo(c.b0, c.texte);
         let reel = self.etat.read(cx).client.is_some();
         let aller = |vers: Etape| {
             let etat = self.etat.clone();
-            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+            move |_: &ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
                 etat.update(cx, |etat, cx| etat.aller(Ecran::Bienvenue(vers), cx));
             }
         };
@@ -122,81 +68,54 @@ impl Createur {
             .flex_none()
             .items_center()
             .justify_between()
-            .mt_auto()
-            .pt(e(4.))
+            .pt(e(3.))
             // Le compte existe déjà : on ne revient pas à sa création.
-            .child(div().when(!(reel && avant == Etape::Compte), |d| {
+            .child(div().when(!reel, |d| {
                 d.child(
                     bouton("retour", "Retour")
                         .child(icone("arrow-left", c.texte))
                         .child("Retour")
-                        .on_click(aller(avant)),
+                        .on_click(aller(Etape::Compte)),
                 )
             }))
             .child(
                 bouton("continuer", "Continuer")
                     .px(e(7.))
                     .bg(c.accent)
+                    .shadow(vec![tranche(c.accent, px(-3.))])
                     .text_color(c.sur_accent)
+                    .font_weight(FontWeight::BOLD)
                     .taille(jetons::TITRE_16)
                     .child("Continuer")
-                    .on_click(aller(apres)),
+                    .on_click(aller(Etape::Micro)),
             )
-    }
-}
-
-/// Écrans de Retour et de Continuer.
-fn voisines(etape: Etape) -> (Etape, Etape) {
-    match etape {
-        Etape::Visage => (Etape::Couleur, Etape::Accessoires),
-        Etape::Accessoires => (Etape::Visage, Etape::Micro),
-        _ => (Etape::Compte, Etape::Visage),
-    }
-}
-
-/// Tire un bonhomme de la graine `de`. La bouche reste comme la personne l'a réglée.
-fn au_hasard(actuel: Bonhomme, mut de: u64) -> Bonhomme {
-    let mut tirer = |n: usize| {
-        let i = (de % n as u64) as usize;
-        de /= n as u64;
-        i
-    };
-    Bonhomme {
-        corps: CouleurCorps::TOUS[tirer(CouleurCorps::TOUS.len())],
-        joues: CouleurJoues::TOUS[tirer(CouleurJoues::TOUS.len())],
-        regard: Regard::TOUS[tirer(Regard::TOUS.len())],
-        accessoire: Accessoire::TOUS.get(tirer(Accessoire::TOUS.len() + 1)).copied(),
-        couleur_accessoire: CouleurAccessoire::TOUS
-            .get(tirer(CouleurAccessoire::TOUS.len() + 1))
-            .copied(),
-        ..actuel
     }
 }
 
 impl Render for Createur {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = couleurs(cx);
-        let etape = match self.etat.read(cx).ecran {
-            Ecran::Bienvenue(etape) => etape,
-            _ => Etape::Couleur,
-        };
         let fenetre = window.viewport_size();
         let hauteur = fenetre.height - jetons::BARRE_TITRE;
-        // Le décor garde son format, sans prendre plus de 48 % de la largeur.
+        // L'aperçu garde son format, sans prendre plus de 48 % de la largeur.
         let art = (hauteur * FORMAT).min(fenetre.width * 0.48);
         let libre = fenetre.width - art;
         let gauche = e(if libre < px(720.) { 8. } else { 16. });
         let droite = e(if libre < px(720.) { 8. } else { 18. });
         let largeur = (libre - gauche - droite).min(choix::LARGEUR);
-        self.choix.update(cx, |choix, _| (choix.onglet, choix.largeur) = (etape, largeur));
-        let scene = self.scene(art, cx);
-        let pied = self.pied(etape, cx);
-        div().flex().size_full().child(scene).child(
-            div().id("createur-formulaire").flex_1().min_w_0().h_full().overflow_y_scroll().child(
+        self.choix.update(cx, |choix, _| choix.largeur = largeur);
+        let pied = self.pied(cx);
+        div()
+            .flex()
+            .size_full()
+            .child(div().flex_none().w(art).h_full().child(self.apercu.clone()))
+            .child(
                 div()
                     .flex()
                     .flex_col()
-                    .min_h(hauteur)
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
                     .pt(e(8.))
                     .pb(e(10.))
                     .pl(gauche)
@@ -204,92 +123,156 @@ impl Render for Createur {
                     .child(etapes(0))
                     .child(
                         div()
-                            .mt(e(10.))
-                            .titre(jetons::TITRE_36)
+                            .mt(e(7.))
+                            .mb(e(4.))
+                            .titre_etroit(jetons::TITRE_44)
                             .text_color(c.texte)
                             .child("Fabrique ton bonhomme"),
                     )
-                    .child(
-                        div()
-                            .mt(e(1.5))
-                            .mb(e(5.))
-                            .text_color(c.secondaire)
-                            .child("C'est lui qui s'assoit dans les salons vocaux."),
-                    )
-                    .child(self.choix.clone())
+                    .child(div().flex_1().min_h_0().child(self.choix.clone()))
                     .child(pied),
-            ),
-        )
+            )
     }
 }
 
-fn montrer(etat: &mut Etat, etape: Etape, accessoire: Option<Accessoire>, cx: &mut Context<Etat>) {
+/// Le bonhomme d'exemple des maquettes 12 à 14 : celui d'Alexis (`reference/gens.js`).
+fn alexis() -> Recette {
+    Recette {
+        c1: Couleur::Orange,
+        c2: Couleur::Creme,
+        c3: Couleur::Bleu,
+        oreilles: Oreilles::Pointues,
+        motif: protocole::Motif::Clair,
+        yeux: Yeux::Iris,
+        nez: Nez::Truffe,
+        chapeau: Chapeau::Casquette,
+        ..Recette::de(Famille::Poils)
+    }
+}
+
+fn montrer(etat: &mut Etat, recette: Recette, cx: &mut Context<Etat>) {
     let moi = etat.moi;
     if let Some(u) = etat.utilisateurs.iter_mut().find(|u| u.id == moi) {
-        u.bonhomme = Bonhomme { accessoire, ..Bonhomme::default() };
+        u.bonhomme = recette;
     }
-    etat.aller(Ecran::Bienvenue(etape), cx);
+    etat.aller(Ecran::Bienvenue(Etape::Couleur), cx);
 }
 
+/// Les onglets en haut du formulaire, à 1440 × 900.
+const COULEURS: &[(f32, f32)] = &[(868., 226.)];
+const YEUX: &[(f32, f32)] = &[(1023., 226.)];
+const CHAPEAU: &[(f32, f32)] = &[(1178., 226.)];
+const TENUE: &[(f32, f32)] = &[(1255., 226.)];
+const EFFETS: &[(f32, f32)] = &[(1333., 226.)];
+
 pub fn scenes() -> Vec<Scene> {
-    vec![
-        Scene {
-            nom: "12-couleur",
-            clair: false,
-            preparer: |etat, cx| montrer(etat, Etape::Couleur, None, cx),
-            clics: &[],
-        },
-        Scene {
-            nom: "12-couleur-clair",
+    macro_rules! scene {
+        ($nom:literal, $clair:literal, $recette:expr, $clics:expr) => {
+            Scene {
+                nom: $nom,
+                clair: $clair,
+                preparer: |etat, cx| montrer(etat, $recette, cx),
+                clics: $clics,
+            }
+        };
+    }
+    let mut scenes = vec![
+        scene!("12-famille", false, alexis(), &[]),
+        scene!(
+            "13-visage",
+            false,
+            Recette { yeux: Yeux::Etoiles, chapeau: Chapeau::Rien, ..alexis() },
+            YEUX
+        ),
+        scene!("14-chapeau", false, Recette { chapeau: Chapeau::Couronne, ..alexis() }, CHAPEAU),
+        scene!(
+            "49-couleurs",
+            false,
+            Recette {
+                c1: Couleur::Violet,
+                c2: Couleur::Ciel,
+                c3: Couleur::Jaune,
+                chapeau: Chapeau::Rien,
+                ..alexis()
+            },
+            COULEURS
+        ),
+        scene!(
+            "54-effets",
+            false,
+            Recette { effet: Effet::Braises, c3: Couleur::Rouge, ..Recette::de(Famille::Farceur) },
+            EFFETS
+        ),
+        scene!(
+            "57-tenue",
+            false,
+            Recette { tenue: Tenue::Echarpe, c3: Couleur::Rouge, ..Recette::de(Famille::Laine) },
+            TENUE
+        ),
+    ];
+    // Les mêmes en clair.
+    let clairs: Vec<_> = scenes
+        .iter()
+        .map(|s| Scene {
+            nom: match s.nom {
+                "12-famille" => "12-famille-clair",
+                "13-visage" => "13-visage-clair",
+                "14-chapeau" => "14-chapeau-clair",
+                "49-couleurs" => "49-couleurs-clair",
+                "54-effets" => "54-effets-clair",
+                _ => "57-tenue-clair",
+            },
             clair: true,
-            preparer: |etat, cx| montrer(etat, Etape::Couleur, None, cx),
-            clics: &[],
-        },
-        Scene {
-            nom: "12-couleur-choisie",
-            clair: false,
-            preparer: |etat, cx| montrer(etat, Etape::Couleur, None, cx),
-            // Carte Ciel, puis pastille des joues Mauve.
-            clics: &[(1140., 370.), (1001., 701.)],
-        },
-        Scene {
-            nom: "13-visage",
-            clair: false,
-            preparer: |etat, cx| montrer(etat, Etape::Visage, None, cx),
-            clics: &[],
-        },
-        Scene {
-            nom: "13-visage-clair",
-            clair: true,
-            preparer: |etat, cx| montrer(etat, Etape::Visage, None, cx),
-            clics: &[],
-        },
-        Scene {
-            nom: "14-accessoires",
-            clair: false,
-            preparer: |etat, cx| montrer(etat, Etape::Accessoires, Some(Accessoire::Casquette), cx),
-            clics: &[],
-        },
-        Scene {
-            nom: "14-accessoires-clair",
-            clair: true,
-            preparer: |etat, cx| montrer(etat, Etape::Accessoires, Some(Accessoire::Antennes), cx),
-            clics: &[],
-        },
-    ]
+            preparer: s.preparer,
+            clics: s.clics,
+        })
+        .collect();
+    scenes.extend(clairs);
+    scenes
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use gpui_kit::{AppContext as _, Modifiers, base::Root, point, px, size};
 
-    #[test]
-    fn au_hasard_atteint_tous_les_choix_sans_toucher_la_bouche() {
-        let muet = Bonhomme { bouche_animee: false, ..Bonhomme::default() };
-        let tires: Vec<Bonhomme> = (0..20_000).map(|de| au_hasard(muet, de)).collect();
-        assert!(tires.iter().all(|b| !b.bouche_animee));
-        assert!(tires.iter().any(|b| b.accessoire.is_none()));
-        assert!(tires.iter().any(|b| b.accessoire == Some(Accessoire::Bonnet)));
-        assert!(tires.iter().any(|b| b.couleur_accessoire == Some(CouleurAccessoire::Blanc)));
+    // Pas de `super::*` : `gpui_kit::test` masquerait `#[test]`.
+    use super::{Createur, alexis, choix, jetons, montrer};
+    use crate::application::Application;
+
+    #[gpui_kit::test]
+    fn ouvrir_et_changer_d_onglet_ne_touche_pas_au_bonhomme(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| crate::initialiser(cx).unwrap());
+        let mut vues = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let etat = cx.new(Application::exemple).read(cx).etat.clone();
+            etat.update(cx, |etat, cx| montrer(etat, alexis(), cx));
+            let createur = cx.new(|cx| Createur::new(etat.clone(), window, cx));
+            vues = Some((etat, createur.clone()));
+            Root::new(createur, window, cx)
+        });
+        let (etat, createur) = vues.unwrap();
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        cx.run_until_parked();
+        let mut ouverts = std::collections::BTreeSet::new();
+        for i in 0..8 {
+            let onglet = point(px(790. + 77.5 * i as f32), px(226.) - jetons::BARRE_TITRE);
+            cx.simulate_click(onglet, Modifiers::none());
+            cx.run_until_parked();
+            ouverts.insert(createur.read_with(cx, |c, cx| c.choix.read(cx).onglet));
+            assert_eq!(etat.read_with(cx, |e, _| choix::bonhomme(e)), alexis());
+        }
+        assert_eq!(ouverts.len(), 8, "chaque onglet a été ouvert");
+
+        let apercu = createur.read_with(cx, |c, _| c.apercu.clone());
+        let reagi = |cx: &mut gpui_kit::VisualTestContext| {
+            apercu.read_with(cx, |a, _| a.reaction.is_some())
+        };
+        etat.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(!reagi(cx), "rien n'a été choisi");
+        let choix = createur.read_with(cx, |c, _| c.choix.clone());
+        choix.update(cx, |choix, cx| choix.changer(cx, |r| r.chapeau = protocole::Chapeau::Rien));
+        cx.run_until_parked();
+        assert!(reagi(cx), "le bonhomme réagit au choix");
     }
 }

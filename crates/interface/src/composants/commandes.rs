@@ -6,7 +6,7 @@ use super::Changement;
 use crate::composants::mouvement;
 
 use gpui_kit::{
-    AnyElement, App, Axis, Div, ElementId, Entity, FontWeight, SharedString, Window,
+    AnyElement, App, Axis, Div, ElementId, Entity, FontWeight, Hsla, SharedString, Window,
     base::{
         Checkbox, Radio, RadioGroup, Slider, SliderIndicator, SliderThumb, SliderTrack, Switch,
         slider::SliderState,
@@ -63,7 +63,7 @@ impl RenderOnce for Interrupteur {
             .rounded(e(3.))
             .bg(c.b4)
             .when(!self.desactive, |s| s.cursor_pointer())
-            .when(self.desactive, |s| s.opacity(0.45))
+            .when(self.desactive, |s| s.opacity(0.4))
             .focus_visible(|s| s.shadow(halo))
             .child(mouvement::ressort(
                 "fond",
@@ -116,8 +116,8 @@ impl RenderOnce for Case {
             .flex_none()
             .items_center()
             .justify_center()
-            .size(e(5.5))
-            .rounded(e(1.5))
+            .size(e(4.5))
+            .rounded(px(5.))
             .map(|d| {
                 if self.cochee {
                     d.bg(c.accent).child(icone("check", c.sur_accent).size(e(3.5)))
@@ -224,7 +224,7 @@ impl RenderOnce for Segmente {
             })
             .children(self.choix.into_iter().enumerate().map(|(i, texte)| {
                 let choisi = i == self.choisi;
-                let halo = c.halo(c.b0, c.accent);
+                let halo = c.halo(c.b0, c.texte);
                 let f = self.changement.clone();
                 let nombre = self.pastille.filter(|(rang, _)| *rang == i).map(|(_, n)| n);
                 Radio::new((ElementId::from(id.clone()), i.to_string()))
@@ -241,17 +241,30 @@ impl RenderOnce for Segmente {
                     })
                     .whitespace_nowrap()
                     .cursor_pointer()
+                    .relative()
                     .map(|r| {
                         if choisi {
-                            r.bg(if c.clair { c.blanc } else { c.b4 })
-                                .text_color(c.texte)
-                                .font_weight(FontWeight::SEMIBOLD)
+                            r.text_color(c.texte).font_weight(FontWeight::SEMIBOLD)
                         } else {
                             r.text_color(c.secondaire).font_weight(FontWeight::MEDIUM)
                         }
                     })
                     .focus_visible(|s| s.shadow(halo))
-                    .child(texte)
+                    .child(mouvement::ressort(
+                        "choisi",
+                        choisi,
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(if self.onglets {
+                                jetons::RAYON_LIGNE
+                            } else {
+                                jetons::RAYON_PETIT
+                            })
+                            .bg(if c.clair { c.blanc } else { c.b4 }),
+                        |d, v| d.opacity(v.clamp(0., 1.)),
+                    ))
+                    .child(div().relative().child(texte))
                     .children(nombre.map(|n| pastille(n, c)))
                     .when_some(f, |r, f| r.on_change(move |_, _, w, cx| f(i, w, cx)))
             }))
@@ -264,11 +277,18 @@ impl RenderOnce for Segmente {
 pub struct Curseur {
     etat: Entity<SliderState>,
     nom: SharedString,
+    piste: Option<Hsla>,
 }
 
 impl Curseur {
     pub fn new(etat: &Entity<SliderState>, nom: impl Into<SharedString>) -> Self {
-        Self { etat: etat.clone(), nom: nom.into() }
+        Self { etat: etat.clone(), nom: nom.into(), piste: None }
+    }
+
+    /// Sur un fond de même teinte que la piste (le rose du mode clair).
+    pub fn piste(mut self, couleur: Hsla) -> Self {
+        self.piste = Some(couleur);
+        self
     }
 }
 
@@ -296,14 +316,14 @@ impl RenderOnce for Curseur {
                         .w_full()
                         .h(e(1.))
                         .rounded(e(0.5))
-                        .bg(c.b4)
+                        .bg(self.piste.unwrap_or(c.b4))
                         .child(div().h_full().w(relative(part)).rounded(e(0.5)).bg(c.accent))
                         .child(
                             SliderThumb::new(&self.etat)
                                 .absolute()
-                                .top(-e(1.75))
+                                .top(-e(1.5))
                                 .left(relative(part))
-                                .ml(-e(2.25))
+                                .ml(-e(2.))
                                 .size(e(4.))
                                 .rounded_full()
                                 .bg(c.blanc)

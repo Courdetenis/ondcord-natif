@@ -6,7 +6,7 @@ use audio::{Appel, Signal};
 use futures::StreamExt as _;
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
 use media_api::{Canal, NiveauxMicro, Peripherique, Peripheriques};
-use protocole::{EtatVocal, IdSalon, IdSon, IdUtilisateur, MessageClient};
+use protocole::{EtatVocal, Geste, IdSalon, IdSon, IdUtilisateur, MessageClient};
 
 use crate::{
     dates,
@@ -77,6 +77,24 @@ pub(crate) struct SonJoue {
 }
 
 impl EventEmitter<SonJoue> for Etat {}
+
+/// Rire, cœur ou GG, selon l'émoji (nom de fichier ou caractère).
+fn geste_de_reaction(symbole: &str) -> Geste {
+    match symbole.trim_end_matches('\u{fe0f}') {
+        "joy" | "rofl" | "grin" | "clown" | "zany" | "skull" | "😂" | "🤣" | "😁" | "😄" | "😆"
+        | "🤡" | "🤪" | "💀" => Geste::Rire,
+        "heart" | "hearteyes" | "❤" | "😍" | "🥰" | "💖" | "💕" | "🩷" => Geste::Coeur,
+        _ => Geste::Gg,
+    }
+}
+
+/// Un geste à jouer dans mon salon : celui de quelqu'un d'autre, ou la joie d'un auteur.
+pub(crate) struct GesteRecu {
+    pub par: IdUtilisateur,
+    pub geste: Geste,
+}
+
+impl EventEmitter<GesteRecu> for Etat {}
 
 /// Cherche les micros et les sorties hors du fil d'affichage.
 pub(crate) fn lister<V: 'static>(
@@ -438,6 +456,32 @@ impl Etat {
         for son in self.sons_de(salon.serveur) {
             // Un échec se verra en le jouant.
             drop(client.fichier(&son.fichier));
+        }
+    }
+
+    /// Le mien est déjà joué : le serveur le renvoie aussi à son auteur.
+    pub(crate) fn geste_recu(
+        &mut self,
+        salon: IdSalon,
+        par: IdUtilisateur,
+        geste: Geste,
+        cx: &mut Context<Self>,
+    ) {
+        if self.vocal == Some(salon) && par != self.moi {
+            cx.emit(GesteRecu { par, geste });
+        }
+    }
+
+    /// On vient de réagir à un message : son auteur le vit, s'il est dans mon salon vocal.
+    pub(crate) fn auteur_reagit(
+        &mut self,
+        auteur: IdUtilisateur,
+        symbole: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let ici = |s| self.presents_dans(s).any(|p| p.id == auteur);
+        if self.vocal.is_some_and(ici) {
+            cx.emit(GesteRecu { par: auteur, geste: geste_de_reaction(symbole) });
         }
     }
 

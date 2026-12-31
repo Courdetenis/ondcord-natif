@@ -6,6 +6,7 @@
 |---|---|---|
 | Interface | GPUI 0.3.0 et GPUI Kit 1.1.0 | versions vérifiées le 25/12/2026, à épingler |
 | Voix et vidéo | LiveKit, SDK Rust `livekit` 0.15.0 | ne pas réécrire WebRTC |
+| Bonshommes et pièces | `wgpu`, rendu hors écran, crate `scene3d` | portage de `reference/`, voir `09-animation.md` |
 | Exécution asynchrone | Tokio | GPUI a son propre exécuteur : un pont unique entre les deux |
 | Serveur | Axum, SQLx, SQLite en mode WAL | PostgreSQL inutile pour 10 personnes |
 | Serveur média | `livekit/livekit-server` v1.14.1 | image Docker épinglée |
@@ -30,7 +31,8 @@ crates/
   capture-macos/     idem pour macOS 14 et suivants
   video/             encodage, publication LiveKit, réception, mesures
   rendu-video/       affichage des images vidéo dans GPUI
-  salon/             bonshommes, décors, vue Salon, créateur
+  scene3d/           moteur des bonshommes : formes, matières, pièces, particules, animation. Aucune dépendance à GPUI
+  salon/             scène 3D dans GPUI : vue Salon, portraits, petits avatars
   interface/         écrans, composants, thèmes, navigation
   client-reseau/     API HTTP, WebSocket, cache local, reprise
   ondcord/           binaire du client, assemblage, configuration, mise à jour
@@ -52,7 +54,7 @@ Un agent ne modifie que ses dossiers. C'est ce qui rend le travail en parallèle
 | video | `crates/video` |
 | rendu-video | `crates/rendu-video` |
 | interface | `crates/interface` |
-| bonhommes | `crates/salon`, `assets/bonhommes`, `assets/decors`, `blender/` |
+| bonhommes | `crates/scene3d`, `crates/salon` |
 | client-reseau | `crates/client-reseau` |
 | serveur | `crates/serveur`, `deploiement/` |
 | qa-perf | `tests/`, `bancs/`, rapports |
@@ -70,6 +72,7 @@ L'agent `interface` peut se dédoubler : un par groupe d'écrans, chacun dans un
 - `CaptureSonSysteme` : modes « tout sauf OndCord » et « cette application seulement »
 - `Encodeur` : configurer, encoder, demander une image clé, changer le débit
 - `SurfaceVideo` : afficher une piste distante dans une zone de l'interface
+- `Scene` : entrer, sortir, changer une recette, un état, un volume de voix, une pièce, jouer un geste, avancer, dessiner, donner la position des noms
 - `MoteurAudio` : périphériques, profil casque ou enceintes, bruit, niveaux, volumes
 - `RaccourcisGlobaux` : enregistrer, appui et relâchement
 - `Notifications`
@@ -80,7 +83,8 @@ L'agent `interface` peut se dédoubler : un par groupe d'écrans, chacun dans un
 - Chaque événement a un numéro croissant. À la reconnexion, le client annonce le dernier reçu et le serveur renvoie la suite.
 - Rejoindre un vocal : le client demande, le serveur vérifie les droits et rend un jeton LiveKit de courte durée.
 - Présence en vocal : webhooks LiveKit vers le serveur, puis diffusion.
-- Soundboard : le serveur diffuse « tel son, joué par untel ». Chaque client le joue depuis son cache.
+- Soundboard : le serveur diffuse « tel son, joué par untel ». Chaque client le joue depuis son cache et lance la réaction associée.
+- Vie : le serveur diffuse les gestes, les états (muet, sourd, absent, écrit, partage), les recettes et la pièce du vocal. Un geste par seconde et par personne. Tout le reste se calcule sur chaque client : le mouvement de la bouche et des mains vient du volume audio reçu, jamais du réseau.
 
 ## Objectifs de performances
 
@@ -89,10 +93,13 @@ Ce sont des objectifs à mesurer, pas des résultats. Machine de référence : R
 | Situation | RAM | CPU |
 |---|---|---|
 | Au repos, fenêtre visible | 150 Mo | moins de 0,5 % |
-| Vocal à 5, vue Salon | 220 Mo | moins de 2 % |
+| Vocal à 5, vue Salon animée | 350 Mo | moins de 3 % |
+| Vocal à 10, vue Salon animée | 400 Mo | moins de 4 % |
 | Vocal à 5, en arrière-plan | 200 Mo | moins de 1,5 % |
 | Partage 1080p60 émis | 350 Mo | moins de 5 % |
 | Partage 1080p60 regardé | 350 Mo | moins de 8 % |
+
+Carte graphique, vue Salon à 5 en 1440 × 900 : 60 images par seconde pour moins de 15 % de la RTX 3060 Ti. Sur une carte intégrée récente : 30 images par seconde.
 
 Pourcentages de la machine entière. Démarrage en moins d'une seconde jusqu'à l'interface. Perte d'images par seconde dans un jeu pendant un partage : moins de 5 %.
 

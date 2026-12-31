@@ -1,21 +1,19 @@
 //! Vue Grille : une tuile par personne, plus une par partage d'écran (maquette 31).
 
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Hsla, MouseButton, MouseDownEvent, ObjectFit, Window,
-    base::Button, div, img, prelude::*, px, rgb,
+    AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Window, base::Button,
+    div, prelude::*, px,
 };
 
-use protocole::CouleurCorps;
 use video::GenreVideo;
 
 use super::{Vocal, centre, menu_personne};
 use crate::{
     composants::*,
-    ecrans::createur::calques,
-    etat::{Ecran, Present},
+    etat::Present,
     images::regarder,
     jetons::{self, e},
-    theme::{couleurs, filet_interieur},
+    theme::{contour, couleurs, filet_interieur},
 };
 
 /// Colonnes pour ce nombre de tuiles.
@@ -28,15 +26,15 @@ pub(super) fn colonnes(tuiles: usize) -> usize {
     }
 }
 
-/// Fond vif de la maquette 31, qui tranche avec le corps.
-fn fond_tuile(corps: CouleurCorps) -> Hsla {
-    Hsla::from(rgb(match corps {
-        CouleurCorps::Soleil => 0xFFB48A,
-        CouleurCorps::Corail | CouleurCorps::Creme => 0x8FD3FF,
-        CouleurCorps::Ciel | CouleurCorps::Lavande => 0xFFDD7E,
-        CouleurCorps::Menthe | CouleurCorps::Pomme => 0xC9B0FF,
-        CouleurCorps::Bonbon => 0xA5EBCB,
-    }))
+/// Côté du bonhomme dans la bande sous un partage, et dans la grille seule. La tuile ne dépasse
+/// jamais ce côté : le fond de sa famille la couvre toujours, et l'image qui parle reste petite.
+fn cote(bande: bool, tuiles: usize) -> Pixels {
+    match bande {
+        true => e(54.5),
+        // Quatre colonnes : des tuiles plus étroites, la tête doit y tenir.
+        false if colonnes(tuiles) > 3 => e(68.),
+        false => e(90.),
+    }
 }
 
 impl Vocal {
@@ -58,31 +56,35 @@ impl Vocal {
                 tuiles.push(self.tuile_partage(p, cx).into_any_element());
             }
         }
+        let bande = !affiches.is_empty();
+        let cote = cote(bande, tuiles.len() + presents.len());
         for p in &presents {
-            tuiles.push(self.tuile(p, window, cx).into_any_element());
+            tuiles.push(self.tuile(p, bande, cote, window, cx).into_any_element());
         }
-        if !affiches.is_empty() {
+        if bande {
             return div()
                 .flex()
                 .flex_col()
                 .gap(e(2.))
                 .size_full()
-                .px(e(4.))
-                .pb(e(20.))
+                .px(e(4.5))
+                .pt(e(1.))
+                .pb(e(21.5))
                 .child(self.ecrans_partages(&affiches, cx))
                 .child(
                     div()
                         .id("bande")
                         .flex()
                         .flex_none()
-                        .gap(e(2.))
-                        .h(super::partages::hauteur_bande())
+                        .justify_center()
+                        .gap(e(4.))
+                        // La place de l'anneau de qui parle, que le défilement rognerait.
+                        .p(e(1.5))
+                        .h(super::partages::hauteur_bande() + e(3.))
                         .overflow_x_scroll()
-                        .children(
-                            tuiles
-                                .into_iter()
-                                .map(|t| div().flex().flex_1().min_w(e(36.)).h_full().child(t)),
-                        ),
+                        .children(tuiles.into_iter().map(|t| {
+                            div().flex().flex_1().min_w(e(36.)).max_w(cote).h_full().child(t)
+                        })),
                 )
                 .into_any_element();
         }
@@ -92,17 +94,31 @@ impl Vocal {
         while reste.peek().is_some() {
             let mut rangee: Vec<AnyElement> = reste.by_ref().take(colonnes).collect();
             // La dernière rangée garde la même largeur de tuile.
-            rangee.resize_with(colonnes, || div().flex_1().into_any_element());
-            rangees.push(div().flex().flex_1().gap(e(2.)).min_h(e(32.)).children(rangee));
+            rangee.resize_with(colonnes, || div().into_any_element());
+            let rangee = rangee
+                .into_iter()
+                .map(|t| div().flex().flex_1().min_w_0().max_w(cote).h_full().child(t));
+            rangees.push(
+                div()
+                    .flex()
+                    .flex_1()
+                    .justify_center()
+                    .gap(e(4.))
+                    .min_h(e(32.))
+                    .max_h(cote)
+                    .children(rangee),
+            );
         }
         div()
             .id("grille")
             .flex()
             .flex_col()
-            .gap(e(2.))
+            .justify_center()
+            .gap(e(4.))
             .size_full()
             .overflow_y_scroll()
-            .px(e(4.))
+            .px(e(4.5))
+            .pt(e(1.5))
             // La barre d'appel flotte sous les tuiles.
             .pb(e(20.))
             .children(rangees)
@@ -112,6 +128,8 @@ impl Vocal {
     fn tuile(
         &mut self,
         p: &Present,
+        bande: bool,
+        cote: Pixels,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -120,33 +138,26 @@ impl Vocal {
         let muet = crate::preferences::preferences(cx).muets.contains(&id.0);
         let parle = p.niveau > 0. && !muet;
         let webcam = self.webcams.get(&id).cloned();
-        // En exemple, le visage en grand remplace la vidéo. Sinon il attend la première image.
-        let simulee = p.camera && webcam.is_none();
         let taille = e(44.);
         let (nom, bonhomme, photo) = self.etat.update(cx, |etat, _| {
             let bonhomme = etat.utilisateur(id).map(|u| u.bonhomme).unwrap_or_default();
             (etat.nom(id), bonhomme, etat.photo(id, taille, window))
         });
-        let fond = if p.camera && !simulee { c.b0 } else { fond_tuile(bonhomme.corps) };
         let halo = c.halo(c.b2, c.accent);
         // Une photo de profil passe avant le bonhomme.
         let visage: AnyElement = match photo {
             Some(photo) => div().child(Avatar::new(taille, Some(photo))).into_any_element(),
-            // Posé en bas et centré, que la tuile soit large ou haute.
+            // La tête en grand sur le fond de sa famille ; la bouche suit la voix. Sous un partage
+            // elle est coupée en bas (maquette 31), dans la grille seule elle reste au milieu.
             None => div()
                 .absolute()
                 .top_0()
                 .left_0()
                 .size_full()
                 .flex()
-                .items_end()
+                .map(|d| if bande { d.items_start() } else { d.items_center() })
                 .justify_center()
-                .child(
-                    div().w_full().aspect_square().max_h_full().children(
-                        calques::buste(&bonhomme, parle, cx)
-                            .map(|image| img(image).size_full().object_fit(ObjectFit::Contain)),
-                    ),
-                )
+                .child(salon::avatar(("perso", id.0 as u64), bonhomme, parle, cote).rounded(px(0.)))
                 .into_any_element(),
         };
         let mut etiquette = EtiquetteNom::new(nom.clone()).parle(parle);
@@ -174,24 +185,25 @@ impl Vocal {
             .justify_center()
             .rounded(jetons::RAYON_IMAGE)
             .overflow_hidden()
-            .bg(fond)
+            .bg(c.b0)
             .cursor_pointer()
+            // L'anneau de qui parle, détaché de la tuile.
+            .when(parle, |b| b.shadow(vec![contour(c.anneau, px(6.)), contour(c.b2, px(3.))]))
             .focus_visible(|s| s.shadow(halo))
             .child(visage)
             .children(webcam.map(|w| div().absolute().top_0().left_0().size_full().child(w)))
-            // Par-dessus l'image : une ombre intérieure resterait dessous.
-            .when(parle, |b| {
-                b.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .rounded(jetons::RAYON_IMAGE)
-                        .border_3()
-                        .border_color(c.anneau),
-                )
-            })
+            // GPUI rogne en rectangle : on repeint les coins avec le fond de la scène.
+            .child(
+                div()
+                    .absolute()
+                    .top(-jetons::RAYON_IMAGE)
+                    .bottom(-jetons::RAYON_IMAGE)
+                    .left(-jetons::RAYON_IMAGE)
+                    .right(-jetons::RAYON_IMAGE)
+                    .border_12()
+                    .rounded(jetons::RAYON_IMAGE * 2.)
+                    .border_color(c.b2),
+            )
             .child(div().absolute().left(e(3.)).bottom(e(3.)).child(etiquette))
             .on_click(cx.listener(move |v, ev: &ClickEvent, window, cx| {
                 menu_personne(&v.etat, id, ev.position(), window, cx);
@@ -240,11 +252,7 @@ impl Vocal {
                                 .gap(e(2.))
                                 .child(
                                     Bouton::new(("regarder", id), "Regarder").principal().on_click(
-                                        cx.listener(move |v, _, _, cx| {
-                                            v.etat.update(cx, |e, cx| {
-                                                e.aller(Ecran::Partage(salon, qui), cx);
-                                            });
-                                        }),
+                                        cx.listener(move |v, _, _, cx| v.regarder_ici(qui, cx)),
                                     ),
                                 )
                                 .when(plusieurs, |d| {

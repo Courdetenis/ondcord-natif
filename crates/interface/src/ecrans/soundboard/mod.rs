@@ -1,6 +1,7 @@
 //! Soundboard du salon vocal et ajout de son (maquettes 02 et 03).
 
 use gpui_kit::{App, AppContext as _, Entity, Global};
+use protocole::Geste;
 
 use crate::{
     ecrans::Scene,
@@ -15,7 +16,7 @@ mod mesure;
 mod panneau;
 
 pub use ajout::AjoutSon;
-pub use panneau::Soundboard;
+pub use panneau::{Lance, Soundboard};
 
 /// Nombre de caractères d'un nom de son.
 const NOM_MAX: usize = 20;
@@ -55,6 +56,9 @@ struct Son {
     nom: String,
     icone: &'static str,
     couleur: CouleurPad,
+    /// Ce que font tous les bonshommes quand il part.
+    reaction: Option<Geste>,
+    duree_ms: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,10 +120,11 @@ impl Banque {
         self.sons.iter().find(|s| s.id == id)
     }
 
-    fn ajouter(&mut self, nom: String, icone: &'static str, couleur: CouleurPad) {
+    /// L'ajout sans serveur : le son reçoit son identifiant ici.
+    fn ajouter(&mut self, son: Son) {
         if !self.pleine() {
             let id = self.sons.iter().map(|s| s.id + 1).max().unwrap_or(0);
-            self.sons.push(Son { id, nom, icone, couleur });
+            self.sons.push(Son { id, ..son });
         }
     }
 }
@@ -159,6 +164,8 @@ fn accorder(etat: &Entity<Etat>, banque: &Entity<Banque>, cx: &mut App) {
             nom: s.nom.clone(),
             icone: icone_recue(&s.icone),
             couleur: couleur_recue(s.couleur),
+            reaction: s.reaction,
+            duree_ms: s.duree_ms,
         })
         .collect();
     if banque.read(cx).sons != sons {
@@ -187,7 +194,9 @@ fn fenetre(etat: &mut Etat, cx: &mut gpui_kit::Context<Etat>, fichier: Option<&s
 
 fn pleine(b: &mut Banque) {
     while !b.pleine() {
-        b.ajouter(format!("Son {}", b.sons.len() + 1), "music-note", CouleurPad::Ciel);
+        let nom = format!("Son {}", b.sons.len() + 1);
+        let (icone, couleur) = ("music-note", CouleurPad::Ciel);
+        b.ajouter(Son { id: 0, nom, icone, couleur, reaction: None, duree_ms: 900 });
     }
 }
 
@@ -338,6 +347,7 @@ mod tests {
 
     fn recu(id: i64, nom: &str, icone: &str) -> protocole::Son {
         protocole::Son {
+            reaction: Some(protocole::Geste::Sursaut),
             id: IdSon(id),
             serveur: protocole::IdServeur(1),
             nom: nom.into(),
@@ -380,6 +390,12 @@ mod tests {
             Root::new(soundboard, window, cx)
         });
         let vue = vue.unwrap();
+        let lances = Arc::new(Mutex::new(Vec::new()));
+        let suivi = lances.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&vue, move |_, ev: &Lance, _| suivi.lock().unwrap().push(ev.reaction))
+                .detach();
+        });
         cx.run_until_parked();
         let noms = |cx: &mut VisualTestContext| -> Vec<String> {
             let banque = cx.update(|_, cx| banque(etat.entity_id(), cx));
@@ -405,6 +421,8 @@ mod tests {
         cx.update(|_, cx| recevoir(&etat, joue(LE_CANAPE), cx));
         cx.run_until_parked();
         assert_eq!(vue.read_with(cx, |v, _| v.en_train()), Some((IdUtilisateur(2), 3)));
+        // La vue Salon apprend quelle réaction jouer.
+        assert_eq!(*lances.lock().unwrap(), [Some(Geste::Sursaut)]);
         // Fichier absent du serveur : on le dit.
         attendre("échec dit", cx, |cx| {
             etat.read_with(cx, |e, _| e.avis.as_ref().is_some_and(|a| a.ends_with("Rien ici.")))

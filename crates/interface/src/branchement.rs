@@ -104,6 +104,9 @@ pub(crate) fn recevoir(etat: &Entity<Etat>, nouvelle: Nouvelle, cx: &mut App) {
         Nouvelle::Ephemere(Ephemere::SonJoue { salon, son, par }) => {
             etat.update(cx, |etat, cx| etat.son_joue(salon, son, par, cx));
         }
+        Nouvelle::Ephemere(Ephemere::Geste { salon, par, geste }) => {
+            etat.update(cx, |etat, cx| etat.geste_recu(salon, par, geste, cx));
+        }
         Nouvelle::Ephemere(Ephemere::AppelEntrant { salon, par }) => {
             etat.update(cx, |etat, cx| etat.appel_entrant(salon, par, cx));
         }
@@ -114,6 +117,7 @@ pub(crate) fn recevoir(etat: &Entity<Etat>, nouvelle: Nouvelle, cx: &mut App) {
             etat.update(cx, |etat, cx| {
                 if etat.liaison != Some(liaison) {
                     etat.liaison = Some(liaison);
+                    etat.essai = None;
                     cx.notify();
                 }
             });
@@ -122,6 +126,14 @@ pub(crate) fn recevoir(etat: &Entity<Etat>, nouvelle: Nouvelle, cx: &mut App) {
                 Depot::de(etat, cx).update(cx, |d, cx| d.reprendre(moi, cx));
             }
         }
+        Nouvelle::ProchainEssai { essai, delai } => etat.update(cx, |etat, cx| {
+            etat.essai = Some((essai, cx.background_executor().now() + delai));
+            cx.notify();
+        }),
+        Nouvelle::VersionRefusee(qui) => etat.update(cx, |etat, cx| {
+            etat.version_refusee = Some(qui.into());
+            cx.notify();
+        }),
         Nouvelle::SessionPerdue => etat.update(cx, |etat, cx| {
             etat.oublier(Some("Ta session a pris fin. Reconnecte-toi.".into()), cx);
         }),
@@ -153,7 +165,12 @@ pub(crate) fn appliquer(etat: &Entity<Etat>, contenu: ContenuEvenement, cx: &mut
         }
         ContenuEvenement::MessageModifie { message } => {
             let moi = etat.read(cx).moi;
+            let auteur = message.auteur;
+            let ajoutee = depot.read(cx).reaction_ajoutee(&message);
             depot.update(cx, |d, cx| d.modifier(message, moi, cx));
+            if let Some(symbole) = ajoutee {
+                etat.update(cx, |etat, cx| etat.auteur_reagit(auteur, &symbole, cx));
+            }
         }
         ContenuEvenement::MessageSupprime { salon, message } => {
             depot.update(cx, |d, cx| d.retirer(salon, message.0, cx));
@@ -355,7 +372,14 @@ impl Etat {
                         .into(),
                 );
             }
+            // Une seule fois, en arrivant dans l'application : répondre efface la marque.
+            let convertie = complet.bonhomme_converti
+                && matches!(self.ecran, Ecran::Connexion | Ecran::Ouverture)
+                && !matches!(ecran, Ecran::Bienvenue(_));
             self.aller(ecran, cx);
+            if convertie {
+                self.superposition = Some(Superposition::RefaireBonhomme);
+            }
         }
         self.verifier(cx);
         cx.notify();
@@ -557,6 +581,7 @@ impl Etat {
                     Superposition::CreerSalon
                         | Superposition::CreerSalonDans(..)
                         | Superposition::ModifierSalon(_)
+                        | Superposition::ChoisirPiece(_)
                         | Superposition::NomCategorie(_)
                         | Superposition::Confirmer(_)
                         | Superposition::Inviter
@@ -587,7 +612,7 @@ mod tests {
             id,
             pseudo: pseudo.into(),
             description: String::new(),
-            bonhomme: Bonhomme::default(),
+            bonhomme: Recette::default(),
             photo: None,
             presence: Presence::EnLigne,
             activite: None,
@@ -638,6 +663,7 @@ mod tests {
 
     fn vide() -> EtatComplet {
         EtatComplet {
+            bonhomme_converti: false,
             dernier_evenement: 1,
             moi: MOI,
             utilisateurs: vec![personne(MOI, "Moi")],
@@ -706,6 +732,20 @@ mod tests {
         etat.update(cx, |e, cx| e.aller(Ecran::Amis, cx));
         cx.update(|cx| recevoir(&etat, Nouvelle::Etat(Box::new(complet())), cx));
         assert_eq!(etat.read_with(cx, |e, _| e.ecran), Ecran::Amis);
+    }
+
+    #[gpui_kit::test]
+    fn un_bonhomme_converti_se_propose_une_fois(cx: &mut TestAppContext) {
+        let converti = || EtatComplet { bonhomme_converti: true, ..complet() };
+        let etat = rempli(converti(), cx);
+        let refaire = Some(Superposition::RefaireBonhomme);
+        assert_eq!(etat.read_with(cx, |e, _| e.superposition), refaire);
+        // Fermé, un nouvel état après une coupure ne le repropose pas.
+        etat.update(cx, |e, cx| e.fermer(cx));
+        cx.update(|cx| recevoir(&etat, Nouvelle::Etat(Box::new(converti())), cx));
+        assert_eq!(etat.read_with(cx, |e, _| e.superposition), None);
+        let normal = rempli(complet(), cx);
+        assert_eq!(normal.read_with(cx, |e, _| e.superposition), None);
     }
 
     #[gpui_kit::test]
@@ -854,7 +894,45 @@ mod tests {
         });
         let mut change = message(2, GENERAL, ZOE, "DEUX");
         change.reactions = vec![Reaction { symbole: "fire".into(), par: vec![MOI, ZOE] }];
-        suivre(&etat, ContenuEvenement::MessageModifie { message: change }, cx);
+        let gestes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let recus = gestes.clone();
+        let _suivi = cx.update(|cx| {
+            cx.subscribe(&etat, move |_, ev: &crate::appel::GesteRecu, _| {
+                recus.borrow_mut().push((ev.par, ev.geste));
+            })
+        });
+        let modifie = ContenuEvenement::MessageModifie { message: change };
+        // Hors vocal, rien ; dans mon salon, l'auteur réagit une fois, et pas à l'écho.
+        suivre(&etat, modifie.clone(), cx);
+        assert!(gestes.borrow().is_empty());
+        let mut plus = message(2, GENERAL, ZOE, "DEUX");
+        plus.reactions = vec![
+            Reaction { symbole: "fire".into(), par: vec![MOI, ZOE] },
+            Reaction { symbole: "heart".into(), par: vec![MOI] },
+        ];
+        etat.update(cx, |e, _| {
+            e.vocal = Some(CLIPS);
+            e.presents = vec![crate::etat::Present {
+                id: ZOE,
+                salon: CLIPS,
+                niveau: 0.,
+                micro_coupe: false,
+                sourdine: false,
+                enceintes: false,
+                partage: false,
+                camera: false,
+                depuis: 0,
+            }];
+        });
+        for _ in 0..2 {
+            suivre(&etat, ContenuEvenement::MessageModifie { message: plus.clone() }, cx);
+        }
+        assert_eq!(*gestes.borrow(), [(ZOE, protocole::Geste::Coeur)]);
+        suivre(&etat, modifie, cx);
+        etat.update(cx, |e, _| {
+            e.vocal = None;
+            e.presents.clear();
+        });
         depot.read_with(cx, |d, _| {
             assert_eq!(d.fils[&GENERAL].messages[1].reactions, [("fire".into(), 2, true)]);
         });

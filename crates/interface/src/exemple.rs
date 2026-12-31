@@ -20,101 +20,106 @@ pub(crate) const CINE: IdServeur = IdServeur(3);
 
 pub(crate) const GENERAL: IdSalon = IdSalon(1);
 pub(crate) const LE_CANAPE: IdSalon = IdSalon(5);
+pub(crate) const LE_TOIT: IdSalon = IdSalon(6);
+/// Ajoutés après coup : leurs identifiants sont à part.
+pub(crate) const LA_STATION: IdSalon = IdSalon(20);
+pub(crate) const LE_LAGON: IdSalon = IdSalon(21);
 #[allow(dead_code, reason = "pour les scènes du campement")]
 pub(crate) const LE_CAMP: IdSalon = IdSalon(9);
 
+/// La recette d'une personne. Les amis des maquettes ont la leur, en attendant que le protocole
+/// transporte les recettes.
+pub(crate) fn ami(id: IdUtilisateur) -> Option<Recette> {
+    Some(match id {
+        ALEXIS => Recette {
+            c1: Couleur::Orange,
+            c2: Couleur::Creme,
+            c3: Couleur::Bleu,
+            motif: Motif::Clair,
+            chapeau: Chapeau::Casquette,
+            tenue: Tenue::Rien,
+            ..Recette::de(Famille::Poils)
+        },
+        ZELIE => Recette {
+            tete: FormeTete::Large,
+            c1: Couleur::Jaune,
+            c3: Couleur::Rose,
+            nez: Nez::Moustaches,
+            bouche: Bouche::Chat,
+            oreilles: Oreilles::Pointues,
+            tenue: Tenue::Echarpe,
+            ..Recette::de(Famille::Laine)
+        },
+        NONO => Recette {
+            c1: Couleur::Bleu,
+            c2: Couleur::Ciel,
+            c3: Couleur::Jaune,
+            sig: Signature::Astre,
+            effet: Effet::Cosmos,
+            ..Recette::de(Famille::Esprit)
+        },
+        BAPTOU => Recette {
+            c3: Couleur::Orange,
+            yeux: Yeux::Ronds,
+            bouche: Bouche::Sourire,
+            chapeau: Chapeau::Audio,
+            sig: Signature::Bulles,
+            ..Recette::de(Famille::Mare)
+        },
+        KIWI => {
+            Recette { yeux: Yeux::Contents, effet: Effet::Coeurs, ..Recette::de(Famille::Bonbon) }
+        }
+        MARLO => Recette {
+            c1: Couleur::Creme,
+            c2: Couleur::Nuit,
+            c3: Couleur::Rouge,
+            yeux: Yeux::Ronds,
+            bouche: Bouche::Sourire,
+            extra: Extra::Rondes,
+            sig: Signature::Nuage,
+            ..Recette::de(Famille::Mouton)
+        },
+        INES => Recette {
+            c1: Couleur::Turquoise,
+            c3: Couleur::Rose,
+            nez: Nez::Truffe,
+            oreilles: Oreilles::Lapin,
+            tenue: Tenue::Papillon,
+            sig: Signature::Pompon,
+            ..Recette::de(Famille::Papier)
+        },
+        TIM => Recette {
+            c1: Couleur::Rouge,
+            c3: Couleur::Jaune,
+            effet: Effet::Rien,
+            ..Recette::de(Famille::Pixel)
+        },
+        _ => return None,
+    })
+}
+
 pub(crate) fn etat() -> Etat {
-    use Accessoire as A;
-    use CouleurCorps as C;
-    use CouleurJoues as J;
-    let personne =
-        |id, pseudo: &str, corps, joues, regard, accessoire, presence, activite: &str| {
-            Utilisateur {
-                id,
-                pseudo: pseudo.into(),
-                description: String::new(),
-                bonhomme: Bonhomme { corps, joues, regard, accessoire, ..Bonhomme::default() },
-                photo: None,
-                presence,
-                activite: Some(activite.into()),
-                statut: None,
-                vu_le: None,
-            }
-        };
     use Presence::{Absent, EnLigne, HorsLigne};
-    use Regard::{Content, Grands, Malin};
+    let personne = |id, pseudo: &str, presence, activite: &str| Utilisateur {
+        id,
+        pseudo: pseudo.into(),
+        description: String::new(),
+        bonhomme: ami(id).unwrap_or_default(),
+        photo: None,
+        presence,
+        activite: Some(activite.into()),
+        statut: None,
+        vu_le: None,
+    };
     let utilisateurs = vec![
-        personne(
-            ZELIE,
-            "Zélie",
-            C::Soleil,
-            J::Rose,
-            Grands,
-            Some(A::Oreilles),
-            EnLigne,
-            "En vocal",
-        ),
-        personne(
-            ALEXIS,
-            "Alexis",
-            C::Corail,
-            J::Rose,
-            Grands,
-            Some(A::Casquette),
-            EnLigne,
-            "En vocal",
-        ),
-        personne(
-            NONO,
-            "Nono",
-            C::Ciel,
-            J::Rose,
-            Grands,
-            Some(A::Antennes),
-            EnLigne,
-            "Partage son écran",
-        ),
-        personne(
-            BAPTOU,
-            "Baptou",
-            C::Menthe,
-            J::Abricot,
-            Grands,
-            Some(A::Casque),
-            EnLigne,
-            "Sur enceintes",
-        ),
-        personne(
-            KIWI,
-            "Kiwi",
-            C::Bonbon,
-            J::Abricot,
-            Content,
-            Some(A::Feuille),
-            Absent,
-            "Mange un truc",
-        ),
-        personne(
-            MARLO,
-            "Marlo",
-            C::Creme,
-            J::Peche,
-            Grands,
-            Some(A::Lunettes),
-            HorsLigne,
-            "Vu hier",
-        ),
-        personne(INES, "Inès", C::Pomme, J::Rose, Malin, Some(A::Noeud), HorsLigne, "Vue lundi"),
-        personne(
-            TIM,
-            "Tim",
-            C::Corail,
-            J::Peche,
-            Grands,
-            Some(A::Cornes),
-            HorsLigne,
-            "Vu il y a 2 h",
-        ),
+        personne(ZELIE, "Zélie", EnLigne, "En vocal"),
+        personne(ALEXIS, "Alexis", EnLigne, "En vocal"),
+        personne(NONO, "Nono", EnLigne, "Partage son écran"),
+        personne(BAPTOU, "Baptou", EnLigne, "Sur enceintes"),
+        personne(KIWI, "Kiwi", Absent, "Mange un truc"),
+        personne(MARLO, "Marlo", HorsLigne, "Vu hier"),
+        personne(INES, "Inès", HorsLigne, "Vue lundi"),
+        personne(TIM, "Tim", HorsLigne, "Vu il y a 2 h"),
     ];
     let serveur = |id, nom: &str, image, ambiance| Serveur { id, nom: nom.into(), image, ambiance };
     let mut salons = Vec::new();
@@ -142,12 +147,24 @@ pub(crate) fn etat() -> Etat {
             ("bons-plans", texte),
             ("musique", texte),
             ("Le Canapé", vocal(Decor::Salon)),
-            ("Ranked", vocal(Decor::Salon)),
+            ("Le Toit", vocal(Decor::Toit)),
             ("AFK", vocal(Decor::Salon)),
         ],
     );
     ajouter(FEU, &[("veillée", texte), ("Le Feu", vocal(Decor::Campement))]);
     ajouter(CINE, &[("séances", texte), ("Projection", vocal(Decor::Salon))]);
+    // La Station et Le Lagon se rangent avant AFK, sans décaler les identifiants des autres.
+    let avant = salons.iter().position(|s: &Salon| s.nom == "AFK").unwrap_or(salons.len());
+    let pieces = [(LA_STATION, "La Station", Decor::Station), (LE_LAGON, "Le Lagon", Decor::Lagon)];
+    for (rang, (id, nom, decor)) in pieces.into_iter().enumerate() {
+        let mut salon = salons[avant + rang - 1].clone();
+        (salon.id, salon.nom, salon.genre) = (id, nom.into(), vocal(decor));
+        salon.position += 1;
+        salons.insert(avant + rang, salon);
+    }
+    for s in salons.iter_mut().filter(|s| s.nom == "AFK") {
+        s.position += 2;
+    }
     let present = |id, salon, niveau, micro_coupe, enceintes, partage| Present {
         id,
         salon,
@@ -176,7 +193,11 @@ pub(crate) fn etat() -> Etat {
             (FEU, ALEXIS, Role::Proprietaire),
             (CINE, ALEXIS, Role::Proprietaire),
         ]
-        .map(|(serveur, utilisateur, role)| Membre { serveur, utilisateur, role, arrive_le: 0 })
+        .map(|(serveur, utilisateur, role)| {
+            // Arrivés début décembre 2026, comme sur la maquette 39.
+            let arrive_le = 1_796_299_200_000 + utilisateur.0 * 86_400_000 / 2;
+            Membre { serveur, utilisateur, role, arrive_le }
+        })
         .to_vec(),
         salons,
         non_lus: vec![(IdSalon(2), 3), (IdSalon(8), 5)],

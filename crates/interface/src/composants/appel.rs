@@ -1,10 +1,10 @@
 //! Étiquette de nom, pad, réaction, barre d'appel et courbe audio.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, BoxShadow, Context, ElementId, Entity, FontWeight, Hsla, MouseButton, Pixels,
-    Point, SharedString, Window,
+    Animation, AnimationExt as _, AnyElement, App, BoxShadow, Context, ElementId, Entity,
+    FontWeight, Hsla, MouseButton, Pixels, Point, SharedString, Window,
     base::{Button, Toggle},
     canvas, div, fill, point,
     prelude::*,
@@ -19,7 +19,7 @@ use crate::{
     appel::Issue,
     etat::Etat,
     jetons::{self, e},
-    theme::{CouleurPad, contour, couleurs, filet_interieur, melanger},
+    theme::{CouleurPad, contour, couleurs, filet_interieur, melanger, tranche},
 };
 
 /// Nom posé sur le décor, au-dessus d'un bonhomme.
@@ -114,17 +114,11 @@ impl Pad {
 impl RenderOnce for Pad {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
-        let couleur = self.couleur.couleur();
-        let (fond, texte, dessin) = match (self.joue, c.clair) {
-            (true, false) => (couleur, c.sur_pad, c.sur_pad),
-            (true, true) => (couleur, c.sur_pad, c.texte),
-            (false, false) => (c.fond_pad(self.couleur), c.texte, couleur),
-            (false, true) => (c.fond_pad(self.couleur), c.texte, c.texte),
-        };
-        let anneau_joue = c.halo(c.b2, couleur);
-        // Le focus d'un pad doit se distinguer de « ça joue ».
-        let halo = c.halo(c.b2, c.texte);
-        Button::new(self.id)
+        let fond = self.couleur.couleur();
+        let joue = self.joue;
+        let anneau = if c.clair { c.texte } else { c.blanc };
+        let animation = (self.id.clone(), "lecture");
+        let bouton = Button::new(self.id)
             .accessibility_label(self.nom.clone())
             .selected(self.joue)
             .justify_start()
@@ -133,17 +127,13 @@ impl RenderOnce for Pad {
             .px(e(3.))
             .rounded(jetons::RAYON_CONTROLE)
             .bg(fond)
-            .text_color(texte)
-            .font_weight(FontWeight::MEDIUM)
+            .text_color(c.sur_pad)
+            .font_weight(FontWeight::BOLD)
             .whitespace_nowrap()
             .cursor_pointer()
             .hover(|s| s.opacity(0.92))
-            .when(!self.joue && !c.clair, |b| {
-                b.shadow(filet_interieur(couleur.opacity(0.16), px(1.)))
-            })
-            .when(self.joue, |b| b.shadow(anneau_joue))
-            .focus_visible(|s| s.shadow(halo))
-            .child(icone_pleine(self.icone, dessin).flex_none().size(px(21.)))
+            .focus_visible(move |s| s.shadow(c.focus()))
+            .child(icone_pleine(self.icone, c.sur_pad).flex_none().size(px(21.)))
             // L'interligne d'un bouton couperait le bas des « g ».
             .child(
                 div()
@@ -152,7 +142,38 @@ impl RenderOnce for Pad {
                     .truncate()
                     .child(self.nom),
             )
-            .when_some(self.action, |b, f| b.on_click(move |ev, w, cx| f(ev, w, cx)))
+            .when_some(self.action, |b, f| b.on_click(move |ev, w, cx| f(ev, w, cx)));
+        if !joue {
+            return bouton.pb(px(4.)).shadow(vec![tranche(fond, px(-4.))]).into_any_element();
+        }
+        // Une onde part du pad tant que le son joue. Animations réduites : l'anneau reste seul.
+        // Une bordure : l'ombre de GPUI remplirait aussi l'intérieur du pad.
+        let onde = div().absolute().border_2().with_animation(
+            "onde",
+            Animation::new(Duration::from_millis(900)).repeat(),
+            move |d, t| {
+                let ecart = px(5. + 9. * t);
+                d.top(-ecart)
+                    .bottom(-ecart)
+                    .left(-ecart)
+                    .right(-ecart)
+                    .rounded(jetons::RAYON_CONTROLE + ecart)
+                    .border_color(anneau.opacity(0.6 * (1. - t)))
+            },
+        );
+        bouton
+            .relative()
+            .child(onde)
+            .with_animation(animation, Animation::new(Duration::from_millis(240)), move |b, t| {
+                let pression = (t * 3.).min(1.);
+                b.pb(px(4. * (1. - pression))).shadow(vec![
+                    tranche(fond, px(7. * pression - 4.)),
+                    contour(anneau.opacity(1. - t), px(5. + 10. * t)),
+                    contour(anneau, px(5.)),
+                    contour(c.b2, px(2.)),
+                ])
+            })
+            .into_any_element()
     }
 }
 
@@ -251,6 +272,7 @@ pub enum ActionAppel {
     Partage,
     Soundboard,
     Raccrocher,
+    Gestes,
 }
 
 /// Barre d'appel flottante.
@@ -292,7 +314,7 @@ impl RenderOnce for BarreAppel {
             let couleur = if raccroche {
                 c.sur_danger
             } else if actif {
-                rgb(0xFF9CC9).into()
+                c.accent
             } else if coupe {
                 rgb(0xFF8F95).into()
             } else {
@@ -396,6 +418,7 @@ impl RenderOnce for BarreAppel {
                 false,
             ))
             .child(bouton(ActionAppel::Partage, "Partager l'écran", "screencast", s.partage, false))
+            .child(bouton(ActionAppel::Gestes, "Gestes", "hand-waving", false, false))
             .child(bouton(
                 ActionAppel::Soundboard,
                 "Soundboard",
@@ -475,7 +498,7 @@ pub(crate) fn bandeau_appel(
         Some(Issue::Refuse) => format!("{nom} a refusé l'appel"),
         Some(Issue::SansReponse) => format!("{nom} n'a pas répondu"),
     };
-    let image = etat.update(cx, |etat, _| etat.avatar(qui, e(8.), false, window));
+    let image = etat.update(cx, |etat, cx| etat.avatar(qui, e(8.), false, window, cx));
     let agir = |f: fn(&mut Etat, &mut Context<Etat>)| {
         let etat = etat.clone();
         move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| etat.update(cx, f)

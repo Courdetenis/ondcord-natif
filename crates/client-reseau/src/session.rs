@@ -179,7 +179,7 @@ pub struct Interieur {
 /// Raison de la fin d'une liaison.
 enum Fin {
     Coupure,
-    Version,
+    Version(String),
     Perdue,
 }
 
@@ -187,7 +187,7 @@ impl From<Echec> for Fin {
     fn from(echec: Echec) -> Self {
         match echec.code {
             Some(CodeErreur::NonConnecte) => Self::Perdue,
-            Some(CodeErreur::VersionIncompatible) => Self::Version,
+            Some(CodeErreur::VersionIncompatible) => Self::Version(echec.message),
             _ => Self::Coupure,
         }
     }
@@ -603,8 +603,9 @@ impl Interieur {
             let Err(fin) = self.lier(&session, &mut suivi).await;
             let attente = match fin {
                 Fin::Perdue => return self.perdre(&session),
-                Fin::Version => {
+                Fin::Version(message) => {
                     self.changer_liaison(&mut suivi, Liaison::VersionIncompatible);
+                    self.annoncer(Nouvelle::VersionRefusee(message));
                     self.delais.version
                 }
                 Fin::Coupure => {
@@ -615,6 +616,9 @@ impl Interieur {
             };
             suivi.essais += 1;
             let attente = attente.mul_f64(0.5 + (hasard() % 1000) as f64 / 2000.0);
+            if suivi.liaison == Some(Liaison::Reconnexion) {
+                self.annoncer(Nouvelle::ProchainEssai { essai: suivi.essais, delai: attente });
+            }
             let _ = timeout(attente, self.relier.notified()).await;
         }
     }
@@ -693,12 +697,13 @@ impl Interieur {
                 MessageServeur::Bienvenue => {
                     accueilli = true;
                     suivi.essais = 0;
-                    if suivi.liaison.replace(Liaison::EnLigne) != Some(Liaison::EnLigne) {
-                        self.annoncer(Nouvelle::Liaison(Liaison::EnLigne));
-                    }
-                    // Le reste, écrit pendant la coupure, est périmé.
+                    // Le reste, écrit pendant la coupure, est périmé. À vider avant l'annonce : un signal
+                    // qui répond à « en ligne » doit partir.
                     while let Ok(signal) = suivi.signaux.try_recv() {
                         retenir(signal, &mut suivi.vocal, &mut suivi.activite);
+                    }
+                    if suivi.liaison.replace(Liaison::EnLigne) != Some(Liaison::EnLigne) {
+                        self.annoncer(Nouvelle::Liaison(Liaison::EnLigne));
                     }
                     for signal in [&suivi.vocal, &suivi.activite].into_iter().flatten() {
                         envoyer(&mut ws, trame(signal), silence).await?;
@@ -782,6 +787,7 @@ fn retenir(
         MessageClient::Activite { .. } => *activite = Some(signal),
         MessageClient::EntrainDEcrire { .. }
         | MessageClient::JouerSon { .. }
+        | MessageClient::Geste { .. }
         | MessageClient::RefuserAppel { .. } => {}
     }
     Some(envoi)

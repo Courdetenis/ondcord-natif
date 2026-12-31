@@ -22,6 +22,7 @@ use protocole::*;
 use rand::RngExt;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use sqlx::{ConnectOptions, Connection, sqlite::SqliteConnectOptions};
 use std::{
     collections::{BTreeMap, HashMap},
     net::SocketAddr,
@@ -62,6 +63,8 @@ struct Faux {
     conserve_depuis: AtomicU64,
     /// Une version trop récente pour ce client.
     trop_recent: AtomicBool,
+    /// Un serveur d'avant la V8 : il ignore la version et rend des bonshommes d'un autre format.
+    trop_ancien: AtomicBool,
     fichier: Vec<u8>,
 }
 
@@ -77,7 +80,7 @@ fn utilisateur(id: i64) -> Utilisateur {
         id: IdUtilisateur(id),
         pseudo: format!("personne{id}"),
         description: String::new(),
-        bonhomme: Bonhomme::default(),
+        bonhomme: Recette::default(),
         photo: None,
         presence: Presence::EnLigne,
         activite: Some("Essaie OndCord".into()),
@@ -88,6 +91,10 @@ fn utilisateur(id: i64) -> Utilisateur {
 
 impl Faux {
     fn qui(&self, entetes: &HeaderMap) -> Result<i64, Response> {
+        assert_eq!(entetes[protocole::ENTETE_VERSION], VERSION.to_string());
+        if self.trop_recent.load(Ordering::Relaxed) {
+            return Err(refuser(CodeErreur::VersionIncompatible));
+        }
         let jeton = entetes
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok()?.strip_prefix("Bearer "))
@@ -151,10 +158,11 @@ async fn fermer(State(faux): Etat, entetes: HeaderMap) -> Result<StatusCode, Res
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn etat(State(faux): Etat, entetes: HeaderMap) -> Result<Json<EtatComplet>, Response> {
+async fn etat(State(faux): Etat, entetes: HeaderMap) -> Result<Response, Response> {
     let moi = faux.qui(&entetes)?;
     let serveur = IdServeur(1);
-    Ok(Json(EtatComplet {
+    let etat = EtatComplet {
+        bonhomme_converti: true,
         dernier_evenement: *faux.dernier.borrow(),
         moi: IdUtilisateur(moi),
         utilisateurs: vec![utilisateur(moi)],
@@ -183,7 +191,17 @@ async fn etat(State(faux): Etat, entetes: HeaderMap) -> Result<Json<EtatComplet>
             depuis: 0,
             etat: EtatVocal::default(),
         }],
-    }))
+    };
+    let mut json = json!(etat);
+    if faux.trop_ancien.load(Ordering::Relaxed) {
+        json["utilisateurs"][0]["bonhomme"] = ancien_bonhomme();
+    }
+    Ok(Json(json).into_response())
+}
+
+fn ancien_bonhomme() -> Value {
+    json!({"corps": "corail", "joues": "peche", "regard": "grands", "accessoire": null,
+        "couleur_accessoire": null, "bouche_animee": true})
 }
 
 async fn lire_messages(
@@ -485,6 +503,7 @@ impl Banc {
             dernier: watch::Sender::new(0),
             conserve_depuis: AtomicU64::new(0),
             trop_recent: AtomicBool::new(false),
+            trop_ancien: AtomicBool::new(false),
             fichier: (0..200_000u32).map(|i| i as u8).collect(),
         });
         let api = Router::new()
@@ -889,8 +908,114 @@ async fn version_incompatible() {
     client.connexion(&banc.adresse, identifiants(1)).await.unwrap();
     jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::Liaison(Liaison::VersionIncompatible))).await;
     assert!(client.session_gardee());
+    let refus = client.messages(SALON, None, 50).await.unwrap_err();
+    assert_eq!(refus.code, Some(CodeErreur::VersionIncompatible));
     banc.faux.trop_recent.store(false, Ordering::Relaxed);
     en_ligne(&mut nouvelles).await;
+
+    // Le serveur se met à jour pendant que l'application tourne : le refus vient du Bonjour.
+    banc.faux.trop_recent.store(true, Ordering::Relaxed);
+    banc.mode.send_replace(Mode::Eteint);
+    jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::Liaison(Liaison::Reconnexion))).await;
+    banc.mode.send_replace(Mode::Normal);
+    jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::Liaison(Liaison::VersionIncompatible))).await;
+    banc.faux.trop_recent.store(false, Ordering::Relaxed);
+    en_ligne(&mut nouvelles).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn les_essais_sont_annonces() {
+    let banc = Banc::new().await;
+    let (_client, mut nouvelles) = banc.connecte(1).await;
+    banc.mode.send_replace(Mode::Eteint);
+    let mut essais = Vec::new();
+    while essais.len() < 3 {
+        if let Nouvelle::ProchainEssai { essai, delai } = suivante(&mut nouvelles).await {
+            // `reprise_max` du banc.
+            assert!(!delai.is_zero() && delai <= Duration::from_millis(40), "{delai:?}");
+            essais.push(essai);
+        }
+    }
+    assert_eq!(essais, [1, 2, 3]);
+}
+
+/// L'application est à jour avant le serveur : c'est la version, pas une coupure.
+#[tokio::test(flavor = "multi_thread")]
+async fn serveur_trop_ancien() {
+    let banc = Banc::new().await;
+    banc.faux.trop_ancien.store(true, Ordering::Relaxed);
+    let (client, mut nouvelles) = banc.client();
+    client.connexion(&banc.adresse, identifiants(1)).await.unwrap();
+    let Nouvelle::Liaison(liaison) = suivante(&mut nouvelles).await else { panic!("liaison") };
+    assert_eq!(liaison, Liaison::VersionIncompatible);
+    let Nouvelle::VersionRefusee(qui) = suivante(&mut nouvelles).await else { panic!("raison") };
+    assert!(qui.starts_with("Ce serveur est plus ancien"), "{qui}");
+    banc.faux.trop_ancien.store(false, Ordering::Relaxed);
+    en_ligne(&mut nouvelles).await;
+}
+
+/// Un cache écrit par l'Alpha 0.5 n'empêche pas l'ouverture, même sans réseau.
+#[tokio::test(flavor = "multi_thread")]
+async fn cache_de_l_alpha_0_5() {
+    let banc = Banc::new().await;
+    let (client, mut nouvelles) = banc.connecte(1).await;
+    banc.faux.poster(envoi(0), 2);
+    jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::Evenement(_))).await;
+    assert_eq!(client.messages(SALON, None, 50).await.unwrap().messages.len(), 1);
+    drop(client);
+    while nouvelles.next().await.is_some() {}
+
+    // Le créateur ne se propose pas depuis le cache : la réponse vient du serveur.
+    banc.mode.send_replace(Mode::Eteint);
+    let (client, mut nouvelles) = banc.client();
+    let Nouvelle::Etat(etat) = suivante(&mut nouvelles).await else { panic!("état attendu") };
+    assert!(!etat.bonhomme_converti);
+    drop(client);
+    while nouvelles.next().await.is_some() {}
+
+    let compte = std::fs::read_dir(&banc.dossier).unwrap().next().unwrap().unwrap().path();
+    let mut sql =
+        SqliteConnectOptions::new().filename(compte.join("cache.sqlite")).connect().await.unwrap();
+    sqlx::query("UPDATE etat SET json = json_set(json, '$.utilisateurs[0].bonhomme', json(?))")
+        .bind(ancien_bonhomme().to_string())
+        .execute(&mut sql)
+        .await
+        .unwrap();
+    sql.close().await.unwrap();
+
+    let (client, mut nouvelles) = banc.client();
+    assert!(client.session_gardee());
+    let premiere = suivante(&mut nouvelles).await;
+    assert!(matches!(premiere, Nouvelle::Liaison(Liaison::Reconnexion)), "{premiere:?}");
+    assert_eq!(client.messages(SALON, None, 50).await.unwrap().messages.len(), 1);
+    banc.mode.send_replace(Mode::Normal);
+    jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::Etat(e) if e.bonhomme_converti)).await;
+    en_ligne(&mut nouvelles).await;
+}
+
+/// Un geste part tout de suite. Fait pendant une coupure, il est périmé.
+#[tokio::test(flavor = "multi_thread")]
+async fn gestes() {
+    let banc = Banc::new().await;
+    let (client, mut nouvelles) = banc.connecte(1).await;
+    let recus = || {
+        let donnees = banc.faux.donnees.lock().unwrap();
+        let gestes = donnees.recus.iter().filter_map(|m| match m {
+            MessageClient::Geste { geste } => Some(*geste),
+            _ => None,
+        });
+        gestes.collect::<Vec<_>>()
+    };
+    client.signaler(MessageClient::Geste { geste: Geste::Danse });
+    bientot(|| recus() == [Geste::Danse]).await;
+    banc.mode.send_replace(Mode::Eteint);
+    jusqua(&mut nouvelles, |n| matches!(n, Nouvelle::Liaison(Liaison::Reconnexion))).await;
+    client.signaler(MessageClient::Geste { geste: Geste::Rire });
+    banc.mode.send_replace(Mode::Normal);
+    en_ligne(&mut nouvelles).await;
+    client.signaler(MessageClient::Geste { geste: Geste::Gg });
+    bientot(|| recus().len() == 2).await;
+    assert_eq!(recus(), [Geste::Danse, Geste::Gg]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

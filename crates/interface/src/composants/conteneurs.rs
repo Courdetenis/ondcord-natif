@@ -152,6 +152,7 @@ impl RenderOnce for TitreSection {
 /// Colonne de 248 px : en-tête, contenu qui défile, pied fixe.
 #[derive(IntoElement)]
 pub struct ColonneSalons {
+    banniere: Option<ImageSource>,
     titre: SharedString,
     menu: Option<Action>,
     contenu: Vec<AnyElement>,
@@ -160,7 +161,18 @@ pub struct ColonneSalons {
 
 impl ColonneSalons {
     pub fn new(titre: impl Into<SharedString>) -> Self {
-        Self { titre: titre.into(), menu: None, contenu: Vec::new(), pied: Vec::new() }
+        Self {
+            titre: titre.into(),
+            banniere: None,
+            menu: None,
+            contenu: Vec::new(),
+            pied: Vec::new(),
+        }
+    }
+
+    pub fn banniere(mut self, image: ImageSource) -> Self {
+        self.banniere = Some(image);
+        self
     }
 
     /// Rend l'en-tête cliquable, avec son chevron.
@@ -185,8 +197,19 @@ impl ParentElement for ColonneSalons {
 impl RenderOnce for ColonneSalons {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
-        let halo = c.halo(c.b1, c.accent);
-        let titre = div().titre(jetons::TITRE_18).min_w_0().truncate().child(self.titre.clone());
+        let halo = c.halo(c.b1, c.texte);
+        let illustre = self.banniere.is_some();
+        let titre = div().min_w_0().truncate().map(|d| match illustre {
+            // L'étiquette jaune de la bannière.
+            true => d
+                .titre_etroit(jetons::TITRE_20)
+                .rounded(jetons::RAYON_PETIT)
+                .px(e(2.5))
+                .bg(c.voix)
+                .text_color(c.sur_accent),
+            false => d.titre(jetons::TITRE_18),
+        });
+        let titre = titre.child(self.titre.clone());
         let entete = match self.menu {
             Some(menu) => Button::new("menu-colonne")
                 .accessibility_label(format!("Menu de {}", self.titre))
@@ -197,10 +220,21 @@ impl RenderOnce for ColonneSalons {
                 .pr(e(2.))
                 .rounded(jetons::RAYON_LIGNE)
                 .cursor_pointer()
-                .hover(|s| s.bg(c.b3))
+                .hover(move |s| s.bg(if illustre { c.b3.opacity(0.3) } else { c.b3 }))
                 .focus_visible(|s| s.shadow(halo))
                 .child(titre)
-                .child(icone("caret-down", c.discret).size(e(4.)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .when(illustre, |d| d.bg(c.bulle).size(e(7.)).rounded(jetons::RAYON_PETIT))
+                        .child(
+                            icone("caret-down", if illustre { c.blanc } else { c.discret })
+                                .size(e(4.)),
+                        ),
+                )
                 .on_click(move |ev, w, cx| menu(ev, w, cx))
                 .into_any_element(),
             None => div().w_full().px(e(3.)).child(titre).into_any_element(),
@@ -219,7 +253,22 @@ impl RenderOnce for ColonneSalons {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .h(jetons::ENTETE)
+                    .h(if illustre { e(25.) } else { jetons::ENTETE })
+                    .when_some(self.banniere, |d, image| {
+                        d.relative()
+                            .overflow_hidden()
+                            .rounded_tl(jetons::RAYON_IMAGE)
+                            .items_end()
+                            .pb(e(1.))
+                            .child(
+                                img(image)
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full()
+                                    .object_fit(ObjectFit::Cover),
+                            )
+                    })
                     .mx(-e(2.))
                     .px(e(2.))
                     .border_b_1()
@@ -285,19 +334,27 @@ impl RenderOnce for EnTete {
 pub struct CarteSalonVocal {
     id: ElementId,
     nom: SharedString,
-    visuel: Option<ImageSource>,
+    visuel: Option<AnyElement>,
     presents: usize,
+    depuis: Option<String>,
     ouvrir: Option<Action>,
 }
 
 impl CarteSalonVocal {
     pub fn new(id: impl Into<ElementId>, nom: impl Into<SharedString>, presents: usize) -> Self {
-        Self { id: id.into(), nom: nom.into(), visuel: None, presents, ouvrir: None }
+        let nom = nom.into();
+        Self { id: id.into(), nom, visuel: None, presents, depuis: None, ouvrir: None }
     }
 
-    /// Image du salon, au format 240 × 132 : GPUI n'arrondit pas une image qu'il recadre.
-    pub fn visuel(mut self, image: impl Into<ImageSource>) -> Self {
-        self.visuel = Some(image.into());
+    /// La pièce, déjà à la taille de la carte et arrondie en haut.
+    pub fn visuel(mut self, image: impl IntoElement) -> Self {
+        self.visuel = Some(image.into_any_element());
+        self
+    }
+
+    /// Depuis quand le salon est occupé : « 1 h 12 ».
+    pub fn depuis(mut self, depuis: Option<String>) -> Self {
+        self.depuis = depuis;
         self
     }
 
@@ -311,24 +368,20 @@ impl RenderOnce for CarteSalonVocal {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
         let visuel = match self.visuel {
-            Some(source) => img(source)
-                .w_full()
-                .h(e(33.))
-                .rounded_t(jetons::RAYON_IMAGE)
-                .object_fit(ObjectFit::Cover)
-                .into_any_element(),
+            Some(visuel) => visuel,
             None => div()
                 .flex()
                 .items_center()
                 .justify_center()
                 .w_full()
-                .h(e(33.))
+                .h(e(31.))
                 .child(icone("couch", c.discret).size(e(8.)))
                 .into_any_element(),
         };
-        let presents = match self.presents {
-            0 => "Personne en vocal".to_string(),
-            n => format!("{n} en vocal"),
+        let presents = match (self.presents, self.depuis) {
+            (0, _) => "Personne en vocal".to_string(),
+            (n, Some(depuis)) => format!("{n} en vocal, {depuis}"),
+            (n, None) => format!("{n} en vocal"),
         };
         div()
             .id(self.id)

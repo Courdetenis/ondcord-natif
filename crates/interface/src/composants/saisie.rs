@@ -113,6 +113,8 @@ pub struct Saisie {
     /// Le « @ » dont Échap a fermé la liste.
     ignore: Option<usize>,
     ecrivent: Vec<SharedString>,
+    /// L'icône de l'outil dont le sélecteur est ouvert.
+    ouvert: Option<&'static str>,
     /// Le serveur ne répond plus.
     coupe: bool,
     longueur: usize,
@@ -167,6 +169,7 @@ impl Saisie {
             choix: 0,
             ignore: None,
             ecrivent: Vec::new(),
+            ouvert: None,
             coupe: false,
             longueur: 0,
             _abonnement,
@@ -375,6 +378,13 @@ impl Saisie {
         }
     }
 
+    pub fn ouvert(&mut self, outil: Option<&'static str>, cx: &mut Context<Self>) {
+        if self.ouvert != outil {
+            self.ouvert = outil;
+            cx.notify();
+        }
+    }
+
     /// Les personnes en train d'écrire.
     pub fn ecrivent(&mut self, noms: Vec<SharedString>, cx: &mut Context<Self>) {
         if self.ecrivent != noms {
@@ -402,9 +412,11 @@ impl Saisie {
         cx: &mut Context<Self>,
     ) -> BoutonIcone {
         let vue = cx.entity();
-        BoutonIcone::new(nom, icone, nom).on_click(move |_, _, cx| {
-            vue.update(cx, |_, cx| cx.emit(evenement.clone()));
-        })
+        BoutonIcone::new(nom, icone, nom).actif(self.ouvert == Some(icone)).on_click(
+            move |_, _, cx| {
+                vue.update(cx, |_, cx| cx.emit(evenement.clone()));
+            },
+        )
     }
 }
 

@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use gpui_kit::{
     AnyElement, App, AssetSource as _, Context, FontWeight, Image, ImageFormat, ImageSource,
-    ObjectFit, SharedString, Window, base::Button, div, img, prelude::*,
+    ObjectFit, SharedString, Window, base::Button, div, img, prelude::*, rgb,
 };
-use protocole::{Ambiance, CouleurCorps};
+use protocole::Couleur;
 
 use super::{
     Discussion,
@@ -17,25 +17,26 @@ use super::{
 use crate::{
     Ressources,
     composants::*,
+    etat::image_serveur,
     jetons::{self, e},
     preferences::{modifier, preferences},
-    theme::{Couleurs, couleurs},
+    theme::couleurs,
 };
 
 /// Récents gardés : une rangée.
 const RECENTS: usize = 9;
 
 /// Les stickers fournis avec l'application : fichier, nom, couleur de fond.
-const STICKERS: [(&str, &str, CouleurCorps); 9] = [
-    ("gg", "GG", CouleurCorps::Corail),
-    ("rage", "Rage", CouleurCorps::Bonbon),
-    ("dodo", "Dodo", CouleurCorps::Lavande),
-    ("miaou", "Miaou", CouleurCorps::Soleil),
-    ("chut", "Chut", CouleurCorps::Menthe),
-    ("bzz", "Bzz", CouleurCorps::Ciel),
-    ("pousse", "Frais", CouleurCorps::Pomme),
-    ("intello", "En fait", CouleurCorps::Creme),
-    ("chic", "Chic", CouleurCorps::Bonbon),
+const STICKERS: [(&str, &str, u32); 9] = [
+    ("gg", "GG", Couleur::Orange.rvb()),
+    ("rage", "Rage", Couleur::Rose.rvb()),
+    ("dodo", "Dodo", Couleur::Violet.rvb()),
+    ("miaou", "Miaou", Couleur::Jaune.rvb()),
+    ("chut", "Chut", Couleur::Turquoise.rvb()),
+    ("bzz", "Bzz", Couleur::Ciel.rvb()),
+    ("pousse", "Frais", jetons::STICKER_CITRON),
+    ("intello", "En fait", Couleur::Creme.rvb()),
+    ("chic", "Chic", Couleur::Rose.rvb()),
 ];
 
 /// Le sticker comme une image à envoyer. Rien s'il manque au binaire.
@@ -133,10 +134,15 @@ impl Discussion {
         self.panneau = Some(panneau);
         // Seuls les émojis servent à réagir.
         self.reagir = cible.filter(|_| panneau == Panneau::Emoji);
+        let invite = match panneau {
+            Panneau::Autocollant => "Chercher un sticker",
+            _ => "Chercher un émoji",
+        };
         match panneau {
             Panneau::Gif => self.ouvrir_gifs(window, cx),
             Panneau::Emoji | Panneau::Autocollant => {
                 self.filtre.update(cx, |champ, cx| {
+                    champ.set_placeholder(invite, window, cx);
                     champ.set_value("", window, cx);
                     champ.focus(window, cx);
                 });
@@ -182,12 +188,12 @@ impl Discussion {
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(e(10.))
+                .size(e(11.5))
                 .rounded(jetons::RAYON_LIGNE)
                 .cursor_pointer()
                 .hover(|s| s.bg(c.b3))
                 .focus_visible(|s| s.shadow(halo))
-                .child(img(emoji.image).size(e(6.5)))
+                .child(img(emoji.image).size(e(7.)))
                 .on_hover(cx.listener(move |vue, dessus: &bool, _, cx| {
                     if *dessus {
                         vue.vise = Some(emoji);
@@ -251,26 +257,12 @@ impl Discussion {
                     .child(div().flex().flex_wrap().children(cases))
             })
             .collect();
-        let pied = self.vise.map(|emoji| {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(e(2.))
-                .child(img(emoji.image).size(e(7.)))
-                .child(
-                    div()
-                        .flex_1()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!(":{}:", emoji.nom)),
+        let apercu =
+            self.vise.map(|emoji| {
+                div().flex().items_center().gap(e(2.)).child(img(emoji.image).size(e(7.))).child(
+                    div().font_weight(FontWeight::SEMIBOLD).child(format!(":{}:", emoji.nom)),
                 )
-                .child(
-                    div()
-                        .taille(jetons::TEXTE_SECONDAIRE)
-                        .text_color(c.discret)
-                        .child("Maj pour en mettre plusieurs"),
-                )
-        });
+            });
         vec![
             div()
                 .flex_none()
@@ -279,8 +271,18 @@ impl Discussion {
             div()
                 .flex()
                 .gap(e(2.))
-                .h(e(62.))
-                .child(div().flex().flex_col().flex_none().gap(e(1.)).children(rail))
+                .h(e(90.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .gap(e(1.))
+                        .pr(e(1.5))
+                        .border_r_1()
+                        .border_color(c.filet)
+                        .children(rail),
+                )
                 .child(
                     div()
                         .id("emojis")
@@ -297,15 +299,30 @@ impl Discussion {
                         }),
                 )
                 .into_any_element(),
-            div().flex_none().h(e(8.)).children(pied).into_any_element(),
+            // Le pied va d'un bord à l'autre du sélecteur.
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .mx(-e(3.))
+                .mb(-e(3.))
+                .px(e(4.))
+                .h(e(13.))
+                .bg(c.b1)
+                .child(div().flex_1().children(apercu))
+                .child(
+                    div()
+                        .taille(jetons::TEXTE_SECONDAIRE)
+                        .text_color(c.discret)
+                        .child("Maj pour en mettre plusieurs"),
+                )
+                .into_any_element(),
         ]
     }
 
     /// Les neuf fournis, envoyés comme des images.
     pub(super) fn stickers(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let c = couleurs(cx);
-        // Des couleurs de contenu : les mêmes en clair.
-        let palette = Couleurs::resoudre(Ambiance::Cassis, false);
         let mot = protocole::limites::cle_pseudo(self.filtre.read(cx).value().trim());
         let cartes: Vec<_> = STICKERS
             .iter()
@@ -325,13 +342,14 @@ impl Discussion {
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .size(e(30.))
-                        .rounded(jetons::RAYON_CONTROLE)
-                        .bg(palette.pseudo(*couleur))
+                        .w(e(36.))
+                        .h(e(31.))
+                        .rounded(jetons::RAYON_IMAGE)
+                        .bg(rgb(*couleur))
                         .cursor_pointer()
                         .focus_visible(|s| s.shadow(halo.clone()))
                         .hover(|s| s.shadow(halo.clone()))
-                        .child(img(source).size(e(28.)).object_fit(ObjectFit::Contain))
+                        .child(img(source).size(e(30.)).object_fit(ObjectFit::Contain))
                         .child(
                             div()
                                 .absolute()
@@ -352,11 +370,31 @@ impl Discussion {
             })
             .collect();
         let vide = cartes.is_empty();
+        let etat = self.etat.read(cx);
+        let serveur = etat.salon(self.salon).map(|s| s.serveur);
+        // Après ceux du serveur, ils ne portent plus son nom.
+        let siens =
+            etat.client.is_some() && etat.autocollants.iter().any(|a| Some(a.serveur) == serveur);
+        let serveur = etat.serveurs.iter().find(|s| Some(s.id) == serveur && !siens);
+        let nom = serveur.map_or("Fournis", |s| s.nom.as_ref());
+        let lieu = format!("{nom}, {} stickers", cartes.len());
+        let image = serveur
+            .map(|s| img(image_serveur(&s.image, cx)).size(e(4.5)).rounded(jetons::RAYON_PETIT));
+        let entete = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(e(2.))
+            .taille(jetons::TEXTE_SECONDAIRE)
+            .text_color(c.discret)
+            .children(image)
+            .child(lieu);
         vec![
             div()
                 .flex_none()
                 .child(Champ::new(&self.filtre).icone("magnifying-glass"))
                 .into_any_element(),
+            entete.into_any_element(),
             div()
                 .flex()
                 .flex_wrap()

@@ -35,8 +35,6 @@ jobs:
           ./outils/compiler.sh install --locked --root target/outils cargo-audit@0.23.0 cargo-deny@0.22.3
       - name: Avis RustSec et licences
         run: ./outils/auditer.sh
-      - name: Compatibilité D-Bus en mémoire
-        run: ./outils/compiler.sh test --locked --manifest-path correctifs/zbus/Cargo.toml --lib extension_compatible_entre_deux_champs_connus
 
   verifier:
     strategy:

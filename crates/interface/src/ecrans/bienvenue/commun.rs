@@ -29,13 +29,13 @@ const FORMULAIRE: Pixels = px(613.);
 const ART: f32 = 691. / 1440.;
 
 /// Illustration à gauche, coin haut droit arrondi, et le formulaire qui défile à droite.
-pub(super) fn deux_colonnes<F: IntoElement>(
-    image: ImageSource,
+pub(super) fn deux_colonnes<F: IntoElement, I: Into<Option<ImageSource>>>(
+    image: I,
     sur_image: Option<AnyElement>,
     centre: bool,
     formulaire: F,
     cx: &App,
-) -> impl IntoElement + use<F> {
+) -> impl IntoElement + use<F, I> {
     let c = couleurs(cx);
     let fond = c.b0;
     let rayon = e(6.);
@@ -69,7 +69,8 @@ pub(super) fn deux_colonnes<F: IntoElement>(
                 .w(relative(ART))
                 .h_full()
                 .overflow_hidden()
-                .child(img(image).size_full().object_fit(ObjectFit::Cover))
+                .bg(c.b1)
+                .children(image.into().map(|i| img(i).size_full().object_fit(ObjectFit::Cover)))
                 .children(sur_image)
                 .child(coin),
         )
@@ -98,7 +99,7 @@ pub(super) fn deux_colonnes<F: IntoElement>(
 }
 
 pub(super) fn titre(texte: impl Into<SharedString>) -> impl IntoElement {
-    div().titre(jetons::TITRE_36).child(texte.into())
+    div().titre_etroit(jetons::TITRE_44).child(texte.into())
 }
 
 pub(super) fn etiquette(texte: &'static str) -> gpui_kit::Div {
@@ -219,7 +220,8 @@ pub(super) fn lien(
                 .accessibility_label(texte)
                 .rounded(e(1.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c.accent)
+                // Le rose ne se lit pas sur le fond clair.
+                .text_color(if c.clair { c.texte } else { c.accent })
                 .cursor_pointer()
                 .focus_visible(|s| s.shadow(halo))
                 .child(texte)

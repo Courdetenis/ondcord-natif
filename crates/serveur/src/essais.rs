@@ -36,6 +36,7 @@ mod inscription;
 mod migration;
 mod personnes;
 mod salons;
+mod v8;
 
 const CODE: &str = "code-de-test-0123456789";
 const SECRET: &str = "secret-de-test-0123456789-0123456789";
@@ -134,6 +135,7 @@ impl Essai {
         let requete = Request::builder()
             .method(methode)
             .uri(format!("/api/v1{chemin}"))
+            .header(protocole::ENTETE_VERSION, VERSION)
             .header(header::AUTHORIZATION, format!("Bearer {jeton}"))
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(corps))
@@ -198,6 +200,7 @@ impl Essai {
         corps.extend(fichier);
         corps.extend(b"\r\n--limite--\r\n");
         let requete = Request::post(format!("/api/v1/serveurs/{serveur}/sons"))
+            .header(protocole::ENTETE_VERSION, VERSION)
             .header(header::AUTHORIZATION, format!("Bearer {}", qui.jeton))
             .header(header::CONTENT_TYPE, "multipart/form-data; boundary=limite")
             .body(Body::from(corps))
@@ -1190,8 +1193,15 @@ async fn vocal() {
     // Le logiciel d'essais : d'autres salons, une identité neuve, et rien dans la présence.
     let d1 = droits(lu(e.jeton("POST", &chemin(vocal), CODE, Value::Null).await));
     let d2 = droits(lu(e.jeton("POST", &chemin(vocal), CODE, Value::Null).await));
-    assert_eq!(d1.video.room, format!("essai-{vocal}"));
+    for droits in [&d1, &d2] {
+        assert_eq!(droits.video.room, format!("essai-{vocal}"));
+        assert!(droits.video.room_join);
+        assert!(!droits.video.room_admin && !droits.video.room_create);
+        assert!(!droits.video.room_list && !droits.video.room_record);
+        assert!((590..=600).contains(&(droits.exp as i64 - maintenant() / 1000)));
+    }
     assert_ne!(d1.sub, d2.sub);
+    refuse(e.jeton("POST", &chemin(0), CODE, Value::Null).await, CodeErreur::Introuvable);
     refuse(e.jeton("GET", "/etat", CODE, Value::Null).await, CodeErreur::NonConnecte);
     e.webhook("participant_joined", &format!("essai-{vocal}"), alice.id, "PA_0", 1).await;
     assert!(e.etat_de(&alice).await.vocaux.is_empty());
@@ -1900,6 +1910,7 @@ impl Essai {
         let requete = Request::builder()
             .method(methode)
             .uri(format!("/api/v1{chemin}"))
+            .header(protocole::ENTETE_VERSION, VERSION)
             .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
                 [127, 0, 0, 1],
                 8080,

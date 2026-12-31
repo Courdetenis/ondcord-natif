@@ -4,18 +4,21 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use client_reseau::{Client, Liaison};
-use gpui_kit::{App, Context, ImageSource, Pixels, SharedString, Task, WeakEntity, Window};
+use gpui_kit::{
+    App, Context, ImageSource, Keystroke, Pixels, SharedString, Task, WeakEntity, Window,
+};
 use media_api::InfosEncodeur;
 use protocole::{
-    Autocollant, Bonhomme, Categorie, ConversationPrivee, Decor, EtatRelation, GenreSalon,
-    GroupeSalons, Horodatage, IdCategorie, IdFichier, IdSalon, IdServeur, IdUtilisateur,
-    ImageServeur, Membre, ModificationProfil, Presence, ReglageNotification, Relation, Role, Salon,
-    Serveur, Son, Utilisateur,
+    Autocollant, Categorie, ConversationPrivee, Decor, EtatRelation, GenreSalon, GroupeSalons,
+    Horodatage, IdCategorie, IdFichier, IdSalon, IdServeur, IdUtilisateur, ImageServeur, Membre,
+    ModificationProfil, Presence, Recette, ReglageNotification, Relation, Role, Salon, Serveur,
+    Son, Utilisateur,
 };
+use salon::Portrait;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -83,6 +86,10 @@ pub enum PageReglages {
 /// Fenêtre posée par-dessus l'écran.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Superposition {
+    /// « Aller à », Ctrl+K.
+    AllerA,
+    /// La boîte de réception, Ctrl+I.
+    Reception,
     AjoutSon,
     LancerPartage,
     CreerServeur,
@@ -98,6 +105,12 @@ pub enum Superposition {
     Inviter,
     Profil(IdUtilisateur),
     MonStatut,
+    /// Après la mise à jour : refaire son bonhomme converti.
+    RefaireBonhomme,
+    /// La pièce d'un salon vocal (maquette 53).
+    ChoisirPiece(IdSalon),
+    /// La qualité de la connexion au vocal (maquette 32).
+    Connexion,
 }
 
 /// Ce qui ne se fait qu'après un second clic.
@@ -130,6 +143,10 @@ pub struct Etat {
     /// Absent : données d'exemple, chaque action reste sur cet écran.
     pub(crate) client: Option<Client>,
     pub(crate) liaison: Option<Liaison>,
+    /// Coupé : le numéro du prochain essai, et quand il part.
+    pub(crate) essai: Option<(u32, Instant)>,
+    /// Version refusée : qui doit se mettre à jour, dit par le client.
+    pub(crate) version_refusee: Option<SharedString>,
     /// Phrase montrée en haut de la fenêtre jusqu'à ce qu'on la ferme.
     pub(crate) avis: Option<SharedString>,
     /// Vrai quand la fenêtre est devant : seul ce qui se voit est marqué lu.
@@ -172,7 +189,6 @@ pub struct Etat {
     pub(crate) sonnerie: Option<Sonnerie>,
     /// Dernier bonhomme choisi, pas encore envoyé.
     pub(crate) bonhomme_en_route: Option<Task<()>>,
-    pub(crate) avatars: salon::Avatars,
     /// Photos de profil ; vide pendant le téléchargement ou après un échec.
     pub(crate) photos: HashMap<IdFichier, Option<Photo>>,
     /// Les soundboards de tous les serveurs, dans l'ordre des pads.
@@ -194,6 +210,8 @@ impl Etat {
         Self {
             client: None,
             liaison: None,
+            essai: None,
+            version_refusee: None,
             avis: None,
             fenetre_active: false,
             fenetre_visible: false,
@@ -222,7 +240,6 @@ impl Etat {
             appel_prive: None,
             sonnerie: None,
             bonhomme_en_route: None,
-            avatars: salon::Avatars::default(),
             photos: HashMap::new(),
             sons: Vec::new(),
             autocollants: Vec::new(),
@@ -437,6 +454,30 @@ impl Etat {
             .collect()
     }
 
+    /// Les raccourcis de toute la fenêtre, hors des écrans de connexion.
+    pub(crate) fn raccourci_global(&mut self, touche: &Keystroke, cx: &mut Context<Self>) {
+        let dedans =
+            !matches!(self.ecran, Ecran::Connexion | Ecran::Ouverture | Ecran::Bienvenue(_));
+        if !dedans || !touche.modifiers.secondary(cx) {
+            return;
+        }
+        match touche.key.as_str() {
+            "," => self.aller(Ecran::Reglages(PageReglages::VoixEtSon), cx),
+            "k" => self.ouvrir(Superposition::AllerA, cx),
+            "i" => self.ouvrir(Superposition::Reception, cx),
+            _ => {}
+        }
+    }
+
+    /// La pièce où est cette personne, ou le salon s'il n'est dans aucune.
+    pub(crate) fn decor_de(&self, qui: IdUtilisateur) -> Decor {
+        let salon = self.presents.iter().find(|p| p.id == qui).and_then(|p| self.salon(p.salon));
+        match salon.map(|s| s.genre) {
+            Some(GenreSalon::Vocal { decor }) => decor,
+            _ => Decor::Salon,
+        }
+    }
+
     /// Le serveur dont on montre la soundboard : celui du salon vocal, ou de la page ouverte.
     pub(crate) fn serveur_des_sons(&self) -> IdServeur {
         match (self.ecran, self.vocal) {
@@ -483,12 +524,13 @@ impl Etat {
         taille: Pixels,
         parle: bool,
         window: &Window,
+        cx: &mut App,
     ) -> Option<ImageSource> {
         if let Some(photo) = self.photo(id, taille, window) {
             return Some(photo);
         }
         let bonhomme = self.utilisateur(id)?.bonhomme;
-        self.avatar_de(&bonhomme, taille, parle, window)
+        self.avatar_de(&bonhomme, taille, parle, window, cx)
     }
 
     /// La photo de cette personne, si elle en a une et qu'elle est arrivée.
@@ -507,13 +549,15 @@ impl Etat {
     /// Le même, pour quelqu'un que le serveur n'a pas encore présenté.
     pub(crate) fn avatar_de(
         &mut self,
-        bonhomme: &Bonhomme,
+        bonhomme: &Recette,
         taille: Pixels,
         parle: bool,
         window: &Window,
+        cx: &mut App,
     ) -> Option<ImageSource> {
         let pixels = (f32::from(taille) * window.scale_factor()).ceil() as u32;
-        self.avatars.obtenir(bonhomme, parle, pixels).map(ImageSource::Render)
+        let portrait = Portrait { parle, ..Portrait::tete(*bonhomme) };
+        salon::image(&portrait, [pixels; 2], window.current_view(), cx).map(ImageSource::Render)
     }
 }
 
@@ -543,6 +587,9 @@ pub fn icone_salon(salon: &Salon) -> &'static str {
         GenreSalon::Texte => "hash",
         GenreSalon::Vocal { decor: Decor::Salon } => "couch",
         GenreSalon::Vocal { decor: Decor::Campement } => "campfire",
+        GenreSalon::Vocal { decor: Decor::Toit } => "buildings",
+        GenreSalon::Vocal { decor: Decor::Station } => "planet",
+        GenreSalon::Vocal { decor: Decor::Lagon } => "fish",
     }
 }
 
@@ -570,9 +617,9 @@ pub fn image_serveur(image: &ImageServeur, cx: &App) -> ImageSource {
         return recue;
     }
     match image {
-        ImageServeur::Fromage => png!("serveurs/fromage.png"),
-        ImageServeur::Canape | ImageServeur::Envoyee(_) => png!("serveurs/canape.png"),
-        ImageServeur::Feu => png!("serveurs/feu.png"),
-        ImageServeur::Clap => png!("serveurs/clap.png"),
+        ImageServeur::Fromage => png!("serveurs/obj-cheese.png"),
+        ImageServeur::Canape | ImageServeur::Envoyee(_) => png!("serveurs/obj-couch.png"),
+        ImageServeur::Feu => png!("serveurs/obj-fire.png"),
+        ImageServeur::Clap => png!("serveurs/obj-clap.png"),
     }
 }

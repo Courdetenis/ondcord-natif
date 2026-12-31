@@ -6,12 +6,12 @@
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Global, KeyDownEvent,
-    MouseButton, MouseDownEvent, Pixels, Point, Render, Role, SharedString, Task, Window, WindowId,
-    anchored, base::slider::SliderState, deferred, div, prelude::*, px,
+    AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, Global,
+    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, Role, SharedString, Task,
+    Window, WindowId, anchored, base::slider::SliderState, deferred, div, prelude::*, px,
 };
 
-use super::{Typo as _, icone, infobulle, mouvement, racine};
+use super::{Typo as _, icone, icone_pleine, infobulle, mouvement, racine};
 use crate::{
     jetons::{self, e},
     theme::{Couleurs, contour, couleurs, filet_interieur},
@@ -44,6 +44,8 @@ enum Marque {
     Radio(bool),
     /// Interrupteur : case à droite, vide ou cochée.
     Case(bool),
+    /// Une option parmi d'autres à cocher : case à gauche, comme les ronds.
+    CaseDevant(bool),
 }
 
 /// Une ligne de menu. Une action interdite par le rôle ne s'ajoute pas ; une action
@@ -52,6 +54,8 @@ enum Marque {
 pub struct Entree {
     texte: SharedString,
     icone: Option<&'static str>,
+    /// Couleur propre de l'icône, alors dessinée pleine : la présence.
+    teinte: Option<gpui_kit::Hsla>,
     raccourci: Option<SharedString>,
     marque: Marque,
     detail: Option<SharedString>,
@@ -67,6 +71,7 @@ impl Entree {
         Self {
             texte: texte.into(),
             icone: None,
+            teinte: None,
             raccourci: None,
             marque: Marque::Aucune,
             detail: None,
@@ -116,6 +121,12 @@ impl Entree {
         self
     }
 
+    /// Une icône pleine qui garde sa couleur, même sur la ligne choisie.
+    pub fn icone_teinte(mut self, nom: &'static str, couleur: gpui_kit::Hsla) -> Self {
+        (self.icone, self.teinte) = (Some(nom), Some(couleur));
+        self
+    }
+
     pub fn raccourci(mut self, touches: impl Into<SharedString>) -> Self {
         self.raccourci = Some(touches.into());
         self
@@ -133,6 +144,11 @@ impl Entree {
 
     pub fn case(mut self, cochee: bool) -> Self {
         self.marque = Marque::Case(cochee);
+        self
+    }
+
+    pub fn case_devant(mut self, cochee: bool) -> Self {
+        self.marque = Marque::CaseDevant(cochee);
         self
     }
 
@@ -200,6 +216,14 @@ pub struct Menu {
 #[derive(Default)]
 struct Menus(HashMap<WindowId, Entity<Menu>>);
 impl Global for Menus {}
+
+/// Ombre et filet d'un panneau qui flotte.
+pub(crate) fn ombre(c: &Couleurs) -> Vec<BoxShadow> {
+    let mut ombre = contour(c.ombre.opacity(0.5), px(0.));
+    ombre.offset.y = e(3.);
+    ombre.blur_radius = e(8.);
+    vec![ombre, contour(c.filet, px(1.))]
+}
 
 /// Rend immédiatement le focus à la vue qui avait ouvert le menu.
 pub fn fermer(window: &mut Window, cx: &mut App) {
@@ -511,8 +535,8 @@ impl Menu {
                 Contenu::Filet => div().my(px(6.)).mx(px(4.)).h(px(1.)).bg(c.filet).into_any(),
                 Contenu::Titre => div()
                     .px(px(10.))
-                    .pt(px(6.))
-                    .pb(px(2.))
+                    .pt(px(8.))
+                    .pb(px(4.))
                     .taille(jetons::TEXTE_SECONDAIRE)
                     .text_color(c.discret)
                     .child(entree.texte.clone())
@@ -595,8 +619,18 @@ impl Menu {
                                 },
                             ))
                         })
-                        .when_some(entree.icone, |d, nom| d.child(icone(nom, dessin)))
+                        .when_some(entree.icone, |d, nom| match entree.teinte {
+                            Some(teinte) => d.child(icone_pleine(nom, teinte)),
+                            None => d.child(icone(nom, dessin)),
+                        })
                         .when_some(rond(entree.marque, choisie, c), |d, rond| d.child(rond))
+                        .when_some(
+                            match entree.marque {
+                                Marque::CaseDevant(cochee) => Some(cochee),
+                                _ => None,
+                            },
+                            |d, cochee| d.child(case(cochee, choisie, c)),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -644,12 +678,6 @@ impl Menu {
             };
             lignes.push(element);
         }
-        let ombre = {
-            let mut ombre = contour(c.ombre.opacity(0.5), px(0.));
-            ombre.offset.y = e(3.);
-            ombre.blur_radius = e(8.);
-            ombre
-        };
         let panneau = div()
             .id(if sous { "sous-menu" } else { "menu" })
             .when(self.ouvert.is_some(), |d| d.role(Role::Menu).occlude())
@@ -666,7 +694,7 @@ impl Menu {
             .p(px(6.))
             .rounded(jetons::RAYON_IMAGE)
             .bg(c.fond_menu())
-            .shadow(vec![ombre, contour(c.filet, px(1.))])
+            .shadow(ombre(&c))
             .children(lignes);
         if self.ouvert.is_none() {
             mouvement::fermeture_menu(panneau).into_any_element()

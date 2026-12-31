@@ -118,8 +118,8 @@ fn infobulle_serveur(
         .shadow(vec![contour(c.filet, px(1.))])
         .child(div().titre(jetons::TITRE_16).child(nom));
     for (salon, dessin, ici) in vocaux {
-        let avatars: Vec<Option<ImageSource>> = etat.update(cx, |etat, _| {
-            ici.iter().take(5).map(|p| etat.avatar(*p, e(6.), false, window)).collect()
+        let avatars: Vec<Option<ImageSource>> = etat.update(cx, |etat, cx| {
+            ici.iter().take(5).map(|p| etat.avatar(*p, e(6.), false, window, cx)).collect()
         });
         bulle = bulle.child(
             div()
@@ -236,7 +236,6 @@ fn titre(
 fn icone_vocal(salon: &Salon) -> &'static str {
     // Les noms usuels ont leur icône dans la maquette 01.
     match (salon.nom.as_str(), salon.genre) {
-        ("Ranked", _) => "trophy",
         ("AFK", _) => "moon",
         (_, GenreSalon::Vocal { .. } | GenreSalon::Texte) => icone_salon(salon),
     }
@@ -286,8 +285,8 @@ fn salon(etat: &Entity<Etat>, salon: &Salon, window: &Window, cx: &mut App) -> V
     ];
     let vide = presents.is_empty();
     for p in presents {
-        let (nom, image) = etat.update(cx, |etat, _| {
-            (etat.nom(p.id), etat.avatar(p.id, e(6.), p.niveau > 0., window))
+        let (nom, image) = etat.update(cx, |etat, cx| {
+            (etat.nom(p.id), etat.avatar(p.id, e(6.), p.niveau > 0., window, cx))
         });
         let (profil, souris, clavier) = (etat.clone(), etat.clone(), etat.clone());
         let ligne = LigneMembreVocal::new(("present", p.id.0 as usize), nom, image)
@@ -338,6 +337,7 @@ pub(crate) fn colonne(
     let p = preferences(cx);
     let lu = etat.read(cx);
     let serveur = lu.serveur;
+    let feu = lu.serveur(serveur).is_some_and(|s| matches!(s.image, protocole::ImageServeur::Feu));
     let nom: SharedString = lu.serveur(serveur).map(|s| s.nom.clone()).unwrap_or_default().into();
     let admin = lu.role(serveur, lu.moi) >= Some(Role::Administrateur);
     let salons: Vec<Salon> = lu
@@ -381,10 +381,16 @@ pub(crate) fn colonne(
         }
     }
     let suivi = etat.clone();
+
     ColonneSalons::new(nom)
+        .banniere(if feu {
+            crate::etat::png!("serveurs/ban-fire.png")
+        } else {
+            crate::etat::png!("serveurs/ban-couch.png")
+        })
         .menu(move |_, window, cx| {
             // Sous le nom du serveur, comme sur la maquette 21.
-            let a = point(jetons::RAIL + e(2.), jetons::BARRE_TITRE + jetons::ENTETE + e(1.));
+            let a = point(jetons::RAIL + e(2.), jetons::BARRE_TITRE + e(26.));
             menus::serveur(&suivi, serveur, a, window, cx);
         })
         .children(lignes)

@@ -6,7 +6,7 @@ use gpui_kit::{Image, ImageFormat, ImageSource, SharedString};
 use protocole::{IdSalon, IdUtilisateur};
 
 use super::fil::{Charge, Envoi, Fil, Genre, Message, Piece};
-use crate::exemple::{ALEXIS, BAPTOU, KIWI, NONO, ZELIE};
+use crate::exemple::{ALEXIS, BAPTOU, KIWI, MARLO, NONO, ZELIE};
 
 // `etat::png!` compte depuis le fichier qui l'appelle : il ne marche pas d'un sous-dossier.
 macro_rules! image {
@@ -59,18 +59,6 @@ pub fn autocollants() -> Vec<Piece> {
     ]
 }
 
-pub fn carte_salon(campement: bool, vide: bool) -> ImageSource {
-    if vide && campement {
-        image!(Png, "serveurs/decor-campement.png")
-    } else if vide {
-        image!(Png, "serveurs/decor-salon.png")
-    } else if campement {
-        image!(Png, "discussion/carte-campement.png")
-    } else {
-        image!(Png, "discussion/carte-salon.png")
-    }
-}
-
 /// Qui écrit en ce moment.
 pub fn ecrivent(salon: IdSalon) -> Vec<SharedString> {
     if salon == IdSalon(1) { vec!["Zélie".into()] } else { Vec::new() }
@@ -100,6 +88,7 @@ pub fn fils() -> HashMap<IdSalon, Fil> {
     let hier = |m: Message| m.jour_exemple("Hier");
 
     let mut general = vec![
+        hier(message(0, MARLO, "22:14", "raclette samedi, je ramène le fromage et les chaises")),
         message(
             1,
             ZELIE,
@@ -110,15 +99,15 @@ pub fn fils() -> HashMap<IdSalon, Fil> {
         message(3, NONO, "20:58", "le dépassement de l'année, je m'en remets pas"),
         message(4, KIWI, "21:02", "<@1> à toi de lancer, on t'attend"),
     ];
-    general[1].reactions = vec![("🛋️".into(), 3, true)];
-    general[1].qui = HashMap::from([("🛋️".into(), vec![ZELIE, KIWI])]);
-    general[2].pieces = vec![Piece {
+    general[2].reactions = vec![("🛋️".into(), 3, true)];
+    general[2].qui = HashMap::from([("🛋️".into(), vec![ZELIE, KIWI])]);
+    general[3].pieces = vec![Piece {
         genre: Genre::Video,
         duree_ms: 14_000,
-        ..image("depassement.mp4", image!(Png, "exemples/course.png"), 1612, 907)
+        ..image("depassement.mp4", image!(Jpeg, "exemples/rallye.jpg"), 1920, 1080)
     }];
-    general[2].reactions = vec![("🔥".into(), 4, true), ("🏆".into(), 2, false)];
-    general[2].qui = HashMap::from([
+    general[3].reactions = vec![("🔥".into(), 4, true), ("🏆".into(), 2, false)];
+    general[3].qui = HashMap::from([
         ("🔥".into(), vec![ZELIE, BAPTOU, KIWI]),
         ("🏆".into(), vec![ZELIE, BAPTOU]),
     ]);

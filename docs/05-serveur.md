@@ -51,6 +51,17 @@ LiveKit envoie une copie par spectateur.
 
 Base SQLite en mode WAL, migrations versionnées, un seul écrivain. Fichiers sur disque, nommés par leur empreinte.
 
+### Versions
+
+Toute demande porte l'en-tête `OndCord-Protocole`, avec le numéro de `protocole::VERSION`. Absent ou différent, le serveur répond 426 `version_incompatible` avant tout autre contrôle, avec l'adresse du téléchargement si l'application est la plus ancienne. L'Alpha 0.5 n'envoie pas cet en-tête : sans ce refus, elle recevrait un état illisible et afficherait « Connexion perdue » sans fin. Deux routes contrôlent la version elles-mêmes : `/ws`, dans son `Bonjour`, et `/salons/{id}/vocal`, seulement avec une session, car le logiciel d'essais n'a que son code d'accès.
+
+### Bonhommes, gestes et réactions
+
+- Un bonhomme est une `Recette`, refusée si une valeur est inconnue ou un curseur hors bornes.
+- Au démarrage, `base::convertir_bonshommes` convertit ceux d'avant la V8 et pose la marque `bonhomme_converti`. Enregistrer sa recette l'efface. La migration 0008 vide les événements gardés : chaque application redemande l'état complet, les messages restent dans leur table.
+- Un geste va aux personnes du salon vocal de son auteur, lui compris, un par seconde et par personne. Hors d'un salon vocal, il est refusé.
+- Un son garde sa réaction, ou aucune. Ceux d'avant la V8 reçoivent danse au-delà de 3 secondes, sursaut sinon.
+
 ### Salon privé
 
 Un salon peut être réservé à des membres choisis (`reserve_a`). Le propriétaire et les administrateurs voient toujours tous les salons. Pour les autres, un salon privé n'existe pas : ni son nom, ni ses messages, ni qui y parle, et toute demande répond « introuvable ». Le nom des catégories, lui, est visible de tout le serveur.

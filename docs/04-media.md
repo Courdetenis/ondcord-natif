@@ -83,11 +83,13 @@ L'image reste dans la mémoire de la carte graphique de la capture à l'encodage
 
 ### Afficher la vidéo dans GPUI : risque principal
 
-**L'élément `surface()` de GPUI 0.3.0 n'existe que sur macOS et iOS.** Sous Windows et Linux, il n'y a pas d'affichage direct d'une texture vidéo. Trois pistes à comparer dans le prototype `rendu-video` :
+**L'élément `surface()` de GPUI 0.3.0 n'existe que sur macOS et iOS.** Sous Windows et Linux, il n'y a pas d'affichage direct d'une texture vidéo. Le même chemin affiche la scène 3D, rendue hors écran par `scene3d`. Trois pistes à comparer dans le prototype `rendu-video` :
 
 1. **Surface native séparée** placée au-dessus ou au-dessous de l'interface : fenêtre enfant D3D11 sous Windows, sous-surface Wayland ou fenêtre X11 sous Linux. La plus performante. Difficulté : superposer les boutons, redimensionner sans décalage.
 2. **Correctif de GPUI** : ajouter une source de texture à `gpui_platform_windows` et `gpui_platform_linux`, dans un fork épinglé et le plus petit possible.
 3. **Image recopiée à chaque trame** avec `paint_image`. Simple, mais environ 500 Mo/s de copies en 1080p60, et le cache d'images de GPUI doit être vidé à chaque trame. Seulement comme secours.
+
+La scène 3D peut se contenter de la piste 3 si besoin : 1120 × 516 à 30 images par seconde représentent environ 70 Mo/s de copies.
 
 Critère de choix : 1080p60 fluide sous le budget CPU de `03-architecture.md`, sans fuite de mémoire en 30 minutes.
 

@@ -14,7 +14,7 @@ claude
 Accepte la confiance du dossier, puis envoie :
 
 ```text
-Lis PROMPT.md et exécute-le.
+Continue à partir de docs/etat.md.
 ```
 
 Aucun fichier `.env` n'est à remplir pour commencer. Il servira au moment d'installer le serveur.
@@ -47,13 +47,13 @@ La machine virtuelle Windows suffit pour l'interface et l'installation. **Pour l
 
 | Dossier | Pour quoi |
 |---|---|
-| `PROMPT.md` | le prompt à donner |
+| `PROMPT-CLAUDE-V8.md` | la consigne en cours |
 | `CLAUDE.md` | les règles, lues automatiquement |
 | `.claude/` | 11 agents et les permissions |
 | `docs/` | fonctions, design, architecture, audio et vidéo, serveur, plan, pièges |
-| `maquettes/` | les 20 images de la V5 et leur source HTML |
+| `maquettes/` | les 57 images de la V8 et leur source HTML |
+| `reference/` | la démo jouable du moteur 3D, à traduire en Rust |
 | `assets/` | polices, icônes, décors vides, bonshommes en calques |
-| `blender/` | les scènes 3D |
 | `deploiement/` | base du serveur Docker |
 | `outils/` | limiteur de compilations |
 

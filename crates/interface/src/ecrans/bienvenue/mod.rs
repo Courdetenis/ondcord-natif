@@ -1,13 +1,16 @@
 //! Connexion, création du compte, micro, webcam et fin du parcours (maquettes 11, 15, 16, 17).
 
-/// PNG intégré au binaire, chemin depuis `assets/`. `etat::png!` compte depuis le fichier qui
-/// l'appelle et ne marche donc pas à cette profondeur.
+/// PNG, ou JPEG avec `Jpeg`, intégré au binaire, chemin depuis `assets/`. `etat::png!` compte
+/// depuis le fichier qui l'appelle et ne marche donc pas à cette profondeur.
 macro_rules! image {
-    ($chemin:literal) => {{
+    ($chemin:literal) => {
+        image!($chemin, Png)
+    };
+    ($chemin:literal, $format:ident) => {{
         static IMAGE: std::sync::LazyLock<std::sync::Arc<gpui_kit::Image>> =
             std::sync::LazyLock::new(|| {
                 std::sync::Arc::new(gpui_kit::Image::from_bytes(
-                    gpui_kit::ImageFormat::Png,
+                    gpui_kit::ImageFormat::$format,
                     include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/", $chemin))
                         .to_vec(),
                 ))
@@ -23,23 +26,28 @@ mod connexion;
 mod courriel;
 mod exemple;
 mod pret;
+mod refaire;
 mod reprise;
+mod version;
 
+use client_reseau::Liaison;
 use gpui_kit::{
     App, Context, Entity, FocusHandle, Global, KeyDownEvent, Window, div, prelude::*, px,
 };
 
 pub use connexion::Connexion;
 use exemple::Situation;
+pub use refaire::Refaire;
 pub(crate) use reprise::{
     InscriptionEnCours, brancher as brancher_inscription, ranger_dans as ranger_inscription,
     suite as suite_inscription,
 };
+pub(crate) use version::ecran_version;
 
 use crate::{
     composants::Etapes,
     ecrans::Scene,
-    etat::{Ecran, Etape, Etat},
+    etat::{Ecran, Etape, Etat, Superposition},
     jetons::{self, e},
     theme::couleurs,
 };
@@ -190,6 +198,25 @@ macro_rules! scene {
     };
 }
 
+/// Les deux écrans qui n'ont pas de maquette : après la mise à jour, et version refusée.
+fn scenes_mise_a_jour() -> [Scene; 4] {
+    let converti: fn(&mut Etat, &mut Context<Etat>) = |etat, cx| {
+        etat.aller(Ecran::Amis, cx);
+        etat.ouvrir(Superposition::RefaireBonhomme, cx);
+    };
+    let refuse: fn(&mut Etat, &mut Context<Etat>) = |etat, cx| {
+        etat.liaison = Some(Liaison::VersionIncompatible);
+        cx.notify();
+    };
+    [
+        ("bonhomme-converti", false, converti),
+        ("bonhomme-converti-clair", true, converti),
+        ("nouvelle-version", false, refuse),
+        ("nouvelle-version-clair", true, refuse),
+    ]
+    .map(|(nom, clair, preparer)| Scene { nom, clair, preparer, clics: &[] })
+}
+
 pub fn scenes() -> Vec<Scene> {
     const COMPTE: Ecran = Ecran::Bienvenue(Etape::Compte);
     const COURRIEL: Ecran = Ecran::Bienvenue(Etape::Courriel);
@@ -197,7 +224,7 @@ pub fn scenes() -> Vec<Scene> {
     const WEBCAM: Ecran = Ecran::Bienvenue(Etape::Webcam);
     const PRET: Ecran = Ecran::Bienvenue(Etape::Pret);
     const CONNEXION: Ecran = Ecran::Connexion;
-    vec![
+    let mut scenes = vec![
         scene!("11-bienvenue", false, COMPTE, Normale, &[]),
         scene!("11-bienvenue-clair", true, COMPTE, Normale, &[]),
         scene!("11-bienvenue-vide", false, COMPTE, Vide, &[]),
@@ -230,7 +257,9 @@ pub fn scenes() -> Vec<Scene> {
         scene!("connexion-refusee", false, CONNEXION, Refuse, &[]),
         scene!("connexion-expiree", false, CONNEXION, InvitationExpiree, &[]),
         scene!("connexion-envoi", false, CONNEXION, Envoi, &[]),
-    ]
+    ];
+    scenes.extend(scenes_mise_a_jour());
+    scenes
 }
 
 #[cfg(test)]

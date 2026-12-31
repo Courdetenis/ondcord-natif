@@ -84,7 +84,16 @@ L'essai a validé la connexion, la voix, le partage et le second écran. Il rest
 
 ### Vague E : fin des détails P1
 
-En premier : les écarts de [maquettes-v6.md](maquettes-v6.md) (tuiles de la Grille, bandeau des nouveaux messages, réponse et pièces dans un seul cadre, recherche dans l'en-tête), la soundboard en stéréo et le bouton d'appel de la page Amis. Puis : Aller à (35), notifications et zone de notification (41), coupure du réseau (43), planche des états (44), notes de la carte de profil, brouillons par salon, glisser-déposer des salons et des serveurs.
+En premier : les écarts de [maquettes-v8.md](maquettes-v8.md) (tuiles de la Grille, bandeau des nouveaux messages, réponse et pièces dans un seul cadre, recherche dans l'en-tête), la soundboard en stéréo et le bouton d'appel de la page Amis. Puis : Aller à (35), notifications et zone de notification (41), coupure du réseau (43), planche des états (44), notes de la carte de profil, brouillons par salon, glisser-déposer des salons et des serveurs.
+
+### Vague V8 : nouvelle direction artistique (à partir du 29 décembre 2026)
+
+Consigne complète : [PROMPT-CLAUDE-V8.md](../PROMPT-CLAUDE-V8.md). Portage du moteur : [10-portage-3d.md](10-portage-3d.md).
+
+1. Le vrai salon 3D dans le vrai client.
+2. Les 11 familles, les 5 pièces, les gestes, la recette dans le protocole version 3, tous les écrans.
+3. La vie du reste de l'application, tableau de [09-animation.md](09-animation.md).
+4. Retrait de l'ancien système d'images, mesures, Alpha 0.6.
 
 ### Porte 2
 

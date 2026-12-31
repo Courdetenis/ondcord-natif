@@ -1,5 +1,7 @@
 //! Données des maquettes 02 et 03, pour les photos.
 
+use protocole::Geste;
+
 use super::{Son, mesure::Volume};
 use crate::theme::CouleurPad::{self, Ciel, Lavande, Menthe, Rose, Saumon, Soleil};
 
@@ -29,8 +31,23 @@ pub(super) fn sons() -> Vec<Son> {
     ];
     (0..)
         .zip(liste)
-        .map(|(id, (nom, icone, couleur))| Son { id, nom: nom.into(), icone, couleur })
+        .map(|(id, (nom, icone, couleur))| {
+            let (duree_ms, reaction) = (1_500, reaction(nom));
+            Son { id, nom: nom.into(), icone, couleur, reaction, duree_ms }
+        })
         .collect()
+}
+
+/// Les réactions des sons d'exemple ; les autres n'en ont pas.
+fn reaction(nom: &str) -> Option<Geste> {
+    match nom {
+        "Victoire" => Some(Geste::Gg),
+        "Fail" | "Malaise" => Some(Geste::Facepalm),
+        "Meuh" | "Ba dum" => Some(Geste::Rire),
+        "Go go go" => Some(Geste::Danse),
+        "Klaxon" | "Bouh" | "Alerte" | "Crac" => Some(Geste::Sursaut),
+        _ => None,
+    }
 }
 
 /// Courbe de « Kiwi joue Klaxon ».

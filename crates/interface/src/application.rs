@@ -1,12 +1,13 @@
 //! La fenêtre : barre de titre, rail, colonne des salons, écran courant et fenêtre superposée.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use crate::composants::mouvement;
 use gpui_kit::{
-    AnyView, App, Context, Div, Entity, KeystrokeEvent, QuitMode, SharedString, TitlebarOptions,
-    Window, WindowBounds, WindowDecorations, WindowOptions, base::Button, div, prelude::*, px, rgb,
-    size,
+    AnyView, App, Context, Div, Entity, KeystrokeEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PlatformInput, QuitMode, SharedString, Task, TitlebarOptions,
+    Window, WindowBounds, WindowDecorations, WindowOptions, base::Button, div, point, prelude::*,
+    px, rgb, size,
 };
 
 use client_reseau::{Client, Liaison, Nouvelle};
@@ -43,14 +44,20 @@ pub fn lancer() {
             eprintln!("démarrage impossible : {erreur}");
             return cx.quit();
         }
-        let (config, cache) = branchement::dossiers();
-        preferences::charger(config.join("reglages.json"), cx);
-        ecrans::ranger_inscription(Arc::new(client_reseau::TrousseauSysteme), cx);
-        let (client, nouvelles) = match Client::demarrer(cache) {
-            Ok(pret) => pret,
-            Err(erreur) => {
-                eprintln!("démarrage impossible : {erreur}");
-                return cx.quit();
+        // L'aperçu utilise les mêmes vues, sans ouvrir la session ni le cache du compte.
+        let apercu = scene_demandee(std::env::args().skip(1));
+        let session = if apercu.is_some() {
+            None
+        } else {
+            let (config, cache) = branchement::dossiers();
+            preferences::charger(config.join("reglages.json"), cx);
+            ecrans::ranger_inscription(Arc::new(client_reseau::TrousseauSysteme), cx);
+            match Client::demarrer(cache) {
+                Ok(pret) => Some(pret),
+                Err(erreur) => {
+                    eprintln!("démarrage impossible : {erreur}");
+                    return cx.quit();
+                }
             }
         };
         let options = WindowOptions {
@@ -69,10 +76,26 @@ pub fn lancer() {
             inactive_frame_interval: None,
             ..Default::default()
         };
-        let fenetre = gpui_kit::open_window(options, cx, |window, cx| {
+        let fenetre = gpui_kit::open_window(options, cx, move |window, cx| {
             window.set_window_title("OndCord");
             theme::suivre_systeme(window, cx);
-            cx.new(|cx| Application::reelle(client, nouvelles, window, cx))
+            if let Some((client, nouvelles)) = session {
+                cx.new(|cx| Application::reelle(client, nouvelles, window, cx))
+            } else {
+                window.set_window_title("OndCord · Aperçu hors ligne");
+                let vue = cx.new(Application::exemple);
+                let etat = vue.read(cx).etat.clone();
+                etat.update(cx, |etat, _| {
+                    etat.fenetre_visible = true;
+                    etat.fenetre_active = true;
+                });
+                match ecrans::scenes().into_iter().find(|s| Some(s.nom) == apercu.as_deref()) {
+                    Some(scene) => montrer_scene(&etat, &scene, window, cx),
+                    None => eprintln!("scène d'aperçu inconnue"),
+                }
+                cx.on_window_closed(|cx, _| cx.quit()).detach();
+                vue
+            }
         });
         // C'est `Application` qui quitte, une fois l'appel raccroché.
         cx.set_quit_mode(QuitMode::Explicit);
@@ -84,6 +107,56 @@ pub fn lancer() {
         })
         .detach();
     });
+}
+
+/// `--apercu <scène>` montre un écran d'exemple ; `--apercu-salon`, la maquette 02.
+fn scene_demandee(mut mots: impl Iterator<Item = String>) -> Option<String> {
+    while let Some(mot) = mots.next() {
+        match mot.as_str() {
+            "--apercu-salon" => return Some("02-vocal".into()),
+            "--apercu" => return Some(mots.next().unwrap_or_default()),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Prépare une scène puis rejoue ses clics, comme l'exemple `ecrans`.
+fn montrer_scene(etat: &Entity<Etat>, scene: &ecrans::Scene, window: &mut Window, cx: &mut App) {
+    let mode = if scene.clair { theme::Mode::Clair } else { theme::Mode::Sombre };
+    theme::choisir(protocole::Ambiance::Reglisse, mode, cx);
+    etat.update(cx, scene.preparer);
+    let clics = scene.clics;
+    window
+        .spawn(cx, async move |cx| {
+            for (x, y) in clics {
+                cx.background_executor().timer(Duration::from_millis(700)).await;
+                // `x` négatif : clic droit. `y` négatif : survol sans clic.
+                let position = point(px(x.abs()), px(y.abs()));
+                let button = if *x < 0. { MouseButton::Right } else { MouseButton::Left };
+                let clic = [
+                    PlatformInput::MouseMove(MouseMoveEvent { position, ..Default::default() }),
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button,
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button,
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                ];
+                let _ = cx.update(|window, cx| {
+                    for evenement in clic.into_iter().take(if *y < 0. { 1 } else { 3 }) {
+                        window.dispatch_event(evenement, cx);
+                    }
+                });
+            }
+        })
+        .detach();
 }
 
 impl Application {
@@ -166,6 +239,10 @@ impl Application {
             cx.notify();
         })
         .detach();
+        cx.observe_keystrokes(|vue, ev: &KeystrokeEvent, _, cx| {
+            vue.etat.update(cx, |etat, cx| etat.raccourci_global(&ev.keystroke, cx));
+        })
+        .detach();
         Self { etat, courante: None, superposee: None, petit: None }
     }
 
@@ -236,30 +313,37 @@ pub(crate) fn accorder(etat: &Entity<Etat>, cx: &mut App) {
 /// Bas de la colonne de gauche, commun aux serveurs et aux messages privés.
 pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElement + use<> {
     let c = couleurs(cx);
-    let (nom, image, presence, appel, salon, detail, dans_le_vocal) = etat.update(cx, |etat, _| {
-        let moi = etat.moi;
-        (
-            etat.nom(moi),
-            etat.avatar(moi, e(8.), false, window),
-            etat.utilisateur(moi).map(|u| u.presence),
-            etat.appel,
-            etat.vocal.and_then(|id| etat.salon(id)).cloned(),
-            etat.vocal.map_or_else(String::new, |id| {
-                let nombre = etat.presents_dans(id).count();
-                match (etat.client.is_some(), nombre) {
-                    (false, _) => format!("18 ms, {nombre} personnes"),
-                    (true, _) if etat.phase() != Some(Phase::Dedans) => match etat.phase() {
-                        Some(Phase::Entree) => "Connexion…".into(),
-                        Some(_) => "Nouvel essai en cours…".into(),
-                        None => "Connexion perdue".into(),
-                    },
-                    (true, 2..) => format!("{nombre} personnes"),
-                    (true, _) => "Tu es seul pour l'instant".into(),
-                }
-            }),
-            matches!(etat.ecran, Ecran::Vocal(_) | Ecran::Partage(..)),
-        )
-    });
+    let (nom, image, presence, appel, salon, detail, dans_le_vocal, essai) =
+        etat.update(cx, |etat, cx| {
+            let moi = etat.moi;
+            // Coupé en plein appel : la carte dit où en est la reprise (maquette 43).
+            let essai = etat.essai.filter(|_| etat.liaison == Some(Liaison::Reconnexion));
+            (
+                etat.nom(moi),
+                etat.avatar(moi, e(8.), false, window, cx),
+                etat.utilisateur(moi).map(|u| u.presence),
+                etat.appel,
+                etat.vocal.and_then(|id| etat.salon(id)).cloned(),
+                etat.vocal.map_or_else(String::new, |id| {
+                    let nombre = etat.presents_dans(id).count();
+                    if let Some((essai, _)) = essai {
+                        return format!("Reconnexion, essai {essai}");
+                    }
+                    match (etat.client.is_some(), nombre) {
+                        (false, _) => format!("18 ms, {nombre} personnes"),
+                        (true, _) if etat.phase() != Some(Phase::Dedans) => match etat.phase() {
+                            Some(Phase::Entree) => "Connexion…".into(),
+                            Some(_) => "Nouvel essai en cours…".into(),
+                            None => "Connexion perdue".into(),
+                        },
+                        (true, 2..) => format!("{nombre} personnes"),
+                        (true, _) => "Tu es seul pour l'instant".into(),
+                    }
+                }),
+                matches!(etat.ecran, Ecran::Vocal(_) | Ecran::Partage(..)),
+                essai,
+            )
+        });
     let agir = |f: fn(&mut Etat, &mut Context<Etat>)| {
         let etat = etat.clone();
         move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| etat.update(cx, f)
@@ -286,11 +370,23 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
                     .h(e(15.))
                     .pl(e(3.))
                     .pr(e(2.))
-                    .child(icone("waveform", c.succes).size(e(5.)))
                     .child(
-                        div()
+                        icone("waveform", if essai.is_some() { c.voix } else { c.succes })
+                            .size(e(5.)),
+                    )
+                    .child(
+                        Button::new("qualite-connexion")
+                            .accessibility_label("Qualité de la connexion")
+                            .flex()
+                            .flex_col()
+                            .items_start()
                             .flex_1()
                             .min_w_0()
+                            .rounded(jetons::RAYON_LIGNE)
+                            .cursor_pointer()
+                            .hover(|s| s.bg(c.b3))
+                            .focus_visible(|s| s.shadow(c.focus()))
+                            .on_click(agir(|e, cx| e.ouvrir(Superposition::Connexion, cx)))
                             .child(
                                 div()
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
@@ -389,23 +485,56 @@ pub fn pied(etat: &Entity<Etat>, window: &Window, cx: &mut App) -> impl IntoElem
         )
 }
 
-/// Ce que la personne doit savoir sur sa connexion, sous la barre de titre.
-fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<Div> {
+/// Coupé avec un salon écrit ouvert : le bandeau va sous son en-tête (maquette 43).
+pub(crate) fn bandeau_dans_le_fil(etat: &Etat) -> bool {
+    etat.liaison == Some(Liaison::Reconnexion) && matches!(etat.ecran, Ecran::Texte(_))
+}
+
+/// Redessine à la prochaine seconde pleine du décompte, et seulement tant que le bandeau est
+/// dessiné : la minuterie disparaît avec lui.
+fn decompter(reste: Duration, window: &mut Window, cx: &mut App) {
+    let minuterie = window.use_keyed_state("decompte", cx, |_, _| None::<Task<()>>);
+    minuterie.update(cx, |tache, cx| {
+        if tache.is_some() {
+            return;
+        }
+        let ms = (reste.as_millis() as u64).saturating_sub(1) % 1000 + 1;
+        *tache = Some(cx.spawn(async move |tache, cx| {
+            cx.background_executor().timer(Duration::from_millis(ms)).await;
+            _ = tache.update(cx, |tache, cx| {
+                *tache = None;
+                cx.notify();
+            });
+        }));
+    });
+}
+
+/// Ce que la personne doit savoir sur sa connexion.
+pub(crate) fn bandeau(etat: &Entity<Etat>, window: &mut Window, cx: &mut App) -> Option<Div> {
     let c = couleurs(cx);
+    let maintenant = cx.background_executor().now();
     let lu = etat.read(cx);
     let dehors = matches!(lu.ecran, Ecran::Connexion | Ecran::Ouverture | Ecran::Bienvenue(_));
+    let mut reste = None;
     let (dessin, texte): (_, SharedString) = match (lu.liaison, &lu.avis) {
-        (Some(Liaison::VersionIncompatible), _) => (
-            "warning-circle",
-            "OndCord et ton serveur n'ont pas la même version. Installe la dernière.".into(),
-        ),
         (Some(Liaison::Reconnexion), _) if !dehors => {
-            ("wifi-slash", "Connexion perdue. Nouvel essai en cours…".into())
+            reste = lu
+                .essai
+                .map(|(_, quand)| quand.saturating_duration_since(maintenant))
+                .filter(|r| !r.is_zero());
+            let quand = match reste {
+                Some(r) => format!("dans {} s.", r.as_millis().div_ceil(1000)),
+                None => "en cours…".into(),
+            };
+            ("wifi-slash", format!("Connexion perdue. Nouvel essai {quand}").into())
         }
         (_, Some(avis)) => ("warning-circle", avis.clone()),
         _ => return None,
     };
     let fermable = lu.avis.as_ref() == Some(&texte);
+    if let Some(reste) = reste {
+        decompter(reste, window, cx);
+    }
     let manque = manque(&texte);
     let remede = |id: &'static str, nom: &'static str, agir: fn(&mut Etat, &mut Context<Etat>)| {
         let etat = etat.clone();
@@ -416,9 +545,14 @@ fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<Div> {
     let voix = manque.map(|_| remede("a-la-voix", "Ouvrir quand je parle", Etat::passer_a_la_voix));
     let coupe = dessin == "wifi-slash";
     let relier = coupe.then(|| {
-        remede("relier", "Réessayer", |etat, _| {
+        remede("relier", "Réessayer", |etat, cx| {
             if let Some(client) = &etat.client {
                 client.relier();
+            }
+            // L'essai part maintenant : le décompte s'arrête.
+            if let Some((_, quand)) = &mut etat.essai {
+                *quand = cx.background_executor().now();
+                cx.notify();
             }
         })
     });
@@ -435,8 +569,19 @@ fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<Div> {
             .when(manque.is_some(), |d| d.py(e(1.)))
             .bg(c.b3)
             // La maquette 43 : ambre dans tous les thèmes.
-            .when(coupe, |d| d.py(e(1.)).bg(rgb(0xFFC861)).text_color(rgb(0x2B1025)))
-            .child(icone(dessin, if coupe { rgb(0x2B1025).into() } else { c.voix }))
+            .when(coupe, |d| {
+                d.min_h(e(11.))
+                    .gap(e(3.))
+                    .pl(e(6.))
+                    .pr(e(3.))
+                    .bg(rgb(0xFFC861))
+                    .text_color(rgb(0x2B1025))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            })
+            .child(match coupe {
+                true => icone_pleine(dessin, rgb(0x2B1025).into()),
+                false => icone(dessin, c.voix),
+            })
             .child(div().min_w_0().when(coupe, |d| d.flex_1()).child(texte))
             .children(relier)
             .children(encore)
@@ -516,6 +661,18 @@ impl Render for Application {
             let pied = self.pied(window, cx).into_any_element();
             ecrans::serveurs::colonne(&self.etat, pied, window, cx).into_any_element()
         });
+        // Le serveur refuse cette version : rien d'autre n'a de sens tant qu'elle reste.
+        if self.etat.read(cx).liaison == Some(Liaison::VersionIncompatible) {
+            return racine(cx)
+                .relative()
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(c.b0)
+                .child(BarreTitre)
+                .child(ecrans::ecran_version(&self.etat, cx))
+                .children(bords(window));
+        }
         racine(cx)
             .relative()
             .size_full()
@@ -523,7 +680,12 @@ impl Render for Application {
             .flex_col()
             .bg(c.b0)
             .child(BarreTitre)
-            .children(bandeau(&self.etat, cx).map(|b| mouvement::entree(b, "bandeau")))
+            .children(
+                (!bandeau_dans_le_fil(self.etat.read(cx)))
+                    .then(|| bandeau(&self.etat, window, cx))
+                    .flatten()
+                    .map(|b| mouvement::entree(b, "bandeau")),
+            )
             .children(bandeau_appel(&self.etat, window, cx))
             .child(
                 div()

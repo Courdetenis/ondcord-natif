@@ -1,14 +1,16 @@
-//! Réglages d'un serveur, à la disposition des réglages de la maquette 07.
+//! Réglages d'un serveur (maquette 39) : le rail, la colonne du serveur, puis la page.
+
+use std::{cell::Cell, rc::Rc};
 
 use client_reseau::{Client, Reponse};
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, SharedString,
-    Subscription, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, Pixels, Point,
+    SharedString, Subscription, Window,
     base::{
         Button,
         input::{InputEvent, InputState},
     },
-    div, img,
+    canvas, div, img, point,
     prelude::*,
     px,
 };
@@ -52,13 +54,29 @@ enum Page {
     Quitter,
 }
 
+/// La place du bouton de rôle, notée au dessin pour y accrocher son menu.
+#[derive(Clone, Default)]
+struct Ancre(Rc<Cell<gpui_kit::Bounds<Pixels>>>);
+
+impl Ancre {
+    fn mesure(&self) -> impl IntoElement + use<> {
+        let place = self.0.clone();
+        canvas(move |b, _, _| place.set(b), |_, (), _, _| ()).absolute().size_full()
+    }
+
+    fn sous_le_role(&self) -> Point<Pixels> {
+        let b = self.0.get();
+        point(b.right() - px(232.), b.bottom() + e(2.))
+    }
+}
+
 const PAGES: [(Page, &str, &str, CouleurPad); 6] = [
-    (Page::Ensemble, "Vue d'ensemble", "sliders-horizontal", CouleurPad::Ciel),
-    (Page::Salons, "Salons", "hash", CouleurPad::Soleil),
-    (Page::Membres, "Membres", "users", CouleurPad::Menthe),
-    (Page::Invitations, "Invitations", "link", CouleurPad::Lavande),
-    (Page::Soundboard, "Soundboard", "music-notes", CouleurPad::Rose),
-    (Page::Autocollants, "Autocollants", "sticker", CouleurPad::Saumon),
+    (Page::Ensemble, "Présentation", "identification-card", CouleurPad::Saumon),
+    (Page::Salons, "Salons", "hash", CouleurPad::Ciel),
+    (Page::Membres, "Membres", "users", CouleurPad::Soleil),
+    (Page::Autocollants, "Autocollants", "smiley", CouleurPad::Rose),
+    (Page::Soundboard, "Soundboard", "music-notes", CouleurPad::Menthe),
+    (Page::Invitations, "Invitations", "ticket", CouleurPad::Lavande),
 ];
 
 /// Ce qui attend une confirmation.
@@ -440,10 +458,12 @@ impl ReglagesServeur {
         cx.notify();
     }
 
-    fn colonne(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn colonne(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = couleurs(cx);
-        let nom =
-            self.etat.read(cx).serveur(self.serveur).map(|s| s.nom.clone()).unwrap_or_default();
+        let serveur = self.serveur;
+        let lu = self.etat.read(cx).serveur(serveur);
+        let feu = lu.is_some_and(|s| matches!(s.image, protocole::ImageServeur::Feu));
+        let nom = lu.map(|s| s.nom.clone()).unwrap_or_default();
         let ligne =
             |page, nom: &'static str, dessin, couleur: gpui_kit::Hsla, cx: &mut Context<Self>| {
                 LigneSalon::new(nom, dessin, nom)
@@ -470,7 +490,20 @@ impl ReglagesServeur {
             lignes.push(div().h(e(4.)).flex_none().into_any_element());
             lignes.push(ligne(Page::Quitter, "Quitter le serveur", "sign-out", c.danger, cx));
         }
-        ColonneSalons::new(nom).children(lignes)
+        let pied = crate::application::pied(&self.etat, window, cx);
+        let suivi = self.etat.clone();
+        ColonneSalons::new(nom)
+            .banniere(if feu {
+                crate::etat::png!("serveurs/ban-fire.png")
+            } else {
+                crate::etat::png!("serveurs/ban-couch.png")
+            })
+            .menu(move |_, window, cx| {
+                let a = point(jetons::RAIL + e(2.), jetons::BARRE_TITRE + e(26.));
+                super::menus::serveur(&suivi, serveur, a, window, cx);
+            })
+            .children(lignes)
+            .pied(pied)
     }
 
     fn ensemble(&self, admin: bool, cx: &mut Context<Self>) -> Div {
@@ -683,7 +716,13 @@ impl ReglagesServeur {
     }
 
     /// Ce que mon rôle permet de faire à cette personne (maquette 39).
-    fn menu_membre(&self, id: IdUtilisateur, window: &mut Window, cx: &mut Context<Self>) {
+    fn menu_membre(
+        &self,
+        id: IdUtilisateur,
+        a: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let serveur = self.serveur;
         let mon_role = self.mon_role(cx);
         let etat = self.etat.read(cx);
@@ -720,7 +759,7 @@ impl ReglagesServeur {
         lignes.push(Entree::action(format!("Exclure {nom}"), exclure).icone("user-minus").danger());
         let bannir = confirmer(Confirmer::Bannir(serveur, id));
         lignes.push(Entree::action(format!("Bannir {nom}"), bannir).icone("prohibit").danger());
-        menu::ouvrir_large(window.mouse_position(), px(300.), lignes, window, cx);
+        menu::ouvrir_large(a, px(284.), lignes, window, cx);
     }
 
     fn membres(&self, role: Role, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -766,7 +805,7 @@ impl ReglagesServeur {
         for (id, son_role, arrive) in membres {
             let (nom, avatar) = self
                 .etat
-                .update(cx, |etat, _| (etat.nom(id), etat.avatar(id, e(10.), false, window)));
+                .update(cx, |etat, cx| (etat.nom(id), etat.avatar(id, e(10.), false, window, cx)));
             let cle = id.0 as usize;
             let utilisateur = self.etat.read(cx).utilisateur(id);
             let vu = match utilisateur.map(|u| (u.presence, u.vu_le)) {
@@ -788,8 +827,12 @@ impl ReglagesServeur {
                 Role::Membre => "Membre",
             };
             let gerable = id != moi && role > son_role && role >= Role::Administrateur;
-            let halo = c.halo(c.b2, c.accent);
+            let halo = c.halo(c.b2, c.texte);
+            // Le menu s'ouvre sous le bouton, à la souris comme au clavier.
+            let ancre = Ancre::default();
             let bouton_role = Button::new(("role", cle))
+                .relative()
+                .child(ancre.mesure())
                 .accessibility_label(format!("Rôle de {nom} : {nom_role}"))
                 .disabled(!gerable)
                 .flex()
@@ -809,13 +852,17 @@ impl ReglagesServeur {
                 .when(gerable, |b| {
                     b.cursor_pointer().child(icone("caret-down", c.texte).size(e(4.)))
                 })
-                .on_click(cx.listener(move |v, _, window, cx| v.menu_membre(id, window, cx)));
+                .on_click(cx.listener({
+                    let ancre = ancre.clone();
+                    move |v, _, window, cx| v.menu_membre(id, ancre.sous_le_role(), window, cx)
+                }));
             let points = if gerable {
                 BoutonIcone::new(("plus", cle), "dots-three-vertical", "Actions")
                     .on_click({
                         let vue = cx.entity();
                         move |_, window, cx| {
-                            vue.update(cx, |v, cx| v.menu_membre(id, window, cx));
+                            let a = ancre.sous_le_role();
+                            vue.update(cx, |v, cx| v.menu_membre(id, a, window, cx));
                         }
                     })
                     .into_any_element()
@@ -895,7 +942,7 @@ impl ReglagesServeur {
             let recu = self.bannis.iter().flatten().find(|u| u.id == id).map(|u| u.pseudo.clone());
             let (nom, avatar) = self
                 .etat
-                .update(cx, |etat, _| (etat.nom(id), etat.avatar(id, e(8.), false, window)));
+                .update(cx, |etat, cx| (etat.nom(id), etat.avatar(id, e(8.), false, window, cx)));
             let nom = recu.map_or(nom, SharedString::from);
             page = page.child(
                 rangee(cx)
@@ -1388,7 +1435,7 @@ impl Render for ReglagesServeur {
         let (titre, corps) = match self.page {
             Page::Soundboard if reel => ("Soundboard", self.sons_recus(cx)),
             Page::Autocollants if reel => ("Autocollants", self.autocollants_recus(window, cx)),
-            Page::Ensemble => ("Vue d'ensemble", self.ensemble(admin, cx)),
+            Page::Ensemble => ("Présentation", self.ensemble(admin, cx)),
             Page::Salons => ("Salons", self.salons(admin, cx)),
             Page::Membres => ("Membres", self.membres(role, window, cx)),
             Page::Bannis => ("Bannis", self.page_bannis(window, cx)),
@@ -1406,7 +1453,7 @@ impl Render for ReglagesServeur {
             .on_key_down(cx.listener(Self::touche))
             .flex()
             .size_full()
-            .child(self.colonne(cx))
+            .child(self.colonne(window, cx))
             .child(
                 div()
                     .relative()

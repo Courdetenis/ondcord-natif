@@ -141,11 +141,11 @@ impl Render for Prive {
             .enumerate()
             .map(|(i, (de_moi, heure, corps))| {
                 let qui = if de_moi { moi } else { avec };
-                let corps_bonhomme = self.etat.read(cx).utilisateur(qui).map(|u| u.bonhomme.corps);
+                let corps_bonhomme = self.etat.read(cx).utilisateur(qui).map(|u| u.bonhomme.c1);
                 let auteur = Auteur {
                     nom: self.etat.read(cx).nom(qui),
                     couleur: corps_bonhomme.map_or(c.texte, |corps| c.pseudo(corps)),
-                    image: self.etat.update(cx, |e_, _| e_.avatar(qui, e(10.), false, window)),
+                    image: self.etat.update(cx, |e_, cx| e_.avatar(qui, e(10.), false, window, cx)),
                 };
                 LigneMessage::new(("message", i), auteur, heure, corps).moi(moi)
             })

@@ -1,12 +1,53 @@
 //! Données d'exemple du salon vocal et préparation des photos.
 
-use gpui_kit::Context;
-use protocole::{Decor, GenreSalon, IdUtilisateur};
+use std::sync::{Arc, LazyLock};
+
+use gpui_kit::{Context, Image, ImageFormat, ImageSource};
+use protocole::{Decor, GenreSalon, IdSalon, IdUtilisateur};
 
 use crate::{
-    etat::{Etat, Present},
-    exemple::{ALEXIS, BAPTOU, CANAPES, FEU, KIWI, LE_CANAPE, MARLO, NONO, TIM, ZELIE},
+    etat::{Ecran, Etat, Present, Superposition},
+    exemple::{
+        ALEXIS, BAPTOU, CANAPES, FEU, GENERAL, INES, KIWI, LA_STATION, LE_CANAPE, LE_LAGON,
+        LE_TOIT, MARLO, NONO, TIM, ZELIE,
+    },
 };
+
+/// Sans serveur, les partages montrent le jeu de la maquette 31.
+pub(super) fn image_du_jeu() -> ImageSource {
+    static IMAGE: LazyLock<Arc<Image>> = LazyLock::new(|| {
+        let octets = include_bytes!("../../../../../assets/exemples/course.png");
+        Arc::new(Image::from_bytes(ImageFormat::Png, octets.to_vec()))
+    });
+    ImageSource::Image(IMAGE.clone())
+}
+
+/// La courbe et les chiffres de la maquette 32.
+pub(super) fn latences() -> Vec<f32> {
+    (0..60).map(|i| 16. + 5. * ((i as f32) * 0.9).sin() + if i == 38 { 22. } else { 0. }).collect()
+}
+
+pub(super) fn releve() -> super::connexion::Releve {
+    let lignes = [
+        ("Paquets perdus", "0,0 %"),
+        ("Voix", "Opus, 96 kb/s"),
+        ("Partage de Nono", "1080p à 60, 8 Mb/s"),
+        ("Trajet", "Direct vers le NAS"),
+    ];
+    super::connexion::Releve {
+        latence: Some(18.),
+        pertes: Some(0.),
+        lignes: lignes.map(|(a, b)| (a.into(), b.into())).into(),
+    }
+}
+
+/// La maquette 32 : dans « général », en appel, le panneau ouvert.
+pub(super) fn connexion(etat: &mut Etat, cx: &mut Context<Etat>) {
+    canape(etat, cx);
+    etat.appel.soundboard = false;
+    etat.aller(Ecran::Texte(GENERAL), cx);
+    etat.ouvrir(Superposition::Connexion, cx);
+}
 
 /// Depuis quand l'appel dure. Viendra du serveur.
 pub(super) const DUREE: &str = "depuis 1 h 12";
@@ -55,6 +96,38 @@ fn present(id: IdUtilisateur) -> Present {
         camera: false,
         depuis: 0,
     }
+}
+
+/// Le choix de la pièce du Canapé (maquette 53).
+pub(super) fn choix(etat: &mut Etat, cx: &mut Context<Etat>) {
+    canape(etat, cx);
+    etat.ouvrir(Superposition::ChoisirPiece(LE_CANAPE), cx);
+}
+
+pub(super) fn toit(etat: &mut Etat, cx: &mut Context<Etat>) {
+    a_sept(etat, cx, LE_TOIT);
+}
+
+pub(super) fn station(etat: &mut Etat, cx: &mut Context<Etat>) {
+    // Inès est de la partie sur la maquette 51.
+    etat.presents.push(present(INES));
+    a_sept(etat, cx, LA_STATION);
+}
+
+pub(super) fn lagon(etat: &mut Etat, cx: &mut Context<Etat>) {
+    a_sept(etat, cx, LE_LAGON);
+}
+
+/// Les maquettes 50 à 52 : la bande au complet, avec Marlo et Tim, dans une autre pièce.
+fn a_sept(etat: &mut Etat, cx: &mut Context<Etat>, salon: IdSalon) {
+    etat.presents.extend([present(MARLO), present(TIM)]);
+    for p in &mut etat.presents {
+        (p.salon, p.partage, p.enceintes) = (salon, false, false);
+        p.niveau = if p.id == BAPTOU { 0.45 } else { 0. };
+    }
+    etat.appel.soundboard = true;
+    etat.vocal = Some(salon);
+    etat.aller(Ecran::Vocal(salon), cx);
 }
 
 pub(super) fn dix(etat: &mut Etat, cx: &mut Context<Etat>) {
@@ -107,6 +180,12 @@ pub(super) fn partages(etat: &mut Etat, cx: &mut Context<Etat>) {
     for p in &mut etat.presents {
         p.partage |= p.id == ZELIE;
     }
+}
+
+/// La maquette 31 : la grille sans la soundboard, avec le seul partage de Nono.
+pub(super) fn un_partage(etat: &mut Etat, cx: &mut Context<Etat>) {
+    canape(etat, cx);
+    etat.appel.soundboard = false;
 }
 
 pub(super) fn appel_entrant(etat: &mut Etat, cx: &mut Context<Etat>) {

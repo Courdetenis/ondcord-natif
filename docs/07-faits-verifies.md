@@ -48,6 +48,12 @@ Relevés le 25 décembre 2026 dans le code ou la documentation officielle. À re
 - https://code.claude.com/docs/en/agents
 - https://code.claude.com/docs/en/worktrees
 
+## Moteur 3D de référence
+
+- `reference/ondavatar.js` : moteur du créateur d'avatars d'un ami d'Alexis, utilisé avec son accord. three.js r160.
+- `reference/ondvie.js` et `ondpieces.js` : la vie, les particules et les cinq pièces, écrits pour OndCord.
+- Testé dans Chromium avec un rendu logiciel. La fluidité sur une vraie carte graphique n'a pas été mesurée.
+
 ## Non vérifié
 
 À établir dans les prototypes, sans le présenter comme acquis :
@@ -55,5 +61,6 @@ Relevés le 25 décembre 2026 dans le code ou la documentation officielle. À re
 - Qualité de l'anti-écho sur enceintes
 - Coût du décodage logiciel 1080p60 sous Windows
 - `cargo-xwin` avec WebRTC
+- Coût du rendu `wgpu` de la fourrure à 10 bonshommes
 - Accès au serveur depuis le réseau de la maison
 - Prise en charge des raccourcis globaux par le bureau d'Alexis

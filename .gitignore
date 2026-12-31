@@ -7,9 +7,6 @@ deploiement/.env
 deploiement/donnees/
 *.wav
 
-# Rendus Blender de travail
-blender/rendus/
-.venv-blender/
 
 # Logiciels des essais, construits par outils/essais-linux.sh et la CI.
 /essais/

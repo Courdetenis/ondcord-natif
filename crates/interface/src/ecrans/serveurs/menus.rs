@@ -100,14 +100,14 @@ fn notifications_serveur(etat: &Entity<Etat>, id: IdServeur, a: Point<Pixels>, c
         Entree::action("Ignorer @tous", move |_, cx| {
             changer(&suivi, cible, cx, |r| r.ignorer_tous = !ignore);
         })
-        .case(ignore),
+        .case_devant(ignore),
     );
     let arrivees = preferences::preferences(cx).notifier_arrivees;
     lignes.push(
         Entree::action("Prévenir quand un ami arrive en vocal", move |_, cx| {
             preferences::modifier(cx, |p| p.notifier_arrivees = !arrivees);
         })
-        .case(arrivees),
+        .case_devant(arrivees),
     );
     lignes.push(Entree::filet());
     lignes.push(if etat.read(cx).serveur_silencieux(id) {
@@ -254,6 +254,10 @@ pub(crate) fn entrees_salon(etat: &Entity<Etat>, id: IdSalon, cx: &App) -> Vec<E
     let modifier = Superposition::ModifierSalon(id);
     lignes.push(Entree::filet());
     lignes.push(ouvrir(etat, "Modifier le salon", salon.serveur, modifier).icone("pencil-simple"));
+    if !texte {
+        let piece = Superposition::ChoisirPiece(id);
+        lignes.push(ouvrir(etat, "Changer de pièce", salon.serveur, piece).icone("couch"));
+    }
     let suivi = etat.clone();
     lignes.push(Entree::action("Dupliquer", move |_, cx| dupliquer(&suivi, id, cx)).icone("copy"));
     let creer = Superposition::CreerSalonDans(salon.categorie, !texte);

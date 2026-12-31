@@ -15,7 +15,7 @@ use protocole::{
     limites::{MOT_DE_PASSE_MIN, cle_pseudo, mot_de_passe_valide, pseudo_valide},
 };
 
-use super::{Bienvenue, InscriptionEnCours, Situation, choix, commun::*, exemple};
+use super::{Bienvenue, InscriptionEnCours, Situation, choix, commun::*, exemple, version};
 use crate::{
     composants::{Avatar, BoutonIcone, Typo, icone_pleine},
     etat::{Ecran, Etape, Etat, image_serveur},
@@ -378,6 +378,7 @@ impl Bienvenue {
                     }
                     Err(echec) => {
                         vue.compte.envoi = false;
+                        version::noter(&vue.etat, echec.code, cx);
                         match echec.code {
                             Some(CodeErreur::PseudoPris) => vue.compte.etat_pseudo = Pseudo::Pris,
                             Some(CodeErreur::InvitationInvalide) => {
@@ -455,18 +456,19 @@ impl Bienvenue {
         let hote = match &self.compte.apercu {
             _ if !reel && choix(cx).situation == Situation::SansInvitation => None,
             _ if !reel => Some((
-                self.etat.update(cx, |etat, _| {
-                    etat.avatar(crate::exemple::ZELIE, e(11.), false, window)
+                self.etat.update(cx, |etat, cx| {
+                    etat.avatar(crate::exemple::ZELIE, e(11.), false, window, cx)
                 }),
                 SharedString::from(exemple::INVITATION.0),
                 SharedString::from(exemple::INVITATION.1),
-                image!("serveurs/canape.png"),
+                image!("serveurs/obj-couch.png"),
             )),
             Some(Ok(a)) => {
                 let bonhomme = a.bonhomme;
                 Some((
-                    self.etat
-                        .update(cx, |etat, _| etat.avatar_de(&bonhomme, e(11.), false, window)),
+                    self.etat.update(cx, |etat, cx| {
+                        etat.avatar_de(&bonhomme, e(11.), false, window, cx)
+                    }),
                     format!("{} t'invite dans {}", a.par, a.serveur).into(),
                     foule(a.membres, a.en_vocal).into(),
                     image_serveur(&a.image, cx),
@@ -657,7 +659,7 @@ impl Bienvenue {
                     cx,
                 )
             });
-        deux_colonnes(image!("bienvenue/hero.png"), None, true, formulaire, cx)
+        deux_colonnes(image!("bienvenue/hero.jpg", Jpeg), None, true, formulaire, cx)
     }
 }
 

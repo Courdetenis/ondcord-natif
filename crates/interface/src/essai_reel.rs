@@ -3,6 +3,7 @@
 //! Se lance par `crates/interface/essai-reel.sh`, qui prépare le serveur, LiveKit et un PipeWire
 //! sans matériel : aucun micro n'est ouvert et rien ne s'entend.
 
+mod a_deux;
 mod fonctions;
 
 use std::{

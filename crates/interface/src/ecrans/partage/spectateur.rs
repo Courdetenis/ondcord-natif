@@ -165,7 +165,7 @@ impl Spectateur {
             .text_color(c.sur_bulle)
             .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
-            .focus_visible(|s| s.opacity(1.).shadow(c.halo(c.sur_pad, c.accent)))
+            .focus_visible(|s| s.opacity(1.).shadow(c.halo(c.sur_pad, c.texte)))
             .child(icone("arrow-left", c.sur_bulle))
             .child("Retour au salon")
             .on_click(cx.listener(|vue, _, window, cx| vue.retour(window, cx)));
@@ -210,7 +210,7 @@ impl Spectateur {
             Flux::Direct | Flux::Faible => cadre
                 .child(match &self.video {
                     Some(video) => video.clone().into_any_element(),
-                    None => incrustation(c.ombre).into_any_element(),
+                    None => incrustation(c.ombre, c.sur_pad.opacity(0.85)).into_any_element(),
                 })
                 .child(
                     haut_centre()
@@ -271,12 +271,12 @@ impl Spectateur {
         let c = couleurs(cx);
         let mut presents: Vec<_> = self.etat.read(cx).presents_dans(self.salon).copied().collect();
         presents.sort_by_key(|p| p.id != self.qui);
-        let halo = c.halo(c.b0, c.accent);
+        let halo = c.halo(c.b0, c.texte);
         let lignes: Vec<AnyElement> = presents
             .into_iter()
             .map(|p| {
-                let (nom, image): (SharedString, _) = self.etat.update(cx, |etat, _| {
-                    (etat.nom(p.id), etat.avatar(p.id, e(10.), p.niveau > 0., window))
+                let (nom, image): (SharedString, _) = self.etat.update(cx, |etat, cx| {
+                    (etat.nom(p.id), etat.avatar(p.id, e(10.), p.niveau > 0., window, cx))
                 });
                 let etat = self.etat.clone();
                 Button::new(("personne", p.id.0 as usize))
@@ -293,20 +293,11 @@ impl Spectateur {
                         p.niveau * 7.,
                         c.anneau,
                     )))
-                    .when(!etroit, |b| {
-                        b.child(
-                            div()
-                                .map(|d| {
-                                    if p.niveau > 0. {
-                                        d.font_weight(FontWeight::SEMIBOLD)
-                                    } else {
-                                        d.text_color(c.secondaire)
-                                    }
-                                })
-                                .child(nom.clone()),
-                        )
+                    // Seules les voix qu'on entend sont nommées ; les autres au survol.
+                    .map(|b| match !etroit && p.niveau > 0. {
+                        true => b.child(div().font_weight(FontWeight::SEMIBOLD).child(nom.clone())),
+                        false => b.tooltip(infobulle(nom.clone())),
                     })
-                    .when(etroit, |b| b.tooltip(infobulle(nom.clone())))
                     .on_click(move |_, _, cx| {
                         etat.update(cx, |e, cx| e.ouvrir(Superposition::Profil(p.id), cx));
                     })
@@ -345,7 +336,7 @@ impl Spectateur {
         let simple = |id, nom, dessin, couleur| {
             bouton(id, nom, e(11.))
                 .hover(|s| s.bg(c.b3))
-                .focus_visible(|s| s.shadow(c.halo(c.b0, c.accent)))
+                .focus_visible(|s| s.shadow(c.halo(c.b0, c.texte)))
                 .child(icone(dessin, couleur).size(e(5.)))
         };
         let agir = |f: fn(&mut Etat, &mut Context<Etat>)| {
@@ -443,7 +434,7 @@ impl Spectateur {
                     })
                     .rounded(jetons::RAYON_LIGNE)
                     .cursor_pointer()
-                    .focus_visible(|s| s.shadow(c.halo(c.b0, c.accent)))
+                    .focus_visible(|s| s.shadow(c.halo(c.b0, c.texte)))
                     .tooltip(infobulle(if muet {
                         "Remettre le son du jeu"
                     } else {
@@ -456,13 +447,13 @@ impl Spectateur {
                     })
                     .on_click(cx.listener(|vue, _, _, cx| vue.rendre_muet(!vue.muet, cx))),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .w(e(30.))
-                    .child(Curseur::new(&self.volume, "Volume du son du jeu")),
-            )
+            .child(div().flex().flex_none().w(e(30.)).child(
+                Curseur::new(&self.volume, "Volume du son du jeu").piste(if c.clair {
+                    c.filet
+                } else {
+                    c.b4
+                }),
+            ))
             .child(
                 div()
                     .flex()
@@ -494,7 +485,7 @@ pub(crate) fn qualite(etat: &Etat, qui: IdUtilisateur) -> Option<SharedString> {
 }
 
 /// L'image reçue et ce que le jeu écrit dessus.
-fn incrustation(ombre: Hsla) -> Div {
+fn incrustation(ombre: Hsla, cartouche: Hsla) -> Div {
     div()
         .size_full()
         .relative()
@@ -505,14 +496,23 @@ fn incrustation(ombre: Hsla) -> Div {
                 .object_fit(ObjectFit::Cover),
         )
         .child(
-            ombre_portee(ombre, || {
-                div()
-                    .titre((e(8.), e(9.)))
-                    .child(exemple::RANG)
-                    .child(div().titre((jetons::TITRE_18.0, e(9.))).child(exemple::TOUR))
-            })
-            .top(e(7.))
-            .left(e(8.)),
+            div()
+                .absolute()
+                .top(e(5.))
+                .left(e(6.))
+                .px(e(4.))
+                .py(e(2.))
+                .rounded(jetons::RAYON_CONTROLE)
+                .bg(cartouche)
+                .child(
+                    ombre_portee(ombre, || {
+                        div()
+                            .titre((e(8.), e(9.)))
+                            .child(exemple::RANG)
+                            .child(div().titre((jetons::TITRE_18.0, e(9.))).child(exemple::TOUR))
+                    })
+                    .relative(),
+                ),
         )
         .child(
             ombre_portee(ombre, || div().titre((e(12.), e(12.))).child(exemple::VITESSE))

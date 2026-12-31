@@ -1,3 +1,47 @@
+# V8 en cours : reprendre ici
+
+Consigne : [PROMPT-CLAUDE-V8.md](../PROMPT-CLAUDE-V8.md). Branche `v8`, partie de `macos` (924f21e). Rien n'est envoyé sur GitHub : l'accord d'Alexis est nécessaire.
+
+| Étape | État |
+|---|---|
+| 0. Remettre le projet d'aplomb | faite |
+| 1. Le vrai salon dans le vrai client | faite, image dans `docs/images/v8/etape-1.jpg` |
+| 2. Tout le monde, partout | faite |
+| 3. La vie du reste de l'application | faite |
+| 4. Prêt pour mes amis (Alpha 0.6) | faite sous Windows, rien de publié |
+
+**31 décembre 2026.** Version 0.6.0. Reste à faire, avec l'accord d'Alexis : envoyer la branche sur GitHub, laisser la CI construire Linux et macOS, puis publier avec l'étiquette `alpha-0.6` et mettre le NAS à jour.
+
+**Testé ici, sous Windows 11 :**
+
+- Deux applications contre un vrai serveur et un vrai LiveKit, par `crates/interface/essai-a-deux.sh` : compte et bonhomme créés par l'un et identiques chez l'autre dans la liste, le vocal, la Grille et le profil ; voix, coucou reçu en 11 à 68 ms, son, réaction sur un message, changement de pièce et de tenue, départ, puis tout retrouvé après relance. Sa voix est un son fabriqué, et le serveur tourne dans Docker sur la même machine.
+- Mise à jour d'un vrai serveur Alpha 0.5 : comptes, messages et sons gardés, bonshommes convertis, retour en arrière possible.
+- Installeur : installation, ouverture, mise à jour et désinstallation avec l'application ouverte. Les réglages restent.
+- Les 57 maquettes, voir [maquettes-v8.md](maquettes-v8.md). Les planches ont été relues par un agent qui n'avait pas écrit le code.
+- Les critères de `docs/09-animation.md` par des tests, sauf la fenêtre masquée : le rendu s'y arrête avant tout calcul, et la mesure est plus bas.
+
+- Tests sous Windows, sans échec ; Clippy sans avertissement. Sous Linux dans Docker : serveur 66, protocole 10, moteur 3D 14, vue Salon 16. Le client complet sous Linux et macOS attend la CI.
+
+**Mesures, RTX 3060 Ti, 1440 × 900, version livrée :**
+
+| | Images/s | Carte graphique | CPU de la machine | Mémoire |
+|---|---|---|---|---|
+| Scène seule, 1 perso | 61 | 23 % à 1215 MHz | 1,1 % | 312 Mo |
+| Scène seule, 5 persos | 61 | 24 % à 750 MHz | 1,0 % | 332 Mo |
+| Scène seule, 10 persos | 61 | 26 % à 855 MHz | 1,7 % | 414 Mo |
+| Application entière, 5 persos | non relevé | 15 % | 3,6 % | 362 Mo |
+| Application entière, réduite | 0 | 0 % | 0,02 % | non relevé |
+
+La carte ralentit d'elle-même : ramenée à 2100 MHz, la scène coûte 7 à 10 %, mais l'objectif de 15 % affichés n'est pas tenu. L'application entière dépasse aussi de peu ses objectifs à cinq (3 % de CPU, 350 Mo) : GPUI redessine toute la fenêtre à chaque image de la scène. Piste : garder les colonnes en cache.
+
+**À tester par Alexis :** la voix et le partage entre deux vraies machines, le créateur avec le vrai micro, les cartes graphiques AMD et Intel, un vrai Linux et un vrai Mac. `crates/audio` et `crates/video` n'ont pas changé depuis l'Alpha 0.5 ; leurs mesures demandent Linux et n'ont pas été rejouées.
+
+**Limites connues :** liste dans [les notes de l'Alpha 0.6](versions/alpha-0.6.md) et écarts dans `maquettes-v8.md`. L'aperçu du créateur tourne à 69 images par seconde au lieu de 60.
+
+Sous Windows, un dossier `target` au chemin long casse la compilation de WebRTC : régler `CARGO_TARGET_DIR` sur un chemin court. `cmake` manque ici : le serveur se compile et se teste dans Docker.
+
+Aperçu hors ligne du client : `--apercu-salon`, ou `--apercu <scène>` pour tout écran de `ecrans::scenes()`. Tout ce qui suit décrit l'Alpha 0.5, dont le code reste la base.
+
 # État du projet
 
 Mis à jour le 28 décembre 2026. L'historique des sessions précédentes est dans git.
@@ -53,7 +97,7 @@ Mis à jour le 28 décembre 2026. L'historique des sessions précédentes est da
   - Voix, onde, webcams, partages et GIF continuent quand la fenêtre est visible sans être active, par exemple sur un second écran pendant un jeu. Ils s'arrêtent fenêtre réduite. Windows ne dit pas quand une fenêtre est entièrement recouverte : elle compte alors comme visible.
   - À trancher par Alexis : l'icône de l'application (onde sur fond rose), et F8 au lieu de « Verr. maj » pour la touche pour parler, que Windows ne sait pas réserver.
 - **Premier essai à deux réussi le 27 décembre 2026** : connexion, voix, partage et second écran validés par Alexis. Reste l'ami sur enceintes. Défaut relevé : la voix s'abîme un peu pendant un partage avec le son du système. Ses demandes et les maquettes 21 à 48 sont réparties dans les vagues D et E de [06-plan.md](06-plan.md). **Vague D finie, fusionnée.** Le protocole passe en version 2 : serveur du NAS et applications se mettent à jour ensemble.
-- **Maquettes V6** appliquées : thème Réglisse par défaut, cinq ambiances. Ce qui manque écran par écran : [maquettes-v6.md](maquettes-v6.md).
+- **Maquettes V6** appliquées : thème Réglisse par défaut, cinq ambiances. Ce qui manque écran par écran : [maquettes-v8.md](maquettes-v8.md).
 - **Vague D, à savoir** :
   - Voix hachée pendant un partage : en « Casque », l'anti-écho écoutait tout le son du PC. Il n'écoute plus que ce qu'OndCord joue. Appel local avec musique : 33 % de voix perdue avant, 0 % après.
   - Notifications d'un salon ou d'un serveur sans réglage : les mentions seulement. En silence : ni son ni bulle, la pastille garde les mentions. Une seule règle, `Etat::previent`.
@@ -62,7 +106,7 @@ Mis à jour le 28 décembre 2026. L'historique des sessions précédentes est da
   - Le limiteur de sortie baisse tout le mélange quand un son dépasse.
 - **Pas encore disponible** dans l'application : voir la liste des écarts V6.
 
-- **Suite demandée par Alexis le 27 décembre 2026**, en vue d'ouvrir le logiciel au monde : audit de sécurité, audit de performances, audit des fuites de mémoire et des bugs, puis plus d'animations. Consignes : [PROMPT-PASSATION-ASTRA-6.3.md](../PROMPT-PASSATION-ASTRA-6.3.md).
+- **Suite demandée par Alexis le 27 décembre 2026**, en vue d'ouvrir le logiciel au monde : audit de sécurité, audit de performances, audit des fuites de mémoire et des bugs, puis plus d'animations.
 - **Paquets de `essais/`** : NAS `c6edd04`, applications `b46c547`, à installer ensemble. Pas encore essayés par Alexis.
 
 ## L'application

@@ -1,15 +1,15 @@
 //! Créer ou modifier un salon (maquette 40).
 
 use gpui_kit::{
-    Context, Entity, FontWeight, ImageSource, Pixels, Point, SharedString, Subscription, Window,
+    Context, Entity, FontWeight, Pixels, Point, SharedString, Subscription, Window,
     base::{
         Button,
         input::{InputEvent, InputState},
         slider::SliderState,
     },
-    div, img, point,
+    div, point,
     prelude::*,
-    px,
+    px, size,
 };
 use protocole::{
     CreationSalon, Decor, GenreSalon, IdCategorie, IdSalon, IdUtilisateur, ModificationSalon,
@@ -26,7 +26,8 @@ use crate::{
         menu::{self, Entree},
         *,
     },
-    etat::{Ecran, Etat, Superposition, png},
+    ecrans::vocal::decrire,
+    etat::{Ecran, Etat, Superposition},
     jetons::{self, e},
     theme::{contour, couleurs},
 };
@@ -233,45 +234,45 @@ impl CreerSalon {
             }))
     }
 
-    fn carte(
-        &self,
-        decor: Decor,
-        nom: &'static str,
-        image: ImageSource,
-        cx: &mut Context<Self>,
-    ) -> Button {
+    /// Une pièce en image, son nom en pastille (maquette 40).
+    fn carte(&self, decor: Decor, cx: &mut Context<Self>) -> Button {
         let c = couleurs(cx);
         let choisi = self.decor == decor;
+        let nom = decrire(decor).0;
         let (fond, texte) = if choisi { (c.voix, c.sur_accent) } else { (c.bulle, c.sur_bulle) };
         let halo = c.halo(c.b2, c.accent);
-        Button::new(nom)
+        Button::new(("decor", decor as usize))
             .accessibility_label(nom)
             .selected(choisi)
             .relative()
             .flex_none()
-            .w(px(270.))
-            .h(px(148.5))
+            .w(e(44.5))
+            .h(e(25.))
             .rounded(jetons::RAYON_IMAGE)
             .cursor_pointer()
             .focus_visible(|s| s.shadow(halo))
-            .child(img(image).w(px(270.)).h(px(148.5)).rounded(jetons::RAYON_IMAGE))
+            .child(
+                salon::vignette_piece(decor, !c.clair, size(e(44.5), e(25.)))
+                    .rounded(jetons::RAYON_IMAGE),
+            )
             .when(choisi, |b| b.child(cerne(jetons::RAYON_IMAGE, px(2.), px(3.), c.accent)))
             .child(
                 div()
                     .absolute()
-                    .left(e(2.5))
-                    .bottom(e(2.5))
+                    .left(e(1.5))
+                    .bottom(e(1.5))
                     .flex()
                     .items_center()
-                    .gap(e(2.))
-                    .h(e(8.))
-                    .px(e(2.5))
+                    .gap(e(1.5))
+                    .h(e(7.))
+                    .px(e(2.))
                     .rounded(jetons::RAYON_SEGMENT)
                     .bg(fond)
                     .shadow(vec![contour(c.blanc, px(2.))])
+                    .taille(jetons::TEXTE_SECONDAIRE)
                     .text_color(texte)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .when(choisi, |d| d.child(icone_pleine("check-circle", texte).size(e(4.))))
+                    .when(choisi, |d| d.child(icone_pleine("check-circle", texte).size(e(3.5))))
                     .child(nom),
             )
             .on_click(cx.listener(move |vue, _, _, cx| {
@@ -313,8 +314,8 @@ impl CreerSalon {
     fn prive(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         let choisis: Vec<_> = self.choisis.iter().take(5).copied().collect();
-        let avatars: Vec<_> = self.etat.update(cx, |etat, _| {
-            choisis.iter().map(|id| etat.avatar(*id, e(7.), false, window)).collect()
+        let avatars: Vec<_> = self.etat.update(cx, |etat, cx| {
+            choisis.iter().map(|id| etat.avatar(*id, e(7.), false, window, cx)).collect()
         });
         let halo = c.halo(c.b2, c.accent);
         let vue = cx.entity();
@@ -386,24 +387,17 @@ impl Render for CreerSalon {
             (false, _) => "hash",
             (true, Decor::Salon) => "couch",
             (true, Decor::Campement) => "campfire",
+            (true, Decor::Toit) => "buildings",
+            (true, Decor::Station) => "planet",
+            (true, Decor::Lagon) => "fish",
         };
         let decors = self.vocal.then(|| {
             div().flex().flex_col().child(libelle("Décor")).child(
                 div()
                     .flex()
-                    .gap(e(3.))
-                    .child(self.carte(
-                        Decor::Salon,
-                        "Le salon",
-                        png!("discussion/carte-salon.png"),
-                        cx,
-                    ))
-                    .child(self.carte(
-                        Decor::Campement,
-                        "Le campement",
-                        png!("discussion/carte-campement.png"),
-                        cx,
-                    )),
+                    .flex_wrap()
+                    .gap(e(2.))
+                    .children(Decor::TOUS.iter().map(|&d| self.carte(d, cx))),
             )
         });
         let places = self.vocal.then(|| {

@@ -1,10 +1,13 @@
 //! Inviter des amis : code, durée, nombre d'utilisations.
 
+use std::{cell::Cell, rc::Rc};
+
 use client_reseau::{Client, Echec};
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, Entity, FontWeight, SharedString, Subscription, Window,
+    AnyElement, Bounds, ClipboardItem, Context, Entity, FontWeight, SharedString, Subscription,
+    Window,
     base::{Button, input::InputState},
-    div,
+    canvas, div, point,
     prelude::*,
     px,
 };
@@ -175,8 +178,9 @@ impl Inviter {
 
     fn ami(&self, id: IdUtilisateur, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let c = couleurs(cx);
-        let (nom, avatar) =
-            self.etat.update(cx, |etat, _| (etat.nom(id), etat.avatar(id, e(10.), false, window)));
+        let (nom, avatar) = self
+            .etat
+            .update(cx, |etat, cx| (etat.nom(id), etat.avatar(id, e(10.), false, window, cx)));
         let etat = self.etat.read(cx);
         // Ce qui le situe : un autre serveur en commun, sinon son activité.
         let commun = etat
@@ -243,8 +247,11 @@ impl Inviter {
                 ("Utilisations", self.utilisations, UTILISATIONS.map(|u| u.0).to_vec())
             }
         };
-        let halo = c.halo(c.b2, c.accent);
+        let halo = c.halo(c.b2, c.texte);
         let vue = cx.entity();
+        // La liste se déroule sous le champ, à sa largeur, à la souris comme au clavier.
+        let place = Rc::new(Cell::new(Bounds::default()));
+        let note = place.clone();
         div()
             .flex_1()
             .child(
@@ -257,6 +264,7 @@ impl Inviter {
             .child(
                 Button::new(nom)
                     .accessibility_label(format!("{nom} : {}", choix[choisi]))
+                    .relative()
                     .flex()
                     .justify_between()
                     .w_full()
@@ -266,6 +274,13 @@ impl Inviter {
                     .bg(c.b3)
                     .cursor_pointer()
                     .focus_visible(|s| s.shadow(halo))
+                    .child(
+                        canvas(move |b, _, _| note.set(b), |_, (), _, _| ())
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                    )
                     .child(choix[choisi])
                     .child(icone("caret-down", c.texte).size(e(4.)))
                     .on_click(move |_, window, cx| {
@@ -277,7 +292,9 @@ impl Inviter {
                             .coche(i == choisi)
                         });
                         let lignes = lignes.collect();
-                        menu::ouvrir(window.mouse_position(), lignes, window, cx);
+                        let b = place.get();
+                        let a = b.bottom_left() + point(px(0.), e(2.));
+                        menu::ouvrir_large(a, b.size.width, lignes, window, cx);
                     }),
             )
     }

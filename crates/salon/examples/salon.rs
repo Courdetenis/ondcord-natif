@@ -1,9 +1,12 @@
 //! La vue Salon toute seule.
 //!
 //! ```text
-//! salon [--decor salon|campement] [--nuit] [--personnes 0..10] [--parle 0,2]
-//!       [--anime] [--capture dossier] [--mesure secondes] [--taille LxH]
+//! salon [--decor salon|campement|toit|station|lagon] [--nuit] [--reduites] [--personnes 0..10] [--parle 0,2]
+//!       [--anime] [--capture dossier] [--mesure secondes] [--taille LxH] [--direct]
 //! ```
+//!
+//! `--direct` joue une étape toutes les trois secondes : autre pièce, arrivée, départ, danse,
+//! salut, animations réduites.
 //!
 //! Dans la fenêtre : D change de décor, N jour ou nuit, + et - le nombre de
 //! personnes, 1 à 9 et 0 font parler quelqu'un, Q ferme.
@@ -11,38 +14,29 @@
 use std::{borrow::Cow, collections::BTreeSet, error::Error, sync::Arc, time::Duration};
 
 use gpui_kit::{platform::current_platform, *};
-use protocole::{
-    Accessoire as A, Bonhomme, CouleurAccessoire, CouleurCorps as C, CouleurJoues as J, Decor,
-    IdUtilisateur, Regard as R,
-};
-use salon::{Avatars, Personne, VueSalon};
+use protocole::{Decor, Famille, IdUtilisateur, Recette};
+use salon::{GesteAnime, Personne, Reglages, VueSalon};
 
 /// Les six de la maquette, puis quatre autres.
 fn personnes(n: usize) -> Vec<Personne> {
-    [
-        ("Alexis", C::Corail, J::Peche, R::Grands, Some(A::Casquette)),
-        ("Zélie", C::Soleil, J::Rose, R::Grands, Some(A::Oreilles)),
-        ("Nono", C::Ciel, J::Rose, R::Grands, Some(A::Antennes)),
-        ("Baptou", C::Menthe, J::Rose, R::Grands, Some(A::Casque)),
-        ("Kiwi", C::Bonbon, J::Abricot, R::Content, Some(A::Feuille)),
-        ("Marlo", C::Creme, J::Peche, R::Grands, Some(A::Lunettes)),
-        ("Inès", C::Pomme, J::Mauve, R::Content, Some(A::Noeud)),
-        ("Tim", C::Lavande, J::Miel, R::Fatigue, Some(A::Cornes)),
-        ("Sacha", C::Pomme, J::Menthe, R::Malin, Some(A::Bonnet)),
-        ("Lou", C::Corail, J::Mauve, R::Malin, None),
-    ]
-    .into_iter()
-    .take(n)
-    .zip(1..)
-    .map(|((nom, corps, joues, regard, accessoire), id)| Personne {
-        id: IdUtilisateur(id),
-        nom: nom.into(),
-        bonhomme: Bonhomme { corps, joues, regard, accessoire, ..Bonhomme::default() },
-        micro_coupe: nom == "Kiwi",
-        sourdine: false,
-        enceinte: nom == "Baptou",
-    })
-    .collect()
+    ["Alexis", "Zélie", "Nono", "Baptou", "Kiwi", "Marlo", "Inès", "Tim", "Sacha", "Lou"]
+        .into_iter()
+        .take(n)
+        .zip(Famille::TOUS)
+        .zip(1..)
+        .map(|((nom, famille), id)| Personne {
+            id: IdUtilisateur(id),
+            nom: nom.into(),
+            // Une famille chacun : le pire cas pour la carte graphique.
+            recette: Recette::de(*famille),
+            micro_coupe: nom == "Kiwi",
+            sourdine: false,
+            enceinte: nom == "Baptou",
+            absent: false,
+            ecrit: false,
+            partage: false,
+        })
+        .collect()
 }
 
 #[derive(Clone)]
@@ -50,6 +44,8 @@ struct Options {
     decor: Decor,
     nuit: bool,
     anime: bool,
+    reduites: bool,
+    direct: bool,
     n: usize,
     parle: BTreeSet<usize>,
     capture: Option<String>,
@@ -62,6 +58,8 @@ fn options() -> Result<Options, Box<dyn Error>> {
         decor: Decor::Salon,
         nuit: false,
         anime: false,
+        reduites: false,
+        direct: false,
         n: 5,
         parle: BTreeSet::new(),
         capture: None,
@@ -74,9 +72,14 @@ fn options() -> Result<Options, Box<dyn Error>> {
         match a.as_str() {
             "--nuit" => o.nuit = true,
             "--anime" => o.anime = true,
+            "--reduites" => o.reduites = true,
+            "--direct" => o.direct = true,
             "--decor" => {
                 o.decor = match valeur()?.as_str() {
                     "campement" => Decor::Campement,
+                    "toit" => Decor::Toit,
+                    "station" => Decor::Station,
+                    "lagon" => Decor::Lagon,
                     _ => Decor::Salon,
                 }
             }
@@ -109,18 +112,6 @@ fn faire_parler(vue: &mut VueSalon, parle: &BTreeSet<usize>, cx: &mut Context<Vu
     }
 }
 
-/// Les pixels d'une image de GPUI, remis en RGBA.
-fn lire(image: Option<Arc<RenderImage>>) -> Result<image::RgbaImage, Box<dyn Error>> {
-    let image = image.ok_or("image impossible")?;
-    let taille = image.size(0);
-    let (l, h) = (i32::from(taille.width) as u32, i32::from(taille.height) as u32);
-    let mut octets = image.as_bytes(0).ok_or("image vide")?.to_vec();
-    for pixel in octets.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    Ok(image::RgbaImage::from_raw(l, h, octets).ok_or("taille")?)
-}
-
 /// Rend hors écran, sans ouvrir de fenêtre.
 fn capturer(o: &Options, dossier: &str) -> Result<(), Box<dyn Error>> {
     std::fs::create_dir_all(dossier)?;
@@ -133,10 +124,10 @@ fn capturer(o: &Options, dossier: &str) -> Result<(), Box<dyn Error>> {
     let taille = size(px(o.taille.0), px(o.taille.1));
     let fenetre =
         cx.open_window(taille, |_, cx| cx.new(|cx| VueSalon::new(Decor::Salon, false, cx)))?;
-    // La maquette : Zélie et Nono parlent au salon, Zélie et Alexis au campement.
-    for (decor, nom, parle) in
-        [(Decor::Salon, "salon", [1, 2]), (Decor::Campement, "campement", [0, 1])]
-    {
+    // La maquette : Zélie et Nono parlent au salon, Zélie et Alexis ailleurs.
+    for decor in Decor::TOUS.iter().copied() {
+        let nom = format!("{decor:?}").to_lowercase();
+        let parle = if decor == Decor::Salon { [1, 2] } else { [0, 1] };
         for (nuit, moment) in [(false, "jour"), (true, "nuit")] {
             for n in [5, 10] {
                 fenetre.update(&mut cx, |vue, _, cx| {
@@ -171,52 +162,6 @@ fn capturer(o: &Options, dossier: &str) -> Result<(), Box<dyn Error>> {
         }
     }
 
-    // Planche des avatars : une couleur et un accessoire par case, bouche fermée puis ouverte.
-    let mut avatars = Avatars::default();
-    let mut planche = image::RgbaImage::new(320 * 5, 320 * 4);
-    for (i, p) in personnes(10).iter().enumerate() {
-        for ouverte in [false, true] {
-            let rond = avatars.obtenir(&p.bonhomme, ouverte, 320).ok_or("avatar impossible")?;
-            let mut octets = rond.as_bytes(0).ok_or("avatar vide")?.to_vec();
-            for pixel in octets.as_chunks_mut::<4>().0 {
-                pixel.swap(0, 2);
-            }
-            let rond = image::RgbaImage::from_raw(320, 320, octets).ok_or("taille")?;
-            let (x, y) = (i % 5, i / 5 + 2 * usize::from(ouverte));
-            image::imageops::overlay(&mut planche, &rond, 320 * x as i64, 320 * y as i64);
-        }
-    }
-    planche.save(format!("{dossier}/avatars.png"))?;
-
-    // Planche des cartes du créateur, chaque accessoire dans sa couleur d'origine puis les
-    // huit autres ; puis les grands aperçus et les profils des dix.
-    let couleurs: Vec<_> =
-        std::iter::once(None).chain(CouleurAccessoire::TOUS.iter().copied().map(Some)).collect();
-    let mut planche = image::RgbaImage::new(260 * 9, 260 * 9);
-    for (y, a) in A::TOUS.iter().enumerate() {
-        for (x, couleur_accessoire) in couleurs.iter().enumerate() {
-            let b = Bonhomme {
-                accessoire: Some(*a),
-                couleur_accessoire: *couleur_accessoire,
-                ..Bonhomme::default()
-            };
-            let carte = lire(salon::vignette(&b))?;
-            image::imageops::overlay(&mut planche, &carte, 260 * x as i64, 260 * y as i64);
-        }
-    }
-    planche.save(format!("{dossier}/vignettes.png"))?;
-    let mut grands = image::RgbaImage::new(432 * 5, 540 * 2);
-    let mut profils = image::RgbaImage::new(352 * 5, 352 * 2);
-    for (i, p) in personnes(10).iter().enumerate() {
-        let b = p.bonhomme;
-        let grand = lire(salon::debout(&b, i % 2 == 1))?;
-        let grand = image::imageops::thumbnail(&grand, 432, 540);
-        let (x, y) = ((i % 5) as i64, (i / 5) as i64);
-        image::imageops::overlay(&mut grands, &grand, 432 * x, 540 * y);
-        image::imageops::overlay(&mut profils, &lire(salon::profil(&b, 352))?, 352 * x, 352 * y);
-    }
-    grands.save(format!("{dossier}/debout.png"))?;
-    profils.save(format!("{dossier}/profils.png"))?;
     Ok(())
 }
 
@@ -240,6 +185,7 @@ impl Exemple {
         self.vue.update(cx, |vue, cx| {
             vue.set_decor(o.decor, o.nuit, cx);
             vue.animer(o.anime, cx);
+            vue.regler(Reglages { reduites: o.reduites, ..Reglages::default() }, cx);
             vue.set_personnes(personnes(o.n), cx);
             for i in 0..o.n {
                 let niveau = if o.parle.contains(&i) { 0.5 } else { 0. };
@@ -252,10 +198,8 @@ impl Exemple {
         let o = &mut self.o;
         match e.keystroke.key.as_str() {
             "d" => {
-                o.decor = match o.decor {
-                    Decor::Salon => Decor::Campement,
-                    Decor::Campement => Decor::Salon,
-                }
+                let i = Decor::TOUS.iter().position(|d| *d == o.decor).unwrap_or(0);
+                o.decor = Decor::TOUS[(i + 1) % Decor::TOUS.len()];
             }
             "n" => o.nuit = !o.nuit,
             "+" | "=" => o.n = (o.n + 1).min(10),
@@ -293,13 +237,13 @@ fn ouvrir(o: Options) {
         }
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let taille = size(px(o.taille.0), px(o.taille.1));
+        let interactif = !o.direct && (o.mesure.is_none() || o.anime);
         let reglages = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, taille, cx))),
-            // Une mesure ne prend pas le clavier à qui travaille.
-            focus: o.mesure.is_none(),
+            // Une mesure ne prend pas le clavier à qui travaille, sauf pour la scène à 60 images.
+            focus: interactif,
             ..Default::default()
         };
-        let interactif = o.mesure.is_none();
         let ouverture = cx.open_window(reglages, move |fenetre, cx| {
             let vue = cx.new(|cx| VueSalon::new(o.decor, o.nuit, cx));
             let exemple = cx.new(|cx| {
@@ -309,6 +253,9 @@ fn ouvrir(o: Options) {
                 e.appliquer(cx);
                 e
             });
+            if o.direct {
+                en_direct(vue.clone(), cx);
+            }
             if let Some(secondes) = o.mesure {
                 mesurer(vue, o.n, secondes, cx);
             }
@@ -321,6 +268,26 @@ fn ouvrir(o: Options) {
     });
 }
 
+fn en_direct(vue: Entity<VueSalon>, cx: &mut App) {
+    type Action = fn(&mut VueSalon, &mut Context<VueSalon>);
+    const ETAPES: [Action; 6] = [
+        |v, cx| v.set_decor(Decor::Toit, true, cx),
+        |v, cx| v.set_personnes(personnes(6), cx),
+        |v, cx| v.set_personnes(personnes(6).split_off(1), cx),
+        |v, cx| v.geste(None, GesteAnime::Danse, cx),
+        |v, cx| v.geste(Some(IdUtilisateur(3)), GesteAnime::Salut, cx),
+        |v, cx| v.regler(Reglages { reduites: true, ..v.reglages() }, cx),
+    ];
+    cx.spawn(async move |cx| {
+        for action in ETAPES {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            println!("{:?}", std::time::SystemTime::now());
+            vue.update(cx, action);
+        }
+    })
+    .detach();
+}
+
 fn mesurer(vue: Entity<VueSalon>, n: usize, secondes: u64, cx: &mut App) {
     let depart = std::time::Instant::now();
     cx.spawn(async move |cx| {
@@ -331,9 +298,18 @@ fn mesurer(vue: Entity<VueSalon>, n: usize, secondes: u64, cx: &mut App) {
         println!("prêt en {} ms", depart.elapsed().as_millis());
         // La fenêtre finit de s'installer (premiers redimensionnements).
         attendre(2000).await;
+        let images = cx.update(|cx| vue.read(cx).images());
         let avant = cx.update(|cx| vue.read(cx).rendus());
-        attendre(secondes * 1000).await;
+        // Une ligne par seconde : la cadence se vérifie en changeant l'état de la fenêtre.
+        let mut faites = images;
+        for _ in 0..secondes {
+            attendre(1000).await;
+            let total = cx.update(|cx| vue.read(cx).images());
+            println!("  {} images", total - std::mem::replace(&mut faites, total));
+        }
         let apres = cx.update(|cx| vue.read(cx).rendus());
+        let images = cx.update(|cx| vue.read(cx).images()) - images;
+        println!("{:.1} images par seconde", images as f64 / secondes as f64);
         println!(
             "{n} bonshommes : {avant} rendus à l'installation puis {} en {secondes} s au repos, \
              {:.0} Mio résidents dont {:.0} anonymes",

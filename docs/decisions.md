@@ -45,3 +45,43 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 ### 27 décembre 2026 — Lecture des sons du serveur
 
 `audio::lire_opus` rend deux voies à 48 kHz entrelacées, gauche puis droite. Le moteur les reçoit par `MoteurAudio::jouer_son_stereo`. Les aperçus locaux gardent `jouer_son` en mono. Le mixage applique le même gain aux deux voies avant le limiteur et la copie pour l’anti-écho. Aucun changement de protocole.
+
+## Astra, 29 décembre 2026
+
+- Conserver les contrats, les plateformes et le salon de l’alpha 0.5 pendant la validation du prototype autonome.
+- Isoler winit, wgpu et la capture PNG dans les dépendances de développement de scene3d.
+- Évaluer les silhouettes par formes projetées en une passe GPU avant de compléter les maillages et matières.
+- Garder les nouvelles couleurs dans la galerie de démonstration tant que le thème partagé reste celui de l’alpha.
+
+## Intégration Astra au client, 29 décembre 2026
+
+- Remplacer les palettes des composants partagés et réutiliser les deux bannières fournies. Assombrir le rouge des erreurs en mode clair pour le contraste.
+- Brancher VueSalon sur scene3d pour les deux décors du protocole existant et conserver le rendu précédent en cas d’erreur GPU.
+- Limiter le transfert BGRA à une image en cours et 30 images/s. La présentation GPU directe reste à réaliser.
+- Conserver la couleur du compte, répartir provisoirement les silhouettes selon l’identifiant et centrer la première place.
+- Ajouter --apercu-salon pour examiner le client sans connexion ni accès au cache du compte.
+
+## Moteur V8, 29 décembre 2026
+
+- Le travail avance sur `worktree-agent-a1097bb9f582ed1a5`, puis rejoint `v8`. Les commits portent le nom et l'adresse « noreply » d'Alexis, réglés dans ce dépôt seulement.
+- `Recette` vit dans `crates/protocole` : le serveur la valide, le moteur la lit. `scene3d` dépend donc de `protocole`, jamais de GPUI.
+- Trois bibliothèques gratuites et épinglées : `tiny-skia` pour les textures peintes, `glam` pour les matrices, `earcut` pour les faces découpées.
+- Les curseurs du visage vont de −3 à 3, en nombres entiers.
+- Un modèle par pièce et par personne, partagé avec la carte graphique par son numéro. Changer de tenue ne refait que la personne.
+- Une seule carte graphique ouverte pour toute l'application. L'image de la scène a la taille exacte de sa zone, jusqu'à 2560 pixels de large.
+- Les tirages au hasard ont une graine : une même pièce donne toujours les mêmes étoiles et les mêmes briques.
+- Un ancien bonhomme prend la couleur de même teinte parmi les douze. La distance directe ramenait tous les pastels au crème.
+- Un perso naît à la place suivante de la pièce. « Moi » occupe la première, au milieu du canapé.
+- Protocole 3 : les anciens types du bonhomme restent dans `protocole::ancien`, seulement pour la conversion. Un geste ou une réaction de son est un `protocole::Geste` ; le moteur garde pour lui les deux derniers, « arrive » et « part ».
+- L'ancien affichage à calques est retiré dès l'étape 2, pas à l'étape 4 : il ne connaît pas les recettes.
+- Hors de la vue Salon, un perso se demande avec `salon::perso(Portrait, taille)`. L'image se prépare en tâche de fond et reste en mémoire.
+- Le 31 décembre, Alexis demande le plus d'agents possible : huit en parallèle au lieu de quatre. Sonnet pour les écrans et les portraits, Opus pour les pièces, les performances et le serveur.
+- L'étape 3 est répartie avec l'étape 2 : chaque agent d'écrans anime ses propres écrans.
+- La couronne des farceurs dépasse du cadre en avatar : la démo la coupe aussi, on garde son cadrage.
+- Dans une pièce, chacun garde sa place jusqu'à son départ et un nouveau prend la première libre, comme dans l'Alpha 0.5. La démo, elle, resserre tout le monde à chaque départ.
+- Une réaction rire, cœur ou GG fait réagir l'auteur du message s'il est en vocal. Chaque client le décide seul, et seulement si le message est déjà chargé chez lui : pas d'événement de plus au protocole.
+- Un bonhomme tape au clavier quand la personne écrit dans n'importe quel salon.
+- Pendant que je partage mon écran, ma scène passe à 30 images par seconde et à 75 % de sa résolution.
+- L'essai à deux clients sans fenêtre prête à Windows le rendu wgpu de GPUI, pour les essais seulement. La voix y est un son fabriqué : aucun micro ne s'ouvre.
+- En mode clair, les liens « Se connecter » et « Créer un compte » prennent la couleur du texte : le rose ne s'y lisait pas.
+- La copie locale de `zbus` disparaît : la version 5.19.2 officielle accepte elle-même les champs inconnus et corrige RUSTSEC-2026-0740. Notre essai de compatibilité y passe. `zbus` 6.10.0 et `zvariant` 5.15.2 corrigent les mêmes failles.

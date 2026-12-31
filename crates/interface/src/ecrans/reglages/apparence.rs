@@ -1,12 +1,9 @@
 //! Apparence (maquette 20).
 
-use std::sync::{Arc, LazyLock};
-
 use gpui_kit::{
-    AnyElement, Context, FontWeight, Image, ImageFormat, ImageSource, base::Button, div, img,
-    prelude::*, px, relative,
+    AnyElement, Context, Div, FontWeight, base::Button, div, prelude::*, px, relative, size,
 };
-use protocole::Ambiance;
+use protocole::{Ambiance, Decor};
 
 use super::{
     Reglages,
@@ -19,21 +16,21 @@ use crate::{
     theme::{self, Couleurs, Mode, Theme, couleurs, filet_interieur},
 };
 
-/// `crate::etat::png!` résout son chemin depuis le fichier appelant : trop court d'ici.
-macro_rules! vignette {
-    ($nom:literal) => {{
-        static IMAGE: LazyLock<Arc<Image>> = LazyLock::new(|| {
-            Arc::new(Image::from_bytes(
-                ImageFormat::Png,
-                include_bytes!(concat!("../../../../../assets/reglages/", $nom, ".png")).to_vec(),
-            ))
-        });
-        ImageSource::Image(IMAGE.clone())
-    }};
+/// La pièce du salon avec ses habitués, de jour ou de nuit.
+fn salon_en_vignette(nuit: bool) -> Div {
+    let piece = salon::vignette_piece(Decor::Salon, nuit, size(px(320.), px(178.)));
+    div().size_full().child(piece.size_full().rounded(e(4.)))
 }
 
-/// Proportion des vignettes : 317,3 × 216 points dans la maquette.
-const VIGNETTE: f32 = 635. / 432.;
+/// « Automatique » : le jour à gauche, la nuit à droite.
+fn jour_et_nuit() -> Div {
+    let nuit = salon_en_vignette(true).absolute().right_0().top_0().w(relative(2.));
+    let moitie = div().absolute().right_0().top_0().h_full().w(relative(0.5)).overflow_hidden();
+    salon_en_vignette(false).relative().child(moitie.child(nuit))
+}
+
+/// Proportion des vignettes : 320 × 178 points dans la maquette.
+const VIGNETTE: f32 = 320. / 178.;
 /// Ambiances du mode sombre. Lait fraise est celle du mode clair.
 const AMBIANCES: [(Ambiance, &str, &str); 4] = [
     (Ambiance::Reglisse, "Réglisse", "Par défaut"),
@@ -48,7 +45,7 @@ impl Reglages {
         mode: Mode,
         nom: &'static str,
         detail: &'static str,
-        image: ImageSource,
+        image: Div,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let c = couleurs(cx);
@@ -68,12 +65,7 @@ impl Reglages {
                     .cursor_pointer()
                     .when(choisi, |b| b.child(cerne(rayon, px(4.), px(3.), c.accent)))
                     .focus_visible(|s| s.shadow(halo))
-                    .child(
-                        div()
-                            .w_full()
-                            .aspect_ratio(VIGNETTE)
-                            .child(img(image).size_full().rounded(rayon)),
-                    )
+                    .child(div().w_full().aspect_ratio(VIGNETTE).child(image))
                     .when(choisi, |b| {
                         b.child(
                             div()
@@ -239,14 +231,14 @@ impl Reglages {
                         Mode::Clair,
                         "Clair",
                         "Le salon en plein jour",
-                        vignette!("clair"),
+                        salon_en_vignette(false),
                         cx,
                     ))
                     .child(self.carte_mode(
                         Mode::Sombre,
                         "Sombre",
                         "La lampe s'allume, la nuit tombe",
-                        vignette!("sombre"),
+                        salon_en_vignette(true),
                         cx,
                     ))
                     .child(self.carte_mode(
@@ -255,9 +247,13 @@ impl Reglages {
                         if cfg!(target_os = "macos") {
                             "Suit macOS"
                         } else {
-                            "Suit Windows ou Linux"
+                            if cfg!(target_os = "macos") {
+                                "Suit macOS"
+                            } else {
+                                "Suit Windows ou Linux"
+                            }
                         },
-                        vignette!("automatique"),
+                        jour_et_nuit(),
                         cx,
                     )),
             )

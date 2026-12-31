@@ -9,7 +9,7 @@
 Voix, partage d'écran, discussions et soundboard, pour dix personnes au maximum.<br>
 Application native en Rust, pour Windows, Linux et macOS.
 
-[![Alpha 0.5](https://img.shields.io/badge/Télécharger-Alpha_0.5-FF9ECF?style=for-the-badge&labelColor=17141C)](https://github.com/Courdetenis/ondcord-natif/releases/tag/alpha-0.5)
+[![Alpha 0.6](https://img.shields.io/badge/Télécharger-Alpha_0.6-FF9ECF?style=for-the-badge&labelColor=17141C)](https://github.com/Courdetenis/ondcord-natif/releases/tag/alpha-0.6)
 [![Installer un serveur](https://img.shields.io/badge/Installer-un_serveur-FFE066?style=for-the-badge&labelColor=17141C)](deploiement/LISEZ-MOI.md)
 
 <img src="docs/images/salon.jpg" alt="Cinq bonshommes assis sur un canapé pendant un appel, avec la soundboard en dessous">
@@ -18,10 +18,10 @@ Application native en Rust, pour Windows, Linux et macOS.
 
 ## Ce qu'on y fait
 
-- **Parler.** Chacun a son bonhomme, assis dans le salon ou autour du feu. Il ouvre la bouche quand tu parles.
+- **Parler.** Chacun a son bonhomme en 3D, dans une pièce choisie parmi cinq. Il bouge quand tu parles, et les autres le regardent.
 - **Partager son écran.** Jusqu'en 1080p à 60 images par seconde, avec le son du jeu et sans les voix de l'appel.
 - **Discuter.** Réponses, réactions, mentions, fichiers, GIF, autocollants, recherche et messages épinglés.
-- **Faire du bruit.** 32 sons par serveur, ramenés au même volume.
+- **Faire du bruit.** 32 sons par serveur, ramenés au même volume. Les bonshommes y réagissent.
 - **Rester chez soi.** Les messages, les fichiers et les comptes sont sur ton serveur.
 
 <table>
@@ -41,15 +41,15 @@ Application native en Rust, pour Windows, Linux et macOS.
 
 | Système | Fichier |
 |---|---|
-| Windows 11, avec installation | [**Installeur**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.5/OndCord-Alpha-0.5-Windows-Installeur.exe) |
-| Windows 11, sans installation | [**Portable**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.5/OndCord-Alpha-0.5-Windows-Portable.exe) |
-| Linux x86-64 | [**AppImage**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.5/OndCord-Alpha-0.5-Linux.AppImage) |
-| macOS 14 ou plus récent, Apple et Intel | [**DMG**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.5/OndCord-Alpha-0.5-macOS.dmg) |
+| Windows 11, avec installation | [**Installeur**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.6/OndCord-Alpha-0.6-Windows-Installeur.exe) |
+| Windows 11, sans installation | [**Portable**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.6/OndCord-Alpha-0.6-Windows-Portable.exe) |
+| Linux x86-64 | [**AppImage**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.6/OndCord-Alpha-0.6-Linux.AppImage) |
+| macOS 14 ou plus récent, Apple et Intel | [**DMG**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.6/OndCord-Alpha-0.6-macOS.dmg) |
 
 ### Première ouverture
 
 - **Windows** : les fichiers ne sont pas signés. Si SmartScreen s'affiche, choisis « Informations complémentaires », puis « Exécuter quand même ».
-- **Linux** : rends le fichier exécutable avec `chmod +x OndCord-Alpha-0.5-Linux.AppImage`, puis lance-le.
+- **Linux** : rends le fichier exécutable avec `chmod +x OndCord-Alpha-0.6-Linux.AppImage`, puis lance-le.
 - **macOS** : glisse OndCord dans Applications. La première ouverture s'autorise dans Réglages Système, Confidentialité et sécurité. Autorise aussi le micro, et l'enregistrement de l'écran pour le partage et le profil « Enceintes ». macOS peut redemander ces autorisations après une mise à jour.
 
 OndCord demande ensuite l'adresse de ton serveur. Il n'existe pas de serveur public.
@@ -68,7 +68,7 @@ C'est une **alpha**. Elle sert à essayer, pas encore à remplacer ton logiciel 
 | Appel entre de vraies machines | oui | oui | commencé |
 | Anti-écho sur de vraies enceintes | à confirmer | à confirmer | à confirmer |
 
-Les nouveautés sont dans les [notes de l'Alpha 0.5](https://github.com/Courdetenis/ondcord-natif/releases/tag/alpha-0.5). Le détail est dans [l'état du projet](docs/etat.md).
+Les nouveautés sont dans les [notes de l'Alpha 0.6](https://github.com/Courdetenis/ondcord-natif/releases/tag/alpha-0.6). Le détail est dans [l'état du projet](docs/etat.md).
 
 ## Construire depuis les sources
 

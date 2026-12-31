@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use protocole::{CodeErreur, Secret, limites::mot_de_passe_valide};
 
-use super::{Situation, choix, commun::*, exemple};
+use super::{Situation, choix, commun::*, exemple, version};
 use crate::{
     composants::{BoutonIcone, Typo},
     etat::{Ecran, Etape, Etat},
@@ -148,6 +148,7 @@ impl Connexion {
                         vue.mot_de_passe.update(cx, |champ, cx| champ.set_value("", window, cx));
                     }
                     Err(echec) => {
+                        version::noter(&vue.etat, echec.code, cx);
                         let faux = match echec.code {
                             None => Faux::Adresse,
                             Some(CodeErreur::IdentifiantsRefuses) => Faux::Identifiants,
@@ -257,7 +258,7 @@ impl Render for Connexion {
                 cx,
             ));
         div().track_focus(&self.focus).size_full().child(deux_colonnes(
-            image!("bienvenue/hero.png"),
+            image!("bienvenue/hero.jpg", Jpeg),
             None,
             true,
             formulaire,

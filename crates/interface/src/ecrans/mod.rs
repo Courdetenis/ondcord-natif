@@ -21,7 +21,7 @@ pub mod soundboard;
 pub mod vocal;
 
 pub(crate) use bienvenue::{
-    InscriptionEnCours, brancher_inscription, ranger_inscription, suite_inscription,
+    InscriptionEnCours, brancher_inscription, ecran_version, ranger_inscription, suite_inscription,
 };
 
 /// Un état à photographier. Les données d'exemple sont remises à neuf avant chacun.
@@ -54,14 +54,7 @@ pub fn scenes() -> Vec<Scene> {
 }
 
 pub(crate) fn avec_rail(ecran: Ecran) -> bool {
-    !matches!(
-        ecran,
-        Ecran::Connexion
-            | Ecran::Ouverture
-            | Ecran::Bienvenue(_)
-            | Ecran::Reglages(_)
-            | Ecran::ReglagesServeur(_)
-    )
+    !matches!(ecran, Ecran::Connexion | Ecran::Ouverture | Ecran::Bienvenue(_) | Ecran::Reglages(_))
 }
 
 /// Les amis et les réglages dessinent leur propre colonne ; un partage prend toute la place.
@@ -126,6 +119,8 @@ pub(crate) fn superposition(
 ) -> AnyView {
     let etat = etat.clone();
     match superposition {
+        Superposition::AllerA => cx.new(|cx| amis::AllerA::new(etat, window, cx)).into(),
+        Superposition::Reception => cx.new(|cx| amis::Reception::new(etat, window, cx)).into(),
         Superposition::AjoutSon => cx.new(|cx| soundboard::AjoutSon::new(etat, window, cx)).into(),
         Superposition::LancerPartage => {
             cx.new(|cx| partage::LancerPartage::new(etat, window, cx)).into()
@@ -150,5 +145,12 @@ pub(crate) fn superposition(
             cx.new(|cx| amis::CarteProfil::new(etat, qui, window, cx)).into()
         }
         Superposition::MonStatut => cx.new(|cx| amis::MonStatut::new(etat, window, cx)).into(),
+        Superposition::RefaireBonhomme => {
+            cx.new(|cx| bienvenue::Refaire::new(etat, window, cx)).into()
+        }
+        Superposition::Connexion => cx.new(|cx| vocal::Connexion::new(etat, window, cx)).into(),
+        Superposition::ChoisirPiece(salon) => {
+            cx.new(|cx| vocal::ChoixPiece::new(etat, salon, window, cx)).into()
+        }
     }
 }

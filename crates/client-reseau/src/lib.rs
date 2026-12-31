@@ -25,7 +25,7 @@ use protocole::{limites::PIECE_JOINTE_MAX_OCTETS, *};
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use session::{Delais, Interieur};
-use std::{fmt, path::PathBuf, sync::Arc};
+use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
     runtime::{Builder, Handle},
     sync::oneshot,
@@ -44,6 +44,15 @@ pub enum Nouvelle {
     Evenement(ContenuEvenement),
     Ephemere(Ephemere),
     Liaison(Liaison),
+    /// Avec `Liaison::Reconnexion` : le numéro de l'essai qui vient, compté depuis la coupure, et
+    /// l'attente avant lui.
+    ProchainEssai {
+        essai: u32,
+        delai: Duration,
+    },
+    /// Avec `Liaison::VersionIncompatible` : qui doit se mettre à jour, en français, prêt à
+    /// afficher.
+    VersionRefusee(String),
     /// Jeton refusé ou révoqué : retour à l'écran de connexion.
     SessionPerdue,
 }
@@ -52,8 +61,12 @@ pub enum Nouvelle {
 pub enum Liaison {
     EnLigne,
     Reconnexion,
+    /// L'application et le serveur n'ont pas la même version : proposer [`PAGE_TELECHARGEMENT`]. La
+    /// session et le cache restent, et la liaison se retente seule de temps en temps.
     VersionIncompatible,
 }
+
+pub use protocole::PAGE_TELECHARGEMENT;
 
 /// `code` vient du serveur ; absent, le serveur n'a pas pu répondre. `message` est en français,
 /// prêt à afficher.
