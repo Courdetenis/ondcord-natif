@@ -8,8 +8,8 @@ use protocole::{Decor, GenreSalon, IdSalon, IdUtilisateur};
 use crate::{
     etat::{Ecran, Etat, Present, Superposition},
     exemple::{
-        ALEXIS, BAPTOU, CANAPES, FEU, GENERAL, KIWI, LA_STATION, LE_CANAPE, LE_LAGON, LE_TOIT,
-        MARLO, NONO, TIM, ZELIE,
+        ALEXIS, BAPTOU, CANAPES, FEU, GENERAL, INES, KIWI, LA_STATION, LE_CANAPE, LE_LAGON,
+        LE_TOIT, MARLO, NONO, TIM, ZELIE,
     },
 };
 
@@ -109,6 +109,8 @@ pub(super) fn toit(etat: &mut Etat, cx: &mut Context<Etat>) {
 }
 
 pub(super) fn station(etat: &mut Etat, cx: &mut Context<Etat>) {
+    // Inès est de la partie sur la maquette 51.
+    etat.presents.push(present(INES));
     a_sept(etat, cx, LA_STATION);
 }
 

@@ -28,8 +28,13 @@ pub(super) fn colonnes(tuiles: usize) -> usize {
 
 /// Côté du bonhomme dans la bande sous un partage, et dans la grille seule. La tuile ne dépasse
 /// jamais ce côté : le fond de sa famille la couvre toujours, et l'image qui parle reste petite.
-fn cote(bande: bool) -> Pixels {
-    if bande { e(54.5) } else { e(90.) }
+fn cote(bande: bool, tuiles: usize) -> Pixels {
+    match bande {
+        true => e(54.5),
+        // Quatre colonnes : des tuiles plus étroites, la tête doit y tenir.
+        false if colonnes(tuiles) > 3 => e(68.),
+        false => e(90.),
+    }
 }
 
 impl Vocal {
@@ -52,8 +57,9 @@ impl Vocal {
             }
         }
         let bande = !affiches.is_empty();
+        let cote = cote(bande, tuiles.len() + presents.len());
         for p in &presents {
-            tuiles.push(self.tuile(p, bande, window, cx).into_any_element());
+            tuiles.push(self.tuile(p, bande, cote, window, cx).into_any_element());
         }
         if bande {
             return div()
@@ -77,7 +83,7 @@ impl Vocal {
                         .h(super::partages::hauteur_bande() + e(3.))
                         .overflow_x_scroll()
                         .children(tuiles.into_iter().map(|t| {
-                            div().flex().flex_1().min_w(e(36.)).max_w(cote(true)).h_full().child(t)
+                            div().flex().flex_1().min_w(e(36.)).max_w(cote).h_full().child(t)
                         })),
                 )
                 .into_any_element();
@@ -91,7 +97,7 @@ impl Vocal {
             rangee.resize_with(colonnes, || div().into_any_element());
             let rangee = rangee
                 .into_iter()
-                .map(|t| div().flex().flex_1().min_w_0().max_w(cote(false)).h_full().child(t));
+                .map(|t| div().flex().flex_1().min_w_0().max_w(cote).h_full().child(t));
             rangees.push(
                 div()
                     .flex()
@@ -99,7 +105,7 @@ impl Vocal {
                     .justify_center()
                     .gap(e(4.))
                     .min_h(e(32.))
-                    .max_h(cote(false))
+                    .max_h(cote)
                     .children(rangee),
             );
         }
@@ -123,6 +129,7 @@ impl Vocal {
         &mut self,
         p: &Present,
         bande: bool,
+        cote: Pixels,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -150,10 +157,7 @@ impl Vocal {
                 .flex()
                 .map(|d| if bande { d.items_start() } else { d.items_center() })
                 .justify_center()
-                .child(
-                    salon::avatar(("perso", id.0 as u64), bonhomme, parle, cote(bande))
-                        .rounded(px(0.)),
-                )
+                .child(salon::avatar(("perso", id.0 as u64), bonhomme, parle, cote).rounded(px(0.)))
                 .into_any_element(),
         };
         let mut etiquette = EtiquetteNom::new(nom.clone()).parle(parle);
