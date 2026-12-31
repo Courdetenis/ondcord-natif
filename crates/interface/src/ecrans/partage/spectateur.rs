@@ -275,8 +275,8 @@ impl Spectateur {
         let lignes: Vec<AnyElement> = presents
             .into_iter()
             .map(|p| {
-                let (nom, image): (SharedString, _) = self.etat.update(cx, |etat, _| {
-                    (etat.nom(p.id), etat.avatar(p.id, e(10.), p.niveau > 0., window))
+                let (nom, image): (SharedString, _) = self.etat.update(cx, |etat, cx| {
+                    (etat.nom(p.id), etat.avatar(p.id, e(10.), p.niveau > 0., window, cx))
                 });
                 let etat = self.etat.clone();
                 Button::new(("personne", p.id.0 as usize))

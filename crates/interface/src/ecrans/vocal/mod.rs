@@ -133,8 +133,7 @@ impl Vocal {
                 Some(Personne {
                     id: p.id,
                     nom: etat.nom(p.id),
-                    bonhomme: etat.utilisateur(p.id)?.bonhomme,
-                    recette: crate::exemple::recette(etat, p.id),
+                    recette: etat.utilisateur(p.id)?.bonhomme,
                     micro_coupe: p.micro_coupe,
                     sourdine: p.sourdine,
                     enceinte: p.enceintes,

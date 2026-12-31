@@ -6,7 +6,7 @@ use gpui_kit::{
     AnyElement, App, AssetSource as _, Context, FontWeight, Image, ImageFormat, ImageSource,
     ObjectFit, SharedString, Window, base::Button, div, img, prelude::*,
 };
-use protocole::{Ambiance, CouleurCorps};
+use protocole::{Ambiance, Couleur};
 
 use super::{
     Discussion,
@@ -26,16 +26,16 @@ use crate::{
 const RECENTS: usize = 9;
 
 /// Les stickers fournis avec l'application : fichier, nom, couleur de fond.
-const STICKERS: [(&str, &str, CouleurCorps); 9] = [
-    ("gg", "GG", CouleurCorps::Corail),
-    ("rage", "Rage", CouleurCorps::Bonbon),
-    ("dodo", "Dodo", CouleurCorps::Lavande),
-    ("miaou", "Miaou", CouleurCorps::Soleil),
-    ("chut", "Chut", CouleurCorps::Menthe),
-    ("bzz", "Bzz", CouleurCorps::Ciel),
-    ("pousse", "Frais", CouleurCorps::Pomme),
-    ("intello", "En fait", CouleurCorps::Creme),
-    ("chic", "Chic", CouleurCorps::Bonbon),
+const STICKERS: [(&str, &str, Couleur); 9] = [
+    ("gg", "GG", Couleur::Orange),
+    ("rage", "Rage", Couleur::Rose),
+    ("dodo", "Dodo", Couleur::Violet),
+    ("miaou", "Miaou", Couleur::Jaune),
+    ("chut", "Chut", Couleur::Turquoise),
+    ("bzz", "Bzz", Couleur::Ciel),
+    ("pousse", "Frais", Couleur::Vert),
+    ("intello", "En fait", Couleur::Creme),
+    ("chic", "Chic", Couleur::Rose),
 ];
 
 /// Le sticker comme une image à envoyer. Rien s'il manque au binaire.

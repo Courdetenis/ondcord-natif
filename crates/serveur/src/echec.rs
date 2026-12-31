@@ -3,11 +3,11 @@
 use axum::{
     Json,
     extract::Request,
-    http::{HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use protocole::{CodeErreur, Erreur};
+use protocole::{CodeErreur, ENTETE_VERSION, Erreur, PAGE_TELECHARGEMENT, VERSION};
 use std::time::Duration;
 
 pub type Resultat<T> = Result<T, Echec>;
@@ -26,6 +26,33 @@ pub fn refus<T>(code: CodeErreur, message: impl Into<String>) -> Resultat<T> {
 /// Même réponse pour ce qui n'existe pas et pour ce que la personne n'a pas le droit de connaître.
 pub fn introuvable<T>() -> Resultat<T> {
     refus(CodeErreur::Introuvable, "C'est introuvable, ou tu n'y as pas accès.")
+}
+
+/// L'Alpha 0.5 montre ce texte sur ses pages de connexion et d'inscription. Session ouverte, elle ne
+/// regarde que le code, et affiche son propre bandeau.
+pub fn version_refusee(version: Option<u64>) -> Echec {
+    let message = if version.is_some_and(|v| v > u64::from(VERSION)) {
+        "Ce serveur est plus ancien que ton application. Demande à la personne qui l'héberge de le \
+         mettre à jour."
+            .to_string()
+    } else {
+        format!(
+            "Cette version d'OndCord est trop ancienne pour ce serveur. Télécharge la nouvelle : \
+             {PAGE_TELECHARGEMENT}"
+        )
+    };
+    echec(CodeErreur::VersionIncompatible, message)
+}
+
+/// Avant tout le reste : une autre version ne saurait pas lire la réponse.
+pub fn exiger_version(entetes: &HeaderMap) -> Resultat<()> {
+    let version = entetes.get(ENTETE_VERSION).and_then(|v| v.to_str().ok()?.parse().ok());
+    if version == Some(u64::from(VERSION)) { Ok(()) } else { Err(version_refusee(version)) }
+}
+
+pub async fn meme_version(requete: Request, suite: Next) -> Resultat<Response> {
+    exiger_version(requete.headers())?;
+    Ok(suite.run(requete).await)
 }
 
 /// Une panne, pas un refus : la cause va dans le journal, jamais dans la réponse.

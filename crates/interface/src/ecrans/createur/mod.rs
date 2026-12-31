@@ -1,8 +1,6 @@
 //! Créateur de bonhomme (maquettes 12 à 14).
 
-pub(crate) mod calques;
 mod choix;
-mod exemple;
 
 use std::hash::{BuildHasher as _, RandomState};
 
@@ -10,7 +8,8 @@ use gpui_kit::{
     Context, ElementId, Entity, FontWeight, ImageSource, ObjectFit, Pixels, Window, base::Button,
     div, img, prelude::*, px, relative,
 };
-use protocole::{Accessoire, Bonhomme, CouleurAccessoire, CouleurCorps, CouleurJoues, Regard};
+use protocole::{Chapeau, Couleur, Famille, Recette, Yeux};
+use salon::{Cadrage, Portrait};
 
 pub use choix::Choix;
 
@@ -37,17 +36,23 @@ impl Createur {
         Self { etat, choix }
     }
 
-    fn scene(&self, largeur: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn scene(
+        &self,
+        largeur: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         let b = choix::bonhomme(self.etat.read(cx));
         let etat = self.etat.clone();
         let halo = c.halo(c.b0, c.accent);
+        let portrait = Portrait { cadrage: Cadrage::Entier, ..Portrait::tete(b) };
         div()
             .relative()
             .flex_none()
             .w(largeur)
             .h_full()
-            .map(|d| match calques::debout(&b, false, cx) {
+            .map(|d| match salon::image(&portrait, [864, 1080], window.current_view(), cx) {
                 Some(image) => d.child(
                     img(ImageSource::Render(image))
                         .size_full()
@@ -61,7 +66,7 @@ impl Createur {
                         .w_full()
                         .text_center()
                         .text_color(c.sur_bulle)
-                        .child("Impossible de dessiner ton bonhomme. Relance OndCord."),
+                        .child("Ton bonhomme arrive…"),
                 ),
             })
             .child(
@@ -154,23 +159,23 @@ fn voisines(etape: Etape) -> (Etape, Etape) {
     }
 }
 
-/// Tire un bonhomme de la graine `de`. La bouche reste comme la personne l'a réglée.
-fn au_hasard(actuel: Bonhomme, mut de: u64) -> Bonhomme {
+/// Tire un bonhomme de la graine `de`.
+fn au_hasard(actuel: Recette, mut de: u64) -> Recette {
     let mut tirer = |n: usize| {
         let i = (de % n as u64) as usize;
         de /= n as u64;
         i
     };
-    Bonhomme {
-        corps: CouleurCorps::TOUS[tirer(CouleurCorps::TOUS.len())],
-        joues: CouleurJoues::TOUS[tirer(CouleurJoues::TOUS.len())],
-        regard: Regard::TOUS[tirer(Regard::TOUS.len())],
-        accessoire: Accessoire::TOUS.get(tirer(Accessoire::TOUS.len() + 1)).copied(),
-        couleur_accessoire: CouleurAccessoire::TOUS
-            .get(tirer(CouleurAccessoire::TOUS.len() + 1))
-            .copied(),
+    let famille = Famille::TOUS[tirer(Famille::TOUS.len())];
+    Recette {
+        c1: Couleur::TOUS[tirer(Couleur::TOUS.len())],
+        c2: Couleur::TOUS[tirer(Couleur::TOUS.len())],
+        c3: Couleur::TOUS[tirer(Couleur::TOUS.len())],
+        yeux: Yeux::TOUS[tirer(Yeux::TOUS.len())],
+        chapeau: Chapeau::TOUS[tirer(Chapeau::TOUS.len())],
         ..actuel
     }
+    .avec_famille(famille)
 }
 
 impl Render for Createur {
@@ -189,7 +194,7 @@ impl Render for Createur {
         let droite = e(if libre < px(720.) { 8. } else { 18. });
         let largeur = (libre - gauche - droite).min(choix::LARGEUR);
         self.choix.update(cx, |choix, _| (choix.onglet, choix.largeur) = (etape, largeur));
-        let scene = self.scene(art, cx);
+        let scene = self.scene(art, window, cx);
         let pied = self.pied(etape, cx);
         div().flex().size_full().child(scene).child(
             div().id("createur-formulaire").flex_1().min_w_0().h_full().overflow_y_scroll().child(
@@ -223,10 +228,10 @@ impl Render for Createur {
     }
 }
 
-fn montrer(etat: &mut Etat, etape: Etape, accessoire: Option<Accessoire>, cx: &mut Context<Etat>) {
+fn montrer(etat: &mut Etat, etape: Etape, chapeau: Chapeau, cx: &mut Context<Etat>) {
     let moi = etat.moi;
     if let Some(u) = etat.utilisateurs.iter_mut().find(|u| u.id == moi) {
-        u.bonhomme = Bonhomme { accessoire, ..Bonhomme::default() };
+        u.bonhomme = Recette { chapeau, ..Recette::default() };
     }
     etat.aller(Ecran::Bienvenue(etape), cx);
 }
@@ -236,44 +241,44 @@ pub fn scenes() -> Vec<Scene> {
         Scene {
             nom: "12-couleur",
             clair: false,
-            preparer: |etat, cx| montrer(etat, Etape::Couleur, None, cx),
+            preparer: |etat, cx| montrer(etat, Etape::Couleur, Chapeau::Rien, cx),
             clics: &[],
         },
         Scene {
             nom: "12-couleur-clair",
             clair: true,
-            preparer: |etat, cx| montrer(etat, Etape::Couleur, None, cx),
+            preparer: |etat, cx| montrer(etat, Etape::Couleur, Chapeau::Rien, cx),
             clics: &[],
         },
         Scene {
             nom: "12-couleur-choisie",
             clair: false,
-            preparer: |etat, cx| montrer(etat, Etape::Couleur, None, cx),
+            preparer: |etat, cx| montrer(etat, Etape::Couleur, Chapeau::Rien, cx),
             // Carte Ciel, puis pastille des joues Mauve.
             clics: &[(1140., 370.), (1001., 701.)],
         },
         Scene {
             nom: "13-visage",
             clair: false,
-            preparer: |etat, cx| montrer(etat, Etape::Visage, None, cx),
+            preparer: |etat, cx| montrer(etat, Etape::Visage, Chapeau::Rien, cx),
             clics: &[],
         },
         Scene {
             nom: "13-visage-clair",
             clair: true,
-            preparer: |etat, cx| montrer(etat, Etape::Visage, None, cx),
+            preparer: |etat, cx| montrer(etat, Etape::Visage, Chapeau::Rien, cx),
             clics: &[],
         },
         Scene {
             nom: "14-accessoires",
             clair: false,
-            preparer: |etat, cx| montrer(etat, Etape::Accessoires, Some(Accessoire::Casquette), cx),
+            preparer: |etat, cx| montrer(etat, Etape::Accessoires, Chapeau::Casquette, cx),
             clics: &[],
         },
         Scene {
             nom: "14-accessoires-clair",
             clair: true,
-            preparer: |etat, cx| montrer(etat, Etape::Accessoires, Some(Accessoire::Antennes), cx),
+            preparer: |etat, cx| montrer(etat, Etape::Accessoires, Chapeau::Couronne, cx),
             clics: &[],
         },
     ]
@@ -284,12 +289,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn au_hasard_atteint_tous_les_choix_sans_toucher_la_bouche() {
-        let muet = Bonhomme { bouche_animee: false, ..Bonhomme::default() };
-        let tires: Vec<Bonhomme> = (0..20_000).map(|de| au_hasard(muet, de)).collect();
-        assert!(tires.iter().all(|b| !b.bouche_animee));
-        assert!(tires.iter().any(|b| b.accessoire.is_none()));
-        assert!(tires.iter().any(|b| b.accessoire == Some(Accessoire::Bonnet)));
-        assert!(tires.iter().any(|b| b.couleur_accessoire == Some(CouleurAccessoire::Blanc)));
+    fn au_hasard_donne_toujours_une_recette_valide() {
+        let tires: Vec<_> = (0..20_000).map(|de| au_hasard(Recette::default(), de)).collect();
+        assert!(tires.iter().all(|r| r.est_valide()));
+        assert!(Famille::TOUS.iter().all(|f| tires.iter().any(|r| r.style == *f)));
     }
 }

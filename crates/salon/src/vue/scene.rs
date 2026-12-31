@@ -12,16 +12,24 @@ use protocole::{IdUtilisateur, Recette};
 use scene3d::{
     pieces::Piece,
     vie::{Etat, Geste},
-    vivante::{Nom, Scene},
+    vivante::{Nom, Reglages, Scene},
 };
 
 use super::{Etiquette, VueSalon, ZONE, dessiner_etiquette};
-use crate::{moteur, qualite::Regulateur};
+use crate::{
+    moteur,
+    qualite::{Cadence, Regulateur},
+    secours,
+};
 
 /// Fenêtre active, puis visible sans le focus : 60 et 30 images par seconde. Un peu moins de
 /// temps que la durée exacte, pour qu'un écran à 60,2 images ne saute jamais un tour.
-const ACTIVE: Duration = Duration::from_micros(16_400);
-const VISIBLE: Duration = Duration::from_micros(32_800);
+pub(crate) const ACTIVE: Duration = Duration::from_micros(16_400);
+pub(crate) const VISIBLE: Duration = Duration::from_micros(32_800);
+/// Animations réduites : la bouche suit la voix, comme la démo.
+const REDUITE: Duration = Duration::from_millis(110);
+/// Temps pour qu'une bouche ou une pose se referme.
+const REPOS: Duration = Duration::from_millis(1500);
 /// Au-delà, l'écran agrandit : la copie vers l'affichage coûterait plus que le rendu.
 const LARGEUR_MAX: f32 = 2560.;
 
@@ -39,12 +47,14 @@ impl Drop for Vivante {
 struct Voulu {
     piece: Piece,
     nuit: bool,
+    reglages: Reglages,
     gens: Vec<(i64, Recette, Etat)>,
     gestes: Vec<(Option<i64>, Geste)>,
 }
 impl Vivante {
     fn accorde(&mut self, v: &Voulu) {
         let s = &mut self.scene;
+        s.regle(v.reglages);
         s.change_piece(v.piece, v.nuit);
         for id in s.presents() {
             if !v.gens.iter().any(|(i, ..)| *i == id) {
@@ -76,9 +86,9 @@ pub(super) struct Etat3d {
     travail: Option<Task<()>>,
     /// Un prochain tour de l'écran est déjà demandé.
     attend: bool,
-    /// Moment de l'image suivante. Il suit l'horloge et non l'écran : la moyenne reste juste à 144
-    /// comme à 280 images par seconde.
-    prevue: Option<Instant>,
+    cadence: Cadence,
+    /// Dernier changement visible, pour s'arrêter au calme en animations réduites.
+    change: Option<Instant>,
     revision: u64,
     /// Gestes à jouer à la prochaine image ; sans personne : tout le monde.
     gestes: Vec<(Option<i64>, Geste)>,
@@ -92,6 +102,10 @@ pub(super) struct Etat3d {
 impl Etat3d {
     pub(super) fn actualiser(&mut self) {
         self.revision = self.revision.wrapping_add(1);
+        self.remue();
+    }
+    pub(super) fn remue(&mut self) {
+        self.change = Some(Instant::now());
     }
     pub(super) fn en_cours(&self) -> bool {
         self.travail.is_some()
@@ -131,8 +145,8 @@ impl VueSalon {
             })
             .collect();
         let gestes = std::mem::take(&mut self.scene.gestes);
-        // Les quatre autres pièces arrivent avec l'étape 2.
-        Voulu { piece: Piece::Salon, nuit: self.nuit, gens, gestes }
+        let (piece, reglages) = (Piece::from(self.decor), self.reglages);
+        Voulu { piece, nuit: self.nuit, reglages, gens, gestes }
     }
 
     /// Revient au prochain tour de l'écran, sans redessiner la fenêtre.
@@ -152,27 +166,33 @@ impl VueSalon {
     fn preparer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let zone = self.scene.zone.get();
         let (l, h) = (f32::from(zone.width), f32::from(zone.height));
-        if self.scene.refusee || self.scene.en_cours() || l < 1. || h < 1. {
+        if self.scene.en_cours() || l < 1. || h < 1. {
             return;
         }
         let echelle = window.scale_factor().min(LARGEUR_MAX / l);
         let taille = [l, h].map(|v| ((v * echelle).round() as u32).max(1));
         let revision = self.scene.revision;
-        if !self.anime && self.scene.affichee == Some((revision, taille)) {
+        let reduites = self.reglages.reduites;
+        let calme = reduites && self.scene.change.is_none_or(|c| c.elapsed() > REPOS);
+        let refusee = self.scene.refusee;
+        if (calme || refusee || !self.anime) && self.scene.affichee == Some((revision, taille)) {
             return;
         }
         if !window.is_visible() {
             return self.attendre(window, cx);
         }
-        let maintenant = Instant::now();
-        let prevue = self.scene.prevue.unwrap_or(maintenant);
-        if maintenant < prevue {
+        // L'horloge de GPUI : en test elle ne bouge pas seule, sinon la boucle ne finirait jamais.
+        let maintenant = cx.background_executor().now();
+        let pas = match (reduites, window.is_window_active()) {
+            (true, _) => REDUITE,
+            (_, true) => ACTIVE,
+            _ => VISIBLE,
+        };
+        if !self.scene.cadence.tour(maintenant, pas) {
             return self.attendre(window, cx);
         }
-        let pas = if window.is_window_active() { ACTIVE } else { VISIBLE };
-        self.scene.prevue = Some((prevue + pas).max(maintenant));
         let voulu = self.voulu();
-        let anime = self.anime;
+        let anime = self.anime && !refusee;
         let vivante = self.scene.vivante.take();
         let travail = cx.background_executor().spawn(async move {
             let mut v = vivante.unwrap_or_else(|| Vivante {
@@ -185,14 +205,20 @@ impl VueSalon {
             // Après une pause, la scène reprend où elle en était. Animations coupées : elle est
             // juste posée, chacun à sa place.
             let dt = match v.dernier {
-                Some(d) if anime => maintenant.duration_since(d).as_secs_f64().min(0.1),
+                Some(d) if anime => maintenant.duration_since(d).as_secs_f64().min(0.15),
                 _ => 1.,
             };
             v.dernier = Some(maintenant);
             v.scene.dense = v.regulateur.dense();
             v.scene.avance(dt);
-            v.scene.cadre(f64::from(taille[0]) / f64::from(taille[1]));
+            // Sans carte graphique, la scène ne sert plus qu'à placer les noms sur l'image fixe.
+            let format = if refusee { secours::TAILLE } else { taille };
+            v.scene.cadre(f64::from(format[0]) / f64::from(format[1]));
             moteur::oublie(v.scene.jetes());
+            let noms = v.scene.noms();
+            if refusee {
+                return Ok((v, None, noms));
+            }
             let vie = maintenant.elapsed();
             let (bgra, dessin) = moteur::scene(&v.scene.vue(), taille, v.regulateur.qualite())?;
             if anime {
@@ -200,8 +226,8 @@ impl VueSalon {
             }
             let pixels = RgbaImage::from_raw(taille[0], taille[1], bgra)
                 .ok_or("Dimensions du salon invalides")?;
-            let noms: Vec<_> = v.scene.noms();
-            Ok::<_, String>((v, Arc::new(RenderImage::new(vec![Frame::new(pixels)])), noms))
+            let image = Arc::new(RenderImage::new(vec![Frame::new(pixels)]));
+            Ok::<_, String>((v, Some(image), noms))
         });
         self.scene.travail = Some(cx.spawn(async move |vue, cx| {
             let resultat = travail.await;
@@ -211,8 +237,8 @@ impl VueSalon {
                     Ok((vivante, image, noms)) => {
                         vue.scene.liberer(cx);
                         vue.scene.vivante = Some(vivante);
-                        vue.scene.image = Some(image);
-                        vue.scene.images += 1;
+                        vue.scene.images += u64::from(image.is_some());
+                        vue.scene.image = image;
                         vue.scene.noms = noms.into();
                         vue.scene.affichee = Some((revision, taille));
                     }
@@ -229,13 +255,18 @@ impl VueSalon {
 
     pub(super) fn scene_3d(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.preparer(window, cx);
-        let image = self.scene.image.clone();
+        let secours = self.scene.refusee;
+        let image = if secours {
+            secours::image(Piece::from(self.decor), self.nuit).map(ImageSource::from)
+        } else {
+            self.scene.image.clone().map(ImageSource::from)
+        };
         let noms = self.scene.noms.clone();
         let gens: Vec<_> =
             self.presents.iter().map(|p| (p.personne.clone(), p.voix.parle)).collect();
         let zone = self.scene.zone.clone();
         let vue = cx.entity().downgrade();
-        let fond = if self.nuit { 0x4a2456 } else { 0xffb7d2 };
+        let fond = Piece::from(self.decor).fond(self.nuit).0;
         div()
             .size_full()
             .overflow_hidden()
@@ -248,13 +279,17 @@ impl VueSalon {
                 let mut scene = div().relative().size_full().overflow_hidden();
                 if let Some(image) = &image {
                     let image = img(image.clone()).absolute().size_full();
-                    scene = scene.child(image.object_fit(ObjectFit::Fill));
+                    let pose = if secours { ObjectFit::Cover } else { ObjectFit::Fill };
+                    scene = scene.child(image.object_fit(pose));
                 }
                 scene.children(noms.iter().filter_map(|n| {
                     let (p, parle) = gens.iter().find(|(p, _)| p.id.0 == n.id)?;
+                    let [x, y] = [n.x as f32, n.y as f32];
+                    let [x, y] =
+                        if secours { secours::pose([l, h], [x, y]) } else { [x * l, y * h] };
                     let e = Etiquette {
-                        x: n.x as f32 * l,
-                        y: n.y as f32 * h + HAUTEUR,
+                        x,
+                        y: y + HAUTEUR,
                         limite: ZONE,
                         nom: p.nom.clone(),
                         parle: *parle,

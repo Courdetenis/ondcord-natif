@@ -278,6 +278,8 @@ pub struct Particules {
     grains: Vec<Grain>,
     points: Vec<Point>,
     h: Hasard,
+    /// Faux : plus rien n'est émis.
+    pub actives: bool,
 }
 impl Particules {
     pub fn new(max: usize) -> Self {
@@ -286,12 +288,20 @@ impl Particules {
             grains: Vec::with_capacity(max),
             points: Vec::with_capacity(max),
             h: Hasard::new(77),
+            actives: true,
         }
     }
     pub fn points(&self) -> &[Point] {
         &self.points
     }
+    pub fn vide(&mut self) {
+        self.grains.clear();
+        self.points.clear();
+    }
     pub fn emet(&mut self, p: DVec3, j: Jet) {
+        if !self.actives {
+            return;
+        }
         if self.grains.len() >= self.max {
             self.grains.remove(0);
         }
@@ -575,7 +585,10 @@ pub struct Perso {
     ups: Vec<Anim>,
     tete: Noeud,
     plat: bool,
-    ph: f64,
+    /// Animations réduites : la bouche et la pose de l'état, sans geste ni balancement.
+    pub calme: bool,
+    /// Décalage du temps, propre à chacun.
+    pub ph: f64,
     regard: f64,
     cible: f64,
     prochain: f64,
@@ -695,6 +708,7 @@ impl Perso {
             ups: b.kit.ups,
             tete,
             plat,
+            calme: false,
             ph: h.tire() * 40.,
             regard: 0.,
             cible: 0.,
@@ -752,6 +766,11 @@ impl Perso {
         let t = o.t + self.ph;
         let e = self.etat;
         let h = &mut self.h;
+        if self.calme {
+            self.geste = None;
+            // Ni clignement, ni regard qui se promène.
+            (self.clin, self.cible, self.prochain, self.hoche) = (9., 0., 9., 0.);
+        }
         let (mut k, mut g) = (0., None);
         let mut poufs: [Option<f64>; 1] = [None];
         let mut exclame = false;
@@ -827,12 +846,12 @@ impl Perso {
         let (mut y, mut sx, mut sy, mut rz, mut rx, mut hx, mut hz) = (0., 1., 1., 0., 0., 0., 0.);
         let mut talk = self.vol;
         let env = smooth((k * 5.).min((1. - k) * 5.));
-        let l = self.lent;
+        let (l, vol) = if self.calme { (0., 0.) } else { (self.lent, self.vol) };
         let bat = (t * 6.6).sin().abs();
         // Bras au repos, qui parlent avec les mains.
         let mut b0 = [-0.32 - (t * 1.7).sin() * 0.05, 0.];
         let mut b1 = [0.32 + (t * 1.7 + 0.6).sin() * 0.05, 0.];
-        let ge = l * (0.35 + self.vol * 0.65);
+        let ge = l * (0.35 + vol * 0.65);
         let w0 = 0.5 + 0.5 * (t * 2.3).sin();
         let w1 = 0.5 + 0.5 * (t * 2.9 + 2.).sin();
         b0[0] -= ge * w0 * 1.25;
@@ -859,10 +878,10 @@ impl Perso {
             b0 = [-0.12, 0.];
             b1 = [0.12, 0.];
         }
-        hx += self.prof * (0.3 + (t * 1.1).sin() * 0.05) - l * self.vol * 0.1
+        hx += self.prof * (0.3 + (t * 1.1).sin() * 0.05) - l * vol * 0.1
             + if self.hoche > 0. { (self.hoche * PI * 4.).sin() * 0.11 } else { 0. };
         hz += (t * 0.55).sin() * 0.04 + l * (t * 2.1).sin() * 0.055 + self.prof * 0.16;
-        y += l * self.vol * 0.035;
+        y += l * vol * 0.035;
         sy += if dodo { (t * 1.1).sin() * 0.02 } else { (t * 2.1).sin() * 0.009 };
         rx += l * 0.035;
         match g {
@@ -967,7 +986,7 @@ impl Perso {
                 f(&mut self.m, &q);
             }
             self.m.n(self.corps).angles()[2] = hz * 0.6 + rz;
-            y += l * self.vol * 0.05;
+            y += l * vol * 0.05;
         } else {
             let z = self.m.n(self.tete).angles();
             z[0] = 0.;

@@ -479,7 +479,7 @@ pub(crate) fn bandeau_appel(
         Some(Issue::Refuse) => format!("{nom} a refusé l'appel"),
         Some(Issue::SansReponse) => format!("{nom} n'a pas répondu"),
     };
-    let image = etat.update(cx, |etat, _| etat.avatar(qui, e(8.), false, window));
+    let image = etat.update(cx, |etat, cx| etat.avatar(qui, e(8.), false, window, cx));
     let agir = |f: fn(&mut Etat, &mut Context<Etat>)| {
         let etat = etat.clone();
         move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| etat.update(cx, f)

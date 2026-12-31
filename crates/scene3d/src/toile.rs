@@ -77,6 +77,8 @@ struct Etat {
     tirets: Option<[f64; 2]>,
     masque: Option<Arc<Mask>>,
     multiplie: bool,
+    /// `shadowColor` et `shadowBlur`.
+    ombre: Option<(C, f64)>,
 }
 
 pub struct Toile {
@@ -102,6 +104,7 @@ impl Toile {
                 tirets: None,
                 masque: None,
                 multiplie: false,
+                ombre: None,
             },
             pile: Vec::new(),
             chemin: Trace::default(),
@@ -170,6 +173,9 @@ impl Toile {
     }
     pub fn multiplie(&mut self) {
         self.e.multiplie = true;
+    }
+    pub fn ombre(&mut self, o: Option<(C, f64)>) {
+        self.e.ombre = o;
     }
     pub fn deplace(&mut self, x: f64, y: f64) {
         self.e.ts = self.e.ts.pre_translate(x as f32, y as f32);
@@ -316,13 +322,26 @@ impl Toile {
             )),
         };
         let Some(shader) = shader else { return };
+        let (ts, masque) = (self.e.ts, self.e.masque.as_deref());
+        if let Some((c, flou)) = self.e.ombre
+            && let Some(mut calque) = Pixmap::new(self.largeur(), self.hauteur())
+        {
+            let shader = Shader::SolidColor(Teinte::from(c).skia(alpha));
+            let peinture = Paint { shader, anti_alias: true, ..Paint::default() };
+            match contour {
+                Some(s) => calque.stroke_path(trace, &peinture, s, ts, None),
+                None => calque.fill_path(trace, &peinture, FillRule::Winding, ts, None),
+            }
+            // L'écart type d'une ombre de canvas vaut la moitié de `shadowBlur`.
+            floute(&mut calque, flou / 2.);
+            self.pix.draw_pixmap(0, 0, calque.as_ref(), &Default::default(), ident, masque);
+        }
         let peinture = Paint {
             shader,
             blend_mode: if self.e.multiplie { BlendMode::Multiply } else { BlendMode::SourceOver },
             anti_alias: true,
             ..Paint::default()
         };
-        let (ts, masque) = (self.e.ts, self.e.masque.as_deref());
         match contour {
             Some(s) => self.pix.stroke_path(trace, &peinture, s, ts, masque),
             None => self.pix.fill_path(trace, &peinture, FillRule::Winding, ts, masque),
@@ -345,17 +364,24 @@ impl Toile {
     }
     /// `clip` : le chemin réduit la zone peinte jusqu'au prochain `rend`.
     pub fn decoupe(&mut self) {
+        self.masque(FillRule::Winding);
+    }
+    /// `clip('evenodd')`
+    pub fn decoupe_pair(&mut self) {
+        self.masque(FillRule::EvenOdd);
+    }
+    fn masque(&mut self, regle: FillRule) {
         let Some(p) = self.chemin.b.clone().and_then(PathBuilder::finish) else { return };
         let id = Transform::identity();
         let masque = match &self.e.masque {
             Some(m) => {
                 let mut m = (**m).clone();
-                m.intersect_path(&p, FillRule::Winding, true, id);
+                m.intersect_path(&p, regle, true, id);
                 m
             }
             None => {
                 let Some(mut m) = Mask::new(self.largeur(), self.hauteur()) else { return };
-                m.fill_path(&p, FillRule::Winding, true, id);
+                m.fill_path(&p, regle, true, id);
                 m
             }
         };
@@ -392,6 +418,31 @@ impl Toile {
                 }
                 let p = tiny_skia::ColorU8::from_rgba(c[0], c[1], c[2], 255).premultiply();
                 self.pix.pixels_mut()[(y * w + x) as usize] = p;
+            }
+        }
+    }
+}
+
+/// Flou gaussien, en trois moyennes glissantes par axe.
+fn floute(p: &mut Pixmap, ecart: f64) {
+    let (l, h) = (p.width() as usize, p.height() as usize);
+    let r = ((ecart * ecart * 4. + 1.).sqrt() / 2.).round() as usize;
+    let mut ligne = Vec::new();
+    let v = p.data_mut();
+    for (n, pas, lignes, saut) in [(l, 4, h, l * 4), (h, l * 4, l, 4)] {
+        for i in 0..lignes {
+            for c in 0..4 {
+                let debut = i * saut + c;
+                for _ in 0..3 {
+                    ligne.clear();
+                    ligne.extend((0..n).map(|j| u32::from(v[debut + j * pas])));
+                    let mut somme: u32 = ligne.iter().take(r).sum();
+                    for j in 0..n {
+                        somme += ligne.get(j + r).copied().unwrap_or(0);
+                        v[debut + j * pas] = (somme as f64 / (2 * r + 1) as f64).round() as u8;
+                        somme -= if j >= r { ligne[j - r] } else { 0 };
+                    }
+                }
             }
         }
     }

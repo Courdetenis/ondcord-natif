@@ -25,6 +25,22 @@ const REPOS: f32 = 0.7;
 /// Sans image depuis ce temps, la vue était cachée : on ne conclut rien de l'attente.
 const PAUSE: Duration = Duration::from_millis(500);
 
+/// Rythme des images. Il suit l'horloge et non l'écran : la moyenne reste juste à 144 comme à 280
+/// tours par seconde.
+#[derive(Default)]
+pub struct Cadence(Option<Instant>);
+impl Cadence {
+    /// À chaque tour de l'écran : vrai s'il est temps de commencer une image.
+    pub fn tour(&mut self, maintenant: Instant, pas: Duration) -> bool {
+        let prevue = self.0.unwrap_or(maintenant);
+        let commence = maintenant >= prevue;
+        if commence {
+            self.0 = Some((prevue + pas).max(maintenant));
+        }
+        commence
+    }
+}
+
 pub struct Regulateur {
     palier: usize,
     /// Part du budget, lissée : une image lente isolée ne compte pas.
@@ -95,6 +111,30 @@ mod tests {
     use super::*;
 
     const BUDGET: Duration = Duration::from_micros(16_667);
+
+    #[test]
+    fn soixante_images_sur_tous_les_ecrans() {
+        for (ecran, pas, attendu) in [
+            (59.94, crate::vue::ACTIVE, 59.94),
+            (60.2, crate::vue::ACTIVE, 60.2),
+            (144., crate::vue::ACTIVE, 61.),
+            (280., crate::vue::ACTIVE, 61.),
+            (60., crate::vue::VISIBLE, 30.),
+            (280., crate::vue::VISIBLE, 30.5),
+        ] {
+            let (mut c, debut) = (Cadence::default(), Instant::now());
+            let images = (0..(ecran * 20.) as u32)
+                .filter(|i| {
+                    // L'écran tremble un peu.
+                    let gigue = if i % 3 == 0 { 0.0003 } else { 0. };
+                    let t = f64::from(*i) / ecran + gigue;
+                    c.tour(debut + Duration::from_secs_f64(t), pas)
+                })
+                .count() as f64
+                / 20.;
+            assert!((images - attendu).abs() < 0.3, "{ecran} Hz : {images} au lieu de {attendu}");
+        }
+    }
 
     /// Une machine simulée : `cout` donne la part du budget pour un palier.
     struct Machine {

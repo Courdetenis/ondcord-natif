@@ -455,8 +455,8 @@ impl Bienvenue {
         let hote = match &self.compte.apercu {
             _ if !reel && choix(cx).situation == Situation::SansInvitation => None,
             _ if !reel => Some((
-                self.etat.update(cx, |etat, _| {
-                    etat.avatar(crate::exemple::ZELIE, e(11.), false, window)
+                self.etat.update(cx, |etat, cx| {
+                    etat.avatar(crate::exemple::ZELIE, e(11.), false, window, cx)
                 }),
                 SharedString::from(exemple::INVITATION.0),
                 SharedString::from(exemple::INVITATION.1),
@@ -465,8 +465,9 @@ impl Bienvenue {
             Some(Ok(a)) => {
                 let bonhomme = a.bonhomme;
                 Some((
-                    self.etat
-                        .update(cx, |etat, _| etat.avatar_de(&bonhomme, e(11.), false, window)),
+                    self.etat.update(cx, |etat, cx| {
+                        etat.avatar_de(&bonhomme, e(11.), false, window, cx)
+                    }),
                     format!("{} t'invite dans {}", a.par, a.serveur).into(),
                     foule(a.membres, a.en_vocal).into(),
                     image_serveur(&a.image, cx),

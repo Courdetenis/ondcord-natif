@@ -11,7 +11,8 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use protocole::{Accessoire, Bonhomme};
+use protocole::{Chapeau, Recette};
+use salon::{Cadrage, Portrait};
 
 use super::{Bienvenue, Choix, Situation, choisir, choix, commun::*, exemple};
 use media_api::{Peripheriques, Webcam};
@@ -19,7 +20,6 @@ use media_api::{Peripheriques, Webcam};
 use crate::{
     appel::{garde, lister, options},
     composants::*,
-    ecrans::createur::calques,
     essai_micro::{EssaiMicro, SignalEssai, jouer_repere},
     etat::{Etape, Etat},
     images::{ApercuWebcam, lister_cameras, noms_des_cameras},
@@ -29,13 +29,19 @@ use crate::{
 };
 
 /// Le bonhomme de la personne connectée.
-fn moi(etat: &Etat) -> Bonhomme {
+fn moi(etat: &Etat) -> Recette {
     etat.utilisateur(etat.moi).map(|u| u.bonhomme).unwrap_or_default()
 }
 
-/// Le bonhomme sur son pouf, à gauche des étapes 15 et 16. Vide s'il ne se dessine pas.
-fn grand_apercu(b: &Bonhomme, bouche_ouverte: bool, cx: &mut gpui_kit::App) -> ImageSource {
-    calques::debout(b, bouche_ouverte, cx)
+/// Le bonhomme en pied, à gauche des étapes 15 et 16.
+fn grand_apercu(
+    b: &Recette,
+    parle: bool,
+    window: &gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) -> ImageSource {
+    let portrait = Portrait { cadrage: Cadrage::Entier, parle, ..Portrait::tete(*b) };
+    salon::image(&portrait, [864, 1080], window.current_view(), cx)
         .map(ImageSource::Render)
         .unwrap_or_else(|| image!("createur/fond.png"))
 }
@@ -669,17 +675,13 @@ impl Bienvenue {
         };
         let nom = self.nom_sur_image(parle, cx);
         // Le bonhomme met son casque et répète.
-        let b = Bonhomme {
-            accessoire: Some(Accessoire::Casque),
-            couleur_accessoire: None,
-            ..moi(self.etat.read(cx))
-        };
-        let image = grand_apercu(&b, parle && b.bouche_animee, cx);
+        let b = Recette { chapeau: Chapeau::Audio, ..moi(self.etat.read(cx)) };
+        let image = grand_apercu(&b, parle, window, cx);
         deux_colonnes(image, Some(nom), false, formulaire, cx)
     }
 
     /// Les deux cartes « Mon bonhomme » et « Ma webcam ».
-    fn source(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn source(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = couleurs(cx);
         let choix = choix(cx);
         let reel = self.reel;
@@ -742,7 +744,7 @@ impl Bienvenue {
                 })
         };
         let b = moi(self.etat.read(cx));
-        let apercu = calques::profil(&b, 88, cx)
+        let apercu = salon::image(&Portrait::tete(b), [88; 2], window.current_view(), cx)
             .map(|i| img(ImageSource::Render(i)).size(e(11.)).rounded(jetons::RAYON_CONTROLE));
         let apercu = div().flex_none().size(e(11.)).children(apercu).into_any_element();
         RadioGroup::new("source")
@@ -843,7 +845,7 @@ impl Bienvenue {
 
     pub(super) fn webcam(
         &mut self,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let bloque = self.empechement("à la caméra", cx);
@@ -866,7 +868,7 @@ impl Bienvenue {
                 "Tu pourras changer à chaque appel.",
                 cx,
             ))
-            .child(self.source(cx))
+            .child(self.source(window, cx))
             .child(contenu)
             .child(self.pied_etape(
                 Etape::Micro,
@@ -885,7 +887,7 @@ impl Bienvenue {
                 div().absolute().left(e(10.)).right(e(10.)).bottom(e(10.)).h(e(76.)).child(camera)
             }))
             .into_any_element();
-        let image = grand_apercu(&moi(self.etat.read(cx)), false, cx);
+        let image = grand_apercu(&moi(self.etat.read(cx)), false, window, cx);
         deux_colonnes(image, Some(sur_image), false, formulaire, cx)
     }
 }

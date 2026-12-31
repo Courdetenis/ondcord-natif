@@ -52,8 +52,12 @@ pub enum Nouvelle {
 pub enum Liaison {
     EnLigne,
     Reconnexion,
+    /// L'application et le serveur n'ont pas la même version : proposer [`PAGE_TELECHARGEMENT`]. La
+    /// session et le cache restent, et la liaison se retente seule de temps en temps.
     VersionIncompatible,
 }
+
+pub use protocole::PAGE_TELECHARGEMENT;
 
 /// `code` vient du serveur ; absent, le serveur n'a pas pu répondre. `message` est en français,
 /// prêt à afficher.

@@ -175,8 +175,9 @@ impl Inviter {
 
     fn ami(&self, id: IdUtilisateur, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let c = couleurs(cx);
-        let (nom, avatar) =
-            self.etat.update(cx, |etat, _| (etat.nom(id), etat.avatar(id, e(10.), false, window)));
+        let (nom, avatar) = self
+            .etat
+            .update(cx, |etat, cx| (etat.nom(id), etat.avatar(id, e(10.), false, window, cx)));
         let etat = self.etat.read(cx);
         // Ce qui le situe : un autre serveur en commun, sinon son activité.
         let commun = etat

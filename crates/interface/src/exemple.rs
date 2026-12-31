@@ -25,14 +25,6 @@ pub(crate) const LE_CAMP: IdSalon = IdSalon(9);
 
 /// La recette d'une personne. Les amis des maquettes ont la leur, en attendant que le protocole
 /// transporte les recettes.
-pub(crate) fn recette(etat: &Etat, id: IdUtilisateur) -> Recette {
-    if etat.client.is_none()
-        && let Some(r) = ami(id)
-    {
-        return r;
-    }
-    etat.utilisateur(id).map(|u| u.bonhomme.into()).unwrap_or_default()
-}
 fn ami(id: IdUtilisateur) -> Option<Recette> {
     Some(match id {
         ALEXIS => Recette {
@@ -103,97 +95,27 @@ fn ami(id: IdUtilisateur) -> Option<Recette> {
 }
 
 pub(crate) fn etat() -> Etat {
-    use Accessoire as A;
-    use CouleurCorps as C;
-    use CouleurJoues as J;
-    let personne =
-        |id, pseudo: &str, corps, joues, regard, accessoire, presence, activite: &str| {
-            Utilisateur {
-                id,
-                pseudo: pseudo.into(),
-                description: String::new(),
-                bonhomme: Bonhomme { corps, joues, regard, accessoire, ..Bonhomme::default() },
-                photo: None,
-                presence,
-                activite: Some(activite.into()),
-                statut: None,
-                vu_le: None,
-            }
-        };
     use Presence::{Absent, EnLigne, HorsLigne};
-    use Regard::{Content, Grands, Malin};
+    let personne = |id, pseudo: &str, presence, activite: &str| Utilisateur {
+        id,
+        pseudo: pseudo.into(),
+        description: String::new(),
+        bonhomme: ami(id).unwrap_or_default(),
+        photo: None,
+        presence,
+        activite: Some(activite.into()),
+        statut: None,
+        vu_le: None,
+    };
     let utilisateurs = vec![
-        personne(
-            ZELIE,
-            "Zélie",
-            C::Soleil,
-            J::Rose,
-            Grands,
-            Some(A::Oreilles),
-            EnLigne,
-            "En vocal",
-        ),
-        personne(
-            ALEXIS,
-            "Alexis",
-            C::Corail,
-            J::Rose,
-            Grands,
-            Some(A::Casquette),
-            EnLigne,
-            "En vocal",
-        ),
-        personne(
-            NONO,
-            "Nono",
-            C::Ciel,
-            J::Rose,
-            Grands,
-            Some(A::Antennes),
-            EnLigne,
-            "Partage son écran",
-        ),
-        personne(
-            BAPTOU,
-            "Baptou",
-            C::Menthe,
-            J::Abricot,
-            Grands,
-            Some(A::Casque),
-            EnLigne,
-            "Sur enceintes",
-        ),
-        personne(
-            KIWI,
-            "Kiwi",
-            C::Bonbon,
-            J::Abricot,
-            Content,
-            Some(A::Feuille),
-            Absent,
-            "Mange un truc",
-        ),
-        personne(
-            MARLO,
-            "Marlo",
-            C::Creme,
-            J::Peche,
-            Grands,
-            Some(A::Lunettes),
-            HorsLigne,
-            "Vu hier",
-        ),
-        personne(INES, "Inès", C::Pomme, J::Rose, Malin, Some(A::Noeud), HorsLigne, "Vue lundi"),
-        personne(
-            TIM,
-            "Tim",
-            C::Corail,
-            J::Peche,
-            Grands,
-            Some(A::Cornes),
-            HorsLigne,
-            "Vu il y a 2 h",
-        ),
+        personne(ZELIE, "Zélie", EnLigne, "En vocal"),
+        personne(ALEXIS, "Alexis", EnLigne, "En vocal"),
+        personne(NONO, "Nono", EnLigne, "Partage son écran"),
+        personne(BAPTOU, "Baptou", EnLigne, "Sur enceintes"),
+        personne(KIWI, "Kiwi", Absent, "Mange un truc"),
+        personne(MARLO, "Marlo", HorsLigne, "Vu hier"),
+        personne(INES, "Inès", HorsLigne, "Vue lundi"),
+        personne(TIM, "Tim", HorsLigne, "Vu il y a 2 h"),
     ];
     let serveur = |id, nom: &str, image, ambiance| Serveur { id, nom: nom.into(), image, ambiance };
     let mut salons = Vec::new();
