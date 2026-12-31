@@ -62,4 +62,4 @@ Les 57 images de `maquettes/` comparées à l’application (`ondcord --apercu <
 | 56-planche-de-la-vie | contrôle : planche des bonshommes, rien à changer dans ces écrans |
 | 57-bonhomme-tenue | à compléter à la fusion |
 
-Sombre et clair, et clavier : vérifiés par les tests et les scènes `-clair`, pas image par image sous Linux ni macOS.
+Sombre et clair, et clavier : vérifiés par les tests ; scènes `-clair` des serveurs, du partage, des réglages et de l’accueil regardées sous Windows, pas sous Linux ni macOS.
