@@ -293,20 +293,11 @@ impl Spectateur {
                         p.niveau * 7.,
                         c.anneau,
                     )))
-                    .when(!etroit, |b| {
-                        b.child(
-                            div()
-                                .map(|d| {
-                                    if p.niveau > 0. {
-                                        d.font_weight(FontWeight::SEMIBOLD)
-                                    } else {
-                                        d.text_color(c.secondaire)
-                                    }
-                                })
-                                .child(nom.clone()),
-                        )
+                    // Seules les voix qu'on entend sont nommées ; les autres au survol.
+                    .map(|b| match !etroit && p.niveau > 0. {
+                        true => b.child(div().font_weight(FontWeight::SEMIBOLD).child(nom.clone())),
+                        false => b.tooltip(infobulle(nom.clone())),
                     })
-                    .when(etroit, |b| b.tooltip(infobulle(nom.clone())))
                     .on_click(move |_, _, cx| {
                         etat.update(cx, |e, cx| e.ouvrir(Superposition::Profil(p.id), cx));
                     })

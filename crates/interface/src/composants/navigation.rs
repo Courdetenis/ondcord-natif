@@ -4,9 +4,9 @@ use std::{rc::Rc, time::Duration};
 
 use crate::composants::mouvement;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, ImageSource, MouseButton,
-    MouseDownEvent, Pixels, Point, SharedString, Window, anchored, base::Button, deferred, div,
-    img, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla,
+    ImageSource, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, anchored,
+    base::Button, deferred, div, img, prelude::*, px,
 };
 
 use super::{Avatar, Typo, anneau, bouton::Action, icone, icone_pleine, infobulle, pastille};
@@ -21,6 +21,8 @@ type Bulle = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// Délai d'une infobulle (`docs/08-details.md`).
 const DELAI_BULLE: Duration = Duration::from_millis(400);
+/// Le rebond d'une pastille à l'arrivée d'un non lu (`docs/09-animation.md`).
+const REBOND: Duration = Duration::from_millis(500);
 
 /// Pastille du rail : image de serveur ou icône (conversations, ajout).
 #[derive(IntoElement)]
@@ -127,6 +129,26 @@ impl RenderOnce for PastilleServeur {
         };
         let halo_survol = halo.clone();
         let id = self.id.clone();
+        // Ce qui était non lu au dernier dessin, et combien de rebonds ont été joués.
+        let non_lus = self.non_lus;
+        let vus = window.use_keyed_state((id.clone(), "rebond"), cx, |_, _| (non_lus, 0_usize));
+        let rebonds = vus.update(cx, |(avant, rebonds), _| {
+            if non_lus > *avant {
+                *rebonds += 1;
+            }
+            *avant = non_lus;
+            *rebonds
+        });
+        // Deux sauts qui s'amortissent ; rien au premier dessin, rien au repos.
+        let vignette = div().relative().child(vignette);
+        let vignette = match rebonds {
+            0 => vignette.into_any_element(),
+            n => vignette
+                .with_animation(("rebond", n), Animation::new(REBOND), |d, t| {
+                    d.top(-e(2.5) * ((t * std::f32::consts::TAU).sin().abs() * (1. - t)))
+                })
+                .into_any_element(),
+        };
         div()
             .id((self.id.clone(), "pastille"))
             .relative()

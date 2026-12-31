@@ -100,14 +100,14 @@ fn notifications_serveur(etat: &Entity<Etat>, id: IdServeur, a: Point<Pixels>, c
         Entree::action("Ignorer @tous", move |_, cx| {
             changer(&suivi, cible, cx, |r| r.ignorer_tous = !ignore);
         })
-        .case(ignore),
+        .case_devant(ignore),
     );
     let arrivees = preferences::preferences(cx).notifier_arrivees;
     lignes.push(
         Entree::action("Prévenir quand un ami arrive en vocal", move |_, cx| {
             preferences::modifier(cx, |p| p.notifier_arrivees = !arrivees);
         })
-        .case(arrivees),
+        .case_devant(arrivees),
     );
     lignes.push(Entree::filet());
     lignes.push(if etat.read(cx).serveur_silencieux(id) {
