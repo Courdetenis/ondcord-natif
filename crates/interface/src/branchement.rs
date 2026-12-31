@@ -560,6 +560,7 @@ impl Etat {
                     Superposition::CreerSalon
                         | Superposition::CreerSalonDans(..)
                         | Superposition::ModifierSalon(_)
+                        | Superposition::ChoisirPiece(_)
                         | Superposition::NomCategorie(_)
                         | Superposition::Confirmer(_)
                         | Superposition::Inviter

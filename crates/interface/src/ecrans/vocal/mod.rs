@@ -5,8 +5,11 @@ mod gestes;
 mod grille;
 mod menu;
 mod partages;
+mod piece;
 
 pub(crate) use menu::{avec_menu, menu_personne, menu_son};
+pub use piece::ChoixPiece;
+pub(crate) use piece::decrire;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -18,7 +21,7 @@ use gpui_kit::{
     div, prelude::*, px, relative,
 };
 use protocole::{Decor, GenreSalon, IdSalon, IdUtilisateur};
-use salon::{Personne, VueSalon};
+use salon::{Personne, Reglages, VueSalon};
 
 use crate::{
     appel::{GesteRecu, Mesure, Phase},
@@ -64,7 +67,7 @@ impl Vocal {
         cx: &mut Context<Self>,
     ) -> Self {
         let decor = decor(etat.read(cx), salon);
-        let nuit = !couleurs(cx).clair;
+        let nuit = nuit(cx);
         let vue = cx.new(|cx| VueSalon::new(decor, nuit, cx));
         let soundboard = cx.new(|cx| Soundboard::new(etat.clone(), window, cx));
         cx.observe(&etat, |vocal, _, cx| {
@@ -154,7 +157,7 @@ impl Vocal {
                 })
             })
             .collect();
-        let nuit = !couleurs(cx).clair;
+        let nuit = nuit(cx);
         self.vue.update(cx, |vue, cx| {
             vue.set_decor(decor, nuit, cx);
             vue.set_personnes(personnes, cx);
@@ -442,6 +445,11 @@ impl Vocal {
     }
 }
 
+/// La pièce suit le thème, sauf si je l'ai voulue toujours de nuit.
+fn nuit(cx: &gpui_kit::App) -> bool {
+    !preferences(cx).piece_suit_theme || !couleurs(cx).clair
+}
+
 /// Bloc qui occupe son parent et centre son contenu.
 fn centre() -> gpui_kit::Div {
     div().flex().items_center().justify_center().size_full()
@@ -458,8 +466,13 @@ impl Render for Vocal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = couleurs(cx);
         // Le passage clair ou sombre ne change pas l'état : sans effet si le décor est le même.
-        let nuit = !c.clair;
+        let nuit = nuit(cx);
         let decor = decor(self.etat.read(cx), self.salon);
+        let reglages = {
+            let choix = preferences(cx);
+            let (particules, objets) = (choix.particules, choix.objets_animes);
+            Reglages { particules, objets, reduites: cx.reduce_motion() }
+        };
         let anime = {
             let (etat, choix) = (self.etat.read(cx), preferences(cx));
             choix.decors_animes
@@ -468,6 +481,7 @@ impl Render for Vocal {
         };
         self.vue.update(cx, |vue, cx| {
             vue.set_decor(decor, nuit, cx);
+            vue.regler(reglages, cx);
             vue.animer(anime, cx);
         });
         let etat = self.etat.read(cx);
@@ -520,10 +534,17 @@ pub fn scenes() -> Vec<Scene> {
     const MENU: &[(f32, f32)] = &[(1285., 62.), (880., 200.)];
     // Bouton main de la barre d'appel.
     const MAIN: &[(f32, f32)] = &[(922., 562.)];
+    // La carte de la station dans le choix de la pièce.
+    const STATION: &[(f32, f32)] = &[(402., 545.)];
     const DISCUSSION: &[(f32, f32)] = &[(1361., 62.)];
     vec![
         scene("02-vocal", false, exemple::canape, &[]),
         scene("19-salon-clair", true, exemple::canape, &[]),
+        scene("50-vocal-toit", false, exemple::toit, &[]),
+        scene("51-vocal-station", false, exemple::station, &[]),
+        scene("52-vocal-lagon", false, exemple::lagon, &[]),
+        scene("53-choix-piece", false, exemple::choix, STATION),
+        scene("53-choix-piece-clair", true, exemple::choix, STATION),
         scene("55-gestes", false, exemple::canape, MAIN),
         scene("55-gestes-clair", true, exemple::canape, MAIN),
         scene("18-feu-nuit", false, exemple::campement, &[]),

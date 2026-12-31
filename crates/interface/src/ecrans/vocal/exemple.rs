@@ -1,11 +1,14 @@
 //! Données d'exemple du salon vocal et préparation des photos.
 
 use gpui_kit::Context;
-use protocole::{Decor, GenreSalon, IdUtilisateur};
+use protocole::{Decor, GenreSalon, IdSalon, IdUtilisateur};
 
 use crate::{
-    etat::{Etat, Present},
-    exemple::{ALEXIS, BAPTOU, CANAPES, FEU, KIWI, LE_CANAPE, MARLO, NONO, TIM, ZELIE},
+    etat::{Ecran, Etat, Present, Superposition},
+    exemple::{
+        ALEXIS, BAPTOU, CANAPES, FEU, KIWI, LA_STATION, LE_CANAPE, LE_LAGON, LE_TOIT, MARLO, NONO,
+        TIM, ZELIE,
+    },
 };
 
 /// Depuis quand l'appel dure. Viendra du serveur.
@@ -55,6 +58,36 @@ fn present(id: IdUtilisateur) -> Present {
         camera: false,
         depuis: 0,
     }
+}
+
+/// Le choix de la pièce du Canapé (maquette 53).
+pub(super) fn choix(etat: &mut Etat, cx: &mut Context<Etat>) {
+    canape(etat, cx);
+    etat.ouvrir(Superposition::ChoisirPiece(LE_CANAPE), cx);
+}
+
+pub(super) fn toit(etat: &mut Etat, cx: &mut Context<Etat>) {
+    a_sept(etat, cx, LE_TOIT);
+}
+
+pub(super) fn station(etat: &mut Etat, cx: &mut Context<Etat>) {
+    a_sept(etat, cx, LA_STATION);
+}
+
+pub(super) fn lagon(etat: &mut Etat, cx: &mut Context<Etat>) {
+    a_sept(etat, cx, LE_LAGON);
+}
+
+/// Les maquettes 50 à 52 : la bande au complet, avec Marlo et Tim, dans une autre pièce.
+fn a_sept(etat: &mut Etat, cx: &mut Context<Etat>, salon: IdSalon) {
+    etat.presents.extend([present(MARLO), present(TIM)]);
+    for p in &mut etat.presents {
+        (p.salon, p.partage, p.enceintes) = (salon, false, false);
+        p.niveau = if p.id == BAPTOU { 0.45 } else { 0. };
+    }
+    etat.appel.soundboard = true;
+    etat.vocal = Some(salon);
+    etat.aller(Ecran::Vocal(salon), cx);
 }
 
 pub(super) fn dix(etat: &mut Etat, cx: &mut Context<Etat>) {

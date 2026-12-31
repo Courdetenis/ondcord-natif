@@ -99,6 +99,8 @@ pub enum Superposition {
     Inviter,
     Profil(IdUtilisateur),
     MonStatut,
+    /// La pièce d'un salon vocal (maquette 53).
+    ChoisirPiece(IdSalon),
 }
 
 /// Ce qui ne se fait qu'après un second clic.
