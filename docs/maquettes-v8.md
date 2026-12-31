@@ -11,7 +11,7 @@ Les 57 images de `maquettes/` comparées à l’application (`ondcord --apercu <
 | 05-partage-ecran | conforme ; seuls ceux qui parlent sont nommés, « Retour au salon » apparaît au survol |
 | 06-amis-profil | conforme ; en plus : la carte du vocal en cours sous les conversations |
 | 07-reglages-audio | conforme ; en plus : la croix et la page Confidentialité |
-| 08-creation-serveur | conforme ; en plus : « J’ai un code » ; le fond du fromage est plus pâle en bas que sur l’image |
+| 08-creation-serveur | conforme ; en plus : « J’ai un code » |
 | 09-feu-de-camp-clair | conforme ; Alexis et Zélie échangent leurs places, et « Le Canapé 5 sur 10 » sous le campement (salon d’un autre serveur) n’est pas repris |
 | 10-design-system | conforme (exemple `galerie`, page 1) |
 | 11-bienvenue | conforme ; illustration de `maquettes/html/r/` |
@@ -40,13 +40,13 @@ Les 57 images de `maquettes/` comparées à l’application (`ondcord --apercu <
 | 34-boite-de-reception | conforme ; « Pour plus tard » est vide (rien au protocole pour garder un message) |
 | 35-aller-a | conforme |
 | 36-menu-salon | conforme |
-| 37-infobulle-serveur | carte conforme ; sans la ligne du vocal en cours (`serveurs/colonne.rs`) ni les dossiers (phase 3) |
+| 37-infobulle-serveur | carte et ligne du vocal conformes ; sans les dossiers (phase 3) |
 | 38-inviter | conforme ; les amis n’affichent pas « en commun » ni « ami de » |
 | 39-membres-et-roles | conforme ; « Journal » et « Sauvegarde » absents, « Autocollants » au lieu de « Émojis et stickers » (pas d’émojis maison) |
 | 40-creer-un-salon | écart voulu : cinq pièces au lieu de deux, noms de 40 signes (protocole) |
 | 41-notifications-bureau | écart : notifications du système, pas la mise en page dessinée ; zone de notification et réponse directe en phase 3 |
 | 42-raccourcis | absente (phase 3) ; les raccourcis réels sont dans les réglages |
-| 43-coupure-reseau | bandeau ambre et « Réessayer » ; il reste au-dessus de toute la fenêtre, sans compte à rebours ni « essai 2 » (le client ne les donne pas). Fil de discussion : à compléter à la fusion |
+| 43-coupure-reseau | bandeau sous l’en-tête du salon, compte à rebours et « Reconnexion, essai 2 ». Fil de discussion (envoi en attente) : pas traité ici |
 | 44-planche-des-etats | composants conformes (exemple `galerie`, page 6) ; la planche ne reprend pas la présence, les bulles ni l’état vide |
 | 45-menu-message-clair | comme 22 |
 | 46-reactions | conforme ; l’infobulle s’ouvre sous le curseur, pas au-dessus |
@@ -62,4 +62,4 @@ Les 57 images de `maquettes/` comparées à l’application (`ondcord --apercu <
 | 56-planche-de-la-vie | contrôle : planche des bonshommes, rien à changer dans ces écrans |
 | 57-bonhomme-tenue | écart : douze pastilles sans pipette (protocole) ; « Signature » en plus |
 
-Sombre et clair, et clavier : vérifiés par les tests et les scènes `-clair`, pas image par image sous Linux ni macOS.
+Sombre et clair, et clavier : vérifiés par les tests ; scènes `-clair` des serveurs, du partage, des réglages et de l’accueil regardées sous Windows, pas sous Linux ni macOS.

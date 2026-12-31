@@ -25,6 +25,12 @@ pub(super) fn noter(etat: &Entity<Etat>, code: Option<CodeErreur>, cx: &mut App)
 /// restent ; la liaison se retente aussi toute seule.
 pub(crate) fn ecran_version(etat: &Entity<Etat>, cx: &App) -> AnyElement {
     let c = couleurs(cx);
+    // Le client sait lequel des deux est en retard ; à la connexion, pas toujours.
+    let raison = etat.read(cx).version_refusee.clone().unwrap_or_else(|| {
+        "Cette application et ton serveur n'ont pas la même version. Installe la dernière : \
+         ton compte, tes serveurs et tes messages t'attendent."
+            .into()
+    });
     let etat = etat.clone();
     div()
         .flex()
@@ -38,10 +44,7 @@ pub(crate) fn ecran_version(etat: &Entity<Etat>, cx: &App) -> AnyElement {
         .text_center()
         .child(logo(e(14.), c.accent))
         .child(div().mt(e(3.)).titre(jetons::TITRE_36).child("Il faut mettre OndCord à jour"))
-        .child(div().max_w(e(120.)).text_color(c.secondaire).child(
-            "Cette application et ton serveur n'ont pas la même version. Installe la dernière : \
-             ton compte, tes serveurs et tes messages t'attendent.",
-        ))
+        .child(div().max_w(e(120.)).text_color(c.secondaire).child(raison))
         .child(
             div()
                 .flex()

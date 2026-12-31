@@ -117,6 +117,7 @@ pub(crate) fn recevoir(etat: &Entity<Etat>, nouvelle: Nouvelle, cx: &mut App) {
             etat.update(cx, |etat, cx| {
                 if etat.liaison != Some(liaison) {
                     etat.liaison = Some(liaison);
+                    etat.essai = None;
                     cx.notify();
                 }
             });
@@ -125,6 +126,14 @@ pub(crate) fn recevoir(etat: &Entity<Etat>, nouvelle: Nouvelle, cx: &mut App) {
                 Depot::de(etat, cx).update(cx, |d, cx| d.reprendre(moi, cx));
             }
         }
+        Nouvelle::ProchainEssai { essai, delai } => etat.update(cx, |etat, cx| {
+            etat.essai = Some((essai, cx.background_executor().now() + delai));
+            cx.notify();
+        }),
+        Nouvelle::VersionRefusee(qui) => etat.update(cx, |etat, cx| {
+            etat.version_refusee = Some(qui.into());
+            cx.notify();
+        }),
         Nouvelle::SessionPerdue => etat.update(cx, |etat, cx| {
             etat.oublier(Some("Ta session a pris fin. Reconnecte-toi.".into()), cx);
         }),
