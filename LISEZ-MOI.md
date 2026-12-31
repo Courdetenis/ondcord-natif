@@ -54,7 +54,6 @@ La machine virtuelle Windows suffit pour l'interface et l'installation. **Pour l
 | `maquettes/` | les 57 images de la V8 et leur source HTML |
 | `reference/` | la démo jouable du moteur 3D, à traduire en Rust |
 | `assets/` | polices, icônes, décors vides, bonshommes en calques |
-| `blender/` | les scènes 3D |
 | `deploiement/` | base du serveur Docker |
 | `outils/` | limiteur de compilations |
 

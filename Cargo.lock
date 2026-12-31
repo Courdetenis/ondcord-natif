@@ -718,7 +718,7 @@ dependencies = [
 
 [[package]]
 name = "audio"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "capture-macos",
@@ -1167,7 +1167,7 @@ dependencies = [
 
 [[package]]
 name = "capture-linux"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "ashpd 0.14.3",
@@ -1191,7 +1191,7 @@ dependencies = [
 
 [[package]]
 name = "capture-macos"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
@@ -1211,7 +1211,7 @@ dependencies = [
 
 [[package]]
 name = "capture-windows"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "media-api",
@@ -1437,7 +1437,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "client-reseau"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "axum",
  "futures",
@@ -4567,7 +4567,7 @@ dependencies = [
 
 [[package]]
 name = "interface"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "audio",
  "capture-linux",
@@ -5511,7 +5511,7 @@ dependencies = [
 
 [[package]]
 name = "media-api"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "raw-window-handle",
  "thiserror 2.0.24",
@@ -6502,7 +6502,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "ondcord"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "capture-linux",
  "embed-resource",
@@ -6511,7 +6511,7 @@ dependencies = [
 
 [[package]]
 name = "ondcord-serveur"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -7361,7 +7361,7 @@ dependencies = [
 
 [[package]]
 name = "proto-audio"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -7383,7 +7383,7 @@ dependencies = [
 
 [[package]]
 name = "proto-capture-linux"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "ashpd 0.14.3",
@@ -7403,7 +7403,7 @@ dependencies = [
 
 [[package]]
 name = "proto-capture-windows"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "livekit",
@@ -7415,7 +7415,7 @@ dependencies = [
 
 [[package]]
 name = "protocole"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -7887,7 +7887,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rendu-video"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "gpui-kit",
  "image",
@@ -8267,14 +8267,12 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "salon"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "gpui-kit",
  "image",
  "protocole",
  "scene3d",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -8288,7 +8286,7 @@ dependencies = [
 
 [[package]]
 name = "scene3d"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "bytemuck",
  "earcut",
@@ -10156,7 +10154,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "video"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "capture-linux",
  "capture-macos",
