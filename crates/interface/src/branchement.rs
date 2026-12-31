@@ -128,6 +128,10 @@ pub(crate) fn recevoir(etat: &Entity<Etat>, nouvelle: Nouvelle, cx: &mut App) {
             etat.essai = Some((essai, cx.background_executor().now() + delai));
             cx.notify();
         }),
+        Nouvelle::VersionRefusee(qui) => etat.update(cx, |etat, cx| {
+            etat.version_refusee = Some(qui.into());
+            cx.notify();
+        }),
         Nouvelle::SessionPerdue => etat.update(cx, |etat, cx| {
             etat.oublier(Some("Ta session a pris fin. Reconnecte-toi.".into()), cx);
         }),

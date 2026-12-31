@@ -50,6 +50,9 @@ pub enum Nouvelle {
         essai: u32,
         delai: Duration,
     },
+    /// Avec `Liaison::VersionIncompatible` : qui doit se mettre à jour, en français, prêt à
+    /// afficher.
+    VersionRefusee(String),
     /// Jeton refusé ou révoqué : retour à l'écran de connexion.
     SessionPerdue,
 }

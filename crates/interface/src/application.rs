@@ -506,7 +506,9 @@ pub(crate) fn bandeau(etat: &Entity<Etat>, window: &mut Window, cx: &mut App) ->
     let (dessin, texte): (_, SharedString) = match (lu.liaison, &lu.avis) {
         (Some(Liaison::VersionIncompatible), _) => (
             "warning-circle",
-            "OndCord et ton serveur n'ont pas la même version. Installe la dernière.".into(),
+            lu.version_refusee
+                .clone()
+                .unwrap_or_else(|| "OndCord et ton serveur n'ont pas la même version.".into()),
         ),
         (Some(Liaison::Reconnexion), _) if !dehors => {
             reste = lu

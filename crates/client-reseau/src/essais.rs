@@ -948,6 +948,8 @@ async fn serveur_trop_ancien() {
     client.connexion(&banc.adresse, identifiants(1)).await.unwrap();
     let Nouvelle::Liaison(liaison) = suivante(&mut nouvelles).await else { panic!("liaison") };
     assert_eq!(liaison, Liaison::VersionIncompatible);
+    let Nouvelle::VersionRefusee(qui) = suivante(&mut nouvelles).await else { panic!("raison") };
+    assert!(qui.starts_with("Ce serveur est plus ancien"), "{qui}");
     banc.faux.trop_ancien.store(false, Ordering::Relaxed);
     en_ligne(&mut nouvelles).await;
 }

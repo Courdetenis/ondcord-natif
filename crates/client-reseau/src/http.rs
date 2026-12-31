@@ -222,7 +222,8 @@ impl Http {
             // Du JSON, mais pas le nôtre : un serveur d'avant n'annonce pas sa version.
             Ok(_) => refus(
                 CodeErreur::VersionIncompatible,
-                "OndCord et ce serveur n'ont pas la même version. Il faut mettre à jour l'un des deux.",
+                "Ce serveur est plus ancien que ton application. Demande à la personne qui l'héberge de \
+                 le mettre à jour.",
             ),
             Err(_) => illisible(),
         })
