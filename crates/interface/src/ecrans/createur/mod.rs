@@ -125,8 +125,7 @@ impl Render for Createur {
                         div()
                             .mt(e(7.))
                             .mb(e(4.))
-                            .titre(jetons::TITRE_44)
-                            .font_weight(FontWeight::EXTRA_BOLD)
+                            .titre_etroit(jetons::TITRE_44)
                             .text_color(c.texte)
                             .child("Fabrique ton bonhomme"),
                     )

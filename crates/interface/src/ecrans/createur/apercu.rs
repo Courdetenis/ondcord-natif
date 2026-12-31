@@ -139,8 +139,7 @@ impl Render for Apercu {
                         .rounded(e(3.5))
                         .bg(c.voix)
                         .text_color(c.sur_accent)
-                        .titre(jetons::TITRE_48)
-                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .titre_etroit(jetons::TITRE_48)
                         .child(famille.nom()),
                 ),
             )

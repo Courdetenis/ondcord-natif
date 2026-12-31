@@ -99,7 +99,7 @@ pub(super) fn deux_colonnes<F: IntoElement, I: Into<Option<ImageSource>>>(
 }
 
 pub(super) fn titre(texte: impl Into<SharedString>) -> impl IntoElement {
-    div().titre(jetons::TITRE_36).child(texte.into())
+    div().titre_etroit(jetons::TITRE_44).child(texte.into())
 }
 
 pub(super) fn etiquette(texte: &'static str) -> gpui_kit::Div {
