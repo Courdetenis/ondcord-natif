@@ -1,35 +1,65 @@
-# Passage aux maquettes V6
+# Passage aux maquettes V8
 
-Reçues le 27 décembre 2026. Les 48 images ont changé. Source exacte : `maquettes/html/style.css` (jetons en haut) et le HTML de chaque écran. Cocher au fur et à mesure.
+Les 57 images de `maquettes/` comparées à l’application (`ondcord --apercu <scène>`, 1440 × 900). Source exacte : `maquettes/html/`. Planches côte à côte : `docs/images/v8/`.
 
-Les 48 images ont été comparées une par une à l'application, en sombre et en clair (`cargo` exemple `ecrans`). Le thème, les jetons et les composants communs sont en place ; la palette d'un pad tombe au code près sur l'image.
+| Maquette | État |
+|---|---|
+| 01-chat | à compléter à la fusion |
+| 02-vocal-soundboard | à compléter à la fusion |
+| 03-ajout-son | à compléter à la fusion |
+| 04-lancer-partage | conforme (Windows) |
+| 05-partage-ecran | conforme ; seuls ceux qui parlent sont nommés, « Retour au salon » apparaît au survol |
+| 06-amis-profil | à compléter à la fusion |
+| 07-reglages-audio | conforme ; en plus : la croix et la page Confidentialité |
+| 08-creation-serveur | conforme ; en plus : « J’ai un code » |
+| 09-feu-de-camp-clair | à compléter à la fusion |
+| 10-design-system | conforme (exemple `galerie`, page 1) |
+| 11-bienvenue | à compléter à la fusion |
+| 12-bonhomme-famille | à compléter à la fusion |
+| 13-bonhomme-visage | à compléter à la fusion |
+| 14-bonhomme-accessoires | à compléter à la fusion |
+| 15-micro-et-casque | à compléter à la fusion |
+| 16-webcam | à compléter à la fusion |
+| 17-pret | à compléter à la fusion |
+| 18-feu-de-camp-nuit | à compléter à la fusion |
+| 19-salon-clair | à compléter à la fusion |
+| 20-reglage-apparence | conforme ; vignettes peintes par le moteur |
+| 21-menu-serveur | conforme sauf « Mon profil sur ce serveur » et « Copier le lien du serveur » (absents du protocole) |
+| 22-menu-message | à compléter à la fusion |
+| 23-emojis | à compléter à la fusion |
+| 24-stickers | à compléter à la fusion |
+| 25-ecrire-un-message | à compléter à la fusion |
+| 26-types-de-messages | à compléter à la fusion |
+| 27-carte-de-profil | à compléter à la fusion |
+| 28-mon-statut | à compléter à la fusion |
+| 29-menu-micro | à compléter à la fusion |
+| 30-clic-droit-en-vocal | à compléter à la fusion |
+| 31-vue-grille | à compléter à la fusion |
+| 32-qualite-connexion | à compléter à la fusion |
+| 33-recherche | à compléter à la fusion |
+| 34-boite-de-reception | à compléter à la fusion |
+| 35-aller-a | à compléter à la fusion |
+| 36-menu-salon | conforme |
+| 37-infobulle-serveur | carte conforme ; sans la ligne du vocal en cours (`serveurs/colonne.rs`) ni les dossiers (phase 3) |
+| 38-inviter | conforme ; les amis n’affichent pas « en commun » ni « ami de » |
+| 39-membres-et-roles | conforme ; « Journal » et « Sauvegarde » absents, « Autocollants » au lieu de « Émojis et stickers » (pas d’émojis maison) |
+| 40-creer-un-salon | à compléter à la fusion |
+| 41-notifications-bureau | écart : notifications du système, pas la mise en page dessinée ; zone de notification et réponse directe en phase 3 |
+| 42-raccourcis | absente (phase 3) ; les raccourcis réels sont dans les réglages |
+| 43-coupure-reseau | bandeau ambre et « Réessayer » ; il reste au-dessus de toute la fenêtre, sans compte à rebours ni « essai 2 » (le client ne les donne pas). Fil de discussion : à compléter à la fusion |
+| 44-planche-des-etats | composants conformes (exemple `galerie`, page 6) ; la planche ne reprend pas la présence, les bulles ni l’état vide |
+| 45-menu-message-clair | à compléter à la fusion |
+| 46-reactions | à compléter à la fusion |
+| 47-menu-dossier | absente : les dossiers de serveurs ne sont pas au protocole (phase 3) |
+| 48-recherche-filtres | à compléter à la fusion |
+| 49-bonhomme-couleurs | à compléter à la fusion |
+| 50-vocal-toit | à compléter à la fusion |
+| 51-vocal-station | à compléter à la fusion |
+| 52-vocal-lagon | à compléter à la fusion |
+| 53-choisir-la-piece | à compléter à la fusion |
+| 54-bonhomme-effets | à compléter à la fusion |
+| 55-gestes | à compléter à la fusion |
+| 56-planche-de-la-vie | contrôle : planche des bonshommes, rien à changer dans ces écrans |
+| 57-bonhomme-tenue | à compléter à la fusion |
 
-## Fait
-
-- [x] Réglisse par défaut, Cassis, Caramel, Bleu nuit et Lait fraise au choix ; contrastes de 4,5 vérifiés par un test sur les cinq. La migration 0007 passe les serveurs « Cassis » à Réglisse, et les préférences repartent de Réglisse.
-- [x] Accent réservé aux actions ; segments, onglets, lignes actives et sous-menus ouverts en gris ; filets d'un pixel ; rayons ; pastilles ; présence creuse hors ligne ; mention avec son trait ; infobulles claires.
-- [x] « 5 sur 10 », présence sous le pseudo, onglets de la page Amis, étiquettes et barre d'appel, pads, étiquette « Direct », quatre cartes de couleur dans Apparence.
-
-## Écarts restants
-
-- [x] 31 : tuiles de la vue Grille en couleur, bonhomme détouré avec ses bras ; définition sur chaque partage. Il salue au lieu de poser la main sur la hanche : c'est la seule pose avec bras des calques.
-- [ ] 31 : spectateurs (donnée absente) ; nom du jeu ; image dans l'image.
-- [ ] 01 : cloche et boîte de réception dans l'en-tête (la boîte est l'image 34, vague E) ; durée du vocal sur la carte de droite ; cadenas d'un salon privé.
-- [x] 25 : réponse et pièces jointes dans le même cadre que le texte ; @tous et @ici avec le nombre de personnes.
-- [ ] 25 : « Le prévenir », masquer ou renommer une pièce, avancement de l'envoi (données absentes).
-- [x] 26 : bandeau « 3 nouveaux messages » avec « Marquer comme lu ».
-- [ ] 26 : lignes « message épinglé ».
-- [ ] 27, 28 : carte flottante du profil et statut avec durée (en cours).
-- [x] 33, 48 : champ de recherche dans l'en-tête et recherches récentes (en mémoire).
-- [ ] 33, 48 : puces dans le champ ; « avant ou après » sur une seule ligne.
-- [ ] 22, 30 : « Marquer comme non lu », « Copier le lien », « Garder pour plus tard », « Déplacer vers », « Couper son micro pour tous ».
-- [x] 43 : bandeau ambre avec « Réessayer » ; les messages écrits pendant la coupure attendent, puis partent seuls et dans l'ordre. Ils se perdent si l'application se ferme avant.
-- [ ] 43 : secondes avant le prochain essai ; « Reconnexion, essai 2 » dans la carte du vocal. Le bandeau reste au-dessus de toute la fenêtre, car il sert à tous les écrans.
-- [ ] 39 : date d'arrivée de chaque membre ; « Journal » et « Sauvegarde ».
-- [ ] Champs de l'accueil et du parcours en `b2` ; boutons secondaires en `b4` dans les fenêtres.
-
-Gardé en plus de la maquette : le bouton pour ajouter une réaction, la croix des réglages, le volume avant l'ajout d'un son, la page Confidentialité.
-
-Restent aux phases prévues dans [06-plan.md](06-plan.md) : 32, 34, 35, 41, 42, 47, sondages, messages vocaux.
-
-`assets/emojis/rage.png` est toujours vide dans l'archive V6.
+Sombre et clair, et clavier : vérifiés par les tests et les scènes `-clair`, pas image par image sous Linux ni macOS.
