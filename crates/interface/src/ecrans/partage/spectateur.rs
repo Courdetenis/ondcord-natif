@@ -165,7 +165,7 @@ impl Spectateur {
             .text_color(c.sur_bulle)
             .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
-            .focus_visible(|s| s.opacity(1.).shadow(c.halo(c.sur_pad, c.accent)))
+            .focus_visible(|s| s.opacity(1.).shadow(c.halo(c.sur_pad, c.texte)))
             .child(icone("arrow-left", c.sur_bulle))
             .child("Retour au salon")
             .on_click(cx.listener(|vue, _, window, cx| vue.retour(window, cx)));
@@ -271,7 +271,7 @@ impl Spectateur {
         let c = couleurs(cx);
         let mut presents: Vec<_> = self.etat.read(cx).presents_dans(self.salon).copied().collect();
         presents.sort_by_key(|p| p.id != self.qui);
-        let halo = c.halo(c.b0, c.accent);
+        let halo = c.halo(c.b0, c.texte);
         let lignes: Vec<AnyElement> = presents
             .into_iter()
             .map(|p| {
@@ -345,7 +345,7 @@ impl Spectateur {
         let simple = |id, nom, dessin, couleur| {
             bouton(id, nom, e(11.))
                 .hover(|s| s.bg(c.b3))
-                .focus_visible(|s| s.shadow(c.halo(c.b0, c.accent)))
+                .focus_visible(|s| s.shadow(c.halo(c.b0, c.texte)))
                 .child(icone(dessin, couleur).size(e(5.)))
         };
         let agir = |f: fn(&mut Etat, &mut Context<Etat>)| {
@@ -443,7 +443,7 @@ impl Spectateur {
                     })
                     .rounded(jetons::RAYON_LIGNE)
                     .cursor_pointer()
-                    .focus_visible(|s| s.shadow(c.halo(c.b0, c.accent)))
+                    .focus_visible(|s| s.shadow(c.halo(c.b0, c.texte)))
                     .tooltip(infobulle(if muet {
                         "Remettre le son du jeu"
                     } else {
