@@ -31,6 +31,7 @@ Alternative à Discord pour 10 personnes maximum. Client natif en Rust (GPUI), L
 
 ## Travail à plusieurs agents
 
+- Default subagents to model="haiku" for data gathering, model="sonnet" for analysis and judgment calls. Reserve model="opus" for complex multi-step reasoning.
 - Reste dans les dossiers qui t'appartiennent (voir `docs/03-architecture.md`).
 - `crates/protocole` et `crates/media-api` ne changent qu'avec l'accord du chef de projet.
 - Ton compte rendu final tient en 30 lignes : ce qui est fait, ce qui est « testé ici », « compilé seulement » ou « à tester par Alexis », les mesures, les risques, la branche.
