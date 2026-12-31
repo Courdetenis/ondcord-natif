@@ -1,5 +1,7 @@
 //! Un perso seul sur fond transparent : avatars, cartes du créateur, menu des gestes.
 //! `solo()` de `reference/images.js` et cadrages de `avatar()` dans `ondavatar.js`.
+pub mod fonds;
+
 use glam::DVec3;
 use protocole::{Chapeau, Famille, Oreilles, Recette};
 

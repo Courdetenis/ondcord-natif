@@ -6,11 +6,11 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use gpui_kit::*;
 use image::{Frame, RgbaImage};
-use protocole::{Decor, Geste, Recette};
+use protocole::{Decor, Famille, Geste, Recette};
 pub use scene3d::portrait::Cadrage;
 use scene3d::{
     pieces::Piece,
-    portrait::Solo,
+    portrait::{Solo, fonds},
     vie::{self, Etat},
     vivante::Scene,
 };
@@ -65,6 +65,8 @@ enum Quoi {
     Portrait(Portrait),
     /// Les images d'un avatar qui parle.
     Parle(Recette),
+    /// Le fond peint d'une famille, seul.
+    Fond(Famille),
     /// Rang du décor dans `Decor::TOUS`, et la nuit.
     Piece(usize, bool),
 }
@@ -100,7 +102,16 @@ fn portrait(p: &Portrait, taille: [u32; 2]) -> Result<Vec<Frame>, String> {
     solo.cadre(p.cadrage, f64::from(taille[0]) / f64::from(taille[1]));
     let pixels = moteur::avec(|r| r.image(&solo.vue(), taille));
     moteur::oublie(solo.modeles());
-    Ok(vec![trame(pixels?, taille)?])
+    let mut pixels = pixels?;
+    if p.fond == Fond::Famille {
+        fonds::pose_dessus(&peint(p.recette.style, taille), &mut pixels);
+    }
+    Ok(vec![trame(pixels, taille)?])
+}
+
+/// Le fond d'une famille, en RVBA.
+fn peint(famille: Famille, [l, h]: [u32; 2]) -> Vec<u8> {
+    fonds::fond(famille, l, h).pixels()
 }
 
 /// Les images d'un avatar qui parle : des syllabes, tout le perso continuant à vivre.
@@ -113,11 +124,14 @@ fn parole(recette: Recette, taille: [u32; 2]) -> Result<Vec<Frame>, String> {
         solo.avance(1. / 30., false);
     }
     let format = f64::from(taille[0]) / f64::from(taille[1]);
+    let fond = peint(recette.style, taille);
     let images = SYLLABES.iter().map(|niveau| {
         solo.etat(parle(*niveau));
         solo.avance(1. / CADENCE, false);
         solo.cadre(Cadrage::Tete, format);
-        trame(moteur::avec(|r| r.image(&solo.vue(), taille))?, taille)
+        let mut pixels = moteur::avec(|r| r.image(&solo.vue(), taille))?;
+        fonds::pose_dessus(&fond, &mut pixels);
+        trame(pixels, taille)
     });
     let images = images.collect();
     moteur::oublie(solo.modeles());
@@ -178,6 +192,13 @@ fn prepare((quoi, taille): Cle) -> Result<Arc<RenderImage>, String> {
     let images = match quoi {
         Quoi::Portrait(p) => portrait(&p, taille)?,
         Quoi::Parle(recette) => parole(recette, taille)?,
+        Quoi::Fond(famille) => {
+            let mut pixels = peint(famille, taille);
+            for p in pixels.as_chunks_mut::<4>().0 {
+                p.swap(0, 2);
+            }
+            vec![trame(pixels, taille)?]
+        }
         Quoi::Piece(rang, nuit) => piece(Decor::TOUS[rang], nuit, taille)?,
     };
     Ok(Arc::new(RenderImage::new(images)))
@@ -318,6 +339,11 @@ pub fn avatar(
 /// L'image carrée d'un geste, sur fond transparent.
 pub fn geste(recette: Recette, geste: Geste, cote: Pixels) -> impl IntoElement + Styled {
     dessin(Quoi::Portrait(Portrait::geste(recette, geste)), size(cote, cote))
+}
+
+/// Le fond peint d'une famille, sans perso : derrière [`VuePerso`](crate::VuePerso).
+pub fn fond(famille: Famille, taille: Size<Pixels>) -> impl IntoElement + Styled {
+    dessin(Quoi::Fond(famille), taille)
 }
 
 /// La vignette d'une pièce, de jour ou de nuit.

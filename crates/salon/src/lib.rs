@@ -12,13 +12,15 @@
 //!   les niveaux de 0 à 1. Personne ne parle : rien n'est redessiné.
 //! - [`perso`]`(Portrait, taille)` : une image fixe. [`Portrait::tete`] (avatar, profil),
 //!   [`Portrait::entier`] (carte de choix du créateur), ou les champs à la main.
+//! - [`fond`]`(famille, taille)` : le fond peint d'une famille, sans perso, à mettre derrière
+//!   [`VuePerso`].
 //! - [`geste`]`(recette, geste, cote)` : case du menu des gestes, fond transparent.
 //! - [`vignette_piece`]`(decor, nuit, taille)` : carte du choix de la pièce.
 //! - [`image`]`(&Portrait, [l, h], vue, cx)` : l'image brute, en pixels réels.
 //! - [`VuePerso`] : l'aperçu vivant du créateur, à créer avec `cx.new`. `set_recette`,
 //!   `set_cadrage`, `niveau` (voix, 0 à 1), `joue` (un geste), `animer`. Glisser à la souris la
 //!   fait tourner. 60 images par seconde fenêtre active, 30 sans le focus, aucune cachée. Fond
-//!   transparent.
+//!   transparent : poser [`fond`] dessous.
 //! - [`VueSalon`] : la pièce en appel.
 //!
 //! Exemple : `salon::avatar(("membre", id), recette, voix.parle, px(36.))`.
@@ -34,7 +36,7 @@ mod vue;
 
 pub use bouche::Voix;
 pub use createur::VuePerso;
-pub use persos::{Cadrage, Fond, Portrait, avatar, geste, image, perso, vignette_piece};
+pub use persos::{Cadrage, Fond, Portrait, avatar, fond, geste, image, perso, vignette_piece};
 pub use scene3d::vie::{Etat, Geste as GesteAnime};
 pub use vue::{Personne, VueSalon};
 
