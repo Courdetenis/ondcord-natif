@@ -10,11 +10,11 @@ Consigne : [PROMPT-CLAUDE-V8.md](../PROMPT-CLAUDE-V8.md). Branche `v8`, partie d
 | 3. La vie du reste de l'application | à faire |
 | 4. Prêt pour mes amis (Alpha 0.6) | à faire |
 
-Le travail avance sur `worktree-agent-a1097bb9f582ed1a5`, plus loin que `v8`. Étape 2 : le contrat commun (protocole 3, `salon::perso`, `VueSalon::geste`) est posé, puis trois branches partent de lui : `v8-bonhommes`, `v8-serveur` (avec `client-reseau`) et `v8-interface`.
+Le travail avance sur `worktree-agent-a1097bb9f582ed1a5`, plus loin que `v8`. Les étapes 2 et 3 se font ensemble, sur huit branches à fusionner ici : `v8-bonhommes` (pièces, réglages, planches), `v8-portraits` (avatars vivants), `v8-perf`, `v8-serveur` (avec `client-reseau`), `v8-parcours` (créateur, accueil), `v8-vocal` (vocal, gestes, sons), `v8-discussion` (discussion, amis), `v8-reste` (serveurs, réglages, partage, police). Une fusion se vérifie avec les tests de tout le workspace.
 
 Sous Windows, un dossier `target` au chemin long casse la compilation de WebRTC : régler `CARGO_TARGET_DIR` sur un chemin court. `cmake` manque ici : le serveur se compile et se teste dans Docker.
 
-Aperçu hors ligne du client : `--apercu-salon`. Tout ce qui suit décrit l'Alpha 0.5, dont le code reste la base.
+Aperçu hors ligne du client : `--apercu-salon`, ou `--apercu <scène>` pour tout écran de `ecrans::scenes()`. Tout ce qui suit décrit l'Alpha 0.5, dont le code reste la base.
 
 # État du projet
 

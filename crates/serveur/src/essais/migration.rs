@@ -241,8 +241,8 @@ async fn base_de_l_alpha_0_5() {
         (Couleur::Violet, Couleur::Jaune, Chapeau::Audio)
     );
     let reactions: Vec<_> = etat.sons.iter().map(|s| s.reaction).collect();
-    assert_eq!(reactions, [Geste::Sursaut, Geste::Sursaut, Geste::Danse]);
-    assert!(etat.sons.iter().all(|s| s.reaction == Geste::d_un_son(s.duree_ms)));
+    assert_eq!(reactions, [Geste::Sursaut, Geste::Sursaut, Geste::Danse].map(Some));
+    assert!(etat.sons.iter().all(|s| s.reaction == Some(Geste::d_un_son(s.duree_ms))));
     assert_eq!(etat.lectures[0].non_lus, 200);
     let page: PageMessages = e.lire(&alice, "/salons/1/messages?limite=100").await;
     assert_eq!((page.messages.len(), page.messages[99].texte.as_str()), (100, "message 300"));

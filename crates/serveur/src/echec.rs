@@ -7,7 +7,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use protocole::{CodeErreur, Erreur, VERSION};
+use protocole::{CodeErreur, ENTETE_VERSION, Erreur, PAGE_TELECHARGEMENT, VERSION};
 use std::time::Duration;
 
 pub type Resultat<T> = Result<T, Echec>;
@@ -28,18 +28,18 @@ pub fn introuvable<T>() -> Resultat<T> {
     refus(CodeErreur::Introuvable, "C'est introuvable, ou tu n'y as pas accès.")
 }
 
-/// Envoyé par l'application à chaque demande. L'Alpha 0.5 ne l'envoie pas.
-const ENTETE_VERSION: &str = "ondcord-protocole";
-
 /// L'Alpha 0.5 montre ce texte sur ses pages de connexion et d'inscription. Session ouverte, elle ne
 /// regarde que le code, et affiche son propre bandeau.
 pub fn version_refusee(version: Option<u64>) -> Echec {
     let message = if version.is_some_and(|v| v > u64::from(VERSION)) {
         "Ce serveur est plus ancien que ton application. Demande à la personne qui l'héberge de le \
          mettre à jour."
+            .to_string()
     } else {
-        "Cette version d'OndCord est trop ancienne pour ce serveur. Télécharge la nouvelle : \
-         https://github.com/Courdetenis/ondcord-natif/releases"
+        format!(
+            "Cette version d'OndCord est trop ancienne pour ce serveur. Télécharge la nouvelle : \
+             {PAGE_TELECHARGEMENT}"
+        )
     };
     echec(CodeErreur::VersionIncompatible, message)
 }

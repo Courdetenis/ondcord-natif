@@ -112,7 +112,7 @@ pub async fn ajouter(
     exiger(&mut a, serveur, moi, Role::Membre).await?;
     exiger_place(&mut a, serveur).await?;
     let fichier = fichiers::ranger(&etat, &mut a, moi, recu, controle, infos.nom.clone()).await?;
-    let reaction = infos.reaction.unwrap_or(Geste::d_un_son(fichier.duree_ms.unwrap_or_default()));
+    let reaction = infos.reaction.map(|r| texte(&r)).transpose()?;
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO sons
             (serveur, nom, icone, couleur, position, duree_ms, fichier, ajoute_par, reaction)
@@ -126,7 +126,7 @@ pub async fn ajouter(
     .bind(fichier.duree_ms)
     .bind(fichier.fichier.0)
     .bind(moi.id)
-    .bind(texte(&reaction)?)
+    .bind(reaction)
     .fetch_one(&mut *a)
     .await?;
     let son = lire_son(&mut a, id).await?;

@@ -156,7 +156,7 @@ impl Http {
             .user_agent(concat!("OndCord/", env!("CARGO_PKG_VERSION")))
             // Le serveur refuse une autre version avant de lire la demande.
             .default_headers(HeaderMap::from_iter([(
-                HeaderName::from_static("ondcord-protocole"),
+                HeaderName::from_static(protocole::ENTETE_VERSION),
                 VERSION.into(),
             )]))
             // Une redirection emporterait le jeton ailleurs ; l'API n'en fait aucune.

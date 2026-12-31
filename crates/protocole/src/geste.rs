@@ -46,7 +46,7 @@ impl Geste {
         }
     }
 
-    /// Réaction d'un son ajouté sans en choisir une, ou avant la V8.
+    /// Réaction proposée à l'ajout d'un son, et donnée à ceux d'avant la V8.
     pub const fn d_un_son(duree_ms: u32) -> Self {
         if duree_ms > 3_000 { Self::Danse } else { Self::Sursaut }
     }

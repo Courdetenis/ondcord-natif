@@ -1,6 +1,6 @@
--- Ce que tout le monde fait quand le son se joue. Même règle que `Geste::d_un_son`.
-ALTER TABLE sons ADD COLUMN reaction TEXT NOT NULL DEFAULT 'sursaut';
-UPDATE sons SET reaction = 'danse' WHERE duree_ms > 3000;
+-- Ce que tout le monde fait quand le son se joue, NULL pour rien. Même règle que `Geste::d_un_son`.
+ALTER TABLE sons ADD COLUMN reaction TEXT;
+UPDATE sons SET reaction = CASE WHEN duree_ms > 3000 THEN 'danse' ELSE 'sursaut' END;
 
 -- Le bonhomme vient de la conversion faite par `base::convertir_bonshommes`, et la personne ne l'a
 -- pas encore refait.
