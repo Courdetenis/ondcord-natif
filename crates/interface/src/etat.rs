@@ -99,6 +99,8 @@ pub enum Superposition {
     Inviter,
     Profil(IdUtilisateur),
     MonStatut,
+    /// Après la mise à jour : refaire son bonhomme converti.
+    RefaireBonhomme,
 }
 
 /// Ce qui ne se fait qu'après un second clic.

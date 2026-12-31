@@ -150,5 +150,8 @@ pub(crate) fn superposition(
             cx.new(|cx| amis::CarteProfil::new(etat, qui, window, cx)).into()
         }
         Superposition::MonStatut => cx.new(|cx| amis::MonStatut::new(etat, window, cx)).into(),
+        Superposition::RefaireBonhomme => {
+            cx.new(|cx| bienvenue::Refaire::new(etat, window, cx)).into()
+        }
     }
 }

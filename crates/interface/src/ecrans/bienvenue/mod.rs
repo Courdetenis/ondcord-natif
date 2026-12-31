@@ -26,6 +26,7 @@ mod connexion;
 mod courriel;
 mod exemple;
 mod pret;
+mod refaire;
 mod reprise;
 
 use gpui_kit::{
@@ -34,6 +35,7 @@ use gpui_kit::{
 
 pub use connexion::Connexion;
 use exemple::Situation;
+pub use refaire::Refaire;
 pub(crate) use reprise::{
     InscriptionEnCours, brancher as brancher_inscription, ranger_dans as ranger_inscription,
     suite as suite_inscription,
@@ -42,7 +44,7 @@ pub(crate) use reprise::{
 use crate::{
     composants::Etapes,
     ecrans::Scene,
-    etat::{Ecran, Etape, Etat},
+    etat::{Ecran, Etape, Etat, Superposition},
     jetons::{self, e},
     theme::couleurs,
 };
@@ -193,6 +195,19 @@ macro_rules! scene {
     };
 }
 
+/// Proposé après la mise à jour : sans maquette.
+fn scenes_mise_a_jour() -> [Scene; 2] {
+    let converti: fn(&mut Etat, &mut Context<Etat>) = |etat, cx| {
+        etat.aller(Ecran::Amis, cx);
+        etat.ouvrir(Superposition::RefaireBonhomme, cx);
+    };
+    [
+        ("bonhomme-converti", false, converti),
+        ("bonhomme-converti-clair", true, converti),
+    ]
+    .map(|(nom, clair, preparer)| Scene { nom, clair, preparer, clics: &[] })
+}
+
 pub fn scenes() -> Vec<Scene> {
     const COMPTE: Ecran = Ecran::Bienvenue(Etape::Compte);
     const COURRIEL: Ecran = Ecran::Bienvenue(Etape::Courriel);
@@ -200,7 +215,7 @@ pub fn scenes() -> Vec<Scene> {
     const WEBCAM: Ecran = Ecran::Bienvenue(Etape::Webcam);
     const PRET: Ecran = Ecran::Bienvenue(Etape::Pret);
     const CONNEXION: Ecran = Ecran::Connexion;
-    vec![
+    let mut scenes = vec![
         scene!("11-bienvenue", false, COMPTE, Normale, &[]),
         scene!("11-bienvenue-clair", true, COMPTE, Normale, &[]),
         scene!("11-bienvenue-vide", false, COMPTE, Vide, &[]),
@@ -233,7 +248,9 @@ pub fn scenes() -> Vec<Scene> {
         scene!("connexion-refusee", false, CONNEXION, Refuse, &[]),
         scene!("connexion-expiree", false, CONNEXION, InvitationExpiree, &[]),
         scene!("connexion-envoi", false, CONNEXION, Envoi, &[]),
-    ]
+    ];
+    scenes.extend(scenes_mise_a_jour());
+    scenes
 }
 
 #[cfg(test)]

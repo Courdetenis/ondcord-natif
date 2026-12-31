@@ -356,7 +356,14 @@ impl Etat {
                         .into(),
                 );
             }
+            // Une seule fois, en arrivant dans l'application : répondre efface la marque.
+            let convertie = complet.bonhomme_converti
+                && matches!(self.ecran, Ecran::Connexion | Ecran::Ouverture)
+                && !matches!(ecran, Ecran::Bienvenue(_));
             self.aller(ecran, cx);
+            if convertie {
+                self.superposition = Some(Superposition::RefaireBonhomme);
+            }
         }
         self.verifier(cx);
         cx.notify();
@@ -708,6 +715,20 @@ mod tests {
         etat.update(cx, |e, cx| e.aller(Ecran::Amis, cx));
         cx.update(|cx| recevoir(&etat, Nouvelle::Etat(Box::new(complet())), cx));
         assert_eq!(etat.read_with(cx, |e, _| e.ecran), Ecran::Amis);
+    }
+
+    #[gpui_kit::test]
+    fn un_bonhomme_converti_se_propose_une_fois(cx: &mut TestAppContext) {
+        let converti = || EtatComplet { bonhomme_converti: true, ..complet() };
+        let etat = rempli(converti(), cx);
+        let refaire = Some(Superposition::RefaireBonhomme);
+        assert_eq!(etat.read_with(cx, |e, _| e.superposition), refaire);
+        // Fermé, un nouvel état après une coupure ne le repropose pas.
+        etat.update(cx, |e, cx| e.fermer(cx));
+        cx.update(|cx| recevoir(&etat, Nouvelle::Etat(Box::new(converti())), cx));
+        assert_eq!(etat.read_with(cx, |e, _| e.superposition), None);
+        let normal = rempli(complet(), cx);
+        assert_eq!(normal.read_with(cx, |e, _| e.superposition), None);
     }
 
     #[gpui_kit::test]
