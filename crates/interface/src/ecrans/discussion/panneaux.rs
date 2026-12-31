@@ -510,7 +510,15 @@ impl Discussion {
                     if reel { self.autocollants_recus(window, cx) } else { Vec::new() };
                 boite(118.)
                     .right(bord)
-                    .child(self.onglets(panneau, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_between()
+                            .child(self.onglets(panneau, cx))
+                            .children(self.creer_autocollant(cx)),
+                    )
                     .children(serveur)
                     .children(self.stickers(cx))
                     .into_any_element()
@@ -597,6 +605,21 @@ impl Discussion {
             .into_any_element()
     }
 
+    /// « + Créer » : un autocollant de plus pour le serveur (maquette 24). Rien en privé.
+    fn creer_autocollant(&self, cx: &mut Context<Self>) -> Option<Bouton> {
+        let etat = self.etat.read(cx);
+        let serveur = etat.salon(self.salon)?.serveur;
+        let nombre = etat.autocollants.iter().filter(|a| a.serveur == serveur).count();
+        Some(
+            Bouton::new("ajouter-autocollant", "Créer")
+                .icone("plus")
+                .desactive(nombre >= AUTOCOLLANTS_PAR_SERVEUR)
+                .on_click(cx.listener(|vue, _, window, cx| {
+                    vue.choisir(Panneau::Autocollant, window, cx);
+                })),
+        )
+    }
+
     /// Ceux du serveur ; en privé, ceux de tous mes serveurs.
     pub(super) fn autocollants_recus(
         &mut self,
@@ -654,16 +677,6 @@ impl Discussion {
             })
             .collect();
         contenu.push(div().flex().flex_wrap().gap(e(2.)).children(vignettes).into_any_element());
-        if serveur.is_some() {
-            contenu.push(
-                Bouton::new("ajouter-autocollant", "Ajouter un autocollant")
-                    .desactive(nombre >= AUTOCOLLANTS_PAR_SERVEUR)
-                    .on_click(cx.listener(|vue, _, window, cx| {
-                        vue.choisir(Panneau::Autocollant, window, cx);
-                    }))
-                    .into_any_element(),
-            );
-        }
         contenu
     }
 

@@ -17,6 +17,7 @@ use super::{
 use crate::{
     Ressources,
     composants::*,
+    etat::image_serveur,
     jetons::{self, e},
     preferences::{modifier, preferences},
     theme::couleurs,
@@ -256,26 +257,12 @@ impl Discussion {
                     .child(div().flex().flex_wrap().children(cases))
             })
             .collect();
-        let pied = self.vise.map(|emoji| {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(e(2.))
-                .child(img(emoji.image).size(e(7.)))
-                .child(
-                    div()
-                        .flex_1()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!(":{}:", emoji.nom)),
+        let apercu =
+            self.vise.map(|emoji| {
+                div().flex().items_center().gap(e(2.)).child(img(emoji.image).size(e(7.))).child(
+                    div().font_weight(FontWeight::SEMIBOLD).child(format!(":{}:", emoji.nom)),
                 )
-                .child(
-                    div()
-                        .taille(jetons::TEXTE_SECONDAIRE)
-                        .text_color(c.discret)
-                        .child("Maj pour en mettre plusieurs"),
-                )
-        });
+            });
         vec![
             div()
                 .flex_none()
@@ -285,7 +272,17 @@ impl Discussion {
                 .flex()
                 .gap(e(2.))
                 .h(e(90.))
-                .child(div().flex().flex_col().flex_none().gap(e(1.)).children(rail))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .gap(e(1.))
+                        .pr(e(1.5))
+                        .border_r_1()
+                        .border_color(c.filet)
+                        .children(rail),
+                )
                 .child(
                     div()
                         .id("emojis")
@@ -312,7 +309,13 @@ impl Discussion {
                 .px(e(4.))
                 .h(e(13.))
                 .bg(c.b1)
-                .children(pied.map(|p| p.flex_1()))
+                .child(div().flex_1().children(apercu))
+                .child(
+                    div()
+                        .taille(jetons::TEXTE_SECONDAIRE)
+                        .text_color(c.discret)
+                        .child("Maj pour en mettre plusieurs"),
+                )
                 .into_any_element(),
         ]
     }
@@ -367,11 +370,31 @@ impl Discussion {
             })
             .collect();
         let vide = cartes.is_empty();
+        let etat = self.etat.read(cx);
+        let serveur = etat.salon(self.salon).map(|s| s.serveur);
+        // Après ceux du serveur, ils ne portent plus son nom.
+        let siens =
+            etat.client.is_some() && etat.autocollants.iter().any(|a| Some(a.serveur) == serveur);
+        let serveur = etat.serveurs.iter().find(|s| Some(s.id) == serveur && !siens);
+        let nom = serveur.map_or("Fournis", |s| s.nom.as_ref());
+        let lieu = format!("{nom}, {} stickers", cartes.len());
+        let image = serveur
+            .map(|s| img(image_serveur(&s.image, cx)).size(e(4.5)).rounded(jetons::RAYON_PETIT));
+        let entete = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(e(2.))
+            .taille(jetons::TEXTE_SECONDAIRE)
+            .text_color(c.discret)
+            .children(image)
+            .child(lieu);
         vec![
             div()
                 .flex_none()
                 .child(Champ::new(&self.filtre).icone("magnifying-glass"))
                 .into_any_element(),
+            entete.into_any_element(),
             div()
                 .flex()
                 .flex_wrap()

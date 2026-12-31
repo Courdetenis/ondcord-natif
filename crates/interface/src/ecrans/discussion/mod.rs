@@ -1078,6 +1078,13 @@ impl Discussion {
 impl Render for Discussion {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.depot.update(cx, |d, cx| d.oublier_gifs_caches(cx));
+        let outil = self.panneau.and_then(|p| match p {
+            Panneau::Gif => Some("gif"),
+            Panneau::Autocollant => Some("sticker"),
+            Panneau::Emoji => Some("smiley"),
+            _ => None,
+        });
+        self.saisie.update(cx, |s, cx| s.ouvert(outil, cx));
         let c = couleurs(cx);
         let vue = cx.entity();
         let fermer_panneau = cx.listener(|vue, _: &gpui_kit::MouseDownEvent, _, cx| {
@@ -1315,6 +1322,8 @@ pub fn scenes() -> Vec<Scene> {
         scene!("23-emojis-clair", GENERAL, true, &[(1121., 852.)]),
         scene!("24-stickers", GENERAL, false, &[(1091., 852.)]),
         scene!("48-filtres", GENERAL, false, &[(1042., 62.)]),
+        // Le survol de la pastille au feu (y négatif).
+        scene!("46-reactions", GENERAL, false, &[(420., -709.)]),
         scene!("48-filtres-clair", GENERAL, true, &[(1042., 62.)]),
         // Le premier filtre, « de : », puis la première personne proposée.
         scene!("33-resultats", GENERAL, false, &[(1042., 62.), (850., 145.), (850., 145.)]),

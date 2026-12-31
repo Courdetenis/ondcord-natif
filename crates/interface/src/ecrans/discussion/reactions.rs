@@ -319,7 +319,7 @@ impl Discussion {
                 move |ev, window, cx| {
                     let entrees = vue.update(cx, |vue, cx| vue.menu_du_message(id, cx));
                     // Sous la barre, aligné sur son bord droit (maquette 22).
-                    let position = ev.position() + gpui_kit::point(-e(57.), e(5.));
+                    let position = ev.position() + gpui_kit::point(-e(57.), e(12.));
                     menu::ouvrir(position, entrees, window, cx);
                 },
             ))
