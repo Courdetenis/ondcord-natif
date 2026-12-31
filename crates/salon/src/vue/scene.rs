@@ -16,13 +16,12 @@ use scene3d::{
 };
 
 use super::{Etiquette, VueSalon, ZONE, dessiner_etiquette};
-use crate::moteur;
+use crate::{moteur, qualite::Regulateur};
 
-/// Fenêtre active, puis visible sans le focus.
-const ACTIVE: Duration = Duration::from_micros(16_667);
-const VISIBLE: Duration = Duration::from_micros(33_333);
-/// Un écran à 60 images par seconde ne tombe jamais pile : on accepte un peu d'avance.
-const AVANCE: Duration = Duration::from_millis(3);
+/// Fenêtre active, puis visible sans le focus : 60 et 30 images par seconde. Un peu moins de
+/// temps que la durée exacte, pour qu'un écran à 60,2 images ne saute jamais un tour.
+const ACTIVE: Duration = Duration::from_micros(16_400);
+const VISIBLE: Duration = Duration::from_micros(32_800);
 /// Au-delà, l'écran agrandit : la copie vers l'affichage coûterait plus que le rendu.
 const LARGEUR_MAX: f32 = 2560.;
 
@@ -30,6 +29,7 @@ const LARGEUR_MAX: f32 = 2560.;
 struct Vivante {
     scene: Scene,
     dernier: Option<Instant>,
+    regulateur: Regulateur,
 }
 impl Drop for Vivante {
     fn drop(&mut self) {
@@ -74,9 +74,11 @@ pub(super) struct Etat3d {
     noms: Rc<[Nom]>,
     pub(super) images: u64,
     travail: Option<Task<()>>,
-    /// Attente avant l'image suivante, fenêtre sans le focus.
-    reveil: Option<Task<()>>,
-    debut: Option<Instant>,
+    /// Un prochain tour de l'écran est déjà demandé.
+    attend: bool,
+    /// Moment de l'image suivante. Il suit l'horloge et non l'écran : la moyenne reste juste à 144
+    /// comme à 280 images par seconde.
+    prevue: Option<Instant>,
     revision: u64,
     /// Gestes à jouer à la prochaine image ; sans personne : tout le monde.
     gestes: Vec<(Option<i64>, Geste)>,
@@ -133,6 +135,20 @@ impl VueSalon {
         Voulu { piece: Piece::Salon, nuit: self.nuit, gens, gestes }
     }
 
+    /// Revient au prochain tour de l'écran, sans redessiner la fenêtre.
+    fn attendre(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.scene.attend, true) {
+            return;
+        }
+        let vue = cx.weak_entity();
+        window.on_next_frame(move |window, cx| {
+            let _ = vue.update(cx, |vue, cx| {
+                vue.scene.attend = false;
+                vue.preparer(window, cx);
+            });
+        });
+    }
+
     fn preparer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let zone = self.scene.zone.get();
         let (l, h) = (f32::from(zone.width), f32::from(zone.height));
@@ -145,27 +161,16 @@ impl VueSalon {
         if !self.anime && self.scene.affichee == Some((revision, taille)) {
             return;
         }
-        let maintenant = Instant::now();
-        if let Some(debut) = self.scene.debut {
-            let active = window.is_window_active();
-            let pas = if active { ACTIVE } else { VISIBLE };
-            let reste = pas.saturating_sub(maintenant.duration_since(debut));
-            if reste > AVANCE {
-                if active {
-                    window.request_animation_frame();
-                } else if self.scene.reveil.is_none() {
-                    self.scene.reveil = Some(cx.spawn(async move |vue, cx| {
-                        cx.background_executor().timer(reste).await;
-                        let _ = vue.update(cx, |vue, cx| {
-                            vue.scene.reveil = None;
-                            cx.notify();
-                        });
-                    }));
-                }
-                return;
-            }
+        if !window.is_visible() {
+            return self.attendre(window, cx);
         }
-        self.scene.debut = Some(maintenant);
+        let maintenant = Instant::now();
+        let prevue = self.scene.prevue.unwrap_or(maintenant);
+        if maintenant < prevue {
+            return self.attendre(window, cx);
+        }
+        let pas = if window.is_window_active() { ACTIVE } else { VISIBLE };
+        self.scene.prevue = Some((prevue + pas).max(maintenant));
         let voulu = self.voulu();
         let anime = self.anime;
         let vivante = self.scene.vivante.take();
@@ -173,6 +178,7 @@ impl VueSalon {
             let mut v = vivante.unwrap_or_else(|| Vivante {
                 scene: Scene::new(voulu.piece, voulu.nuit),
                 dernier: None,
+                regulateur: Regulateur::default(),
             });
             v.accorde(&voulu);
             let maintenant = Instant::now();
@@ -183,10 +189,15 @@ impl VueSalon {
                 _ => 1.,
             };
             v.dernier = Some(maintenant);
+            v.scene.dense = v.regulateur.dense();
             v.scene.avance(dt);
             v.scene.cadre(f64::from(taille[0]) / f64::from(taille[1]));
             moteur::oublie(v.scene.jetes());
-            let bgra = moteur::avec(|r| r.image(&v.scene.vue(), taille))?;
+            let vie = maintenant.elapsed();
+            let (bgra, dessin) = moteur::scene(&v.scene.vue(), taille, v.regulateur.qualite())?;
+            if anime {
+                v.regulateur.note(Instant::now(), vie + dessin, pas);
+            }
             let pixels = RgbaImage::from_raw(taille[0], taille[1], bgra)
                 .ok_or("Dimensions du salon invalides")?;
             let noms: Vec<_> = v.scene.noms();
@@ -217,9 +228,7 @@ impl VueSalon {
     }
 
     pub(super) fn scene_3d(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if window.is_visible() {
-            self.preparer(window, cx);
-        }
+        self.preparer(window, cx);
         let image = self.scene.image.clone();
         let noms = self.scene.noms.clone();
         let gens: Vec<_> =

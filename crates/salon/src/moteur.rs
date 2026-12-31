@@ -1,7 +1,13 @@
 //! Le rendu 3D, partagé par toute l'application : une seule carte graphique ouverte.
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::{
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
 
-use scene3d::gpu::Rendu;
+use scene3d::{
+    gpu::{Qualite, Rendu},
+    graphe::Vue,
+};
 
 enum Etat {
     Absent,
@@ -26,6 +32,8 @@ pub fn avec<T>(f: impl FnOnce(&mut Rendu) -> Result<T, String>) -> Result<T, Str
     let mut moteur = prend(&MOTEUR);
     if let Etat::Absent = *moteur {
         *moteur = match Rendu::new() {
+            // Un rendu logiciel occuperait tout le processeur : une image fixe vaut mieux.
+            Ok(r) if r.logiciel() => Etat::Refuse(format!("{} sans carte graphique", r.carte())),
             Ok(r) => Etat::Ouvert(Box::new(r)),
             Err(e) => Etat::Refuse(e),
         };
@@ -40,4 +48,16 @@ pub fn avec<T>(f: impl FnOnce(&mut Rendu) -> Result<T, String>) -> Result<T, Str
         Etat::Refuse(e) => Err(e.clone()),
         Etat::Absent => Err("Moteur 3D absent".into()),
     }
+}
+
+/// Dessine la scène vivante à cette qualité. Rend aussi le temps passé, sans l'attente du tour.
+pub fn scene(vue: &Vue, taille: [u32; 2], qualite: Qualite) -> Result<(Vec<u8>, Duration), String> {
+    avec(|r| {
+        let debut = Instant::now();
+        r.qualite = qualite;
+        let pixels = r.image(vue, taille);
+        // Les portraits, dessinés une fois, restent toujours au mieux.
+        r.qualite = Qualite::default();
+        Ok((pixels?, debut.elapsed()))
+    })
 }

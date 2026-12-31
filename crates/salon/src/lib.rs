@@ -6,6 +6,7 @@
 mod bouche;
 mod moteur;
 mod persos;
+mod qualite;
 mod vue;
 
 pub use bouche::Voix;
