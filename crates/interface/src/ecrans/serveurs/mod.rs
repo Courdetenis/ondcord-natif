@@ -77,9 +77,9 @@ fn campement(etat: &mut Etat, cx: &mut Context<Etat>) {
     if let Some(salon) = etat.salons.iter_mut().find(|s| s.id == LE_CAMP) {
         salon.nom = "Autour du feu".into();
     }
-    if let Some(ici) = etat.presents.first().cloned() {
+    if let Some(ici) = etat.presents.first().copied() {
         for id in [MARLO, INES] {
-            etat.presents.push(Present { id, salon: LE_CAMP, ..ici.clone() });
+            etat.presents.push(Present { id, salon: LE_CAMP, ..ici });
         }
     }
     etat.non_lus.retain(|(salon, _)| *salon != IdSalon(8));
