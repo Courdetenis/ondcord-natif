@@ -8,12 +8,17 @@ use wgpu::*;
 
 pub const FORMAT: TextureFormat = TextureFormat::Bgra8Unorm;
 
+/// Horodatages du GPU : début, puis fin des ombres, matières, fourrure, transparents et copie.
+pub const BORNES: usize = 6;
+pub type Bornes = [u64; BORNES];
+const PIED: u64 = size_of::<Bornes>() as u64;
+
 const LIBRE: u8 = 0;
 const EN_VOL: u8 = 1;
 const PRET: u8 = 2;
 const RATE: u8 = 3;
 
-/// Un tampon de lecture. Les 16 derniers octets portent les deux horodatages du GPU.
+/// Un tampon de lecture. Les derniers octets portent les horodatages du GPU.
 pub struct Retour {
     tampon: Option<Buffer>,
     etat: Arc<AtomicU8>,
@@ -49,7 +54,7 @@ impl Retour {
         d: &Device,
         enc: &mut CommandEncoder,
         source: &Texture,
-        temps: Option<&Buffer>,
+        temps: Option<&(QuerySet, Buffer, f32)>,
         opaque: bool,
     ) {
         self.taille = [source.width(), source.height()];
@@ -60,11 +65,11 @@ impl Retour {
         let tampon = self
             .tampon
             .take()
-            .filter(|t| (pixels + 16..=4 * pixels + 65536).contains(&t.size()))
+            .filter(|t| (pixels + PIED..=4 * pixels + 65536).contains(&t.size()))
             .unwrap_or_else(|| {
                 d.create_buffer(&BufferDescriptor {
                     label: Some("retour"),
-                    size: pixels + 16,
+                    size: pixels + PIED,
                     usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
                     mapped_at_creation: false,
                 })
@@ -81,8 +86,10 @@ impl Retour {
             },
             source.size(),
         );
-        if let Some(t) = temps {
-            enc.copy_buffer_to_buffer(t, 0, &tampon, pixels, 16);
+        if let Some((requetes, t, _)) = temps {
+            enc.write_timestamp(requetes, BORNES as u32 - 1);
+            enc.resolve_query_set(requetes, 0..BORNES as u32, t, 0);
+            enc.copy_buffer_to_buffer(t, 0, &tampon, pixels, PIED);
         }
         self.tampon = Some(tampon);
     }
@@ -111,8 +118,8 @@ impl Retour {
             }
         }
     }
-    /// Pixels BVRA de haut en bas et durée brute sur le GPU, puis libère le tampon.
-    pub fn lit(&mut self) -> Result<(Vec<u8>, u64), String> {
+    /// Pixels BVRA de haut en bas et horodatages bruts, puis libère le tampon.
+    pub fn lit(&mut self) -> Result<(Vec<u8>, Bornes), String> {
         if self.etat.load(Ordering::Acquire) != PRET {
             self.jette();
             return Err("Lecture de l'image impossible".into());
@@ -121,7 +128,7 @@ impl Retour {
         self.jette();
         r
     }
-    fn pixels(&self) -> Result<(Vec<u8>, u64), String> {
+    fn pixels(&self) -> Result<(Vec<u8>, Bornes), String> {
         let t = self.tampon.as_ref().ok_or("Aucune image")?;
         let vue = t.get_mapped_range(..).map_err(|e| e.to_string())?;
         let [l, h] = self.taille.map(|v| v as usize);
@@ -140,7 +147,7 @@ impl Retour {
                 }
             }
         }
-        let temps: [u64; 2] = bytemuck::pod_read_unaligned(&vue[h * ligne..h * ligne + 16]);
-        Ok((sortie, temps[1].saturating_sub(temps[0])))
+        let pied = h * ligne;
+        Ok((sortie, bytemuck::pod_read_unaligned(&vue[pied..pied + PIED as usize])))
     }
 }
