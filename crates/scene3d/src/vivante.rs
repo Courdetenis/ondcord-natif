@@ -400,3 +400,116 @@ impl Scene {
         &self.decor
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn passe(s: &mut Scene, secondes: f64) {
+        for _ in 0..(secondes * 30.).round() as usize {
+            s.avance(1. / 30.);
+        }
+    }
+    fn trois(piece: Piece) -> Scene {
+        let mut s = Scene::new(piece, true);
+        for id in 1..=3 {
+            s.entre(id, Recette::de(Famille::Laine), false);
+        }
+        s
+    }
+    fn gestes(s: &Scene) -> Vec<Option<Geste>> {
+        s.gens.iter().map(|a| a.v.geste()).collect()
+    }
+    /// Toutes les matrices, pour voir ce qui bouge.
+    fn poses(m: &Modele) -> Vec<glam::DMat4> {
+        m.noeuds.iter().map(|n| n.monde).collect()
+    }
+
+    #[test]
+    fn on_arrive_et_on_part() {
+        let mut s = trois(Piece::Salon);
+        assert_eq!(gestes(&s), [None; 3], "déjà là : personne ne tombe du plafond");
+        s.entre(4, Recette::default(), true);
+        assert_eq!(gestes(&s)[3], Some(Geste::Arrive));
+        s.avance(1. / 30.);
+        assert_eq!(s.qui, Some(4), "tout le monde regarde le nouveau");
+        let place = s.gens[3].base;
+        s.sort(1);
+        assert_eq!(s.presents(), [2, 3, 4]);
+        assert_eq!(s.gens.len(), 4, "il disparaît sous nos yeux");
+        passe(&mut s, 0.7);
+        assert_eq!(s.gens.len(), 3);
+        assert_eq!(s.jetes().len(), 1);
+        assert_ne!(s.gens[2].base, place, "les suivants avancent d'une place");
+        // Le même revient pendant son départ.
+        s.sort(2);
+        s.entre(2, Recette::default(), true);
+        passe(&mut s, 1.);
+        assert_eq!(s.presents(), [3, 4, 2]);
+    }
+    #[test]
+    fn changer_de_piece() {
+        let mut s = trois(Piece::Salon);
+        s.change_piece(Piece::Salon, false);
+        s.avance(1. / 30.);
+        assert_eq!(gestes(&s), [None; 3], "du jour à la nuit, personne ne bouge");
+        s.change_piece(Piece::Station, false);
+        passe(&mut s, 0.2);
+        assert_eq!(gestes(&s), [Some(Geste::Arrive); 3]);
+        assert_eq!(s.jetes().len(), 2, "les deux décors quittés");
+        for (a, p) in s.gens.iter().zip(Piece::Station.places()) {
+            assert_eq!([a.base.x, a.base.y, a.base.z], p[..3]);
+        }
+        passe(&mut s, 2.);
+        let haut = |s: &Scene| s.gens[0].v.m.noeuds[s.gens[0].v.racine].monde.w_axis.y;
+        let (a, _) = (haut(&s), passe(&mut s, 1.));
+        assert!((a - haut(&s)).abs() > 0.005, "la station flotte");
+    }
+    #[test]
+    fn reglages() {
+        let mut s = trois(Piece::Lagon);
+        passe(&mut s, 2.);
+        assert!(!s.particules.points().is_empty());
+        s.regle(Reglages { particules: false, ..Reglages::default() });
+        assert!(s.particules.points().is_empty());
+        let decor = poses(&s.decor);
+        passe(&mut s, 1.);
+        assert!(s.particules.points().is_empty());
+        assert!(decor != poses(&s.decor), "les poissons nagent encore");
+
+        s.regle(Reglages { objets: false, ..Reglages::default() });
+        passe(&mut s, 3.);
+        let (decor, perso) = (poses(&s.decor), poses(&s.gens[0].v.m));
+        passe(&mut s, 1.);
+        // Le couvercle du coffre finit de se poser, puis s'arrête.
+        for (a, b) in decor.iter().zip(&poses(&s.decor)) {
+            assert!(a.abs_diff_eq(*b, 2e-3), "un objet bouge encore");
+        }
+        assert!(perso != poses(&s.gens[0].v.m), "les persos vivent toujours");
+        assert!(!s.particules.points().is_empty());
+
+        // Animations réduites : la bouche et l'étiquette, rien d'autre.
+        s.regle(Reglages { reduites: true, ..Reglages::default() });
+        passe(&mut s, 5.);
+        let vues = |s: &mut Scene| {
+            s.cadre(2.);
+            let gens: Vec<_> = s.gens.iter().map(|a| poses(&a.v.m)).collect();
+            (poses(&s.decor), gens, s.camera.position)
+        };
+        let avant = vues(&mut s);
+        s.joue_tous(Geste::Danse);
+        passe(&mut s, 12.);
+        let (decor, gens, camera) = vues(&mut s);
+        assert_eq!(camera, avant.2);
+        let pareil = |a: &[glam::DMat4], b: &[glam::DMat4]| {
+            a.iter().zip(b).all(|(a, b)| a.abs_diff_eq(*b, 1e-4))
+        };
+        assert!(pareil(&decor, &avant.0), "un objet bouge");
+        for (a, b) in gens.iter().zip(&avant.1) {
+            assert!(pareil(a, b), "un corps bouge");
+        }
+        s.etat(1, Etat { parle: 0.8, ..Etat::default() });
+        passe(&mut s, 1.);
+        assert!(s.noms()[0].parle && s.present(1).is_some_and(|v| v.vol() > 0.7));
+    }
+}
