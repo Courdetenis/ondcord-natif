@@ -14,13 +14,13 @@ Les 57 images de `maquettes/` comparées à l’application (`ondcord --apercu <
 | 08-creation-serveur | conforme ; en plus : « J’ai un code » ; le fond du fromage est plus pâle en bas que sur l’image |
 | 09-feu-de-camp-clair | à compléter à la fusion |
 | 10-design-system | conforme (exemple `galerie`, page 1) |
-| 11-bienvenue | à compléter à la fusion |
-| 12-bonhomme-famille | à compléter à la fusion |
-| 13-bonhomme-visage | à compléter à la fusion |
-| 14-bonhomme-accessoires | à compléter à la fusion |
-| 15-micro-et-casque | à compléter à la fusion |
-| 16-webcam | à compléter à la fusion |
-| 17-pret | à compléter à la fusion |
+| 11-bienvenue | conforme ; illustration de `maquettes/html/r/` |
+| 12-bonhomme-famille | conforme ; l’étiquette jaune n’est pas penchée |
+| 13-bonhomme-visage | conforme ; curseurs en sept crans (recette de −3 à 3), « Sourcils » en plus sous les curseurs |
+| 14-bonhomme-accessoires | conforme ; « Sur le visage » en plus sous les chapeaux |
+| 15-micro-et-casque | conforme |
+| 16-webcam | conforme |
+| 17-pret | conforme ; en plus : les noms au-dessus des bonshommes, dessinés par la vue Salon |
 | 18-feu-de-camp-nuit | à compléter à la fusion |
 | 19-salon-clair | à compléter à la fusion |
 | 20-reglage-apparence | conforme ; vignettes peintes par le moteur |
@@ -52,14 +52,14 @@ Les 57 images de `maquettes/` comparées à l’application (`ondcord --apercu <
 | 46-reactions | à compléter à la fusion |
 | 47-menu-dossier | absente : les dossiers de serveurs ne sont pas au protocole (phase 3) |
 | 48-recherche-filtres | à compléter à la fusion |
-| 49-bonhomme-couleurs | à compléter à la fusion |
+| 49-bonhomme-couleurs | écart : douze couleurs au protocole, donc douze crans au lieu d’un dégradé libre ; « Motif » en plus |
 | 50-vocal-toit | à compléter à la fusion |
 | 51-vocal-station | à compléter à la fusion |
 | 52-vocal-lagon | à compléter à la fusion |
 | 53-choisir-la-piece | à compléter à la fusion |
-| 54-bonhomme-effets | à compléter à la fusion |
+| 54-bonhomme-effets | écart : une carte « Selon le perso » en plus ; les finitions montrées sur son bonhomme, pas sur un Esprit |
 | 55-gestes | à compléter à la fusion |
 | 56-planche-de-la-vie | contrôle : planche des bonshommes, rien à changer dans ces écrans |
-| 57-bonhomme-tenue | à compléter à la fusion |
+| 57-bonhomme-tenue | écart : douze pastilles sans pipette (protocole) ; « Signature » en plus |
 
 Sombre et clair, et clavier : vérifiés par les tests et les scènes `-clair`, pas image par image sous Linux ni macOS.
