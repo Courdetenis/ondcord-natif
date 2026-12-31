@@ -8,10 +8,10 @@ use std::{
 
 use gpui_kit::*;
 use image::{Frame, RgbaImage};
-use protocole::{Geste, Recette};
+use protocole::{Famille, Geste, Recette};
 use scene3d::{
-    portrait::{Cadrage, Solo},
-    vie::Etat,
+    portrait::{Cadrage, Dessin, Solo},
+    vie::{self, Etat},
 };
 
 use crate::moteur;
@@ -30,6 +30,9 @@ fn pas(active: bool, visible: bool) -> Option<Duration> {
 
 struct Atelier {
     solo: Solo,
+    /// La famille Pixel se dessine à plat, comme dans la démo, sauf le temps d'un geste.
+    plat: Option<Dessin>,
+    fin_geste: f64,
     recette: Recette,
     dernier: Option<Instant>,
     temps: f64,
@@ -37,6 +40,9 @@ struct Atelier {
 impl Drop for Atelier {
     fn drop(&mut self) {
         moteur::oublie(self.solo.modeles());
+        if let Some(d) = &self.plat {
+            moteur::oublie(d.modeles());
+        }
     }
 }
 
@@ -192,6 +198,8 @@ impl VuePerso {
             let temps = atelier.as_ref().map_or(0., |a| a.temps);
             let mut a = atelier.filter(|a| a.recette == recette).unwrap_or_else(|| Atelier {
                 solo: Solo::sur_socle(recette, 1),
+                plat: (recette.style == Famille::Pixel).then(|| Dessin::new(recette)),
+                fin_geste: 0.,
                 recette,
                 dernier: None,
                 temps,
@@ -206,14 +214,20 @@ impl VuePerso {
             a.temps += dt;
             a.solo.etat(Etat { parle: niveau, ..Etat::default() });
             for g in gestes {
-                a.solo.joue(g.into());
+                let g = vie::Geste::from(g);
+                a.fin_geste = a.temps + g.duree();
+                a.solo.joue(g);
             }
             // Le léger balancement de la démo.
             let balance = if anime { (a.temps * 0.6).sin() * 0.12 } else { 0. };
             a.solo.tourne = rotation + balance;
             a.solo.avance(dt, true);
             a.solo.cadre(cadrage, f64::from(taille[0]) / f64::from(taille[1]));
-            let bgra = moteur::avec(|r| r.image(&a.solo.vue(), taille))?;
+            let q = [a.temps, niveau, a.solo.tourne];
+            let bgra = moteur::avec(|r| match &mut a.plat {
+                Some(d) if a.temps >= a.fin_geste => d.image(r, q, cadrage, taille, false),
+                _ => r.image(&a.solo.vue(), taille),
+            })?;
             let pixels = RgbaImage::from_raw(taille[0], taille[1], bgra).ok_or("taille")?;
             Ok::<_, String>((a, Arc::new(RenderImage::new(vec![Frame::new(pixels)]))))
         });
