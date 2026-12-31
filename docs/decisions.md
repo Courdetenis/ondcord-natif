@@ -84,3 +84,4 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 - Pendant que je partage mon écran, ma scène passe à 30 images par seconde et à 75 % de sa résolution.
 - L'essai à deux clients sans fenêtre prête à Windows le rendu wgpu de GPUI, pour les essais seulement. La voix y est un son fabriqué : aucun micro ne s'ouvre.
 - En mode clair, les liens « Se connecter » et « Créer un compte » prennent la couleur du texte : le rose ne s'y lisait pas.
+- La copie locale de `zbus` disparaît : la version 5.19.2 officielle accepte elle-même les champs inconnus et corrige RUSTSEC-2026-0740. Notre essai de compatibilité y passe. `zbus` 6.10.0 et `zvariant` 5.15.2 corrigent les mêmes failles.
