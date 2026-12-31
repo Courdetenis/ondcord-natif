@@ -11,7 +11,7 @@ Les 57 images de `maquettes/` comparées à l’application (`ondcord --apercu <
 | 05-partage-ecran | conforme ; seuls ceux qui parlent sont nommés, « Retour au salon » apparaît au survol |
 | 06-amis-profil | à compléter à la fusion |
 | 07-reglages-audio | conforme ; en plus : la croix et la page Confidentialité |
-| 08-creation-serveur | conforme ; en plus : « J’ai un code » |
+| 08-creation-serveur | conforme ; en plus : « J’ai un code » ; le fond du fromage est plus pâle en bas que sur l’image |
 | 09-feu-de-camp-clair | à compléter à la fusion |
 | 10-design-system | conforme (exemple `galerie`, page 1) |
 | 11-bienvenue | à compléter à la fusion |
