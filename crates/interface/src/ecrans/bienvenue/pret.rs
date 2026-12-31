@@ -1,6 +1,8 @@
 //! « Ta place est prête » (maquette 17).
 
-use gpui_kit::{Context, FontWeight, SharedString, Window, div, img, prelude::*, px};
+use gpui_kit::{Context, FontWeight, SharedString, Window, div, prelude::*, px};
+use protocole::{Decor, GenreSalon};
+use salon::{Personne, VueSalon};
 
 use super::{Bienvenue, choisir, choix, commun::*};
 use crate::{
@@ -12,8 +14,6 @@ use crate::{
     theme::couleurs,
 };
 
-/// Format du décor (1720 × 1280).
-const FORMAT: f32 = 1720. / 1280.;
 const TITRE_34: (gpui_kit::Pixels, gpui_kit::Pixels) = (px(34.), px(40.));
 
 /// « Zélie, Nono et Kiwi sont déjà dans Le Canapé. »
@@ -36,12 +36,32 @@ impl Bienvenue {
         let etat = self.etat.read(cx);
         let salon = etat.salons_de(etat.serveur, true).next();
         let id = salon.map(|s| s.id);
-        let noms: Vec<SharedString> = id
+        let decor = match salon.map(|s| s.genre) {
+            Some(GenreSalon::Vocal { decor }) => decor,
+            _ => Decor::Salon,
+        };
+        let autres: Vec<Personne> = id
             .into_iter()
             .flat_map(|id| etat.presents_dans(id))
             .filter(|p| p.id != etat.moi)
-            .map(|p| etat.nom(p.id))
+            .filter_map(|p| {
+                Some(Personne {
+                    id: p.id,
+                    nom: etat.nom(p.id),
+                    recette: etat.utilisateur(p.id)?.bonhomme,
+                    micro_coupe: p.micro_coupe,
+                    sourdine: p.sourdine,
+                    enceinte: p.enceintes,
+                })
+            })
             .collect();
+        let noms: Vec<SharedString> = autres.iter().map(|p| p.nom.clone()).collect();
+        let anime = {
+            let choix = preferences(cx);
+            choix.decors_animes
+                && etat.fenetre_visible
+                && (etat.fenetre_active || !choix.decors_en_pause)
+        };
         let phrase = salon.map_or_else(
             || match etat.serveurs.is_empty() {
                 true => "Ensuite, crée un serveur pour tes amis, ou rejoins le leur avec un code."
@@ -51,27 +71,20 @@ impl Bienvenue {
             |s| qui_attend(&noms, &s.nom),
         );
         let titre = format!("Ta place est prête, {}", etat.nom(etat.moi));
-        let decor = if noms.is_empty() {
-            image!("decors/salon-nuit.png")
-        } else {
-            image!("bienvenue/room.png")
-        };
-        // Le décor couvre la zone et son bas dépasse de 18 px, comme sur la maquette.
-        let fenetre = window.viewport_size();
-        let zone = fenetre.height - jetons::BARRE_TITRE;
-        let largeur = fenetre.width.max((zone + e(4.5)) * FORMAT);
-        let image = img(decor)
-            .absolute()
-            .left((fenetre.width - largeur) / 2.)
-            .bottom(-e(4.5))
-            .w(largeur)
-            .h(largeur / FORMAT);
-
+        // La pièce où l'on va entrer, avec ceux qui y sont déjà. Ma place m'attend.
+        let piece =
+            window.use_keyed_state("piece-prete", cx, |_, cx| VueSalon::new(decor, !c.clair, cx));
+        piece.update(cx, |vue, cx| {
+            vue.set_decor(decor, !c.clair, cx);
+            vue.set_personnes(autres, cx);
+            vue.animer(anime, cx);
+        });
         let salut = div()
             .w(px(520.))
             .flex_none()
             .child(self.avancement(3))
-            .child(div().mt(-e(3.)).titre(TITRE_34).child(titre))
+            // La marge des étapes, moins 24 : sur la maquette, les deux marges se fondent.
+            .child(div().mt(-e(6.)).titre(TITRE_34).child(titre))
             .child(div().mt(e(1.5)).taille(TEXTE_17).text_color(c.secondaire).child(phrase));
         let micro = div()
             .flex_1()
@@ -118,29 +131,35 @@ impl Bienvenue {
                 });
             });
 
-        div().relative().size_full().overflow_hidden().child(image).child(
-            div()
-                .id("panneau")
-                .absolute()
-                .left_0()
-                .bottom_0()
-                .w_full()
-                .max_h_full()
-                .overflow_y_scroll()
-                .flex()
-                .flex_wrap()
-                .items_end()
-                .gap_x(e(16.))
-                .gap_y(e(6.))
-                .pt(e(7.))
-                .px(e(14.))
-                .pb(e(9.))
-                .rounded_t(e(7.))
-                .bg(c.b0)
-                .child(salut)
-                .child(micro)
-                .child(div().flex_none().child(entrer)),
-        )
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            // Le haut de la pièce dépasse, comme sur la maquette.
+            .child(div().absolute().top(-e(15.)).bottom_0().left_0().right_0().child(piece))
+            .child(
+                div()
+                    .id("panneau")
+                    .absolute()
+                    .left_0()
+                    .bottom_0()
+                    .w_full()
+                    .max_h_full()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_wrap()
+                    .items_end()
+                    .gap_x(e(16.))
+                    .gap_y(e(6.))
+                    .pt(e(7.))
+                    .px(e(14.))
+                    .pb(e(9.))
+                    .rounded_t(e(7.))
+                    .bg(c.b0)
+                    .child(salut)
+                    .child(micro)
+                    .child(div().flex_none().child(entrer)),
+            )
     }
 }
 

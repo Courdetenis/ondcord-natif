@@ -1,8 +1,9 @@
 //! Données d'exemple du groupe et situations à photographier.
 
 use gpui_kit::Context;
+use protocole::Recette;
 
-use crate::etat::{Ecran, Etat};
+use crate::etat::{Ecran, Etape, Etat};
 
 pub(super) const SERVEUR: &str = "ondcord.exemple.fr";
 pub(super) const PSEUDO: &str = "Alexis";
@@ -65,6 +66,13 @@ pub(super) fn preparer(
     if situation == Situation::Vide {
         let moi = etat.moi;
         etat.presents.retain(|p| p.id == moi);
+    }
+    // Les maquettes 15 et 16 le montrent avec le nœud de sa famille.
+    let moi = etat.moi;
+    if matches!(ecran, Ecran::Bienvenue(Etape::Micro | Etape::Webcam))
+        && let Some(u) = etat.utilisateurs.iter_mut().find(|u| u.id == moi)
+    {
+        u.bonhomme.tenue = Recette::de(u.bonhomme.style).tenue;
     }
     etat.aller(ecran, cx);
 }

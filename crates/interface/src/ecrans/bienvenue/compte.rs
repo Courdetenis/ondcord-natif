@@ -460,7 +460,7 @@ impl Bienvenue {
                 }),
                 SharedString::from(exemple::INVITATION.0),
                 SharedString::from(exemple::INVITATION.1),
-                image!("serveurs/canape.png"),
+                image!("serveurs/obj-couch.png"),
             )),
             Some(Ok(a)) => {
                 let bonhomme = a.bonhomme;
@@ -658,7 +658,7 @@ impl Bienvenue {
                     cx,
                 )
             });
-        deux_colonnes(image!("bienvenue/hero.png"), None, true, formulaire, cx)
+        deux_colonnes(image!("bienvenue/hero.jpg", Jpeg), None, true, formulaire, cx)
     }
 }
 

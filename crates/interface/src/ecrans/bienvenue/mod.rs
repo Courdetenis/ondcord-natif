@@ -1,13 +1,16 @@
 //! Connexion, création du compte, micro, webcam et fin du parcours (maquettes 11, 15, 16, 17).
 
-/// PNG intégré au binaire, chemin depuis `assets/`. `etat::png!` compte depuis le fichier qui
-/// l'appelle et ne marche donc pas à cette profondeur.
+/// PNG, ou JPEG avec `Jpeg`, intégré au binaire, chemin depuis `assets/`. `etat::png!` compte
+/// depuis le fichier qui l'appelle et ne marche donc pas à cette profondeur.
 macro_rules! image {
-    ($chemin:literal) => {{
+    ($chemin:literal) => {
+        image!($chemin, Png)
+    };
+    ($chemin:literal, $format:ident) => {{
         static IMAGE: std::sync::LazyLock<std::sync::Arc<gpui_kit::Image>> =
             std::sync::LazyLock::new(|| {
                 std::sync::Arc::new(gpui_kit::Image::from_bytes(
-                    gpui_kit::ImageFormat::Png,
+                    gpui_kit::ImageFormat::$format,
                     include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/", $chemin))
                         .to_vec(),
                 ))

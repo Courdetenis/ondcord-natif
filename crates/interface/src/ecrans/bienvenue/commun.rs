@@ -29,13 +29,13 @@ const FORMULAIRE: Pixels = px(613.);
 const ART: f32 = 691. / 1440.;
 
 /// Illustration à gauche, coin haut droit arrondi, et le formulaire qui défile à droite.
-pub(super) fn deux_colonnes<F: IntoElement>(
-    image: ImageSource,
+pub(super) fn deux_colonnes<F: IntoElement, I: Into<Option<ImageSource>>>(
+    image: I,
     sur_image: Option<AnyElement>,
     centre: bool,
     formulaire: F,
     cx: &App,
-) -> impl IntoElement + use<F> {
+) -> impl IntoElement + use<F, I> {
     let c = couleurs(cx);
     let fond = c.b0;
     let rayon = e(6.);
@@ -69,7 +69,8 @@ pub(super) fn deux_colonnes<F: IntoElement>(
                 .w(relative(ART))
                 .h_full()
                 .overflow_hidden()
-                .child(img(image).size_full().object_fit(ObjectFit::Cover))
+                .bg(c.b1)
+                .children(image.into().map(|i| img(i).size_full().object_fit(ObjectFit::Cover)))
                 .children(sur_image)
                 .child(coin),
         )

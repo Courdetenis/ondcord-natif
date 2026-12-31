@@ -11,7 +11,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use protocole::{Chapeau, Recette};
+use protocole::Recette;
 use salon::{Cadrage, Portrait};
 
 use super::{Bienvenue, Choix, Situation, choisir, choix, commun::*, exemple};
@@ -39,11 +39,9 @@ fn grand_apercu(
     parle: bool,
     window: &gpui_kit::Window,
     cx: &mut gpui_kit::App,
-) -> ImageSource {
+) -> Option<ImageSource> {
     let portrait = Portrait { cadrage: Cadrage::Entier, parle, ..Portrait::tete(*b) };
-    salon::image(&portrait, [864, 1080], window.current_view(), cx)
-        .map(ImageSource::Render)
-        .unwrap_or_else(|| image!("createur/fond.png"))
+    salon::image(&portrait, [864, 1080], window.current_view(), cx).map(ImageSource::Render)
 }
 
 /// Le même réglage que « Webcam » dans les réglages : éteinte tant qu'on ne dit pas le contraire.
@@ -637,7 +635,7 @@ impl Bienvenue {
             .child(self.entete_etape(
                 1,
                 "On t'entend bien ?",
-                "Dis quelque chose, ton bonhomme met son casque et répète.",
+                "Dis quelque chose, ton bonhomme répète après toi.",
                 cx,
             ))
             .child(contenu)
@@ -674,9 +672,7 @@ impl Bienvenue {
             false => choix.situation == Situation::Normale,
         };
         let nom = self.nom_sur_image(parle, cx);
-        // Le bonhomme met son casque et répète.
-        let b = Recette { chapeau: Chapeau::Audio, ..moi(self.etat.read(cx)) };
-        let image = grand_apercu(&b, parle, window, cx);
+        let image = grand_apercu(&moi(self.etat.read(cx)), parle, window, cx);
         deux_colonnes(image, Some(nom), false, formulaire, cx)
     }
 

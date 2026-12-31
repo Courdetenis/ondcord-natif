@@ -257,7 +257,7 @@ impl Render for Connexion {
                 cx,
             ));
         div().track_focus(&self.focus).size_full().child(deux_colonnes(
-            image!("bienvenue/hero.png"),
+            image!("bienvenue/hero.jpg", Jpeg),
             None,
             true,
             formulaire,
