@@ -10,7 +10,7 @@ use protocole::{Decor, Famille, Geste, Recette};
 pub use scene3d::portrait::Cadrage;
 use scene3d::{
     pieces::Piece,
-    portrait::{Solo, fonds},
+    portrait::{Dessin, Solo, amis, fonds},
     vie::{self, Etat},
     vivante::Scene,
 };
@@ -88,9 +88,37 @@ fn trame(pixels: Vec<u8>, [l, h]: [u32; 2]) -> Result<Frame, String> {
     Ok(Frame::new(RgbaImage::from_raw(l, h, pixels).ok_or("taille du portrait")?))
 }
 
+/// Instant et rotation des portraits fixes (`portrait()` de `reference/images.js`).
+const POSE: [f64; 2] = [1.1, 0.12];
+
+/// Un [`Dessin`] qui libère ses modèles en partant.
+struct Jetable(Dessin);
+impl Drop for Jetable {
+    fn drop(&mut self) {
+        moteur::oublie(self.0.modeles());
+    }
+}
+
 fn portrait(p: &Portrait, taille: [u32; 2]) -> Result<Vec<Frame>, String> {
+    let fond = p.fond == Fond::Famille;
+    let talk = if p.parle { 0.75 } else { 0. };
+    let pixels = if p.geste.is_none() && p.cadrage != Cadrage::Geste {
+        let mut d = Jetable(Dessin::new(p.recette));
+        if p.cadrage == Cadrage::Entier && fond {
+            d.0.entoure();
+        }
+        let [t, rot] = POSE;
+        moteur::avec(|r| d.0.image(r, [t, talk, rot], p.cadrage, taille, fond))?
+    } else {
+        en_geste(p, talk, taille)?
+    };
+    Ok(vec![trame(pixels, taille)?])
+}
+
+/// Saisi au milieu de son geste, comme `solo()` de `reference/images.js`.
+fn en_geste(p: &Portrait, talk: f64, taille: [u32; 2]) -> Result<Vec<u8>, String> {
     let mut solo = Solo::new(p.recette, 1);
-    solo.etat(Etat { parle: if p.parle { 0.75 } else { 0. }, ..Etat::default() });
+    solo.etat(Etat { parle: talk, ..Etat::default() });
     let duree = p.geste.map_or(3., |g| {
         let g = vie::Geste::from(g);
         solo.joue(g);
@@ -106,7 +134,7 @@ fn portrait(p: &Portrait, taille: [u32; 2]) -> Result<Vec<Frame>, String> {
     if p.fond == Fond::Famille {
         fonds::pose_dessus(&peint(p.recette.style, taille), &mut pixels);
     }
-    Ok(vec![trame(pixels, taille)?])
+    Ok(pixels)
 }
 
 /// Le fond d'une famille, en RVBA.
@@ -117,58 +145,15 @@ fn peint(famille: Famille, [l, h]: [u32; 2]) -> Vec<u8> {
 /// Les images d'un avatar qui parle : des syllabes, tout le perso continuant à vivre.
 fn parole(recette: Recette, taille: [u32; 2]) -> Result<Vec<Frame>, String> {
     const SYLLABES: [f64; BOUCHES] = [0.2, 0.6, 0.9, 0.5, 0.15, 0.4, 0.8, 0.7, 0.3, 0.6, 0.35, 0.1];
-    let mut solo = Solo::new(recette, 1);
-    let parle = |parle| Etat { parle, ..Etat::default() };
-    solo.etat(parle(0.5));
-    for _ in 0..45 {
-        solo.avance(1. / 30., false);
-    }
-    let format = f64::from(taille[0]) / f64::from(taille[1]);
-    let fond = peint(recette.style, taille);
-    let images = SYLLABES.iter().map(|niveau| {
-        solo.etat(parle(*niveau));
-        solo.avance(1. / CADENCE, false);
-        solo.cadre(Cadrage::Tete, format);
-        let mut pixels = moteur::avec(|r| r.image(&solo.vue(), taille))?;
-        fonds::pose_dessus(&fond, &mut pixels);
+    let mut d = Jetable(Dessin::new(recette));
+    let [t, rot] = POSE;
+    let images = SYLLABES.iter().enumerate().map(|(i, talk)| {
+        let t = t + i as f64 / CADENCE;
+        let q = [t, *talk, rot];
+        let pixels = moteur::avec(|r| d.0.image(r, q, Cadrage::Tete, taille, true))?;
         trame(pixels, taille)
     });
-    let images = images.collect();
-    moteur::oublie(solo.modeles());
-    images
-}
-
-/// Les amis des maquettes (`reference/gens.js`), pour peupler les vignettes des pièces.
-fn amis() -> [Recette; 5] {
-    use protocole::{
-        Bouche, Chapeau, Couleur as C, Famille, Motif, Nez, Oreilles, Signature, Yeux,
-    };
-    let de = Recette::de;
-    [
-        Recette {
-            c1: C::Orange,
-            c3: C::Bleu,
-            oreilles: Oreilles::Pointues,
-            yeux: Yeux::Iris,
-            nez: Nez::Truffe,
-            bouche: Bouche::Chat,
-            chapeau: Chapeau::Casquette,
-            motif: Motif::Clair,
-            ..de(Famille::Poils)
-        },
-        Recette {
-            c1: C::Jaune,
-            c3: C::Rose,
-            oreilles: Oreilles::Pointues,
-            nez: Nez::Moustaches,
-            bouche: Bouche::Chat,
-            yeux: Yeux::Perles,
-            ..de(Famille::Laine)
-        },
-        Recette { c1: C::Bleu, c3: C::Jaune, sig: Signature::Astre, ..de(Famille::Esprit) },
-        Recette { c3: C::Orange, chapeau: Chapeau::Audio, ..de(Famille::Mare) },
-        Recette { c1: C::Rose, c3: C::Turquoise, yeux: Yeux::Contents, ..de(Famille::Bonbon) },
-    ]
+    images.collect()
 }
 
 /// Une pièce avec ses habitués, posée comme dans `piece()` de `reference/images.js`.
@@ -176,7 +161,7 @@ fn piece(decor: Decor, nuit: bool, taille: [u32; 2]) -> Result<Vec<Frame>, Strin
     // shortcut: les quatre autres pièces se branchent ici dès que le moteur les a.
     let _ = decor;
     let mut scene = Scene::new(Piece::Salon, nuit);
-    for (i, recette) in amis().into_iter().enumerate() {
+    for (i, recette) in amis().into_iter().take(5).enumerate() {
         scene.entre(i as i64, recette, false);
     }
     for _ in 0..100 {
@@ -255,14 +240,14 @@ pub fn image(
 }
 
 #[derive(IntoElement)]
-struct Dessin {
+struct Vignette {
     quoi: Quoi,
     taille: Size<Pixels>,
     style: StyleRefinement,
     /// Identifiant de l'animation d'un avatar qui parle.
     parle: Option<ElementId>,
 }
-impl Styled for Dessin {
+impl Styled for Vignette {
     fn style(&mut self) -> &mut StyleRefinement {
         &mut self.style
     }
@@ -287,7 +272,7 @@ fn pose(image: Arc<RenderImage>, numero: usize, coins: Corners<Pixels>) -> impl 
     .size_full()
 }
 
-impl RenderOnce for Dessin {
+impl RenderOnce for Vignette {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let echelle = window.scale_factor();
         let cote = |v: Pixels| ((f32::from(v) * echelle).round() as u32).max(1);
@@ -313,8 +298,8 @@ impl RenderOnce for Dessin {
     }
 }
 
-fn dessin(quoi: Quoi, taille: Size<Pixels>) -> Dessin {
-    Dessin { quoi, taille, style: StyleRefinement::default(), parle: None }
+fn dessin(quoi: Quoi, taille: Size<Pixels>) -> Vignette {
+    Vignette { quoi, taille, style: StyleRefinement::default(), parle: None }
 }
 
 /// Un portrait à cette taille, net sur tous les écrans. Ses coins s'arrondissent comme ceux d'un
