@@ -131,14 +131,19 @@ fn enseigne(u: &mut Outils, n: bool, e: Enseigne) {
         u.halo(g, e.c, [0., 0., 0.5], w.max(h) * 1.9, 0.42);
     }
     u.anime(move |m, q| {
-        let k = if (q.t * 1.3 + x).sin() > 0.94 { 0.45 + 0.5 * q.h.tire() } else { 1. };
+        // Tiré du temps : objets arrêtés, l'enseigne ne clignote plus.
+        let k = if (q.t * 1.3 + x).sin() > 0.94 {
+            0.45 + 0.5 * Hasard::new(q.t.to_bits()).tire()
+        } else {
+            1.
+        };
         m.mats[p].couleur = [k as f32; 3];
     });
 }
 
 pub fn batit(u: &mut Outils, n: bool) -> Ambiance {
     let g = RACINE;
-    let choix = |a: u32, b: u32| if n { a } else { b };
+    let choix = move |a: u32, b: u32| if n { a } else { b };
     let force = move |a: f32, b: f32| if n { a } else { b };
     u.fond([1600, 900], |t| couchant(t, n), [0., 8.4, -22.], [60., 33.8]);
     // Ville.
@@ -249,8 +254,7 @@ pub fn batit(u: &mut Outils, n: bool) -> Ambiance {
     let he = u.grp(ve, 0., 0., 0.9);
     for i in 0..4 {
         let a = f64::from(i) * PI / 2.;
-        let pose =
-            en(a.cos() * 0.34, a.sin() * 0.34, 0.).r(0.5, 0., a).s(0.34, 0.15, 0.04);
+        let pose = en(a.cos() * 0.34, a.sin() * 0.34, 0.).r(0.5, 0., a).s(0.34, 0.15, 0.04);
         u.put(he, geo::ball(1., 12, 8), 0xff9ecb, pose);
     }
     u.anime(move |m, q| m.n(he).angles()[2] = q.t * 5.);
@@ -352,7 +356,6 @@ pub fn batit(u: &mut Outils, n: bool) -> Ambiance {
         }
     });
     Ambiance {
-        fond: C(choix(0x2a1a6a, 0xffc0b0)),
         brume: None,
         cle: if n { (C(0xffc2dd), 1.7) } else { (C(0xfff0d8), 2.4) },
         ciel: if n { (C(0xa88dff), C(0x6a2f6a), 1.0) } else { (C(0xfff2ea), C(0xe8a0b8), 1.6) },

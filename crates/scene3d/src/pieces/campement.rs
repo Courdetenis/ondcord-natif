@@ -58,7 +58,8 @@ fn paysage(g: &mut Toile, n: bool) {
         }
     }
     let monts = if n { [0x6a3aa8, 0x4a2a8c, 0x2c2472] } else { [0xa8c8ff, 0x8fd6c4, 0x63c98f] };
-    for (c, [y, am, f]) in monts.into_iter().zip([[0.62, 90., 3.1], [0.7, 60., 4.7], [0.78, 40., 7.]])
+    for (c, [y, am, f]) in
+        monts.into_iter().zip([[0.62, 90., 3.1], [0.7, 60., 4.7], [0.78, 40., 7.]])
     {
         g.fond(c);
         g.commence();
@@ -75,7 +76,7 @@ fn paysage(g: &mut Toile, n: bool) {
 
 pub fn batit(u: &mut Outils, n: bool) -> Ambiance {
     let g = RACINE;
-    let choix = |a: u32, b: u32| if n { a } else { b };
+    let choix = move |a: u32, b: u32| if n { a } else { b };
     let force = move |a: f32, b: f32| if n { a } else { b };
     let h1 = C(choix(0x1f8a68, 0x6fdc7e));
     u.fond([1600, 900], |t| paysage(t, n), [0., 7.2, -15.], [46., 25.9]);
@@ -109,8 +110,7 @@ pub fn batit(u: &mut Outils, n: bool) -> Ambiance {
         let c = C(verts[j % 4]);
         for i in 0..3 {
             let q = f64::from(i) * 0.32;
-            let profil =
-                [[0., -0.7], [1.35 - q, -0.62], [1.3 - q, -0.45], [0.35, 0.55], [0., 0.8]];
+            let profil = [[0., -0.7], [1.35 - q, -0.62], [1.3 - q, -0.45], [0.35, 0.55], [0., 0.8]];
             let c = if i % 2 == 1 { light(c, 0.1) } else { c };
             let m = Materiau { env: 0.15, ..mate(c, 1.) };
             u.put(a, lathe(&profil, 26), m, [0., 1.6 + f64::from(i) * 0.95, 0.]);
@@ -219,8 +219,7 @@ pub fn batit(u: &mut Outils, n: bool) -> Ambiance {
         (0., 0.8, 0.17, 0.55, 0xfff6c0, 5.1),
     ]
     .map(|(x, z, a, b, c, p)| {
-        let profil =
-            [[0., 0.], [a * 0.85, 0.08 * b], [a, 0.3 * b], [a * 0.5, 0.68 * b], [0., b]];
+        let profil = [[0., 0.], [a * 0.85, 0.08 * b], [a, 0.3 * b], [a * 0.5, 0.68 * b], [0., b]];
         let n = u.put(fx, lathe(&profil, 26), lum(c), [x, 0.3, z]);
         (u.souple(n), b, p)
     });
@@ -375,7 +374,6 @@ pub fn batit(u: &mut Outils, n: bool) -> Ambiance {
         }
     });
     Ambiance {
-        fond: C(choix(0x2a1a6a, 0x9adcff)),
         brume: None,
         cle: if n { (C(0xb9b4ff), 1.35) } else { (C(0xfff3da), 2.5) },
         ciel: if n { (C(0x9d8dff), C(0x7a3a4a), 0.95) } else { (C(0xf4fbff), C(0x9ad08a), 1.6) },

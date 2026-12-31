@@ -23,6 +23,21 @@ struct Assis {
     /// Temps restant avant de quitter la scène.
     sortie: Option<f64>,
 }
+/// Ce que la personne accepte de voir bouger dans la pièce.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reglages {
+    /// Bulles, braises, pétales, et les effets autour des persos.
+    pub particules: bool,
+    /// Train, robot, poissons, feu : à l'arrêt, ils restent à leur place.
+    pub objets: bool,
+    /// Animations réduites : bouches, états et étiquettes seulement.
+    pub reduites: bool,
+}
+impl Default for Reglages {
+    fn default() -> Self {
+        Self { particules: true, objets: true, reduites: false }
+    }
+}
 /// Étiquette d'une personne, en part de l'image.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Nom {
@@ -43,6 +58,9 @@ pub struct Scene {
     atlas: Texture,
     camera: Camera,
     t: f64,
+    /// Temps des objets de la pièce, qui s'arrête avec eux.
+    t_objets: f64,
+    reglages: Reglages,
     qui: Option<i64>,
     silence: f64,
     inactif: f64,
@@ -99,6 +117,8 @@ impl Scene {
                 loin: 90.,
             },
             t: 0.,
+            t_objets: 0.,
+            reglages: Reglages::default(),
             qui: None,
             silence: 0.,
             inactif: 5.,
@@ -116,11 +136,27 @@ impl Scene {
         if self.piece() == (piece, nuit) {
             return;
         }
+        // De jour ou de nuit, personne ne bouge ; dans une autre pièce, tout le monde arrive.
+        let change = self.piece != piece;
         self.jetes.push(self.decor.id);
         (self.decor, self.ups, self.ambiance) = monte(piece, nuit);
         (self.piece, self.nuit) = (piece, nuit);
-        self.particules = Particules::new(1100);
+        self.particules.vide();
         self.pose();
+        if change {
+            self.joue_tous(Geste::Arrive);
+        }
+    }
+    pub fn regle(&mut self, r: Reglages) {
+        self.reglages = r;
+        let actives = r.particules && !r.reduites;
+        if self.particules.actives && !actives {
+            self.particules.vide();
+        }
+        self.particules.actives = actives;
+        for a in &mut self.gens {
+            a.v.calme = r.reduites;
+        }
     }
     pub fn presents(&self) -> Vec<i64> {
         self.gens.iter().filter(|a| a.sortie.is_none()).map(|a| a.id).collect()
@@ -173,16 +209,25 @@ impl Scene {
             self.jetes.push(self.gens.remove(i).v.m.id);
         }
         let mut v = Perso::new(recette, id as u64 ^ numero() << 32);
-        if anime {
+        v.calme = self.reglages.reduites;
+        if anime && !v.calme {
             v.joue(Geste::Arrive);
+            // Tout le monde se tourne vers lui, et plus d'un sur deux fait coucou.
+            (self.qui, self.silence) = (Some(id), 0.);
+            for a in self.gens.iter_mut().filter(|a| !a.v.etat.absent) {
+                if self.h.tire() < 0.6 {
+                    a.attente = Some((Geste::Salut, 0.5 + self.h.tire() * 0.7));
+                }
+            }
         }
         self.gens.push(Assis { id, v, base: DVec3::ZERO, attente: None, sortie: None });
         self.pose();
     }
     pub fn sort(&mut self, id: i64) {
+        let duree = if self.reglages.reduites { 0. } else { 0.62 };
         if let Some(a) = self.trouve(id) {
             a.v.joue(Geste::Part);
-            a.sortie = Some(0.62);
+            a.sortie = Some(duree);
         }
     }
     /// Nouvelle tenue, même place.
@@ -193,6 +238,7 @@ impl Scene {
         }
         let mut v = Perso::new(recette, id as u64 ^ numero() << 32);
         v.etat = a.v.etat;
+        v.calme = a.v.calme;
         v.joue(Geste::Saut);
         let ancien = std::mem::replace(&mut a.v, v);
         self.jetes.push(ancien.m.id);
@@ -216,7 +262,13 @@ impl Scene {
     }
 
     pub fn avance(&mut self, dt: f64) {
-        self.t += dt;
+        let Reglages { objets, reduites, .. } = self.reglages;
+        if !reduites {
+            self.t += dt;
+            if objets {
+                self.t_objets += dt;
+            }
+        }
         let t = self.t;
         // Les départs finis libèrent leur place.
         let mut parti = false;
@@ -260,12 +312,21 @@ impl Scene {
             }
         }
         let vise = self.gens.iter().find(|a| Some(a.id) == self.qui).map(|a| (a.id, a.base));
-        let mut tic = Tic { t, dt, p: &mut self.particules, h: &mut self.h };
+        let mut tic = Tic { t: self.t_objets, dt, p: &mut self.particules, h: &mut self.h };
         for f in &mut self.ups {
             f(&mut self.decor, &mut tic);
         }
         self.decor.maj();
         for a in &mut self.gens {
+            let (mut dy, mut rz) = (0., 0.);
+            if self.piece.flotte() {
+                dy = 0.12 + (t * 0.9 + a.v.ph).sin() * 0.1;
+                rz = (t * 0.6 + a.v.ph).sin() * 0.035;
+            }
+            let racine = a.v.racine;
+            let n = a.v.m.n(racine);
+            n.pos.y = a.base.y + dy;
+            n.angles()[2] = rz;
             let regarde = vise.filter(|(id, _)| *id != a.id).map(|(id, p)| {
                 let d = p - a.base;
                 let angle = d.x.atan2(d.z) - a.v.ry;
@@ -278,7 +339,7 @@ impl Scene {
         }
         // Une envie passe de temps en temps.
         self.inactif -= dt;
-        if self.inactif < 0. {
+        if self.inactif < 0. && !reduites {
             self.inactif = self.h.al(5., 11.);
             let libres: Vec<usize> = (0..self.gens.len())
                 .filter(|i| {
@@ -330,7 +391,7 @@ impl Scene {
             points: self.particules.points(),
             atlas: Some(&self.atlas),
             camera: self.camera,
-            fond: Some(self.ambiance.fond.lineaire()),
+            fond: Some(self.piece.fond(self.nuit).lineaire()),
             brume: self.ambiance.brume,
         }
     }
