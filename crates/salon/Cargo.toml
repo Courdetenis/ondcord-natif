@@ -13,8 +13,6 @@ scene3d = { path = "../scene3d" }
 gpui-kit.workspace = true
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 protocole.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 
 [dev-dependencies]
 # Rendu hors écran pour l'exemple (`--capture`).
