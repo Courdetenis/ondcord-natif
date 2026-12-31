@@ -54,14 +54,7 @@ pub fn scenes() -> Vec<Scene> {
 }
 
 pub(crate) fn avec_rail(ecran: Ecran) -> bool {
-    !matches!(
-        ecran,
-        Ecran::Connexion
-            | Ecran::Ouverture
-            | Ecran::Bienvenue(_)
-            | Ecran::Reglages(_)
-            | Ecran::ReglagesServeur(_)
-    )
+    !matches!(ecran, Ecran::Connexion | Ecran::Ouverture | Ecran::Bienvenue(_) | Ecran::Reglages(_))
 }
 
 /// Les amis et les réglages dessinent leur propre colonne ; un partage prend toute la place.
