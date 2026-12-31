@@ -28,6 +28,8 @@ use protocole::{Ambiance, Couleur};
 
 #[path = "galerie_pages/discussion.rs"]
 mod discussion;
+#[path = "galerie_pages/planche.rs"]
+mod planche;
 
 actions!(galerie, [Page1, Page2, Page3, Page4, Page5, AmbianceSuivante, ModeSuivant]);
 
@@ -782,6 +784,7 @@ impl Render for Galerie {
             3 => self.formulaires(cx),
             4 => self.discussion(cx),
             5 => self.etats(cx),
+            6 => self.planche_etats(cx),
             _ => self.planche(cx),
         };
         let aller = |page: usize| {
@@ -842,21 +845,23 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        ["--mesure"] => ouvrir(true),
-        _ => ouvrir(false),
+        ["--mesure"] => ouvrir(true, 1),
+        // Pour photographier une page là où la capture sans fenêtre n'existe pas.
+        ["--page", page] => ouvrir(false, page.parse().unwrap_or(1)),
+        _ => ouvrir(false, 1),
     }
 }
 
-fn ouvrir(mesure: bool) {
+fn ouvrir(mesure: bool, page: usize) {
     gpui_kit::application().with_assets(Ressources).run(move |cx| {
         preparer(cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1440.), px(900.)), cx)),
             ..Default::default()
         };
-        let fenetre = gpui_kit::open_window(options, cx, |window, cx| {
+        let fenetre = gpui_kit::open_window(options, cx, move |window, cx| {
             theme::suivre_systeme(window, cx);
-            cx.new(|cx| Galerie::new(window, cx))
+            cx.new(move |cx| Galerie { page, ..Galerie::new(window, cx) })
         });
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.spawn(async move |cx| {

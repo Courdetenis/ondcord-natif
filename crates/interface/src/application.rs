@@ -513,7 +513,12 @@ fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<Div> {
             .when(manque.is_some(), |d| d.py(e(1.)))
             .bg(c.b3)
             // La maquette 43 : ambre dans tous les thèmes.
-            .when(coupe, |d| d.py(e(1.)).bg(rgb(0xFFC861)).text_color(rgb(0x2B1025)))
+            .when(coupe, |d| {
+                d.py(e(1.))
+                    .bg(rgb(0xFFC861))
+                    .text_color(rgb(0x2B1025))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            })
             .child(icone(dessin, if coupe { rgb(0x2B1025).into() } else { c.voix }))
             .child(div().min_w_0().when(coupe, |d| d.flex_1()).child(texte))
             .children(relier)

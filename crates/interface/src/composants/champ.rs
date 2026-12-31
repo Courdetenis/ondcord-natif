@@ -6,7 +6,7 @@ use gpui_kit::{
     px,
 };
 
-use super::{Typo, icone};
+use super::{Typo, icone, icone_pleine};
 use crate::{
     jetons::{self, e},
     theme::{contour, couleurs, filet_interieur},
@@ -29,12 +29,20 @@ pub struct Champ {
     icone: Option<&'static str>,
     erreur: Option<SharedString>,
     compact: bool,
+    valide: bool,
     fin: Option<AnyElement>,
 }
 
 impl Champ {
     pub fn new(etat: &Entity<InputState>) -> Self {
-        Self { etat: etat.clone(), icone: None, erreur: None, compact: false, fin: None }
+        Self {
+            etat: etat.clone(),
+            icone: None,
+            erreur: None,
+            compact: false,
+            valide: false,
+            fin: None,
+        }
     }
 
     pub fn icone(mut self, nom: &'static str) -> Self {
@@ -51,6 +59,12 @@ impl Champ {
     /// Après le texte : touches du raccourci, bouton pour fermer.
     pub fn fin(mut self, element: impl IntoElement) -> Self {
         self.fin = Some(element.into_any_element());
+        self
+    }
+
+    /// La valeur est acceptée : coche à droite.
+    pub fn valide(mut self, valide: bool) -> Self {
+        self.valide = valide;
         self
     }
 
@@ -101,7 +115,13 @@ impl RenderOnce for Champ {
                     .on_click(move |_, window, cx| window.focus(&focus, cx))
                     .when_some(self.icone, |d, nom| d.child(icone(nom, c.discret)))
                     .child(div().flex_1().min_w_0().child(Input::new(&self.etat)))
-                    .children(self.fin),
+                    .children(self.fin)
+                    .when(self.erreur.is_some(), |d| {
+                        d.child(icone_pleine("warning-circle", c.erreur))
+                    })
+                    .when(self.valide && self.erreur.is_none(), |d| {
+                        d.child(icone_pleine("check-circle", c.succes))
+                    }),
             )
             .when_some(self.erreur, |d, message| {
                 d.child(div().taille(jetons::TEXTE_SECONDAIRE).text_color(c.erreur).child(message))

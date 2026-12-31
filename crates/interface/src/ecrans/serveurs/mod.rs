@@ -114,8 +114,8 @@ fn categories(etat: &mut Etat, cx: &mut Context<Etat>) {
 pub fn scenes() -> Vec<Scene> {
     let scene = |nom, clair, preparer, clics| Scene { nom, clair, preparer, clics };
     vec![
-        scene("21-menu-serveur", false, general, &[(195., 62.), (171., 273.)]),
-        scene("21-menu-serveur-clair", true, general, &[(195., 62.), (171., 273.)]),
+        scene("21-menu-serveur", false, general, &[(195., 112.), (171., 306.)]),
+        scene("21-menu-serveur-clair", true, general, &[(195., 112.), (171., 306.)]),
         scene("36-menu-salon", false, general, &[(-214., 176.), (300., 236.)]),
         scene("36-menu-salon-clair", true, general, &[(-214., 176.), (300., 236.)]),
         scene("36-categories", false, categories, &[]),
@@ -137,16 +137,16 @@ pub fn scenes() -> Vec<Scene> {
         scene("38-inviter-expire", false, inviter, &[(590., 653.)]),
         scene("08-serveur-ensemble", false, reglages, &[]),
         scene("08-serveur-ensemble-clair", true, reglages, &[]),
-        scene("08-serveur-salons", false, reglages, &[(124., 147.)]),
-        scene("08-serveur-membres", false, reglages, &[(124., 187.)]),
-        scene("39-membres", false, reglages, &[(124., 187.)]),
-        scene("39-membres-role", false, reglages, &[(124., 187.), (1200., 331.)]),
-        scene("39-membres-clair", true, reglages, &[(124., 187.)]),
-        scene("39-bannis", false, reglages, &[(124., 347.)]),
-        scene("08-serveur-invitations", false, reglages, &[(124., 227.)]),
-        scene("08-serveur-soundboard", false, reglages, &[(124., 267.)]),
-        scene("08-serveur-autocollants", false, reglages, &[(124., 307.)]),
-        scene("08-serveur-supprimer", false, reglages, &[(124., 403.)]),
+        scene("08-serveur-salons", false, reglages, &[(124., 192.)]),
+        scene("08-serveur-membres", false, reglages, &[(124., 232.)]),
+        scene("39-membres", false, reglages, &[(124., 232.)]),
+        scene("39-membres-role", false, reglages, &[(124., 232.), (1264., 322.)]),
+        scene("39-membres-clair", true, reglages, &[(124., 232.)]),
+        scene("39-bannis", false, reglages, &[(124., 392.)]),
+        scene("08-serveur-invitations", false, reglages, &[(124., 352.)]),
+        scene("08-serveur-soundboard", false, reglages, &[(124., 312.)]),
+        scene("08-serveur-autocollants", false, reglages, &[(124., 272.)]),
+        scene("08-serveur-supprimer", false, reglages, &[(124., 448.)]),
     ]
 }
 

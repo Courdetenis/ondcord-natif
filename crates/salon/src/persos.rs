@@ -159,16 +159,35 @@ fn parole(recette: Recette, taille: [u32; 2]) -> Result<Vec<Frame>, String> {
 /// Une pièce avec ses habitués, posée comme dans `piece()` de `reference/images.js`.
 fn piece(decor: Decor, nuit: bool, taille: [u32; 2]) -> Result<Vec<Frame>, String> {
     let mut scene = Scene::new(Piece::from(decor), nuit);
-    for (i, recette) in amis().into_iter().take(5).enumerate() {
-        scene.entre(i as i64, recette, false);
+    // La distribution de chaque carte de la maquette 53, en rangs dans `amis()`.
+    let qui: &[usize] = match decor {
+        Decor::Salon => &[0, 1, 2, 3, 4],
+        Decor::Campement => &[0, 1, 2, 3, 5],
+        Decor::Toit | Decor::Lagon => &[0, 1, 2, 3, 4, 5, 7],
+        Decor::Station => &[0, 1, 2, 3, 4, 5, 6, 7],
+    };
+    let gens = amis();
+    for &i in qui {
+        scene.entre(i as i64, gens[i], false);
+    }
+    // Zélie et Nono parlent.
+    for i in [1, 2] {
+        scene.etat(i, Etat { parle: 0.75, ..Etat::default() });
     }
     for _ in 0..100 {
         scene.avance(1. / 30.);
     }
-    scene.cadre(f64::from(taille[0]) / f64::from(taille[1]));
-    let pixels = moteur::avec(|r| r.image(&scene.vue(), taille));
+    // La maquette montre une image 1720 sur 1280, rognée en haut plus qu'en bas.
+    let [l, h] = taille;
+    let entiere = (l * 1280 / 1720).max(h);
+    scene.cadre(f64::from(l) / f64::from(entiere));
+    let pixels = moteur::avec(|r| r.image(&scene.vue(), [l, entiere]));
     moteur::oublie(scene.modeles());
-    Ok(vec![trame(pixels?, taille)?])
+    let mut pixels = pixels?;
+    let debut = ((entiere - h) * 3 / 5 * l * 4) as usize;
+    pixels.drain(..debut);
+    pixels.truncate((l * h * 4) as usize);
+    Ok(vec![trame(pixels, taille)?])
 }
 
 fn prepare((quoi, taille): Cle) -> Result<Arc<RenderImage>, String> {

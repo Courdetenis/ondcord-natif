@@ -197,20 +197,19 @@ impl ParentElement for ColonneSalons {
 impl RenderOnce for ColonneSalons {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
-        let halo = c.halo(c.b1, c.accent);
+        let halo = c.halo(c.b1, c.texte);
         let illustre = self.banniere.is_some();
-        let titre = div()
-            .titre(jetons::TITRE_18)
-            .min_w_0()
-            .truncate()
-            .when(illustre, |d| {
-                d.rounded(e(2.))
-                    .px(e(2.))
-                    .py(e(0.5))
-                    .bg(gpui_kit::rgb(0xF5CC40))
-                    .text_color(gpui_kit::rgb(0x240E21))
-            })
-            .child(self.titre.clone());
+        let titre = div().min_w_0().truncate().map(|d| match illustre {
+            // L'étiquette jaune de la bannière.
+            true => d
+                .titre_etroit(jetons::TITRE_20)
+                .rounded(jetons::RAYON_PETIT)
+                .px(e(2.5))
+                .bg(c.voix)
+                .text_color(c.sur_accent),
+            false => d.titre(jetons::TITRE_18),
+        });
+        let titre = titre.child(self.titre.clone());
         let entete = match self.menu {
             Some(menu) => Button::new("menu-colonne")
                 .accessibility_label(format!("Menu de {}", self.titre))
@@ -230,9 +229,9 @@ impl RenderOnce for ColonneSalons {
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .when(illustre, |d| d.bg(c.b1).size(e(7.)).rounded(e(2.)))
+                        .when(illustre, |d| d.bg(c.bulle).size(e(7.)).rounded(jetons::RAYON_PETIT))
                         .child(
-                            icone("caret-down", if illustre { c.texte } else { c.discret })
+                            icone("caret-down", if illustre { c.blanc } else { c.discret })
                                 .size(e(4.)),
                         ),
                 )

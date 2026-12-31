@@ -60,7 +60,7 @@ Toute demande porte l'en-tête `OndCord-Protocole`, avec le numéro de `protocol
 - Un bonhomme est une `Recette`, refusée si une valeur est inconnue ou un curseur hors bornes.
 - Au démarrage, `base::convertir_bonshommes` convertit ceux d'avant la V8 et pose la marque `bonhomme_converti`. Enregistrer sa recette l'efface. La migration 0008 vide les événements gardés : chaque application redemande l'état complet, les messages restent dans leur table.
 - Un geste va aux personnes du salon vocal de son auteur, lui compris, un par seconde et par personne. Hors d'un salon vocal, il est refusé.
-- Un son garde sa réaction. Sans choix : danse au-delà de 3 secondes, sursaut sinon.
+- Un son garde sa réaction, ou aucune. Ceux d'avant la V8 reçoivent danse au-delà de 3 secondes, sursaut sinon.
 
 ### Salon privé
 

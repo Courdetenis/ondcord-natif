@@ -1,17 +1,19 @@
 //! En attendant le serveur, et l'application sans rien dedans. Sans maquette.
 
 use client_reseau::Liaison;
-use gpui_kit::{Context, Entity, FocusHandle, Window, div, prelude::*};
-use protocole::Role;
+use gpui_kit::{Context, Entity, FocusHandle, Window, div, prelude::*, size};
+use protocole::{Geste, Role};
+use salon::Portrait;
 
 use super::{
     Scene,
     discussion::{actions, annonce},
 };
 use crate::{
-    composants::Bouton,
+    composants::{Bouton, Typo},
     etat::{Ecran, Etat, Superposition},
     exemple,
+    jetons::{self, e},
     theme::couleurs,
 };
 
@@ -89,10 +91,36 @@ impl Render for Accueil {
             ],
             Some(_) => Vec::new(),
         };
-        div().size_full().track_focus(&self.focus).bg(couleurs(cx).b2).child(
-            annonce(dessin, titre, detail, cx)
-                .when(!boutons.is_empty(), |d| d.child(actions(boutons))),
-        )
+        // Un bonhomme pour le vide, l'attente et la panne (`docs/09-animation.md`) : le mien, dès
+        // que le serveur me l'a rendu ; l'icône avant.
+        let annonce = match etat.utilisateur(etat.moi).map(|u| u.bonhomme) {
+            Some(recette) => {
+                let geste = match dessin {
+                    "wifi-slash" => Geste::Facepalm,
+                    "plugs" => Geste::Etirement,
+                    _ => Geste::Salut,
+                };
+                let c = couleurs(cx);
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(e(2.))
+                    .size_full()
+                    .px(e(6.))
+                    .text_center()
+                    .child(salon::perso(Portrait::geste(recette, geste), size(e(40.), e(40.))))
+                    .child(div().titre(jetons::TITRE_20).child(titre))
+                    .child(div().text_color(c.secondaire).child(detail))
+            }
+            None => annonce(dessin, titre, detail, cx),
+        };
+        div()
+            .size_full()
+            .track_focus(&self.focus)
+            .bg(couleurs(cx).b2)
+            .child(annonce.when(!boutons.is_empty(), |d| d.child(actions(boutons))))
     }
 }
 

@@ -46,15 +46,7 @@ Les comptes, serveurs, messages et sons restent. Chaque ancien bonhomme est conv
 sudo grep ONDCORD_IMAGE /opt/ondcord/.env
 ```
 
-**2. Sauvegarde. NAS :**
-
-```bash
-cd /opt/ondcord && sudo docker compose exec ondcord /ondcord-serveur sauvegarder
-```
-
-**Vérification :** « Sauvegarde 2026-12-31-101500 prête. » Note ce nom. Pour une copie hors du NAS, suis « Sauvegardes » plus bas.
-
-**3. Prépare et copie le paquet. PC**, dans Git Bash sous Windows, avec Docker Desktop ouvert :
+**2. Prépare et copie le paquet. PC**, dans Git Bash sous Windows, avec Docker Desktop ouvert :
 
 ```bash
 ./outils/paquet-nas.sh
@@ -65,6 +57,26 @@ scp essais/ondcord-nas.tar.gz utilisateur@nas:
 ```
 
 **Vérification :** la première commande finit par « Prêt ».
+
+**3. Sauvegarde, juste avant d'installer.** Ce qui est écrit après elle serait perdu en cas de retour en arrière. **NAS :**
+
+```bash
+cd /opt/ondcord && sudo docker compose exec ondcord /ondcord-serveur sauvegarder
+```
+
+**Vérification :** « Sauvegarde 2026-12-31-101500 prête. » Note ce nom.
+
+Le NAS efface ses sauvegardes après 14 jours : passé ce délai, le retour en arrière n'est possible qu'avec une copie ailleurs. Fais-la maintenant, avec le nom noté. **PC :**
+
+```bash
+ssh -t utilisateur@nas 'sudo tar czf ondcord-avant-v8.tar.gz -C /opt/ondcord/donnees sauvegardes/2026-12-31-101500 && sudo chown $USER ondcord-avant-v8.tar.gz'
+```
+
+```bash
+scp utilisateur@nas:ondcord-avant-v8.tar.gz .
+```
+
+**Vérification :** `ondcord-avant-v8.tar.gz` est sur ton PC. Il contient les messages : garde-le pour toi.
 
 **4. Installe. NAS :**
 
@@ -84,7 +96,17 @@ Ouvre l'Alpha 0.6 : tes serveurs, tes messages et tes sons sont là.
 
 L'ancien serveur ne sait pas lire la base V8 : il faut remettre l'ancienne image **et** la sauvegarde. Ce qui a été écrit depuis la mise à jour disparaît, chacun se reconnecte, et l'application doit revenir à l'Alpha 0.5.
 
-**NAS**, avec l'image notée à l'étape 1 et la sauvegarde de l'étape 2 :
+Plus de 14 jours après, remets d'abord la copie gardée sur ton PC, et enchaîne sans attendre la nuit : la sauvegarde de 4 h 15 l'effacerait de nouveau. **PC**, puis **NAS** :
+
+```bash
+scp ondcord-avant-v8.tar.gz utilisateur@nas:
+```
+
+```bash
+sudo tar xzf ~/ondcord-avant-v8.tar.gz -C /opt/ondcord/donnees && sudo chown -R 10001:10001 /opt/ondcord/donnees/sauvegardes
+```
+
+**NAS**, avec l'image notée à l'étape 1 et la sauvegarde de l'étape 3 :
 
 ```bash
 cd /opt/ondcord && sudo docker compose stop ondcord
@@ -102,7 +124,7 @@ sudo docker compose run --rm --no-deps ondcord restaurer 2026-12-31-101500
 sudo docker compose up -d
 ```
 
-**Vérification :** la troisième commande dit « Sauvegarde … restaurée », et `sudo docker compose ps` montre `ondcord` en `healthy` après une minute. La base V8 reste dans `donnees/avant-restauration-…`.
+**Vérification :** la commande `restaurer` dit « Sauvegarde … restaurée », et `sudo docker compose ps` montre `ondcord` en `healthy` après une minute. La base V8 reste dans `donnees/avant-restauration-…`.
 
 # Première installation
 
