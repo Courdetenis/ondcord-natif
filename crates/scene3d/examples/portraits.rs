@@ -5,10 +5,10 @@
 //! maquettes, les nôtres au-dessus des leurs. `gestes.png` : les dix gestes, pareil.
 use std::{path::Path, time::Instant};
 
-use protocole::{Famille, Geste, Recette};
+use protocole::{Effet, Famille, Geste, Recette};
 use scene3d::{
     gpu::Rendu,
-    portrait::{Cadrage, Dessin, Solo, amis},
+    portrait::{Cadrage, Dessin, SOBRE, Solo, VITRINE, amis},
     vie,
 };
 
@@ -77,7 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (x, famille) in Famille::TOUS.iter().enumerate() {
         let mut d = Dessin::new(Recette::de(*famille));
         familles.pose(x, 0, &d.image(&mut rendu, pose, Cadrage::Tete, taille, true)?, true);
-        d.entoure();
+        d.entoure(SOBRE);
         familles.pose(x, 1, &d.image(&mut rendu, pose, Cadrage::Entier, taille, true)?, true);
     }
     familles.ecrit(&sortie.join("familles.png"))?;
@@ -121,5 +121,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         gestes.pose(x, 1, &lit(&r.join(nom), cote)?, false);
     }
     gestes.ecrit(&sortie.join("gestes.png"))?;
+
+    // Les cartes d'effet de la maquette 54.
+    let mut effets = Planche::new(Effet::TOUS.len(), 1, cote);
+    for (x, effet) in Effet::TOUS.iter().enumerate() {
+        let mut d = Dessin::new(Recette { effet: *effet, ..Recette::de(Famille::Farceur) });
+        d.entoure(VITRINE);
+        effets.pose(x, 0, &d.image(&mut rendu, pose, Cadrage::Entier, taille, true)?, true);
+    }
+    effets.ecrit(&sortie.join("effets.png"))?;
     Ok(())
 }

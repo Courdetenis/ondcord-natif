@@ -208,8 +208,11 @@ impl Choix {
             .map(|&(v, nom)| {
                 let mut variante = r;
                 appliquer(&mut variante, v);
-                let p =
-                    Portrait { cadrage, fond: Fond::Famille, ..Portrait::tete(variante.corrige()) };
+                let p = Portrait {
+                    cadrage,
+                    effets: id == "effet",
+                    ..Portrait::tete(variante.corrige())
+                };
                 (SharedString::from(nom), Visuel::Portrait(p))
             })
             .collect();

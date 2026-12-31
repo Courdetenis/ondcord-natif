@@ -52,6 +52,9 @@ impl Bienvenue {
                     micro_coupe: p.micro_coupe,
                     sourdine: p.sourdine,
                     enceinte: p.enceintes,
+                    absent: false,
+                    ecrit: false,
+                    partage: p.partage,
                 })
             })
             .collect();

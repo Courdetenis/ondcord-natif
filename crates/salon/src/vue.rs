@@ -22,6 +22,11 @@ pub struct Personne {
     pub sourdine: bool,
     /// Sur enceintes plutôt qu'au casque.
     pub enceinte: bool,
+    /// Elle s'endort.
+    pub absent: bool,
+    /// Elle tape un message.
+    pub ecrit: bool,
+    pub partage: bool,
 }
 
 struct Present {
@@ -39,6 +44,7 @@ pub struct VueSalon {
     nuit: bool,
     anime: bool,
     reglages: Reglages,
+    allegee: bool,
     presents: Vec<Present>,
     rendus: u64,
 }
@@ -52,6 +58,7 @@ impl VueSalon {
             nuit,
             anime: false,
             reglages: Reglages::default(),
+            allegee: false,
             presents: Vec::new(),
             rendus: 0,
         }
@@ -86,6 +93,14 @@ impl VueSalon {
         if self.reglages != reglages {
             self.reglages = reglages;
             self.scene.actualiser();
+            cx.notify();
+        }
+    }
+    /// Mon écran part chez les autres : 30 images par seconde et moins de points, pour laisser la
+    /// carte graphique à l'encodage.
+    pub fn alleger(&mut self, allegee: bool, cx: &mut Context<Self>) {
+        if self.allegee != allegee {
+            self.allegee = allegee;
             cx.notify();
         }
     }
@@ -294,6 +309,9 @@ mod tests {
             micro_coupe: false,
             sourdine: false,
             enceinte: false,
+            absent: false,
+            ecrit: false,
+            partage: false,
         };
         vue.update(&mut cx, |v, cx| v.set_personnes(vec![personne.clone()], cx));
         cx.run_until_parked();
@@ -326,6 +344,9 @@ mod tests {
             micro_coupe: id == 2,
             sourdine: false,
             enceinte: false,
+            absent: false,
+            ecrit: false,
+            partage: false,
         };
         vue.update(&mut cx, |v, cx| {
             v.set_personnes((1..=5).map(personne).collect(), cx);

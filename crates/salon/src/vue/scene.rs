@@ -139,7 +139,9 @@ impl VueSalon {
                     parle: p.niveau.into(),
                     muet: p.personne.micro_coupe,
                     sourd: p.personne.sourdine,
-                    ..Etat::default()
+                    absent: p.personne.absent,
+                    ecrit: p.personne.ecrit,
+                    partage: p.personne.partage,
                 };
                 (p.personne.id.0, p.personne.recette, etat)
             })
@@ -185,13 +187,14 @@ impl VueSalon {
         let maintenant = cx.background_executor().now();
         let pas = match (reduites, window.is_window_active()) {
             (true, _) => REDUITE,
-            (_, true) => ACTIVE,
+            (_, true) if !self.allegee => ACTIVE,
             _ => VISIBLE,
         };
         if !self.scene.cadence.tour(maintenant, pas) {
             return self.attendre(window, cx);
         }
         let voulu = self.voulu();
+        let allegee = self.allegee;
         let anime = self.anime && !refusee;
         let vivante = self.scene.vivante.take();
         let travail = cx.background_executor().spawn(async move {
@@ -220,7 +223,11 @@ impl VueSalon {
                 return Ok((v, None, noms));
             }
             let vie = maintenant.elapsed();
-            let (bgra, dessin) = moteur::scene(&v.scene.vue(), taille, v.regulateur.qualite())?;
+            let mut qualite = v.regulateur.qualite();
+            if allegee {
+                qualite.echelle = qualite.echelle.min(0.75);
+            }
+            let (bgra, dessin) = moteur::scene(&v.scene.vue(), taille, qualite)?;
             v.scene.allege();
             if anime {
                 v.regulateur.note(Instant::now(), vie + dessin, pas);

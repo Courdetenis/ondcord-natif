@@ -165,7 +165,12 @@ pub(crate) fn appliquer(etat: &Entity<Etat>, contenu: ContenuEvenement, cx: &mut
         }
         ContenuEvenement::MessageModifie { message } => {
             let moi = etat.read(cx).moi;
+            let auteur = message.auteur;
+            let ajoutee = depot.read(cx).reaction_ajoutee(&message);
             depot.update(cx, |d, cx| d.modifier(message, moi, cx));
+            if let Some(symbole) = ajoutee {
+                etat.update(cx, |etat, cx| etat.auteur_reagit(auteur, &symbole, cx));
+            }
         }
         ContenuEvenement::MessageSupprime { salon, message } => {
             depot.update(cx, |d, cx| d.retirer(salon, message.0, cx));
@@ -889,7 +894,45 @@ mod tests {
         });
         let mut change = message(2, GENERAL, ZOE, "DEUX");
         change.reactions = vec![Reaction { symbole: "fire".into(), par: vec![MOI, ZOE] }];
-        suivre(&etat, ContenuEvenement::MessageModifie { message: change }, cx);
+        let gestes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let recus = gestes.clone();
+        let _suivi = cx.update(|cx| {
+            cx.subscribe(&etat, move |_, ev: &crate::appel::GesteRecu, _| {
+                recus.borrow_mut().push((ev.par, ev.geste));
+            })
+        });
+        let modifie = ContenuEvenement::MessageModifie { message: change };
+        // Hors vocal, rien ; dans mon salon, l'auteur réagit une fois, et pas à l'écho.
+        suivre(&etat, modifie.clone(), cx);
+        assert!(gestes.borrow().is_empty());
+        let mut plus = message(2, GENERAL, ZOE, "DEUX");
+        plus.reactions = vec![
+            Reaction { symbole: "fire".into(), par: vec![MOI, ZOE] },
+            Reaction { symbole: "heart".into(), par: vec![MOI] },
+        ];
+        etat.update(cx, |e, _| {
+            e.vocal = Some(CLIPS);
+            e.presents = vec![crate::etat::Present {
+                id: ZOE,
+                salon: CLIPS,
+                niveau: 0.,
+                micro_coupe: false,
+                sourdine: false,
+                enceintes: false,
+                partage: false,
+                camera: false,
+                depuis: 0,
+            }];
+        });
+        for _ in 0..2 {
+            suivre(&etat, ContenuEvenement::MessageModifie { message: plus.clone() }, cx);
+        }
+        assert_eq!(*gestes.borrow(), [(ZOE, protocole::Geste::Coeur)]);
+        suivre(&etat, modifie, cx);
+        etat.update(cx, |e, _| {
+            e.vocal = None;
+            e.presents.clear();
+        });
         depot.read_with(cx, |d, _| {
             assert_eq!(d.fils[&GENERAL].messages[1].reactions, [("fire".into(), 2, true)]);
         });

@@ -490,6 +490,22 @@ impl Depot {
         fil.messages.iter().rev().find(|m| m.id > 0).map(|m| IdMessage(m.id))
     }
 
+    /// Le symbole qui vient de gagner une personne, si le message était déjà chargé.
+    pub(crate) fn reaction_ajoutee(&self, message: &protocole::Message) -> Option<String> {
+        let avant =
+            self.fils.get(&message.salon)?.messages.iter().find(|m| m.id == message.id.0)?;
+        let nombre = |s: &str| avant.reactions.iter().find(|r| r.0 == s).map_or(0, |r| r.1);
+        message
+            .reactions
+            .iter()
+            .find(|r| r.par.len() as u32 > nombre(&r.symbole))
+            .map(|r| r.symbole.clone())
+    }
+
+    pub fn ecrit_quelque_part(&self, qui: IdUtilisateur) -> bool {
+        self.fils.values().any(|f| f.ecrivent.iter().any(|(q, _)| *q == qui))
+    }
+
     pub fn ecrivent(&self, salon: IdSalon) -> impl Iterator<Item = IdUtilisateur> {
         self.fils.get(&salon).into_iter().flat_map(|f| &f.ecrivent).map(|(qui, _)| *qui)
     }

@@ -10,7 +10,7 @@ use protocole::{Decor, Famille, Geste, Recette};
 pub use scene3d::portrait::Cadrage;
 use scene3d::{
     pieces::Piece,
-    portrait::{Dessin, Solo, amis, fonds},
+    portrait::{Dessin, SOBRE, Solo, VITRINE, amis, fonds},
     vie::{self, Etat},
     vivante::Scene,
 };
@@ -43,11 +43,20 @@ pub struct Portrait {
     pub geste: Option<Geste>,
     /// Bouche ouverte, image fixe. Pour une bouche qui bouge : [`avatar`].
     pub parle: bool,
+    /// La carte sert à choisir l'effet : il se montre plus.
+    pub effets: bool,
 }
 impl Portrait {
     /// L'avatar : la tête sur le fond de sa famille.
     pub fn tete(recette: Recette) -> Self {
-        Self { recette, cadrage: Cadrage::Tete, fond: Fond::Famille, geste: None, parle: false }
+        Self {
+            recette,
+            cadrage: Cadrage::Tete,
+            fond: Fond::Famille,
+            geste: None,
+            parle: false,
+            effets: false,
+        }
     }
     /// Une carte de choix du créateur : en pied, sur le fond de sa famille.
     pub fn entier(recette: Recette) -> Self {
@@ -105,7 +114,7 @@ fn portrait(p: &Portrait, taille: [u32; 2]) -> Result<Vec<Frame>, String> {
     let pixels = if p.geste.is_none() && p.cadrage != Cadrage::Geste {
         let mut d = Jetable(Dessin::new(p.recette));
         if p.cadrage == Cadrage::Entier && fond {
-            d.0.entoure();
+            d.0.entoure(if p.effets { VITRINE } else { SOBRE });
         }
         let [t, rot] = POSE;
         moteur::avec(|r| d.0.image(r, [t, talk, rot], p.cadrage, taille, fond))?

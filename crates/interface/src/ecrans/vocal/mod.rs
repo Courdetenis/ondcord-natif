@@ -22,7 +22,7 @@ use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, SharedString, Window, base::slider::SliderState,
     div, prelude::*, px, relative,
 };
-use protocole::{Decor, GenreSalon, IdSalon, IdUtilisateur};
+use protocole::{Decor, GenreSalon, IdSalon, IdUtilisateur, Presence};
 use salon::{Personne, Reglages, VueSalon};
 
 use crate::{
@@ -31,7 +31,7 @@ use crate::{
     dates,
     ecrans::{
         Scene,
-        discussion::{Discussion, LARGEUR_PANNEAU, panneau_de_salon},
+        discussion::{Depot, Discussion, LARGEUR_PANNEAU, panneau_de_salon},
         soundboard::{Lance, Soundboard},
     },
     etat::{Etat, Superposition, icone_salon},
@@ -96,6 +96,9 @@ impl Vocal {
             }
         })
         .detach();
+        // Qui se met à écrire, ou s'arrête.
+        let depot = Depot::de(&etat, cx);
+        cx.observe(&depot, |vocal, _, cx| vocal.asseoir(cx)).detach();
         cx.subscribe(&etat, |vocal, _, ev: &GesteRecu, cx| {
             vocal.vue.update(cx, |vue, cx| vue.geste(Some(ev.par), ev.geste, cx));
         })
@@ -148,7 +151,8 @@ impl Vocal {
 
     /// Recopie les présents dans la vue Salon, qui ne redessine que ce qui change.
     fn asseoir(&mut self, cx: &mut Context<Self>) {
-        let etat = self.etat.read(cx);
+        let depot = Depot::de(&self.etat, cx);
+        let (etat, depot) = (self.etat.read(cx), depot.read(cx));
         let decor = decor(etat, self.salon);
         let mut presents: Vec<_> = etat.presents_dans(self.salon).copied().collect();
         // Moi au milieu, sur la première place ; les autres dans l'ordre d'arrivée.
@@ -156,13 +160,17 @@ impl Vocal {
         let personnes: Vec<_> = presents
             .iter()
             .filter_map(|p| {
+                let qui = etat.utilisateur(p.id)?;
                 Some(Personne {
                     id: p.id,
                     nom: etat.nom(p.id),
-                    recette: etat.utilisateur(p.id)?.bonhomme,
+                    recette: qui.bonhomme,
                     micro_coupe: p.micro_coupe,
                     sourdine: p.sourdine,
                     enceinte: p.enceintes,
+                    absent: qui.presence == Presence::Absent,
+                    ecrit: depot.ecrit_quelque_part(p.id),
+                    partage: p.partage,
                 })
             })
             .collect();
@@ -482,9 +490,11 @@ impl Render for Vocal {
                 && etat.fenetre_visible
                 && (etat.fenetre_active || !choix.decors_en_pause)
         };
+        let emet = self.etat.read(cx).appel.partage;
         self.vue.update(cx, |vue, cx| {
             vue.set_decor(decor, nuit, cx);
             vue.regler(reglages, cx);
+            vue.alleger(emet, cx);
             vue.animer(anime, cx);
         });
         let etat = self.etat.read(cx);

@@ -78,7 +78,17 @@ pub(crate) struct SonJoue {
 
 impl EventEmitter<SonJoue> for Etat {}
 
-/// Quelqu'un d'autre fait un geste dans mon salon.
+/// Rire, cœur ou GG, selon l'émoji (nom de fichier ou caractère).
+fn geste_de_reaction(symbole: &str) -> Geste {
+    match symbole.trim_end_matches('\u{fe0f}') {
+        "joy" | "rofl" | "grin" | "clown" | "zany" | "skull" | "😂" | "🤣" | "😁" | "😄" | "😆"
+        | "🤡" | "🤪" | "💀" => Geste::Rire,
+        "heart" | "hearteyes" | "❤" | "😍" | "🥰" | "💖" | "💕" | "🩷" => Geste::Coeur,
+        _ => Geste::Gg,
+    }
+}
+
+/// Un geste à jouer dans mon salon : celui de quelqu'un d'autre, ou la joie d'un auteur.
 pub(crate) struct GesteRecu {
     pub par: IdUtilisateur,
     pub geste: Geste,
@@ -459,6 +469,19 @@ impl Etat {
     ) {
         if self.vocal == Some(salon) && par != self.moi {
             cx.emit(GesteRecu { par, geste });
+        }
+    }
+
+    /// On vient de réagir à un message : son auteur le vit, s'il est dans mon salon vocal.
+    pub(crate) fn auteur_reagit(
+        &mut self,
+        auteur: IdUtilisateur,
+        symbole: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let ici = |s| self.presents_dans(s).any(|p| p.id == auteur);
+        if self.vocal.is_some_and(ici) {
+            cx.emit(GesteRecu { par: auteur, geste: geste_de_reaction(symbole) });
         }
     }
 

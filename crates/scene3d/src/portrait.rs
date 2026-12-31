@@ -100,6 +100,11 @@ pub struct Dessin {
     atlas: Texture,
 }
 
+/// Les effets d'une carte ordinaire.
+pub const SOBRE: [f64; 2] = [1.6, 1.2];
+/// Ceux d'une carte qui sert à choisir l'effet, réglés sur `reference/images/ef/`.
+pub const VITRINE: [f64; 2] = [5., 1.8];
+
 impl Dessin {
     pub fn new(recette: Recette) -> Self {
         let b = familles::batit(R::new(recette));
@@ -130,8 +135,8 @@ impl Dessin {
         }
     }
 
-    /// Entoure le perso de ses effets, comme `portrait()` de `reference/images.js`.
-    pub fn entoure(&mut self) {
+    /// Entoure le perso de ses effets, à la densité et à la taille de [`SOBRE`] ou [`VITRINE`], comme `portrait()` de `reference/images.js`.
+    pub fn entoure(&mut self, [dense, gros]: [f64; 2]) {
         // La figurine plate n'a que ceux qu'on lui a choisis.
         if self.recette.style == Famille::Pixel {
             return;
@@ -140,7 +145,7 @@ impl Dessin {
         for i in 0..90 {
             let p = Some(&mut self.particules);
             let (t, dt) = (3. + f64::from(i) / 30., 1. / 30.);
-            v.avance(Instant { t, dt, regarde: None, p, aura: true, dense: 1.6, gros: 1.2 });
+            v.avance(Instant { t, dt, regarde: None, p, aura: true, dense, gros });
             self.particules.avance(dt);
         }
     }

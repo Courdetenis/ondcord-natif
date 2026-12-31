@@ -32,6 +32,9 @@ fn personnes(n: usize) -> Vec<Personne> {
             micro_coupe: nom == "Kiwi",
             sourdine: false,
             enceinte: nom == "Baptou",
+            absent: false,
+            ecrit: false,
+            partage: false,
         })
         .collect()
 }
