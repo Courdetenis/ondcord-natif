@@ -697,12 +697,13 @@ impl Interieur {
                 MessageServeur::Bienvenue => {
                     accueilli = true;
                     suivi.essais = 0;
-                    if suivi.liaison.replace(Liaison::EnLigne) != Some(Liaison::EnLigne) {
-                        self.annoncer(Nouvelle::Liaison(Liaison::EnLigne));
-                    }
-                    // Le reste, écrit pendant la coupure, est périmé.
+                    // Le reste, écrit pendant la coupure, est périmé. À vider avant l'annonce : un signal
+                    // qui répond à « en ligne » doit partir.
                     while let Ok(signal) = suivi.signaux.try_recv() {
                         retenir(signal, &mut suivi.vocal, &mut suivi.activite);
+                    }
+                    if suivi.liaison.replace(Liaison::EnLigne) != Some(Liaison::EnLigne) {
+                        self.annoncer(Nouvelle::Liaison(Liaison::EnLigne));
                     }
                     for signal in [&suivi.vocal, &suivi.activite].into_iter().flatten() {
                         envoyer(&mut ws, trame(signal), silence).await?;
