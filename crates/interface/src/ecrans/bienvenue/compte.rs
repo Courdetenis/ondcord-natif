@@ -15,7 +15,7 @@ use protocole::{
     limites::{MOT_DE_PASSE_MIN, cle_pseudo, mot_de_passe_valide, pseudo_valide},
 };
 
-use super::{Bienvenue, InscriptionEnCours, Situation, choix, commun::*, exemple};
+use super::{Bienvenue, InscriptionEnCours, Situation, choix, commun::*, exemple, version};
 use crate::{
     composants::{Avatar, BoutonIcone, Typo, icone_pleine},
     etat::{Ecran, Etape, Etat, image_serveur},
@@ -378,6 +378,7 @@ impl Bienvenue {
                     }
                     Err(echec) => {
                         vue.compte.envoi = false;
+                        version::noter(&vue.etat, echec.code, cx);
                         match echec.code {
                             Some(CodeErreur::PseudoPris) => vue.compte.etat_pseudo = Pseudo::Pris,
                             Some(CodeErreur::InvitationInvalide) => {

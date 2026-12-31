@@ -28,7 +28,9 @@ mod exemple;
 mod pret;
 mod refaire;
 mod reprise;
+mod version;
 
+use client_reseau::Liaison;
 use gpui_kit::{
     App, Context, Entity, FocusHandle, Global, KeyDownEvent, Window, div, prelude::*, px,
 };
@@ -40,6 +42,7 @@ pub(crate) use reprise::{
     InscriptionEnCours, brancher as brancher_inscription, ranger_dans as ranger_inscription,
     suite as suite_inscription,
 };
+pub(crate) use version::ecran_version;
 
 use crate::{
     composants::Etapes,
@@ -195,15 +198,21 @@ macro_rules! scene {
     };
 }
 
-/// Proposé après la mise à jour : sans maquette.
-fn scenes_mise_a_jour() -> [Scene; 2] {
+/// Les deux écrans qui n'ont pas de maquette : après la mise à jour, et version refusée.
+fn scenes_mise_a_jour() -> [Scene; 4] {
     let converti: fn(&mut Etat, &mut Context<Etat>) = |etat, cx| {
         etat.aller(Ecran::Amis, cx);
         etat.ouvrir(Superposition::RefaireBonhomme, cx);
     };
+    let refuse: fn(&mut Etat, &mut Context<Etat>) = |etat, cx| {
+        etat.liaison = Some(Liaison::VersionIncompatible);
+        cx.notify();
+    };
     [
         ("bonhomme-converti", false, converti),
         ("bonhomme-converti-clair", true, converti),
+        ("nouvelle-version", false, refuse),
+        ("nouvelle-version-clair", true, refuse),
     ]
     .map(|(nom, clair, preparer)| Scene { nom, clair, preparer, clics: &[] })
 }

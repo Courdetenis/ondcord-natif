@@ -469,10 +469,6 @@ fn bandeau(etat: &Entity<Etat>, cx: &App) -> Option<Div> {
     let lu = etat.read(cx);
     let dehors = matches!(lu.ecran, Ecran::Connexion | Ecran::Ouverture | Ecran::Bienvenue(_));
     let (dessin, texte): (_, SharedString) = match (lu.liaison, &lu.avis) {
-        (Some(Liaison::VersionIncompatible), _) => (
-            "warning-circle",
-            "OndCord et ton serveur n'ont pas la même version. Installe la dernière.".into(),
-        ),
         (Some(Liaison::Reconnexion), _) if !dehors => {
             ("wifi-slash", "Connexion perdue. Nouvel essai en cours…".into())
         }
@@ -590,6 +586,18 @@ impl Render for Application {
             let pied = self.pied(window, cx).into_any_element();
             ecrans::serveurs::colonne(&self.etat, pied, window, cx).into_any_element()
         });
+        // Le serveur refuse cette version : rien d'autre n'a de sens tant qu'elle reste.
+        if self.etat.read(cx).liaison == Some(Liaison::VersionIncompatible) {
+            return racine(cx)
+                .relative()
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(c.b0)
+                .child(BarreTitre)
+                .child(ecrans::ecran_version(&self.etat, cx))
+                .children(bords(window));
+        }
         racine(cx)
             .relative()
             .size_full()

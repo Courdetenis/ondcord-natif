@@ -21,7 +21,7 @@ pub mod soundboard;
 pub mod vocal;
 
 pub(crate) use bienvenue::{
-    InscriptionEnCours, brancher_inscription, ranger_inscription, suite_inscription,
+    InscriptionEnCours, brancher_inscription, ecran_version, ranger_inscription, suite_inscription,
 };
 
 /// Un état à photographier. Les données d'exemple sont remises à neuf avant chacun.
