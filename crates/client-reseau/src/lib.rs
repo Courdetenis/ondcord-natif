@@ -52,8 +52,14 @@ pub enum Nouvelle {
 pub enum Liaison {
     EnLigne,
     Reconnexion,
+    /// L'application et le serveur n'ont pas la même version : proposer [`PAGE_TELECHARGEMENT`]. La
+    /// session et le cache restent, et la liaison se retente seule de temps en temps.
     VersionIncompatible,
 }
+
+/// À ouvrir dans le navigateur devant [`Liaison::VersionIncompatible`], ou devant un [`Echec`] dont le
+/// code est [`CodeErreur::VersionIncompatible`]. Pas `releases/latest` : une Alpha n'y figure pas.
+pub const PAGE_TELECHARGEMENT: &str = "https://github.com/Courdetenis/ondcord-natif/releases";
 
 /// `code` vient du serveur ; absent, le serveur n'a pas pu répondre. `message` est en français,
 /// prêt à afficher.
