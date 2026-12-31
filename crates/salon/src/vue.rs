@@ -6,6 +6,7 @@ use std::{f32::consts::TAU, time::Duration};
 
 use gpui_kit::{prelude::FluentBuilder, *};
 use protocole::{Decor, IdUtilisateur, Recette};
+use scene3d::vivante::Reglages;
 
 use crate::bouche::Voix;
 
@@ -35,6 +36,7 @@ pub struct VueSalon {
     decor: Decor,
     nuit: bool,
     anime: bool,
+    reglages: Reglages,
     presents: Vec<Present>,
     rendus: u64,
 }
@@ -47,6 +49,7 @@ impl VueSalon {
             decor,
             nuit,
             anime: false,
+            reglages: Reglages::default(),
             presents: Vec::new(),
             rendus: 0,
         }
@@ -76,7 +79,19 @@ impl VueSalon {
         cx.notify();
     }
 
-    /// Le feu, la guirlande et les étoiles bougent. À couper quand la fenêtre ne se voit pas.
+    /// Particules, objets animés et animations réduites, appliqués en direct.
+    pub fn regler(&mut self, reglages: Reglages, cx: &mut Context<Self>) {
+        if self.reglages != reglages {
+            self.reglages = reglages;
+            self.scene.actualiser();
+            cx.notify();
+        }
+    }
+    pub fn reglages(&self) -> Reglages {
+        self.reglages
+    }
+
+    /// La scène vit. À couper quand la vue ne se voit pas ; pour calmer les mouvements, `regler`.
     pub fn animer(&mut self, anime: bool, cx: &mut Context<Self>) {
         if self.anime != anime {
             self.anime = anime;
@@ -128,6 +143,9 @@ impl VueSalon {
             && !p.personne.micro_coupe
         {
             p.niveau = if niveau.is_finite() { niveau.clamp(0., 1.) } else { 0. };
+            if p.voix.parle {
+                self.scene.remue();
+            }
             if p.voix.niveau(p.niveau, maintenant) {
                 self.scene.actualiser();
                 cx.notify();

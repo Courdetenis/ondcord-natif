@@ -12,7 +12,7 @@ use protocole::{IdUtilisateur, Recette};
 use scene3d::{
     pieces::Piece,
     vie::{Etat, Geste},
-    vivante::{Nom, Scene},
+    vivante::{Nom, Reglages, Scene},
 };
 
 use super::{Etiquette, VueSalon, ZONE, dessiner_etiquette};
@@ -21,6 +21,10 @@ use crate::moteur;
 /// Fenêtre active, puis visible sans le focus.
 const ACTIVE: Duration = Duration::from_micros(16_667);
 const VISIBLE: Duration = Duration::from_micros(33_333);
+/// Animations réduites : la bouche suit la voix, comme la démo.
+const REDUITE: Duration = Duration::from_millis(110);
+/// Temps pour qu'une bouche ou une pose se referme.
+const REPOS: Duration = Duration::from_millis(1500);
 /// Un écran à 60 images par seconde ne tombe jamais pile : on accepte un peu d'avance.
 const AVANCE: Duration = Duration::from_millis(3);
 /// Au-delà, l'écran agrandit : la copie vers l'affichage coûterait plus que le rendu.
@@ -39,12 +43,14 @@ impl Drop for Vivante {
 struct Voulu {
     piece: Piece,
     nuit: bool,
+    reglages: Reglages,
     gens: Vec<(i64, Recette, Etat)>,
     gestes: Vec<(Option<i64>, Geste)>,
 }
 impl Vivante {
     fn accorde(&mut self, v: &Voulu) {
         let s = &mut self.scene;
+        s.regle(v.reglages);
         s.change_piece(v.piece, v.nuit);
         for id in s.presents() {
             if !v.gens.iter().any(|(i, ..)| *i == id) {
@@ -77,6 +83,8 @@ pub(super) struct Etat3d {
     /// Attente avant l'image suivante, fenêtre sans le focus.
     reveil: Option<Task<()>>,
     debut: Option<Instant>,
+    /// Dernier changement visible, pour s'arrêter au calme en animations réduites.
+    change: Option<Instant>,
     revision: u64,
     /// Gestes à jouer à la prochaine image ; sans personne : tout le monde.
     gestes: Vec<(Option<i64>, Geste)>,
@@ -90,6 +98,10 @@ pub(super) struct Etat3d {
 impl Etat3d {
     pub(super) fn actualiser(&mut self) {
         self.revision = self.revision.wrapping_add(1);
+        self.remue();
+    }
+    pub(super) fn remue(&mut self) {
+        self.change = Some(Instant::now());
     }
     pub(super) fn en_cours(&self) -> bool {
         self.travail.is_some()
@@ -129,8 +141,8 @@ impl VueSalon {
             })
             .collect();
         let gestes = std::mem::take(&mut self.scene.gestes);
-        // Les quatre autres pièces arrivent avec l'étape 2.
-        Voulu { piece: Piece::Salon, nuit: self.nuit, gens, gestes }
+        let (piece, reglages) = (Piece::from(self.decor), self.reglages);
+        Voulu { piece, nuit: self.nuit, reglages, gens, gestes }
     }
 
     fn preparer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -142,13 +154,19 @@ impl VueSalon {
         let echelle = window.scale_factor().min(LARGEUR_MAX / l);
         let taille = [l, h].map(|v| ((v * echelle).round() as u32).max(1));
         let revision = self.scene.revision;
-        if !self.anime && self.scene.affichee == Some((revision, taille)) {
+        let reduites = self.reglages.reduites;
+        let calme = reduites && self.scene.change.is_none_or(|c| c.elapsed() > REPOS);
+        if (calme || !self.anime) && self.scene.affichee == Some((revision, taille)) {
             return;
         }
         let maintenant = Instant::now();
         if let Some(debut) = self.scene.debut {
-            let active = window.is_window_active();
-            let pas = if active { ACTIVE } else { VISIBLE };
+            let active = window.is_window_active() && !reduites;
+            let pas = match (reduites, active) {
+                (true, _) => REDUITE,
+                (_, true) => ACTIVE,
+                _ => VISIBLE,
+            };
             let reste = pas.saturating_sub(maintenant.duration_since(debut));
             if reste > AVANCE {
                 if active {
@@ -179,7 +197,7 @@ impl VueSalon {
             // Après une pause, la scène reprend où elle en était. Animations coupées : elle est
             // juste posée, chacun à sa place.
             let dt = match v.dernier {
-                Some(d) if anime => maintenant.duration_since(d).as_secs_f64().min(0.1),
+                Some(d) if anime => maintenant.duration_since(d).as_secs_f64().min(0.15),
                 _ => 1.,
             };
             v.dernier = Some(maintenant);
@@ -226,7 +244,7 @@ impl VueSalon {
             self.presents.iter().map(|p| (p.personne.clone(), p.voix.parle)).collect();
         let zone = self.scene.zone.clone();
         let vue = cx.entity().downgrade();
-        let fond = if self.nuit { 0x4a2456 } else { 0xffb7d2 };
+        let fond = Piece::from(self.decor).fond(self.nuit).0;
         div()
             .size_full()
             .overflow_hidden()

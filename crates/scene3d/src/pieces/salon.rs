@@ -391,7 +391,6 @@ pub fn batit(u: &mut Outils, n: bool) -> Ambiance {
         }
     });
     Ambiance {
-        fond: C(mur),
         brume: None,
         cle: if n { (C(0xffe0c8), 1.75) } else { (C(0xfff3e2), 2.3) },
         ciel: if n { (C(0xcfa8ff), C(0x7a3f6a), 1.0) } else { (C(0xfff4ff), C(0xd99a8a), 1.5) },
