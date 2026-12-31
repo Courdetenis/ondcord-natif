@@ -6,7 +6,7 @@ use audio::{Appel, Signal};
 use futures::StreamExt as _;
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
 use media_api::{Canal, NiveauxMicro, Peripherique, Peripheriques};
-use protocole::{EtatVocal, IdSalon, IdSon, IdUtilisateur, MessageClient};
+use protocole::{EtatVocal, Geste, IdSalon, IdSon, IdUtilisateur, MessageClient};
 
 use crate::{
     dates,
@@ -77,6 +77,14 @@ pub(crate) struct SonJoue {
 }
 
 impl EventEmitter<SonJoue> for Etat {}
+
+/// Quelqu'un d'autre fait un geste dans mon salon.
+pub(crate) struct GesteRecu {
+    pub par: IdUtilisateur,
+    pub geste: Geste,
+}
+
+impl EventEmitter<GesteRecu> for Etat {}
 
 /// Cherche les micros et les sorties hors du fil d'affichage.
 pub(crate) fn lister<V: 'static>(
@@ -438,6 +446,19 @@ impl Etat {
         for son in self.sons_de(salon.serveur) {
             // Un échec se verra en le jouant.
             drop(client.fichier(&son.fichier));
+        }
+    }
+
+    /// Le mien est déjà joué : le serveur le renvoie aussi à son auteur.
+    pub(crate) fn geste_recu(
+        &mut self,
+        salon: IdSalon,
+        par: IdUtilisateur,
+        geste: Geste,
+        cx: &mut Context<Self>,
+    ) {
+        if self.vocal == Some(salon) && par != self.moi {
+            cx.emit(GesteRecu { par, geste });
         }
     }
 

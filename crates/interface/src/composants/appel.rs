@@ -255,6 +255,7 @@ pub enum ActionAppel {
     Partage,
     Soundboard,
     Raccrocher,
+    Gestes,
 }
 
 /// Barre d'appel flottante.
@@ -400,6 +401,7 @@ impl RenderOnce for BarreAppel {
                 false,
             ))
             .child(bouton(ActionAppel::Partage, "Partager l'écran", "screencast", s.partage, false))
+            .child(bouton(ActionAppel::Gestes, "Gestes", "hand-waving", false, false))
             .child(bouton(
                 ActionAppel::Soundboard,
                 "Soundboard",

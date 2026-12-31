@@ -25,7 +25,7 @@ pub(crate) const LE_CAMP: IdSalon = IdSalon(9);
 
 /// La recette d'une personne. Les amis des maquettes ont la leur, en attendant que le protocole
 /// transporte les recettes.
-fn ami(id: IdUtilisateur) -> Option<Recette> {
+pub(crate) fn ami(id: IdUtilisateur) -> Option<Recette> {
     Some(match id {
         ALEXIS => Recette {
             c1: Couleur::Orange,

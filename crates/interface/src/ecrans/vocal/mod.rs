@@ -1,6 +1,7 @@
 //! Salon vocal, vues Salon et Grille (maquettes 02, 09, 18, 19).
 
 mod exemple;
+mod gestes;
 mod grille;
 mod menu;
 mod partages;
@@ -9,7 +10,7 @@ pub(crate) use menu::{avec_menu, menu_personne, menu_son};
 
 use std::{
     collections::{HashMap, HashSet},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::{
@@ -20,7 +21,7 @@ use protocole::{Decor, GenreSalon, IdSalon, IdUtilisateur};
 use salon::{Personne, VueSalon};
 
 use crate::{
-    appel::{Mesure, Phase},
+    appel::{GesteRecu, Mesure, Phase},
     composants::*,
     dates,
     ecrans::{
@@ -50,6 +51,9 @@ pub struct Vocal {
     volumes: HashMap<IdUtilisateur, Entity<SliderState>>,
     /// Les webcams de la vue Grille, abonnées tant qu'elles sont là.
     webcams: HashMap<IdUtilisateur, Entity<VueVideo>>,
+    /// Le menu des gestes est ouvert.
+    gestes: bool,
+    dernier_geste: Option<Instant>,
 }
 
 impl Vocal {
@@ -80,6 +84,14 @@ impl Vocal {
             });
         })
         .detach();
+        cx.subscribe(&etat, |vocal, _, ev: &GesteRecu, cx| {
+            vocal.vue.update(cx, |vue, cx| vue.geste(Some(ev.par), ev.geste, cx));
+        })
+        .detach();
+        cx.observe_keystrokes(|vocal, ev, _, cx| {
+            vocal.clavier(&ev.keystroke, &ev.context_stack, cx);
+        })
+        .detach();
         let reel = etat.read(cx).client.is_some();
         if reel {
             // La durée de l'appel, à la minute.
@@ -106,6 +118,8 @@ impl Vocal {
             partages: HashMap::new(),
             volumes: HashMap::new(),
             webcams: HashMap::new(),
+            gestes: false,
+            dernier_geste: None,
         };
         vocal.asseoir(cx);
         vocal
@@ -151,6 +165,11 @@ impl Vocal {
     }
 
     fn appel(&mut self, action: ActionAppel, cx: &mut Context<Self>) {
+        if action == ActionAppel::Gestes {
+            self.gestes = !self.gestes;
+            cx.notify();
+            return;
+        }
         self.etat.update(cx, |etat, cx| match action {
             ActionAppel::Micro => etat.couper_micro(cx),
             ActionAppel::Casque => etat.couper_casque(cx),
@@ -162,6 +181,7 @@ impl Vocal {
                 cx.notify();
             }
             ActionAppel::Raccrocher => etat.raccrocher(cx),
+            ActionAppel::Gestes => {}
         });
     }
 
@@ -351,6 +371,24 @@ impl Vocal {
         // La grille a ses propres boutons ; la vue Salon montre le partage d'ici.
         let direct = (!grille && carte.is_none()).then(|| self.carte_partages(cx)).flatten();
 
+        let gestes = (self.gestes && barre.is_some()).then(|| self.menu_gestes(cx));
+        // Le menu et la barre ensemble : un clic ailleurs ferme le menu.
+        let barre = barre.map(|barre| {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(e(3.))
+                .when(gestes.is_some(), |d| {
+                    d.on_mouse_down_out(cx.listener(|v, _, _, cx| {
+                        v.gestes = false;
+                        cx.notify();
+                    }))
+                })
+                .children(gestes)
+                .child(barre)
+        });
+
         div()
             .relative()
             .flex_1()
@@ -480,10 +518,14 @@ pub fn scenes() -> Vec<Scene> {
     const TOUS: &[(f32, f32)] = &[(1035., 798.)];
     const GRILLE: &[(f32, f32)] = &[(1285., 62.)];
     const MENU: &[(f32, f32)] = &[(1285., 62.), (880., 200.)];
+    // Bouton main de la barre d'appel.
+    const MAIN: &[(f32, f32)] = &[(922., 562.)];
     const DISCUSSION: &[(f32, f32)] = &[(1361., 62.)];
     vec![
         scene("02-vocal", false, exemple::canape, &[]),
         scene("19-salon-clair", true, exemple::canape, &[]),
+        scene("55-gestes", false, exemple::canape, MAIN),
+        scene("55-gestes-clair", true, exemple::canape, MAIN),
         scene("18-feu-nuit", false, exemple::campement, &[]),
         scene("09-feu-clair", true, exemple::campement, &[]),
         scene("vocal-grille", false, exemple::canape, GRILLE),
@@ -498,8 +540,8 @@ pub fn scenes() -> Vec<Scene> {
         scene("vocal-sourd", false, exemple::sourd, &[]),
         scene("31-partages", false, exemple::partages, TOUS),
         scene("31-partages-clair", true, exemple::partages, TOUS),
-        scene("29-menu-micro", false, exemple::canape, &[(-753., 562.)]),
-        scene("29-menu-casque", false, exemple::canape, &[(-801., 562.)]),
+        scene("29-menu-micro", false, exemple::canape, &[(-729., 562.)]),
+        scene("29-menu-casque", false, exemple::canape, &[(-777., 562.)]),
         scene("30-menu-personne-clair", true, exemple::canape, CLAIR),
         scene("appel-entrant", false, exemple::appel_entrant, &[]),
         scene("appel-sonne", false, exemple::appel_sonne, &[]),
