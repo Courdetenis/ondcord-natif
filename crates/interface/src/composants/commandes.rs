@@ -6,7 +6,7 @@ use super::Changement;
 use crate::composants::mouvement;
 
 use gpui_kit::{
-    AnyElement, App, Axis, Div, ElementId, Entity, FontWeight, SharedString, Window,
+    AnyElement, App, Axis, Div, ElementId, Entity, FontWeight, Hsla, SharedString, Window,
     base::{
         Checkbox, Radio, RadioGroup, Slider, SliderIndicator, SliderThumb, SliderTrack, Switch,
         slider::SliderState,
@@ -277,11 +277,18 @@ impl RenderOnce for Segmente {
 pub struct Curseur {
     etat: Entity<SliderState>,
     nom: SharedString,
+    piste: Option<Hsla>,
 }
 
 impl Curseur {
     pub fn new(etat: &Entity<SliderState>, nom: impl Into<SharedString>) -> Self {
-        Self { etat: etat.clone(), nom: nom.into() }
+        Self { etat: etat.clone(), nom: nom.into(), piste: None }
+    }
+
+    /// Sur un fond de même teinte que la piste (le rose du mode clair).
+    pub fn piste(mut self, couleur: Hsla) -> Self {
+        self.piste = Some(couleur);
+        self
     }
 }
 
@@ -309,7 +316,7 @@ impl RenderOnce for Curseur {
                         .w_full()
                         .h(e(1.))
                         .rounded(e(0.5))
-                        .bg(c.b4)
+                        .bg(self.piste.unwrap_or(c.b4))
                         .child(div().h_full().w(relative(part)).rounded(e(0.5)).bg(c.accent))
                         .child(
                             SliderThumb::new(&self.etat)

@@ -247,7 +247,11 @@ impl Reglages {
                         if cfg!(target_os = "macos") {
                             "Suit macOS"
                         } else {
-                            "Suit Windows ou Linux"
+                            if cfg!(target_os = "macos") {
+                                "Suit macOS"
+                            } else {
+                                "Suit Windows ou Linux"
+                            }
                         },
                         jour_et_nuit(),
                         cx,

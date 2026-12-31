@@ -447,13 +447,13 @@ impl Spectateur {
                     })
                     .on_click(cx.listener(|vue, _, _, cx| vue.rendre_muet(!vue.muet, cx))),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .w(e(30.))
-                    .child(Curseur::new(&self.volume, "Volume du son du jeu")),
-            )
+            .child(div().flex().flex_none().w(e(30.)).child(
+                Curseur::new(&self.volume, "Volume du son du jeu").piste(if c.clair {
+                    c.filet
+                } else {
+                    c.b4
+                }),
+            ))
             .child(
                 div()
                     .flex()
