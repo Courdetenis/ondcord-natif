@@ -1,5 +1,6 @@
 //! Salon vocal, vues Salon et Grille (maquettes 02, 09, 18, 19).
 
+mod connexion;
 mod exemple;
 mod gestes;
 mod grille;
@@ -7,6 +8,7 @@ mod menu;
 mod partages;
 mod piece;
 
+pub use connexion::Connexion;
 pub(crate) use menu::{avec_menu, menu_personne, menu_son};
 pub use piece::ChoixPiece;
 pub(crate) use piece::decrire;
@@ -566,6 +568,8 @@ pub fn scenes() -> Vec<Scene> {
         scene("31-vue-grille-clair", true, exemple::un_partage, REGARDER),
         scene("31-partages", false, exemple::partages, TOUS),
         scene("31-partages-clair", true, exemple::partages, TOUS),
+        scene("32-qualite-connexion", false, exemple::connexion, &[]),
+        scene("32-qualite-connexion-clair", true, exemple::connexion, &[]),
         scene("29-menu-micro", false, exemple::canape, &[(-729., 562.)]),
         scene("29-menu-casque", false, exemple::canape, &[(-777., 562.)]),
         scene("30-menu-personne-clair", true, exemple::canape, CLAIR),

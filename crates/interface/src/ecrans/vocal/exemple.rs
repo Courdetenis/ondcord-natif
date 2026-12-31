@@ -8,8 +8,8 @@ use protocole::{Decor, GenreSalon, IdSalon, IdUtilisateur};
 use crate::{
     etat::{Ecran, Etat, Present, Superposition},
     exemple::{
-        ALEXIS, BAPTOU, CANAPES, FEU, KIWI, LA_STATION, LE_CANAPE, LE_LAGON, LE_TOIT, MARLO, NONO,
-        TIM, ZELIE,
+        ALEXIS, BAPTOU, CANAPES, FEU, GENERAL, KIWI, LA_STATION, LE_CANAPE, LE_LAGON, LE_TOIT,
+        MARLO, NONO, TIM, ZELIE,
     },
 };
 
@@ -20,6 +20,33 @@ pub(super) fn image_du_jeu() -> ImageSource {
         Arc::new(Image::from_bytes(ImageFormat::Png, octets.to_vec()))
     });
     ImageSource::Image(IMAGE.clone())
+}
+
+/// La courbe et les chiffres de la maquette 32.
+pub(super) fn latences() -> Vec<f32> {
+    (0..60).map(|i| 16. + 5. * ((i as f32) * 0.9).sin() + if i == 38 { 22. } else { 0. }).collect()
+}
+
+pub(super) fn releve() -> super::connexion::Releve {
+    let lignes = [
+        ("Paquets perdus", "0,0 %"),
+        ("Voix", "Opus, 96 kb/s"),
+        ("Partage de Nono", "1080p à 60, 8 Mb/s"),
+        ("Trajet", "Direct vers le NAS"),
+    ];
+    super::connexion::Releve {
+        latence: Some(18.),
+        pertes: Some(0.),
+        lignes: lignes.map(|(a, b)| (a.into(), b.into())).into(),
+    }
+}
+
+/// La maquette 32 : dans « général », en appel, le panneau ouvert.
+pub(super) fn connexion(etat: &mut Etat, cx: &mut Context<Etat>) {
+    canape(etat, cx);
+    etat.appel.soundboard = false;
+    etat.aller(Ecran::Texte(GENERAL), cx);
+    etat.ouvrir(Superposition::Connexion, cx);
 }
 
 /// Depuis quand l'appel dure. Viendra du serveur.

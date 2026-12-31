@@ -101,6 +101,8 @@ pub enum Superposition {
     MonStatut,
     /// La pièce d'un salon vocal (maquette 53).
     ChoisirPiece(IdSalon),
+    /// La qualité de la connexion au vocal (maquette 32).
+    Connexion,
 }
 
 /// Ce qui ne se fait qu'après un second clic.

@@ -143,6 +143,7 @@ pub(crate) fn superposition(
             cx.new(|cx| amis::CarteProfil::new(etat, qui, window, cx)).into()
         }
         Superposition::MonStatut => cx.new(|cx| amis::MonStatut::new(etat, window, cx)).into(),
+        Superposition::Connexion => cx.new(|cx| vocal::Connexion::new(etat, window, cx)).into(),
         Superposition::ChoisirPiece(salon) => {
             cx.new(|cx| vocal::ChoixPiece::new(etat, salon, window, cx)).into()
         }
