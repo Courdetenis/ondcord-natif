@@ -183,11 +183,25 @@ impl Couleurs {
     }
 
     /// Couleur du pseudo, celle du bonhomme. En clair : 40 % de la couleur, le reste en texte.
+    /// Contraste de 4,5 sur tous les fonds : en sombre la couleur s'éclaircit, en clair le jaune
+    /// et la crème en gardent moins de 40 %.
     pub fn pseudo(&self, corps: Couleur) -> Hsla {
         let couleur = Hsla::from(rgb(corps.rvb()));
         // Marron, nuit et bleu disparaîtraient sur un fond sombre.
-        let couleur = Hsla { l: couleur.l.max(0.68), ..couleur };
-        if self.clair { melanger(couleur, self.texte, 0.40) } else { couleur }
+        let mut couleur = Hsla { l: couleur.l.max(0.68), ..couleur };
+        let fonds = [self.b0, self.b1, self.b2, self.b3, self.pop];
+        let lisible = |c: Hsla| fonds.iter().all(|fond| contraste(c, *fond) >= 4.5);
+        if self.clair {
+            let mut part = 0.40;
+            while part > 0. && !lisible(melanger(couleur, self.texte, part)) {
+                part -= 0.05;
+            }
+            return melanger(couleur, self.texte, part.max(0.));
+        }
+        while couleur.l < 1. && !lisible(couleur) {
+            couleur.l += 0.02;
+        }
+        couleur
     }
 
     /// Anneau de 4 px séparé de l'élément par 2 px de fond : focus clavier et sélection.
@@ -279,6 +293,17 @@ pub fn melanger(a: Hsla, b: Hsla, p: f32) -> Hsla {
     let (a, b) = (vers_oklab(a.into()), vers_oklab(b.into()));
     let m: [f32; 3] = std::array::from_fn(|i| a[i] * p + b[i] * (1. - p));
     depuis_oklab(m).into()
+}
+
+/// Rapport de contraste des WCAG.
+fn contraste(a: Hsla, b: Hsla) -> f32 {
+    let luminance = |c: Hsla| {
+        let c = Rgba::from(c);
+        let l = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * l(c.r) + 0.7152 * l(c.g) + 0.0722 * l(c.b)
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 fn vers_oklab(c: Rgba) -> [f32; 3] {
@@ -434,17 +459,6 @@ mod tests {
             assert_ne!(hexa(Couleurs::resoudre(ambiance, false).b0), 0xFFC4DD);
         }
         assert_eq!(hexa(Couleurs::resoudre(Ambiance::LaitFraise, false).b0), 0x140A15);
-    }
-
-    /// Rapport de contraste des WCAG.
-    fn contraste(a: Hsla, b: Hsla) -> f32 {
-        let luminance = |c: Hsla| {
-            let c = Rgba::from(c);
-            let l = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
-            0.2126 * l(c.r) + 0.7152 * l(c.g) + 0.0722 * l(c.b)
-        };
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
     #[test]
