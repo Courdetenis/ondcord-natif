@@ -191,7 +191,7 @@ impl VuePerso {
             // Une autre recette se rebâtit, sans perdre le fil du temps.
             let temps = atelier.as_ref().map_or(0., |a| a.temps);
             let mut a = atelier.filter(|a| a.recette == recette).unwrap_or_else(|| Atelier {
-                solo: Solo::new(recette, 1),
+                solo: Solo::sur_socle(recette, 1),
                 recette,
                 dernier: None,
                 temps,

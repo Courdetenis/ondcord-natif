@@ -1,9 +1,14 @@
 //! Les pièces vocales de `reference/ondpieces.js`, de jour et de nuit.
+mod campement;
+mod lagon;
 mod salon;
+mod station;
+mod toit;
 
 use std::f64::consts::PI;
 
 use glam::DVec3;
+use protocole::Decor;
 
 use crate::{
     atelier::Pose,
@@ -17,13 +22,27 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Piece {
     Salon,
+    Campement,
+    Toit,
+    Station,
+    Lagon,
+}
+impl From<Decor> for Piece {
+    fn from(d: Decor) -> Self {
+        match d {
+            Decor::Salon => Self::Salon,
+            Decor::Campement => Self::Campement,
+            Decor::Toit => Self::Toit,
+            Decor::Station => Self::Station,
+            Decor::Lagon => Self::Lagon,
+        }
+    }
 }
 
 /// Une place : x, y, z, angle.
 pub type Place = [f64; 4];
 /// Ce qu'une pièce demande à la scène.
 pub struct Ambiance {
-    pub fond: C,
     pub brume: Option<Brume>,
     pub cle: (C, f32),
     /// Ciel, sol, force.
@@ -50,18 +69,45 @@ impl Piece {
     pub fn camera(self) -> [f64; 5] {
         match self {
             Self::Salon => [0., 5.6, 17.2, 2.35, 27.],
+            Self::Campement => [0., 5.2, 17.4, 2.5, 27.],
+            Self::Toit => [0., 5.6, 17.4, 2.6, 27.],
+            Self::Station => [0., 5.3, 17.4, 2.75, 27.],
+            Self::Lagon => [0., 5.2, 17.4, 2.7, 27.],
         }
     }
     /// Les premières places se remplissent d'abord.
     pub fn places(self) -> &'static [Place; 10] {
         match self {
             Self::Salon => &salon::PLACES,
+            Self::Campement => &campement::PLACES,
+            Self::Toit => &toit::PLACES,
+            Self::Station => &station::PLACES,
+            Self::Lagon => &lagon::PLACES,
         }
+    }
+    /// Couleur derrière tout le reste.
+    pub fn fond(self, nuit: bool) -> C {
+        let (n, j) = match self {
+            Self::Salon => (0x4a2456, 0xffb7d2),
+            Self::Campement => (0x2a1a6a, 0x9adcff),
+            Self::Toit => (0x2a1a6a, 0xffc0b0),
+            Self::Station => (0x0d0b33, 0x0d0b33),
+            Self::Lagon => (0x1a2a7c, 0x6fdcf5),
+        };
+        C(if nuit { n } else { j })
+    }
+    /// En apesanteur, tout le monde flotte.
+    pub fn flotte(self) -> bool {
+        self == Self::Station
     }
     pub fn batit(self, nuit: bool) -> (Outils, Ambiance) {
         let mut u = Outils::new();
         let a = match self {
             Self::Salon => salon::batit(&mut u, nuit),
+            Self::Campement => campement::batit(&mut u, nuit),
+            Self::Toit => toit::batit(&mut u, nuit),
+            Self::Station => station::batit(&mut u, nuit),
+            Self::Lagon => lagon::batit(&mut u, nuit),
         };
         (u, a)
     }
@@ -85,6 +131,30 @@ pub fn mate(c: impl Into<C>, rugosite: f32) -> Materiau {
 /// `lum(couleur)` : une couleur sans éclairage.
 pub fn lum(c: impl Into<C>) -> Materiau {
     Materiau::basique(c.into())
+}
+/// `emissive` et `emissiveIntensity`.
+pub fn luit(m: Materiau, c: impl Into<C>, force: f32) -> Materiau {
+    Materiau { emission: c.into().lineaire(), force_emission: force, ..m }
+}
+/// Change la force d'une lumière posée par `lueur`.
+pub fn regle_lueur(m: &mut Modele, n: Noeud, k: f32) {
+    if let Objet::Lumiere(Lumiere::Ponctuelle { force, .. }) = &mut m.n(n).objet {
+        *force = k;
+    }
+}
+/// Une maille dont les sommets bougent à partir de leur place de départ.
+pub struct Souple {
+    geo: Geo,
+    depart: Vec<DVec3>,
+}
+impl Souple {
+    pub fn deforme(&self, m: &mut Modele, f: impl Fn(DVec3) -> DVec3) {
+        let g = &mut m.geos[self.geo];
+        for (i, p) in self.depart.iter().enumerate() {
+            g.pose(i, f(*p));
+        }
+        g.version += 1;
+    }
 }
 impl From<u32> for C {
     fn from(c: u32) -> Self {
@@ -165,6 +235,21 @@ impl Outils {
             *mat = neuve;
         }
         neuve
+    }
+    /// Prépare une maille posée par `put` à se déformer.
+    pub fn souple(&self, n: Noeud) -> Souple {
+        let geo = match self.m.noeuds[n].objet {
+            Objet::Maille { geo, .. } => geo,
+            _ => unreachable!("seules les mailles se déforment"),
+        };
+        let g = &self.m.geos[geo];
+        Souple { geo, depart: (0..g.positions.len()).map(|i| g.p(i)).collect() }
+    }
+    /// Le paysage peint, au fond de la pièce.
+    pub fn fond(&mut self, px: [u32; 2], peint: impl FnOnce(&mut Toile), p: P3, taille: [f64; 2]) {
+        let carte = self.toile(px[0], px[1], peint);
+        let m = Materiau { brume: false, ..Self::image(carte) };
+        self.put(RACINE, geo::plan(taille[0], taille[1], 1, 1), m, p);
     }
     /// `toile` : une image dessinée une fois.
     pub fn toile(&mut self, l: u32, h: u32, peint: impl FnOnce(&mut Toile)) -> Carte {
