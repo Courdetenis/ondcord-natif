@@ -14,8 +14,7 @@ struct Salon8 {
 impl Salon8 {
     async fn nouveau() -> Self {
         let e = Essai::nouveau().await;
-        let gens =
-            [e.personne("alice").await, e.personne("bob").await, e.personne("chloe").await];
+        let gens = [e.personne("alice").await, e.personne("bob").await, e.personne("chloe").await];
         let (serveur, _, vocal) = e.serveur(&gens[0]).await;
         for qui in &gens[1..] {
             e.inviter(&gens[0], serveur, qui).await;
@@ -24,12 +23,12 @@ impl Salon8 {
             entrer(&e, qui, vocal, sid).await;
         }
         let adresse = e.adresse().await;
-        let ouvrir = async |i: usize| {
-            let mut direct = Direct::ouvrir(&adresse, &gens[i].jeton, None).await;
-            suite(&mut direct).await;
-            direct
-        };
-        let chez = [ouvrir(0).await, ouvrir(1).await, ouvrir(2).await];
+        let ouvrir = async |i: usize| Direct::ouvrir(&adresse, &gens[i].jeton, None).await;
+        let mut chez = [ouvrir(0).await, ouvrir(1).await, ouvrir(2).await];
+        // Chacun a vu arriver les autres.
+        for direct in &mut chez {
+            suite(direct).await;
+        }
         Self { e, gens, serveur, vocal, chez }
     }
 }
@@ -197,10 +196,7 @@ async fn les_cinq_pieces_changent_en_appel() {
         reussi(e.faire(&alice, "PATCH", &chemin, json!({ "decor": decor })).await);
     }
     // Un simple membre ne change pas la pièce, et une pièce inconnue est refusée.
-    refuse(
-        e.faire(&bob, "PATCH", &chemin, json!({"decor": "lagon"})).await,
-        CodeErreur::Interdit,
-    );
+    refuse(e.faire(&bob, "PATCH", &chemin, json!({"decor": "lagon"})).await, CodeErreur::Interdit);
     refuse(
         e.faire(&alice, "PATCH", &chemin, json!({"decor": "grotte"})).await,
         CodeErreur::Invalide,

@@ -264,8 +264,7 @@ async fn base_de_l_alpha_0_5() {
     reussi(e.faire(&bob, "PATCH", "/moi", json!({"description": "x"})).await);
     assert!(e.etat_de(&bob).await.bonhomme_converti);
     let recette = Recette::de(Famille::Mouton);
-    let moi: Utilisateur =
-        lu(e.faire(&bob, "PATCH", "/moi", json!({"bonhomme": recette})).await);
+    let moi: Utilisateur = lu(e.faire(&bob, "PATCH", "/moi", json!({"bonhomme": recette})).await);
     assert_eq!(moi.bonhomme, recette);
     assert!(!e.etat_de(&bob).await.bonhomme_converti);
     assert!(e.etat_de(&alice).await.bonhomme_converti);
