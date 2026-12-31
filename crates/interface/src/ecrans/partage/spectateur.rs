@@ -210,7 +210,7 @@ impl Spectateur {
             Flux::Direct | Flux::Faible => cadre
                 .child(match &self.video {
                     Some(video) => video.clone().into_any_element(),
-                    None => incrustation(c.ombre).into_any_element(),
+                    None => incrustation(c.ombre, c.sur_pad.opacity(0.85)).into_any_element(),
                 })
                 .child(
                     haut_centre()
@@ -485,7 +485,7 @@ pub(crate) fn qualite(etat: &Etat, qui: IdUtilisateur) -> Option<SharedString> {
 }
 
 /// L'image reçue et ce que le jeu écrit dessus.
-fn incrustation(ombre: Hsla) -> Div {
+fn incrustation(ombre: Hsla, cartouche: Hsla) -> Div {
     div()
         .size_full()
         .relative()
@@ -496,14 +496,23 @@ fn incrustation(ombre: Hsla) -> Div {
                 .object_fit(ObjectFit::Cover),
         )
         .child(
-            ombre_portee(ombre, || {
-                div()
-                    .titre((e(8.), e(9.)))
-                    .child(exemple::RANG)
-                    .child(div().titre((jetons::TITRE_18.0, e(9.))).child(exemple::TOUR))
-            })
-            .top(e(7.))
-            .left(e(8.)),
+            div()
+                .absolute()
+                .top(e(5.))
+                .left(e(6.))
+                .px(e(4.))
+                .py(e(2.))
+                .rounded(jetons::RAYON_CONTROLE)
+                .bg(cartouche)
+                .child(
+                    ombre_portee(ombre, || {
+                        div()
+                            .titre((e(8.), e(9.)))
+                            .child(exemple::RANG)
+                            .child(div().titre((jetons::TITRE_18.0, e(9.))).child(exemple::TOUR))
+                    })
+                    .relative(),
+                ),
         )
         .child(
             ombre_portee(ombre, || div().titre((e(12.), e(12.))).child(exemple::VITESSE))
