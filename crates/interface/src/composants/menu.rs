@@ -511,8 +511,8 @@ impl Menu {
                 Contenu::Filet => div().my(px(6.)).mx(px(4.)).h(px(1.)).bg(c.filet).into_any(),
                 Contenu::Titre => div()
                     .px(px(10.))
-                    .pt(px(6.))
-                    .pb(px(2.))
+                    .pt(px(8.))
+                    .pb(px(4.))
                     .taille(jetons::TEXTE_SECONDAIRE)
                     .text_color(c.discret)
                     .child(entree.texte.clone())

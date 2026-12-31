@@ -94,7 +94,7 @@ impl PastilleServeur {
 impl RenderOnce for PastilleServeur {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
-        let halo = c.halo(c.b0, c.accent);
+        let halo = c.halo(c.b0, c.texte);
         // Survolée, puis montrée après le délai.
         let survol =
             window.use_keyed_state((self.id.clone(), "bulle"), cx, |_, _| (false, false)).clone();
@@ -296,7 +296,7 @@ impl LigneSalon {
 impl RenderOnce for LigneSalon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
-        let halo = c.halo(c.b1, c.accent);
+        let halo = c.halo(c.b1, c.texte);
         let vive = !self.muette && (self.vive || self.non_lus > 0);
         let marquee = self.selectionnee || vive;
         let fond_choisi = melanger(c.accent, c.b1, 0.26);
@@ -409,7 +409,7 @@ impl LigneMembreVocal {
 impl RenderOnce for LigneMembreVocal {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
-        let halo = c.halo(c.b1, c.accent);
+        let halo = c.halo(c.b1, c.texte);
         let parle = self.niveau > 0.;
         let avatar = Avatar::new(e(6.), self.image)
             .when(parle, |a| a.anneau(anneau(e(6.), self.niveau * 7., c.anneau)));
