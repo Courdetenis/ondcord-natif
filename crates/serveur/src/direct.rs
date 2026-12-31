@@ -304,6 +304,7 @@ async fn traiter(etat: &Etat, moi: Moi, message: MessageClient) -> Resultat<()> 
         }
         MessageClient::RefuserAppel { salon } => vocal::refuser_appel(etat, moi, salon).await,
         MessageClient::JouerSon { son } => sons::jouer(etat, moi, son).await,
+        MessageClient::Geste { geste } => vocal::faire_geste(etat, moi, geste).await,
         MessageClient::Activite { activite } => {
             let activite = activite.map(|a| a.trim().to_owned()).filter(|a| !a.is_empty());
             if activite.as_ref().is_some_and(|a| a.chars().count() > ACTIVITE_MAX) {

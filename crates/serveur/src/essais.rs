@@ -36,6 +36,7 @@ mod inscription;
 mod migration;
 mod personnes;
 mod salons;
+mod v8;
 
 const CODE: &str = "code-de-test-0123456789";
 const SECRET: &str = "secret-de-test-0123456789-0123456789";

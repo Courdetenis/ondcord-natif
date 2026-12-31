@@ -151,7 +151,8 @@ FROM reglages;
 CREATE TEMP VIEW sons_json AS
 SELECT id, serveur, position, json_object(
     'id', id, 'serveur', serveur, 'nom', nom, 'icone', icone, 'couleur', couleur,
-    'position', position, 'duree_ms', duree_ms, 'fichier', fichier, 'ajoute_par', ajoute_par
+    'position', position, 'duree_ms', duree_ms, 'fichier', fichier, 'reaction', reaction,
+    'ajoute_par', ajoute_par
 ) AS json
 FROM sons;
 
