@@ -378,8 +378,6 @@ impl Vocal {
                 menu_son(&son, sortie, position, window, cx);
             })
         });
-        // La grille a ses propres boutons ; la vue Salon montre le partage d'ici.
-        let direct = (!grille && carte.is_none()).then(|| self.carte_partages(cx)).flatten();
 
         let gestes = (self.gestes && barre.is_some()).then(|| self.menu_gestes(cx));
         // Le menu et la barre ensemble : un clic ailleurs ferme le menu.
@@ -408,10 +406,6 @@ impl Vocal {
             .children(carte.map(|carte| centre().absolute().top_0().left_0().child(carte)))
             .children(inviter.map(|b| {
                 div().absolute().top(e(4.)).left_0().w_full().flex().justify_center().child(b)
-            }))
-            // Juste au-dessus de la barre d'appel : en haut, elle cacherait les noms.
-            .children(direct.map(|b| {
-                div().absolute().bottom(e(19.)).left_0().w_full().flex().justify_center().child(b)
             }))
             .children(barre.map(|b| {
                 div().absolute().bottom(e(4.)).left_0().w_full().flex().justify_center().child(b)
@@ -543,6 +537,8 @@ pub fn scenes() -> Vec<Scene> {
     const MAIN: &[(f32, f32)] = &[(922., 562.)];
     // La carte de la station dans le choix de la pièce.
     const STATION: &[(f32, f32)] = &[(402., 545.)];
+    // La grille, puis « Regarder » sur la tuile du partage de Nono.
+    const REGARDER: &[(f32, f32)] = &[(1285., 62.), (513., 305.)];
     const DISCUSSION: &[(f32, f32)] = &[(1361., 62.)];
     vec![
         scene("02-vocal", false, exemple::canape, &[]),
@@ -566,6 +562,8 @@ pub fn scenes() -> Vec<Scene> {
         scene("vocal-perdue", false, exemple::perdue, &[]),
         scene("vocal-discussion", false, exemple::canape, DISCUSSION),
         scene("vocal-sourd", false, exemple::sourd, &[]),
+        scene("31-vue-grille", false, exemple::un_partage, REGARDER),
+        scene("31-vue-grille-clair", true, exemple::un_partage, REGARDER),
         scene("31-partages", false, exemple::partages, TOUS),
         scene("31-partages-clair", true, exemple::partages, TOUS),
         scene("29-menu-micro", false, exemple::canape, &[(-729., 562.)]),

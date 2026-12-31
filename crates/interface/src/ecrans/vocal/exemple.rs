@@ -1,6 +1,8 @@
 //! Données d'exemple du salon vocal et préparation des photos.
 
-use gpui_kit::Context;
+use std::sync::{Arc, LazyLock};
+
+use gpui_kit::{Context, Image, ImageFormat, ImageSource};
 use protocole::{Decor, GenreSalon, IdSalon, IdUtilisateur};
 
 use crate::{
@@ -10,6 +12,15 @@ use crate::{
         TIM, ZELIE,
     },
 };
+
+/// Sans serveur, les partages montrent le jeu de la maquette 31.
+pub(super) fn image_du_jeu() -> ImageSource {
+    static IMAGE: LazyLock<Arc<Image>> = LazyLock::new(|| {
+        let octets = include_bytes!("../../../../../assets/exemples/course.png");
+        Arc::new(Image::from_bytes(ImageFormat::Png, octets.to_vec()))
+    });
+    ImageSource::Image(IMAGE.clone())
+}
 
 /// Depuis quand l'appel dure. Viendra du serveur.
 pub(super) const DUREE: &str = "depuis 1 h 12";
@@ -140,6 +151,12 @@ pub(super) fn partages(etat: &mut Etat, cx: &mut Context<Etat>) {
     for p in &mut etat.presents {
         p.partage |= p.id == ZELIE;
     }
+}
+
+/// La maquette 31 : la grille sans la soundboard, avec le seul partage de Nono.
+pub(super) fn un_partage(etat: &mut Etat, cx: &mut Context<Etat>) {
+    canape(etat, cx);
+    etat.appel.soundboard = false;
 }
 
 pub(super) fn appel_entrant(etat: &mut Etat, cx: &mut Context<Etat>) {
