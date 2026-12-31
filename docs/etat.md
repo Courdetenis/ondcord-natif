@@ -71,7 +71,7 @@ Mis à jour le 28 décembre 2026. L'historique des sessions précédentes est da
   - Voix, onde, webcams, partages et GIF continuent quand la fenêtre est visible sans être active, par exemple sur un second écran pendant un jeu. Ils s'arrêtent fenêtre réduite. Windows ne dit pas quand une fenêtre est entièrement recouverte : elle compte alors comme visible.
   - À trancher par Alexis : l'icône de l'application (onde sur fond rose), et F8 au lieu de « Verr. maj » pour la touche pour parler, que Windows ne sait pas réserver.
 - **Premier essai à deux réussi le 27 décembre 2026** : connexion, voix, partage et second écran validés par Alexis. Reste l'ami sur enceintes. Défaut relevé : la voix s'abîme un peu pendant un partage avec le son du système. Ses demandes et les maquettes 21 à 48 sont réparties dans les vagues D et E de [06-plan.md](06-plan.md). **Vague D finie, fusionnée.** Le protocole passe en version 2 : serveur du NAS et applications se mettent à jour ensemble.
-- **Maquettes V6** appliquées : thème Réglisse par défaut, cinq ambiances. Ce qui manque écran par écran : [maquettes-v6.md](maquettes-v6.md).
+- **Maquettes V6** appliquées : thème Réglisse par défaut, cinq ambiances. Ce qui manque écran par écran : [maquettes-v8.md](maquettes-v8.md).
 - **Vague D, à savoir** :
   - Voix hachée pendant un partage : en « Casque », l'anti-écho écoutait tout le son du PC. Il n'écoute plus que ce qu'OndCord joue. Appel local avec musique : 33 % de voix perdue avant, 0 % après.
   - Notifications d'un salon ou d'un serveur sans réglage : les mentions seulement. En silence : ni son ni bulle, la pastille garde les mentions. Une seule règle, `Etat::previent`.

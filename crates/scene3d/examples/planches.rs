@@ -114,7 +114,7 @@ fn main() -> R<()> {
             }
             solo.cadre(Cadrage::Geste, 1.);
             let image = rendu.image(&solo.vue(), [300, 300])?;
-            for (y, ligne) in image.chunks_exact(1200).enumerate() {
+            for (y, ligne) in image.as_chunks::<1200>().0.iter().enumerate() {
                 let o = (y * 1800 + i * 300) * 4;
                 bande[o..o + 1200].copy_from_slice(ligne);
             }

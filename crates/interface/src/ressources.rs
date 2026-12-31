@@ -5,7 +5,10 @@ use std::borrow::Cow;
 use gpui_kit::{App, AssetSource, Global, Result, SharedString};
 
 pub(crate) const TEXTE: &str = "OndCord Figtree";
+/// Bricolage 750, largeur 84 % : titres et pseudos.
 pub(crate) const TITRE: &str = "OndCord Bricolage";
+/// Bricolage 800, largeur 78 % : étiquettes jaunes et grands titres.
+pub(crate) const TITRE_ETROIT: &str = "OndCord Bricolage Etroit";
 
 const ICONES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/icones.rs"));
 
@@ -34,7 +37,7 @@ impl AssetSource for Ressources {
     }
 }
 
-/// Instances statiques tirées de `assets/polices` par `polices/generer.py`.
+/// Instances statiques tirées de `assets/polices` par `polices/generer.py` et `bricolage.py`.
 pub fn charger_polices(cx: &mut App) -> Result<()> {
     cx.text_system().add_fonts(vec![
         Cow::Borrowed(include_bytes!("../polices/figtree-400.ttf").as_slice()),
@@ -42,7 +45,8 @@ pub fn charger_polices(cx: &mut App) -> Result<()> {
         Cow::Borrowed(include_bytes!("../polices/figtree-600.ttf").as_slice()),
         Cow::Borrowed(include_bytes!("../polices/figtree-400-italique.ttf").as_slice()),
         Cow::Borrowed(include_bytes!("../polices/figtree-600-italique.ttf").as_slice()),
-        Cow::Borrowed(include_bytes!("../polices/bricolage-600.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../polices/bricolage-titre.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../polices/bricolage-etroit.ttf").as_slice()),
     ])?;
     // Aucune police à chasse fixe n'est embarquée : celle du système sert pour le code.
     let installees = cx.text_system().all_font_names();
