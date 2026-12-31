@@ -958,7 +958,7 @@ mod tests {
                 return refuser(CodeErreur::TropRapide, "Attends une minute.");
             }
             repondre(&protocole::Son {
-                reaction: protocole::Geste::Sursaut,
+                reaction: Some(protocole::Geste::Sursaut),
                 id: IdSon(7),
                 serveur: IdServeur(1),
                 nom: "Trompette".into(),

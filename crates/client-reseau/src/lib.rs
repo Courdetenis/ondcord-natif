@@ -57,9 +57,7 @@ pub enum Liaison {
     VersionIncompatible,
 }
 
-/// À ouvrir dans le navigateur devant [`Liaison::VersionIncompatible`], ou devant un [`Echec`] dont le
-/// code est [`CodeErreur::VersionIncompatible`]. Pas `releases/latest` : une Alpha n'y figure pas.
-pub const PAGE_TELECHARGEMENT: &str = "https://github.com/Courdetenis/ondcord-natif/releases";
+pub use protocole::PAGE_TELECHARGEMENT;
 
 /// `code` vient du serveur ; absent, le serveur n'a pas pu répondre. `message` est en français,
 /// prêt à afficher.

@@ -91,7 +91,7 @@ fn utilisateur(id: i64) -> Utilisateur {
 
 impl Faux {
     fn qui(&self, entetes: &HeaderMap) -> Result<i64, Response> {
-        assert_eq!(entetes["ondcord-protocole"], VERSION.to_string());
+        assert_eq!(entetes[protocole::ENTETE_VERSION], VERSION.to_string());
         if self.trop_recent.load(Ordering::Relaxed) {
             return Err(refuser(CodeErreur::VersionIncompatible));
         }

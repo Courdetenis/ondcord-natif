@@ -165,13 +165,13 @@ async fn reaction_des_sons() {
     let mut attendus = Vec::new();
     for geste in Geste::TOUS {
         let son: Son = lu(ajouter(Some(json!(geste))).await);
-        assert_eq!(son.reaction, *geste);
+        assert_eq!(son.reaction, Some(*geste));
         attendus.push(son);
     }
-    // Sans choix, selon la durée.
+    // Sans choix, aucune.
     for reaction in [None, Some(Value::Null)] {
         let son: Son = lu(ajouter(reaction).await);
-        assert_eq!(son.reaction, Geste::Sursaut);
+        assert_eq!(son.reaction, None);
         attendus.push(son);
     }
     refuse(ajouter(Some(json!("arrive"))).await, CodeErreur::Invalide);
@@ -230,7 +230,7 @@ async fn ancienne_application_refusee() {
             .header(header::AUTHORIZATION, format!("Bearer {}", alice.jeton))
             .header(header::CONTENT_TYPE, "application/json");
         if let Some(version) = version {
-            requete = requete.header("ondcord-protocole", version);
+            requete = requete.header(protocole::ENTETE_VERSION, version);
         }
         let reponse =
             e.routes.clone().oneshot(requete.body(Body::from("{}")).unwrap()).await.unwrap();
@@ -238,7 +238,7 @@ async fn ancienne_application_refusee() {
         let octets = axum::body::to_bytes(reponse.into_body(), usize::MAX).await.unwrap();
         (statut, serde_json::from_slice(&octets).unwrap_or(Value::Null))
     };
-    let page = client_reseau::PAGE_TELECHARGEMENT;
+    let page = protocole::PAGE_TELECHARGEMENT;
     let vocal = format!("/salons/{vocal}/vocal");
     for (methode, chemin) in [
         ("GET", "/etat"),

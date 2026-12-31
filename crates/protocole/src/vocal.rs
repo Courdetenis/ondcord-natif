@@ -50,8 +50,9 @@ pub struct Son {
     pub duree_ms: u32,
     /// Opus, déjà ramené au volume commun.
     pub fichier: IdFichier,
-    /// Ce que tout le monde fait quand il se joue.
-    pub reaction: Geste,
+    /// Ce que tout le monde fait quand il se joue. `None` : rien.
+    #[serde(default)]
+    pub reaction: Option<Geste>,
     pub ajoute_par: IdUtilisateur,
 }
 
@@ -67,7 +68,7 @@ pub struct AjoutSon {
     /// commun, sous le même plafond. 1 : volume commun.
     #[serde(default = "volume_commun")]
     pub volume: f32,
-    /// `None` : selon la durée, voir [`Geste::d_un_son`].
+    /// `None` : aucune. L'application propose d'abord [`Geste::d_un_son`].
     #[serde(default)]
     pub reaction: Option<Geste>,
 }
