@@ -78,3 +78,4 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 - Le 31 décembre, Alexis demande le plus d'agents possible : huit en parallèle au lieu de quatre. Sonnet pour les écrans et les portraits, Opus pour les pièces, les performances et le serveur.
 - L'étape 3 est répartie avec l'étape 2 : chaque agent d'écrans anime ses propres écrans.
 - La couronne des farceurs dépasse du cadre en avatar : la démo la coupe aussi, on garde son cadrage.
+- Dans une pièce, chacun garde sa place jusqu'à son départ et un nouveau prend la première libre, comme dans l'Alpha 0.5. La démo, elle, resserre tout le monde à chaque départ.

@@ -15,6 +15,8 @@ use crate::{
 pub const PLACES: usize = 10;
 
 struct Assis {
+    /// Gardée tant que la personne reste : un départ ne déplace personne.
+    place: usize,
     id: i64,
     v: Perso,
     base: DVec3,
@@ -173,7 +175,8 @@ impl Scene {
 
     fn pose(&mut self) {
         let places = self.piece.places();
-        for (a, [x, y, z, ry]) in self.gens.iter_mut().zip(places.iter().cycle()) {
+        for a in &mut self.gens {
+            let [x, y, z, ry] = &places[a.place % places.len()];
             let v = &mut a.v;
             let style = v.recette.style;
             let h = match style {
@@ -220,7 +223,9 @@ impl Scene {
                 }
             }
         }
-        self.gens.push(Assis { id, v, base: DVec3::ZERO, attente: None, sortie: None });
+        let prise = |p: &usize| self.gens.iter().any(|a| a.place == *p);
+        let place = (0..).find(|p| !prise(p)).unwrap_or(0);
+        self.gens.push(Assis { place, id, v, base: DVec3::ZERO, attente: None, sortie: None });
         self.pose();
     }
     pub fn sort(&mut self, id: i64) {
@@ -271,7 +276,6 @@ impl Scene {
         }
         let t = self.t;
         // Les départs finis libèrent leur place.
-        let mut parti = false;
         for a in &mut self.gens {
             if let Some(s) = &mut a.sortie {
                 *s -= dt;
@@ -288,13 +292,9 @@ impl Scene {
             let reste = a.sortie.is_none_or(|s| s > 0.);
             if !reste {
                 jetes.push(a.v.m.id);
-                parti = true;
             }
             reste
         });
-        if parti {
-            self.pose();
-        }
         // Qui parle ?
         let mut fort = (0.1, None);
         for a in &self.gens {
@@ -440,7 +440,11 @@ mod tests {
         passe(&mut s, 0.7);
         assert_eq!(s.gens.len(), 3);
         assert_eq!(s.jetes().len(), 1);
-        assert_ne!(s.gens[2].base, place, "les suivants avancent d'une place");
+        assert_eq!(s.gens[2].base, place, "les autres ne bougent pas");
+        s.entre(5, Recette::default(), true);
+        assert_eq!(s.gens[3].place, 0, "le nouveau prend la première place libre");
+        s.sort(5);
+        passe(&mut s, 1.);
         // Le même revient pendant son départ.
         s.sort(2);
         s.entre(2, Recette::default(), true);
