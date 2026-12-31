@@ -4576,8 +4576,10 @@ dependencies = [
  "client-reseau",
  "futures",
  "gpui-kit",
+ "gpui_renderer_wgpu",
  "image",
  "jiff 1.1.1",
+ "livekit",
  "media-api",
  "protocole",
  "rendu-video",
@@ -4585,6 +4587,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sysinfo",
+ "tokio",
  "video",
 ]
 

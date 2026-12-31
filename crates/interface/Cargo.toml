@@ -38,3 +38,10 @@ capture-windows.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+# Deux clients dans un vrai appel, avec une voix fabriquée : `essai_reel/a_deux.rs`.
+livekit.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+
+# GPUI ne sait pas photographier sans fenêtre sous Windows : on lui prête son rendu de Linux.
+[target.'cfg(windows)'.dev-dependencies]
+gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"] }
