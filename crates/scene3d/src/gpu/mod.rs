@@ -115,6 +115,8 @@ struct Trace {
 
 struct Cible {
     taille: [u32; 2],
+    /// Numéro de la dernière image dessinée ici.
+    vue_le: u64,
     lisse: TextureView,
     profondeur: TextureView,
     image: Texture,
@@ -257,11 +259,25 @@ fn image_2d(sample_type: TextureSampleType) -> BindingType {
 impl Rendu {
     /// Ouvre la carte graphique et prépare l'environnement. À faire une seule fois.
     pub fn new() -> Result<Self, String> {
-        let instance = Instance::new(InstanceDescriptor::new_without_display_handle_from_env());
-        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
-            power_preference: PowerPreference::HighPerformance,
-            ..Default::default()
-        }))
+        // Chaque interface graphique ouverte garde son pilote en mémoire, 40 Mo sous Windows pour
+        // DirectX et OpenGL : les autres ne se chargent que si la première ne trouve rien.
+        let cherche = |interfaces| {
+            let mut d = InstanceDescriptor::new_without_display_handle();
+            d.backends = interfaces;
+            let instance = Instance::new(d);
+            pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+                power_preference: PowerPreference::HighPerformance,
+                ..Default::default()
+            }))
+        };
+        // `WGPU_BACKEND` impose une interface, pour les essais.
+        let adapter = match Backends::from_env() {
+            Some(b) => cherche(b),
+            None => match cherche(Backends::VULKAN | Backends::METAL) {
+                Ok(a) if a.get_info().device_type != DeviceType::Cpu => Ok(a),
+                _ => cherche(Backends::all()),
+            },
+        }
         .map_err(|e| e.to_string())?;
         // Les horodatages au milieu d'une passe manquent à certaines cartes : tout ou rien.
         let chrono = Features::TIMESTAMP_QUERY
@@ -271,8 +287,11 @@ impl Rendu {
         let (d, q) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
             label: Some("scene3d"),
             required_features: chrono,
-            // Petits blocs : la réserve par défaut dépasse de loin les besoins de la scène.
-            memory_hints: MemoryHints::MemoryUsage,
+            // Petits blocs : la réserve par défaut double à chaque fois, jusqu'à dépasser de 70 Mo
+            // les besoins de la scène, et ne se rend qu'une fois un bloc entièrement vide.
+            memory_hints: MemoryHints::Manual {
+                suballocated_device_memory_block_size: 4 << 20..8 << 20,
+            },
             ..Default::default()
         }))
         .map_err(|e| e.to_string())?;
@@ -473,7 +492,12 @@ impl Rendu {
     }
 
     fn cible(&mut self, taille: [u32; 2]) -> usize {
+        // Une cible de la taille d'une fenêtre pèse 50 Mo : après un redimensionnement, les
+        // anciennes partent en quelques secondes.
+        let numero = self.numero;
+        self.cibles.retain(|c| c.taille == taille || numero - c.vue_le < 240);
         if let Some(i) = self.cibles.iter().position(|c| c.taille == taille) {
+            self.cibles[i].vue_le = numero;
             // La plus récente reste à la fin.
             self.cibles[i..].rotate_left(1);
             return self.cibles.len() - 1;
@@ -495,6 +519,7 @@ impl Rendu {
         let image = cree(FORMAT, 1, TextureUsages::COPY_SRC | TextureUsages::TEXTURE_BINDING);
         let c = Cible {
             taille,
+            vue_le: numero,
             lisse: vue(cree(FORMAT, LISSAGE, TextureUsages::empty())),
             profondeur: vue(cree(PROFONDEUR, LISSAGE, TextureUsages::empty())),
             vue: image.create_view(&Default::default()),

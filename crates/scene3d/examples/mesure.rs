@@ -105,8 +105,8 @@ fn main() -> R<()> {
         }
         memoire("scène bâtie");
         rendu.image(&s.vue(), taille)?;
+        s.allege();
         memoire("première image");
-        rendu.bilan();
         let (mut passes, mut vie, mut attente) = (Vec::new(), Vec::new(), Vec::new());
         let (mut bloc, mut mhz) = (0, Vec::new());
         let depart = Instant::now();

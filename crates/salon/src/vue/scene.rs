@@ -221,6 +221,7 @@ impl VueSalon {
             }
             let vie = maintenant.elapsed();
             let (bgra, dessin) = moteur::scene(&v.scene.vue(), taille, v.regulateur.qualite())?;
+            v.scene.allege();
             if anime {
                 v.regulateur.note(Instant::now(), vie + dessin, pas);
             }
