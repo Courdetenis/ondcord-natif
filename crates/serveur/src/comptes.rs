@@ -225,7 +225,7 @@ pub async fn creer(
     .bind(mot_de_passe_hache)
     .bind(email)
     .bind(email_cle)
-    .bind(texte(&protocole::Bonhomme::default())?)
+    .bind(texte(&protocole::Recette::default())?)
     .bind(texte(&protocole::EtatVocal::default())?)
     .bind(maintenant())
     .fetch_optional(&mut **a)
@@ -322,6 +322,12 @@ pub async fn modifier_profil(
     if demande.presence == Some(Presence::HorsLigne) {
         return refus(CodeErreur::Invalide, "Choisis « Invisible » pour paraître hors ligne.");
     }
+    if demande.bonhomme.is_some_and(|b| !b.est_valide()) {
+        return refus(
+            CodeErreur::Invalide,
+            "Ce bonhomme a un réglage impossible. Refais-le, puis enregistre.",
+        );
+    }
     let bonhomme = demande.bonhomme.as_ref().map(texte).transpose()?;
     let presence = demande.presence.as_ref().map(texte).transpose()?;
     let mut a = etat.base.ecrire().await?;
@@ -329,6 +335,7 @@ pub async fn modifier_profil(
     let resultat = sqlx::query(
         "UPDATE utilisateurs SET pseudo = coalesce(?1, pseudo), cle = coalesce(?2, cle),
          description = coalesce(?3, description), bonhomme = coalesce(?4, bonhomme),
+         bonhomme_converti = iif(?4 IS NULL, bonhomme_converti, 0),
          vu_le = CASE WHEN ?5 = 'invisible' AND presence <> ?5 THEN ?6 ELSE vu_le END,
          presence = coalesce(?5, presence),
          presence_jusqu_a = iif(?5 IS NULL, presence_jusqu_a, ?8),
@@ -439,6 +446,12 @@ pub async fn etat_complet(State(etat): App, moi: Moi) -> Resultat<Json<EtatCompl
             "SELECT json FROM vocaux_json
              WHERE salon IN (SELECT salon FROM acces WHERE utilisateur = ?)"
         ),
+        bonhomme_converti: existe(
+            &mut cx,
+            "SELECT 1 FROM utilisateurs WHERE id = ? AND bonhomme_converti",
+            &[moi],
+        )
+        .await?,
         dernier_evenement: base::dernier_numero(&mut cx).await?.try_into()?,
     }))
 }

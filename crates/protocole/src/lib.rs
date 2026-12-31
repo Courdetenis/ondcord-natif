@@ -29,6 +29,12 @@ pub use vocal::*;
 /// À augmenter à chaque changement incompatible. Le serveur refuse un client d'une autre version.
 pub const VERSION: u32 = 3;
 
+/// En-tête HTTP qui porte [`VERSION`]. L'Alpha 0.5 ne l'envoie pas : le serveur la refuse.
+pub const ENTETE_VERSION: &str = "ondcord-protocole";
+
+/// Pas `releases/latest` : une Alpha n'y figure pas.
+pub const PAGE_TELECHARGEMENT: &str = "https://github.com/Courdetenis/ondcord-natif/releases";
+
 /// Distingue un champ absent d'un champ `null` : `None` ne change rien, `Some(None)` vide.
 mod double_option {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
