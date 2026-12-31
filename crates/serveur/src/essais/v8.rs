@@ -188,3 +188,37 @@ async fn reaction_des_sons() {
         .collect();
     assert_eq!(annonces, attendus);
 }
+
+#[tokio::test]
+async fn les_cinq_pieces_changent_en_appel() {
+    let Salon8 { e, gens: [alice, bob, _], vocal, mut chez, .. } = Salon8::nouveau().await;
+    let chemin = format!("/salons/{vocal}");
+    for decor in Decor::TOUS {
+        reussi(e.faire(&alice, "PATCH", &chemin, json!({ "decor": decor })).await);
+    }
+    // Un simple membre ne change pas la pièce, et une pièce inconnue est refusée.
+    refuse(
+        e.faire(&bob, "PATCH", &chemin, json!({"decor": "lagon"})).await,
+        CodeErreur::Interdit,
+    );
+    refuse(
+        e.faire(&alice, "PATCH", &chemin, json!({"decor": "grotte"})).await,
+        CodeErreur::Invalide,
+    );
+    for direct in &mut chez {
+        let vus: Vec<_> = direct
+            .evenements()
+            .await
+            .into_iter()
+            .filter_map(|e| match e.contenu {
+                ContenuEvenement::SalonChange { salon } => Some(salon.genre),
+                _ => None,
+            })
+            .collect();
+        let attendus: Vec<_> =
+            Decor::TOUS.iter().map(|decor| GenreSalon::Vocal { decor: *decor }).collect();
+        assert_eq!(vus, attendus);
+    }
+    // Personne n'est sorti de l'appel.
+    assert_eq!(e.etat_de(&alice).await.vocaux.len(), 2);
+}
