@@ -176,9 +176,8 @@ pub fn scenes() -> Vec<Scene> {
             }
         };
     }
-    vec![
+    let mut scenes = vec![
         scene!("12-famille", false, alexis(), &[]),
-        scene!("12-famille-clair", true, alexis(), &[]),
         scene!(
             "13-visage",
             false,
@@ -210,13 +209,26 @@ pub fn scenes() -> Vec<Scene> {
             Recette { tenue: Tenue::Echarpe, c3: Couleur::Rouge, ..Recette::de(Famille::Laine) },
             TENUE
         ),
-        scene!(
-            "57-tenue-clair",
-            true,
-            Recette { tenue: Tenue::Echarpe, c3: Couleur::Rouge, ..Recette::de(Famille::Laine) },
-            TENUE
-        ),
-    ]
+    ];
+    // Les mêmes en clair.
+    let clairs: Vec<_> = scenes
+        .iter()
+        .map(|s| Scene {
+            nom: match s.nom {
+                "12-famille" => "12-famille-clair",
+                "13-visage" => "13-visage-clair",
+                "14-chapeau" => "14-chapeau-clair",
+                "49-couleurs" => "49-couleurs-clair",
+                "54-effets" => "54-effets-clair",
+                _ => "57-tenue-clair",
+            },
+            clair: true,
+            preparer: s.preparer,
+            clics: s.clics,
+        })
+        .collect();
+    scenes.extend(clairs);
+    scenes
 }
 
 #[cfg(test)]
@@ -250,5 +262,17 @@ mod tests {
             assert_eq!(etat.read_with(cx, |e, _| choix::bonhomme(e)), alexis());
         }
         assert_eq!(ouverts.len(), 8, "chaque onglet a été ouvert");
+
+        let apercu = createur.read_with(cx, |c, _| c.apercu.clone());
+        let reagi = |cx: &mut gpui_kit::VisualTestContext| {
+            apercu.read_with(cx, |a, _| a.reaction.is_some())
+        };
+        etat.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(!reagi(cx), "rien n'a été choisi");
+        let choix = createur.read_with(cx, |c, _| c.choix.clone());
+        choix.update(cx, |choix, cx| choix.changer(cx, |r| r.chapeau = protocole::Chapeau::Rien));
+        cx.run_until_parked();
+        assert!(reagi(cx), "le bonhomme réagit au choix");
     }
 }

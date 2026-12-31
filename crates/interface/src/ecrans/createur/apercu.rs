@@ -4,27 +4,38 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FontWeight, Task, Window, base::Button, container_query, div,
-    prelude::*,
+    AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription, Task, Window,
+    base::Button, container_query, div, prelude::*,
 };
+use protocole::Geste;
 use salon::VuePerso;
 
 use super::choix::{Choix, bonhomme};
 use crate::{
     composants::{Typo as _, icone_pleine},
+    essai_micro::{EssaiMicro, SignalEssai},
     etat::Etat,
     jetons::{self, e},
+    preferences::preferences,
     theme::couleurs,
 };
 
-/// Durée de « Faire parler », comme la démo de référence.
+/// Durée de « Faire parler » sans micro, comme la démo de référence.
 const PAROLE: Duration = Duration::from_secs(3);
+/// Durée pendant laquelle le vrai micro reste ouvert.
+const ECOUTE: Duration = Duration::from_secs(5);
+/// Un curseur qu'on fait glisser ne fait pas sauter à chaque cran.
+const ENTRE_REACTIONS: Duration = Duration::from_secs(1);
 
 pub struct Apercu {
     etat: Entity<Etat>,
     choix: Entity<Choix>,
     perso: Entity<VuePerso>,
     parole: Option<Task<()>>,
+    /// Le vrai micro, ouvert le temps de « Faire parler ».
+    micro: Option<(Entity<EssaiMicro>, Subscription)>,
+    refus: Option<SharedString>,
+    pub(super) reaction: Option<Instant>,
     /// Dans les réglages, l'aperçu est une carte : ses quatre coins sont arrondis. Dans le
     /// parcours, il touche la fenêtre et seul le coin haut droit l'est.
     pub(crate) carte: bool,
@@ -42,31 +53,74 @@ impl Apercu {
         let perso = cx.new(|cx| VuePerso::new(recette, cx));
         cx.observe(&etat, |vue: &mut Self, etat, cx| {
             let recette = bonhomme(etat.read(cx));
-            vue.perso.update(cx, |perso, cx| perso.set_recette(recette, cx));
+            if vue.perso.read(cx).recette() != recette {
+                vue.perso.update(cx, |perso, cx| perso.set_recette(recette, cx));
+                vue.reagir(cx);
+            }
             cx.notify();
         })
         .detach();
         // « Annuler » s'allume dès la première modification.
         cx.observe(&choix, |_, _, cx| cx.notify()).detach();
-        Self { etat, choix, perso, parole: None, carte: false }
+        let (parole, micro, refus, reaction) = (None, None, None, None);
+        Self { etat, choix, perso, parole, micro, refus, reaction, carte: false }
     }
 
+    /// Le bonhomme réagit à chaque choix d'un petit saut (docs/09).
+    fn reagir(&mut self, cx: &mut Context<Self>) {
+        let trop_tot = self.reaction.is_some_and(|t| t.elapsed() < ENTRE_REACTIONS);
+        if cx.reduce_motion() || trop_tot {
+            return;
+        }
+        self.reaction = Some(Instant::now());
+        self.perso.update(cx, |perso, cx| perso.joue(Geste::Saut, cx));
+    }
+
+    fn niveau(&mut self, niveau: f32, cx: &mut Context<Self>) {
+        self.perso.update(cx, |perso, cx| perso.niveau(niveau, cx));
+    }
+
+    fn se_taire(&mut self, cx: &mut Context<Self>) {
+        self.micro = None;
+        self.niveau(0., cx);
+    }
+
+    /// Avec un serveur, la bouche suit le vrai micro, jamais rejoué. Sans serveur, des syllabes.
     fn faire_parler(&mut self, cx: &mut Context<Self>) {
+        self.refus = None;
+        if self.etat.read(cx).client.is_some() {
+            return self.ecouter(cx);
+        }
         let debut = Instant::now();
         self.parole = Some(cx.spawn(async move |vue, cx| {
             while debut.elapsed() < PAROLE {
                 let niveau = syllabes(debut.elapsed().as_secs_f64());
-                let dit = vue.update(cx, |vue, cx| {
-                    vue.perso.update(cx, |perso, cx| perso.niveau(niveau, cx));
-                });
+                let dit = vue.update(cx, |vue, cx| vue.niveau(niveau, cx));
                 if dit.is_err() {
                     return;
                 }
                 cx.background_executor().timer(Duration::from_millis(33)).await;
             }
-            let _ = vue.update(cx, |vue, cx| {
-                vue.perso.update(cx, |perso, cx| perso.niveau(0., cx));
-            });
+            let _ = vue.update(cx, |vue, cx| vue.se_taire(cx));
+        }));
+    }
+
+    fn ecouter(&mut self, cx: &mut Context<Self>) {
+        let reglages = preferences(cx).audio();
+        let micro = cx.new(|cx| EssaiMicro::new(reglages, cx));
+        let suivi = cx.subscribe(&micro, |vue, _, signal: &SignalEssai, cx| match signal {
+            SignalEssai::Niveaux(lus) => vue.niveau(lus.capte, cx),
+            SignalEssai::Echec(raison) => {
+                vue.refus = Some(raison.clone());
+                vue.se_taire(cx);
+                cx.notify();
+            }
+        });
+        self.micro = Some((micro, suivi));
+        self.parole = Some(cx.spawn(async move |vue, cx| {
+            cx.background_executor().timer(ECOUTE).await;
+            // La vue peut avoir disparu : le micro s'est alors fermé avec elle.
+            let _ = vue.update(cx, |vue, cx| vue.se_taire(cx));
         }));
     }
 }
@@ -150,6 +204,7 @@ impl Render for Apercu {
                     .right_0()
                     .bottom(e(7.))
                     .flex()
+                    .flex_wrap()
                     .justify_center()
                     .gap(e(2.5))
                     .child(bouton("hasard", "shuffle", "Au hasard", true, cx, move |cx| {
@@ -165,7 +220,18 @@ impl Render for Apercu {
                         annulable,
                         cx,
                         move |cx| annule.update(cx, |choix, cx| choix.annuler(cx)),
-                    )),
+                    ))
+                    .children(self.refus.clone().map(|raison| {
+                        div()
+                            .w_full()
+                            .mx(e(5.))
+                            .p(e(3.))
+                            .rounded(jetons::RAYON_CONTROLE)
+                            .bg(c.bulle)
+                            .text_color(c.sur_bulle)
+                            .text_center()
+                            .child(raison)
+                    })),
             )
     }
 }
