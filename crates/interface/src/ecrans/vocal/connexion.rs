@@ -31,7 +31,11 @@ impl Connexion {
     pub fn new(etat: Entity<Etat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let reel = etat.read(cx).client.is_some();
         let releve = cx.spawn(async move |vue, cx| {
-            while reel {
+            // En exemple, rien ne bouge : aucune minuterie.
+            if !reel {
+                return;
+            }
+            loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 if vue.update(cx, |v: &mut Self, cx| v.relever(cx)).is_err() {
                     return;
