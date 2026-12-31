@@ -1,18 +1,25 @@
 //! Tout ce que les écrans demandent à `salon` hors de la pièce, dans une fenêtre : avatars au repos
 //! et en train de parler, cartes, gestes, vignettes et aperçu du créateur.
 //!
-//! `portraits [--parle]` ; à photographier avec `outils/photo-fenetre.ps1`.
+//! `portraits [--muet] [--fige]` : personne ne parle, aperçu du créateur arrêté (pour mesurer).
+//! À photographier avec `outils/photo-fenetre.ps1`.
 use gpui_kit::*;
 use protocole::{Decor, Famille, Geste, Recette};
 use salon::{Portrait, VuePerso, avatar, fond, geste, perso, vignette_piece};
 use scene3d::portrait::amis;
+
+fn option(nom: &str) -> bool {
+    std::env::args().any(|a| a == nom)
+}
 
 struct Page {
     createur: Entity<VuePerso>,
 }
 impl Page {
     fn new(cx: &mut Context<Self>) -> Self {
-        Self { createur: cx.new(|cx| VuePerso::new(amis()[0], cx)) }
+        let createur = cx.new(|cx| VuePerso::new(amis()[0], cx));
+        createur.update(cx, |c, cx| c.animer(!option("--fige"), cx));
+        Self { createur }
     }
 }
 
@@ -59,7 +66,7 @@ impl Render for Page {
             .flex_col()
             .gap(px(8.))
             .child(ronds(false))
-            .child(ronds(true))
+            .child(ronds(!option("--muet")))
             .child(rang().children(Famille::TOUS.iter().map(carte)))
             .child(rang().child(gauche).child(apercu))
     }
