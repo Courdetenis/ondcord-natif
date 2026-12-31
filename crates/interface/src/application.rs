@@ -239,6 +239,10 @@ impl Application {
             cx.notify();
         })
         .detach();
+        cx.observe_keystrokes(|vue, ev: &KeystrokeEvent, _, cx| {
+            vue.etat.update(cx, |etat, cx| etat.raccourci_global(&ev.keystroke, cx));
+        })
+        .detach();
         Self { etat, courante: None, superposee: None, petit: None }
     }
 

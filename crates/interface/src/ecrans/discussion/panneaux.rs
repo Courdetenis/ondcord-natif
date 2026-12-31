@@ -4,21 +4,22 @@ use std::time::Duration;
 
 use gpui_kit::{
     AnyElement, App, Context, Div, ExternalPaths, Focusable as _, FontWeight, ImageSource,
-    ObjectFit, SharedString, Stateful, Window, base::Button, div, img, prelude::*, px,
+    ObjectFit, SharedString, Stateful, Window, base::Button, div, img, prelude::*, px, size,
 };
 use protocole::{
-    Autocollant, Decor, GenreSalon, Gif,
+    Autocollant, Decor, GenreSalon, Gif, Recette,
     limites::{AUTOCOLLANTS_PAR_SERVEUR, MESSAGE_MAX},
 };
 
 use super::{
-    Discussion, exemple,
+    Discussion,
     fil::{self, GIFS_RECENTS, Genre, Joint, Piece},
     gifs::Refus,
     klipy::Place,
 };
 use crate::{
     composants::*,
+    dates,
     etat::{Superposition, statut},
     jetons::{self, e},
     preferences::preferences,
@@ -761,15 +762,26 @@ impl Discussion {
             let occupe =
                 etat.salons_de(serveur, true).find(|s| etat.presents_dans(s.id).next().is_some());
             occupe.or_else(|| etat.salons_de(serveur, true).next()).map(|s| {
-                let campement = s.genre == GenreSalon::Vocal { decor: Decor::Campement };
-                (s.id, s.nom.clone(), campement, etat.presents_dans(s.id).count())
+                let decor = match s.genre {
+                    GenreSalon::Vocal { decor } => decor,
+                    GenreSalon::Texte => Decor::Salon,
+                };
+                let premier = etat.presents_dans(s.id).map(|p| p.depuis).min();
+                let depuis = premier.map(|depuis| match etat.client {
+                    Some(_) => dates::duree(depuis),
+                    None => "1 h 12".into(),
+                });
+                (s.id, s.nom.clone(), decor, etat.presents_dans(s.id).count(), depuis)
             })
         };
-        let carte = carte.map(|(id, nom, campement, presents)| {
+        let carte = carte.map(|(id, nom, decor, presents, depuis)| {
             let etat = self.etat.clone();
+            let taille = size(jetons::PANNEAU_DROIT - e(8.), e(31.));
+            let piece = salon::vignette_piece(decor, !c.clair, taille);
             div().flex_none().mb(e(5.)).child(
                 CarteSalonVocal::new("salon-vocal", nom, presents)
-                    .visuel(exemple::carte_salon(campement, presents == 0))
+                    .visuel(piece.rounded_t(jetons::RAYON_IMAGE))
+                    .depuis(depuis)
                     .on_ouvrir(move |_, _, cx| etat.update(cx, |e, cx| e.rejoindre(id, cx))),
             )
         });
@@ -780,12 +792,19 @@ impl Discussion {
             etat.utilisateurs
                 .iter()
                 .filter(|u| etat.client.is_none() || etat.role(etat.serveur, u.id).is_some())
-                .map(|u| (u.id, u.pseudo.clone(), u.activite.clone(), statut(u.presence)))
+                .map(|u| {
+                    // La voix ne se montre que sur le bonhomme, pas sur une photo.
+                    let voix = etat.presents.iter().find(|p| p.id == u.id && u.photo.is_none());
+                    let voix = voix.map_or(0., |p| p.niveau);
+                    let parle = (u.bonhomme, voix);
+                    (u.id, u.pseudo.clone(), u.activite.clone(), statut(u.presence), parle)
+                })
                 .collect()
         };
         let (presents, absents): (Vec<_>, Vec<_>) =
             personnes.into_iter().partition(|p| p.3 != Statut::HorsLigne);
-        let mut groupe = |titre: &str, personnes: Vec<(_, String, Option<String>, Statut)>| {
+        let mut groupe = |titre: &str,
+                          personnes: Vec<(_, String, Option<String>, Statut, (Recette, f32))>| {
             let titre = div()
                 .flex_none()
                 .mb(e(1.))
@@ -794,7 +813,7 @@ impl Discussion {
                 .child(format!("{titre}, {}", personnes.len()));
             let lignes: Vec<_> = personnes
                 .into_iter()
-                .map(|(id, nom, activite, statut)| {
+                .map(|(id, nom, activite, statut, (recette, voix))| {
                     let image =
                         self.etat.update(cx, |etat, cx| etat.avatar(id, e(8.), false, window, cx));
                     let etat = self.etat.clone();
@@ -813,7 +832,11 @@ impl Discussion {
                         .hover(|s| s.bg(c.b3))
                         .focus_visible(|s| s.shadow(halo))
                         .when(statut == Statut::HorsLigne, |d| d.opacity(0.72))
-                        .child(Avatar::new(e(8.), image).statut(statut))
+                        .child(
+                            Avatar::new(e(8.), image)
+                                .parle(("voix", id.0 as usize), recette, voix)
+                                .statut(statut),
+                        )
                         .child(
                             div()
                                 .flex_1()

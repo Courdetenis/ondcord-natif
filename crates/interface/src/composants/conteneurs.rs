@@ -335,19 +335,27 @@ impl RenderOnce for EnTete {
 pub struct CarteSalonVocal {
     id: ElementId,
     nom: SharedString,
-    visuel: Option<ImageSource>,
+    visuel: Option<AnyElement>,
     presents: usize,
+    depuis: Option<String>,
     ouvrir: Option<Action>,
 }
 
 impl CarteSalonVocal {
     pub fn new(id: impl Into<ElementId>, nom: impl Into<SharedString>, presents: usize) -> Self {
-        Self { id: id.into(), nom: nom.into(), visuel: None, presents, ouvrir: None }
+        let nom = nom.into();
+        Self { id: id.into(), nom, visuel: None, presents, depuis: None, ouvrir: None }
     }
 
-    /// Image du salon, au format 240 × 132 : GPUI n'arrondit pas une image qu'il recadre.
-    pub fn visuel(mut self, image: impl Into<ImageSource>) -> Self {
-        self.visuel = Some(image.into());
+    /// La pièce, déjà à la taille de la carte et arrondie en haut.
+    pub fn visuel(mut self, image: impl IntoElement) -> Self {
+        self.visuel = Some(image.into_any_element());
+        self
+    }
+
+    /// Depuis quand le salon est occupé : « 1 h 12 ».
+    pub fn depuis(mut self, depuis: Option<String>) -> Self {
+        self.depuis = depuis;
         self
     }
 
@@ -361,24 +369,20 @@ impl RenderOnce for CarteSalonVocal {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = couleurs(cx);
         let visuel = match self.visuel {
-            Some(source) => img(source)
-                .w_full()
-                .h(e(33.))
-                .rounded_t(jetons::RAYON_IMAGE)
-                .object_fit(ObjectFit::Cover)
-                .into_any_element(),
+            Some(visuel) => visuel,
             None => div()
                 .flex()
                 .items_center()
                 .justify_center()
                 .w_full()
-                .h(e(33.))
+                .h(e(31.))
                 .child(icone("couch", c.discret).size(e(8.)))
                 .into_any_element(),
         };
-        let presents = match self.presents {
-            0 => "Personne en vocal".to_string(),
-            n => format!("{n} en vocal"),
+        let presents = match (self.presents, self.depuis) {
+            (0, _) => "Personne en vocal".to_string(),
+            (n, Some(depuis)) => format!("{n} en vocal, {depuis}"),
+            (n, None) => format!("{n} en vocal"),
         };
         div()
             .id(self.id)

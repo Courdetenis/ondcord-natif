@@ -13,7 +13,7 @@ use crate::{
     dates,
     etat::{Ecran, Etat, statut},
     jetons::{self, e},
-    theme::{Couleurs, filet_interieur},
+    theme::{Couleurs, filet_interieur, tranche},
 };
 
 /// Avatar avec son point de statut détouré sur `fond`.
@@ -158,7 +158,7 @@ pub(super) fn bouton(
 ) -> Button {
     let (fond, texte, filet): (Hsla, Hsla, Vec<BoxShadow>) = match ton {
         Ton::Neutre => (c.b3, c.texte, filet_interieur(c.filet, px(1.))),
-        Ton::Accent => (c.accent, c.sur_accent, Vec::new()),
+        Ton::Accent => (c.accent, c.sur_accent, vec![tranche(c.accent, px(-3.))]),
     };
     let halo = c.focus();
     Button::new(id)

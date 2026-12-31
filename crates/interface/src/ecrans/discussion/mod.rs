@@ -854,16 +854,12 @@ impl Discussion {
                 }
                 ClipboardEntry::Image(image) => {
                     let image = std::sync::Arc::new(image);
+                    let vide = gpui_kit::ImageSource::Image(image.clone());
                     let piece = Piece {
                         octets: image.bytes.len() as u64,
                         source: None,
                         image: Some(image),
-                        ..exemple::image(
-                            "image collée.png",
-                            exemple::carte_salon(false, false),
-                            0,
-                            0,
-                        )
+                        ..exemple::image("image collée.png", vide, 0, 0)
                     };
                     let salon = self.salon;
                     self.depot.update(cx, |d, cx| {
@@ -1367,7 +1363,7 @@ mod tests {
             let m = v.depot.read(cx).fils[&GENERAL].messages.last().unwrap();
             (m.texte.clone(), m.envoi, v.ids.len())
         };
-        assert_eq!(vue.read_with(cx, dernier), ("salut".into(), Envoi::EnCours, 5));
+        assert_eq!(vue.read_with(cx, dernier), ("salut".into(), Envoi::EnCours, 6));
         cx.executor().advance_clock(ENVOI);
         cx.run_until_parked();
         assert_eq!(vue.read_with(cx, dernier).1, Envoi::Recu);

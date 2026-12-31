@@ -9,14 +9,14 @@ use gpui_kit::{
         FocusTrapElement as _,
         input::{Input, InputEditorStyle, InputState},
     },
-    deferred, div, img, point,
+    deferred, div, point,
     prelude::*,
-    px,
+    px, size,
 };
+use protocole::Decor;
 
 use crate::{
     composants::*,
-    etat::png,
     jetons::{self, e},
     theme::{contour, couleurs, filet_interieur},
 };
@@ -63,8 +63,8 @@ pub(super) fn flottante(
         .absolute()
         .occlude()
         .overflow_y_scroll()
-        .rounded(jetons::RAYON_CONTROLE)
-        .bg(c.b1)
+        .rounded(jetons::RAYON_IMAGE)
+        .bg(c.pop)
         .shadow(vec![ombre, contour(c.filet, px(1.))])
         .child(contenu);
     let fond = racine(cx)
@@ -90,27 +90,13 @@ pub(super) fn flottante(
     deferred(anchored().position(point(px(0.), px(0.))).child(fond)).with_priority(1).into_any()
 }
 
-/// Le salon en bandeau, en haut de la carte.
-pub(super) fn bandeau(hauteur: Pixels, largeur: Pixels, clair: bool) -> impl IntoElement {
-    let image = if clair { png!("reglages/clair.png") } else { png!("reglages/sombre.png") };
-    div()
-        .flex_none()
-        .h(hauteur)
-        .w_full()
-        .overflow_hidden()
-        .rounded_t(jetons::RAYON_CONTROLE)
-        // Les visages sont vers le milieu de l'image.
-        .child(img(image).w(largeur).h(largeur * (432. / 635.)).mt(-largeur * 0.07))
+/// La pièce en bandeau, en haut de la carte.
+pub(super) fn bandeau(decor: Decor, hauteur: Pixels, largeur: Pixels, clair: bool) -> impl IntoElement {
+    salon::vignette_piece(decor, !clair, size(largeur, hauteur)).rounded_t(jetons::RAYON_CONTROLE)
 }
 
-/// Une ligne à remplir. `avant` et `apres` : un émoji, un bouton.
-pub(super) fn saisie(
-    etat: &Entity<InputState>,
-    avant: Option<AnyElement>,
-    apres: Option<AnyElement>,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl IntoElement + use<> {
+/// Habille le champ aux couleurs de l'ambiance.
+fn habiller(etat: &Entity<InputState>, cx: &mut App) {
     let c = couleurs(cx);
     etat.update(cx, |etat, _| {
         nommer(etat);
@@ -122,6 +108,36 @@ pub(super) fn saisie(
             ..Default::default()
         });
     });
+}
+
+/// La note : du texte nu, avec un contour quand on l'écrit.
+pub(super) fn note_libre(
+    etat: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let c = couleurs(cx);
+    habiller(etat, cx);
+    let focus = etat.focus_handle(cx);
+    let halo = focus.is_focused(window).then(|| contour(c.accent, px(2.)));
+    div()
+        .mx(-e(1.))
+        .px(e(1.))
+        .rounded(jetons::RAYON_PETIT)
+        .shadow(halo.into_iter().collect())
+        .child(Input::new(etat))
+}
+
+/// Une ligne à remplir. `avant` et `apres` : un émoji, un bouton.
+pub(super) fn saisie(
+    etat: &Entity<InputState>,
+    avant: Option<AnyElement>,
+    apres: Option<AnyElement>,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let c = couleurs(cx);
+    habiller(etat, cx);
     let focus = etat.focus_handle(cx);
     let halo = match focus.is_focused(window) {
         true => vec![contour(c.accent, px(2.))],

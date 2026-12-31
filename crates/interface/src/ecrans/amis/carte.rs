@@ -15,8 +15,9 @@ use protocole::{
 
 use super::{
     commun::{Ton, amis_depuis, bouton, description, duree_vocal, ecrire_a, portrait},
-    flottante::{Clavier, bandeau, flottante, saisie},
+    flottante::{Clavier, bandeau, flottante, note_libre, saisie},
     relations::{relations, retirer},
+    statut::grille_emojis,
 };
 use crate::{
     branchement::{agir, attendre},
@@ -45,6 +46,7 @@ pub struct CarteProfil {
     message: Entity<InputState>,
     envoi: bool,
     refus: Option<SharedString>,
+    choix_emoji: bool,
     _abonnements: Vec<Subscription>,
 }
 
@@ -59,8 +61,8 @@ fn placer(
         false => (clic.x + e(4.)).min(droite),
     };
     // La carte entière fait environ 500 px : elle remonte si le clic est trop bas.
-    let y = (clic.y - e(25.)).min(fenetre.height - e(130.));
-    point(x.max(e(3.)), y.max(jetons::BARRE_TITRE + e(3.)))
+    let y = (clic.y - e(52.)).min(fenetre.height - e(130.));
+    point(x.max(e(3.)), y.max(jetons::BARRE_TITRE + jetons::ENTETE + e(2.)))
 }
 
 impl CarteProfil {
@@ -121,6 +123,7 @@ impl CarteProfil {
             message,
             envoi: false,
             refus: None,
+            choix_emoji: false,
             _abonnements,
         }
     }
@@ -257,6 +260,7 @@ impl Render for CarteProfil {
         let image = portrait(&self.etat, qui, e(21.), window, cx);
         let vocal = self.en_vocal(cx);
         let lu = self.etat.read(cx);
+        let decor = lu.decor_de(qui);
         let (nom, moi, ami) = (lu.nom(qui), lu.moi == qui, lu.amis.contains(&qui));
         let personne = lu.utilisateur(qui);
         let presence = personne.map(|u| statut(u.presence));
@@ -312,14 +316,14 @@ impl Render for CarteProfil {
                     .p(px(5.))
                     .ml(px(-5.))
                     .rounded_full()
-                    .bg(c.b1)
+                    .bg(c.pop)
                     .children(image.map(|image| {
                         img(image).size(e(21.)).rounded_full().object_fit(ObjectFit::Cover)
                     }))
                     .children(presence.map(|p| {
                         let fond = match p {
                             Statut::EnLigne => c.succes,
-                            Statut::Absent => gpui_kit::rgb(0xFFC861).into(),
+                            Statut::Absent => c.absent,
                             Statut::Occupe => c.danger,
                             Statut::HorsLigne => c.discret,
                         };
@@ -330,7 +334,7 @@ impl Render for CarteProfil {
                             .size(e(6.))
                             .p(px(4.))
                             .rounded_full()
-                            .bg(c.b1)
+                            .bg(c.pop)
                             .child(div().size_full().rounded_full().bg(fond))
                     })),
             )
@@ -348,7 +352,7 @@ impl Render for CarteProfil {
                         .child("Note, visible par toi seul"),
                 )
                 .child(match self.note_gardee {
-                    Some(_) => saisie(&self.note, None, None, window, cx).into_any_element(),
+                    Some(_) => note_libre(&self.note, window, cx).into_any_element(),
                     None => {
                         div().text_color(c.discret).child("Note indisponible").into_any_element()
                     }
@@ -365,11 +369,30 @@ impl Render for CarteProfil {
                 }))
                 .into_any_element()
         } else {
-            let envoyer = BoutonIcone::new("envoyer", "paper-plane-right", "Envoyer")
-                .on_click(cx.listener(|vue, _, _, cx| vue.envoyer(cx)));
+            // Entrée envoie.
+            let emoji = BoutonIcone::new("emoji", "smiley", "Choisir un émoji")
+                .actif(self.choix_emoji)
+                .on_click(cx.listener(|vue, _, _, cx| {
+                    vue.choix_emoji = !vue.choix_emoji;
+                    cx.notify();
+                }));
+            let vue = cx.entity();
+            let grille = self.choix_emoji.then(|| {
+                grille_emojis(c, move |emoji, window, cx| {
+                    vue.update(cx, |vue, cx| {
+                        vue.choix_emoji = false;
+                        vue.message.update(cx, |champ, cx| {
+                            champ.insert(emoji, window, cx);
+                            champ.focus(window, cx);
+                        });
+                        cx.notify();
+                    });
+                })
+            });
             div()
                 .mt(e(3.5))
-                .child(saisie(&self.message, None, Some(envoyer.into_any_element()), window, cx))
+                .child(saisie(&self.message, None, Some(emoji.into_any_element()), window, cx))
+                .children(grille)
                 .children(self.refus.clone().map(|refus| {
                     div()
                         .mt(e(1.5))
@@ -379,7 +402,7 @@ impl Render for CarteProfil {
                 }))
                 .into_any_element()
         };
-        let contenu = div().flex().flex_col().child(bandeau(e(26.), LARGEUR, c.clair)).child(
+        let contenu = div().flex().flex_col().child(bandeau(decor, e(26.), LARGEUR, c.clair)).child(
             div()
                 .px(e(5.))
                 .pb(e(4.5))

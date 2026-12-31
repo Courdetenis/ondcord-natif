@@ -38,6 +38,8 @@ pub struct Couleurs {
     /// Réservé à la voix et à la mention de soi.
     pub voix: Hsla,
     pub succes: Hsla,
+    /// Absence, avertissement.
+    pub absent: Hsla,
     /// Anneau de voix : le jaune, foncé en clair pour rester visible.
     pub anneau: Hsla,
     /// Fond d'un message qui mentionne la personne.
@@ -133,6 +135,7 @@ impl Couleurs {
             anneau: rgb(if clair { 0xE3A500 } else { 0xF0C83F }).into(),
             fond_mention: melanger(rgb(if clair { 0xE3A500 } else { 0xF0C83F }).into(), c(2), 0.09),
             succes: rgb(if clair { 0x1F8F67 } else { 0x4FE3A5 }).into(),
+            absent: rgb(0xFFB92E).into(),
             danger: rgb(0xE0303F).into(),
             // Assombrir le rouge de trois niveaux pour atteindre 4,5 sur le fond rose b0.
             erreur: rgb(if clair { 0xB1232E } else { 0xFF8F95 }).into(),
