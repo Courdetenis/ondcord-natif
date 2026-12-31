@@ -1,7 +1,7 @@
 //! Tout ce que les écrans demandent à `salon` hors de la pièce, dans une fenêtre : avatars au repos
 //! et en train de parler, cartes, gestes, vignettes et aperçu du créateur.
 //!
-//! `portraits [--muet] [--fige]` : personne ne parle, aperçu du créateur arrêté (pour mesurer).
+//! `fenetre_portraits [--muet] [--fige]` : personne ne parle, aperçu du créateur arrêté (pour mesurer).
 //! À photographier avec `outils/photo-fenetre.ps1`.
 use gpui_kit::*;
 use protocole::{Decor, Famille, Geste, Recette};
