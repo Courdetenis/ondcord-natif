@@ -31,15 +31,17 @@ use capture_windows::{notifications, raccourcis};
 use essais::{notifications, raccourcis};
 
 /// Identifiant et nom, dans l'ordre de la page « Raccourcis » et de [`Preferences::raccourcis`].
-pub(crate) const ACTIONS: [(&str, &str); 5] = [
+pub(crate) const ACTIONS: [(&str, &str); 6] = [
     ("micro", "Couper le micro"),
     ("son", "Couper le son"),
     ("parler", "Parler (appui maintenu)"),
     ("sons", "Jouer le premier son"),
     ("partage", "Partager l'écran"),
+    ("surcouche", "Cacher la surcouche en jeu"),
 ];
 pub(crate) const PARLER: usize = 2;
 pub(crate) const SONS: usize = 3;
+pub(crate) const CACHER: usize = 5;
 
 const SYSTEME: OperatingSystem = if cfg!(windows) {
     OperatingSystem::Windows
@@ -146,7 +148,8 @@ fn voulus(p: &Preferences) -> Vec<Raccourci> {
     let mut voulus = Vec::new();
     for (rang, ((id, nom), touches)) in ACTIONS.iter().zip(&p.raccourcis).enumerate() {
         let Some(touches) = touches else { continue };
-        if rang == SONS || rang == PARLER && !p.touche_parler {
+        let inutile = rang == PARLER && !p.touche_parler || rang == CACHER && !p.surcouche.active;
+        if rang == SONS || inutile {
             continue;
         }
         voulus.push(Raccourci {
@@ -303,6 +306,10 @@ impl Etat {
             "partage" if self.ligne.is_none() => {}
             "partage" if self.appel.partage => self.arreter_partage(cx),
             "partage" => self.ouvrir(Superposition::LancerPartage, cx),
+            "surcouche" => {
+                self.surcouche.cachee = self.surcouche.suivie && !self.surcouche.cachee;
+                cx.notify();
+            }
             _ => {
                 let rang = id.strip_prefix("sons-").and_then(|n| n.parse::<usize>().ok());
                 let son = rang.and_then(|n| self.sons_de(self.serveur_des_sons()).nth(n - 1));

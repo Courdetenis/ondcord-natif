@@ -302,7 +302,9 @@ fn six_places_a_toutes_les_echelles() {
         }
     }
     // Dix personnes en grand tiennent en 1080p.
-    assert!((10. * 44. + 20.) * 1.25 + 20. < 1080.);
+    let dix = (400., (10. * 44. + 2. * MARGE) * 1.25);
+    let p = placer(&PLEIN, &Reglages::default(), dix, MARGE * 1.25);
+    assert_eq!((p.largeur, p.hauteur), (400, 575));
     // Une fenêtre plus petite que la liste ne déborde pas.
     let petite = Devant { zone: Zone { x: 5, y: 5, largeur: 100, hauteur: 90 }, ..PLEIN };
     let r = Reglages { place: 5, ..Reglages::default() };
@@ -336,7 +338,8 @@ fn les_reglages_manquants_gardent_leur_valeur() {
 }
 
 /// Les voix de la maquette 65 : début, fin et graine de chaque prise de parole, sur huit secondes.
-const PAROLES: [(IdUtilisateur, &[(f64, f64, f64)]); 6] = [
+type Parole = (f64, f64, f64);
+const PAROLES: [(IdUtilisateur, &[Parole]); 6] = [
     (ZELIE, &[(0.5, 2.5, 0.), (6.3, 7.5, 2.)]),
     (ALEXIS, &[(3.1, 4.4, 4.)]),
     (NONO, &[(2.1, 3.5, 1.), (7., 7.7, 3.)]),
@@ -345,8 +348,8 @@ const PAROLES: [(IdUtilisateur, &[(f64, f64, f64)]); 6] = [
     (exemple::MARLO, &[(5.9, 6.9, 6.)]),
 ];
 
-fn voix_de_la_maquette(paroles: &[(f64, f64, f64)], t: f64) -> f32 {
-    let une = |&(a, b, g): &(f64, f64, f64)| {
+fn voix_de_la_maquette(paroles: &[Parole], t: f64) -> f32 {
+    let une = |&(a, b, g): &Parole| {
         if t < a || t > b {
             return 0.;
         }
@@ -359,10 +362,10 @@ fn voix_de_la_maquette(paroles: &[(f64, f64, f64)], t: f64) -> f32 {
 /// La liste de la maquette 65 à cet instant.
 fn lignes_de_la_maquette(t: f64) -> Vec<liste::Ligne> {
     let etat = exemple::etat();
-    let modele = etat.presents[0].clone();
+    let modele = etat.presents[0];
     let lignes = PAROLES.iter().map(|(id, paroles)| {
         let (nono, kiwi) = (*id == NONO, *id == exemple::KIWI);
-        let p = Present { id: *id, partage: nono, micro_coupe: kiwi, ..modele.clone() };
+        let p = Present { id: *id, partage: nono, micro_coupe: kiwi, ..modele };
         let mut l = liste::Ligne::de(&etat, &p).unwrap();
         l.niveau = Some(voix_de_la_maquette(paroles, t)).filter(|v| *v > 0.05).unwrap_or(0.);
         let entendue = paroles.iter().filter(|(a, ..)| *a < t).map(|(_, b, _)| b.min(t));
@@ -454,9 +457,9 @@ fn photo_surcouche() {
         "67-surcouche".into(),
         Box::new(|window, cx| {
             let etat = exemple::etat();
-            let modele = etat.presents[0].clone();
+            let modele = etat.presents[0];
             let une = |id, niveau: f32, [partage, sourdine, micro_coupe]: [bool; 3]| {
-                let p = Present { id, niveau, partage, sourdine, micro_coupe, ..modele.clone() };
+                let p = Present { id, niveau, partage, sourdine, micro_coupe, ..modele };
                 liste::Ligne::de(&etat, &p).unwrap()
             };
             let rien = [false; 3];

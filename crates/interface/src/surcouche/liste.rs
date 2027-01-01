@@ -101,6 +101,27 @@ impl Ligne {
         })
     }
 
+    /// Les trois amis de l'aperçu (maquette 66).
+    pub fn exemples(r: &Reglages) -> Vec<Self> {
+        use crate::exemple::{ALEXIS, NONO, ZELIE, ami};
+        let amis = [(ZELIE, "Zélie", 0.8), (ALEXIS, "Alexis", 0.), (NONO, "Nono", 0.45)];
+        let lignes = amis.into_iter().filter(|(.., niveau)| !r.parlants || *niveau > 0.);
+        lignes
+            .filter_map(|(id, nom, niveau)| {
+                Some(Self {
+                    id,
+                    nom: nom.into(),
+                    recette: ami(id)?,
+                    icones: if id == NONO { vec!["screencast"] } else { Vec::new() },
+                    niveau,
+                    entendue: f64::NEG_INFINITY,
+                    arrivee: f64::NEG_INFINITY,
+                    depart: None,
+                })
+            })
+            .collect()
+    }
+
     /// De 0, elle parle, à 1, au repos.
     pub(super) fn repos(&self, t: f64) -> f32 {
         if self.niveau > 0. { 0. } else { lisse((t - self.entendue - SILENCE) / REPOS) }

@@ -82,6 +82,7 @@ pub enum PageReglages {
     Notifications,
     Performances,
     Confidentialite,
+    EnJeu,
 }
 
 /// Fenêtre posée par-dessus l'écran.

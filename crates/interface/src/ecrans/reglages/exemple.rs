@@ -22,8 +22,8 @@ pub(super) const MESURES: [(&str, &str); 5] = [
     ("Latence", "18 ms"),
     ("Encodeur actif", "Carte graphique, H.264"),
 ];
-pub(super) const RACCOURCIS: [Option<&str>; 5] =
-    [Some("ctrl-shift-m"), Some("ctrl-shift-d"), Some("caps_lock"), Some("alt-1"), None];
+pub(super) const RACCOURCIS: [Option<&str>; 6] =
+    [Some("ctrl-shift-m"), Some("ctrl-shift-d"), Some("caps_lock"), Some("alt-1"), None, None];
 
 /// Nombre de barres des courbes de la maquette 07.
 pub(super) const BARRES: usize = 155;

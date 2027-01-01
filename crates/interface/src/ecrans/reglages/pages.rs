@@ -41,7 +41,10 @@ pub(super) fn page(titre: &'static str) -> Div {
 }
 
 /// Retour d'un formulaire : ce qui s'est passé, et quoi faire si c'est une erreur.
-fn avis(avis: &Option<Result<SharedString, SharedString>>, cx: &Context<Reglages>) -> Option<Div> {
+pub(super) fn avis(
+    avis: &Option<Result<SharedString, SharedString>>,
+    cx: &Context<Reglages>,
+) -> Option<Div> {
     let c = couleurs(cx);
     avis.as_ref().map(|a| {
         let (couleur, texte) = match a {
@@ -444,7 +447,7 @@ impl Reglages {
     }
 
     /// Écoute la prochaine combinaison, avant tout autre raccourci. Échap annule.
-    fn enregistrer(&mut self, rang: usize, cx: &mut Context<Self>) {
+    pub(super) fn enregistrer(&mut self, rang: usize, cx: &mut Context<Self>) {
         let vue = cx.weak_entity();
         let ecoute = cx.intercept_keystrokes(move |ev: &KeystrokeEvent, _, cx| {
             cx.stop_propagation();

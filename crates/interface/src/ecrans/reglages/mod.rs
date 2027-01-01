@@ -4,6 +4,7 @@
 
 mod apparence;
 mod communs;
+mod en_jeu;
 mod exemple;
 mod jeux;
 mod pages;
@@ -29,6 +30,7 @@ use video::GenreVideo;
 use crate::{
     appel::{Mesure, garde, lister, options},
     application::pied,
+    bureau::ACTIONS,
     composants::*,
     ecrans::Scene,
     essai_micro::{EssaiMicro, SignalEssai},
@@ -55,6 +57,7 @@ const PAGES: [&[Entree]; 2] = {
             (Some(P::Partage), "screencast", "Partage d'écran", Menthe),
             (None, "music-notes", "Soundboard", Rose),
             (Some(P::Confidentialite), "lock", "Confidentialité", Menthe),
+            (Some(P::EnJeu), "game-controller", "En jeu", Saumon),
         ],
         &[
             (Some(P::Apparence), "palette", "Apparence", Saumon),
@@ -143,7 +146,7 @@ pub struct Reglages {
 
     // Raccourcis
     /// Dans l'ordre de [`crate::bureau::ACTIONS`].
-    raccourcis: [Option<String>; 5],
+    raccourcis: [Option<String>; ACTIONS.len()],
     /// Ligne en cours d'enregistrement, et l'écoute du clavier.
     enregistre: Option<(usize, Subscription)>,
     conflit: Option<SharedString>,
@@ -160,6 +163,12 @@ pub struct Reglages {
     bloques: Vec<protocole::IdUtilisateur>,
     /// La ligne du jeu dont le menu est ouvert.
     menu_jeu: Option<usize>,
+
+    // En jeu
+    /// Faux si ce bureau ne laisse rien poser par-dessus un jeu.
+    surcouche_possible: bool,
+    /// Ce qui reste visible de ceux qui se taisent.
+    discretion: Entity<SliderState>,
 }
 
 impl Reglages {
@@ -215,6 +224,15 @@ impl Reglages {
         })
         .detach();
         let lecture = [taille, curseur(contraste, cx)];
+        let discretion = cx.new(|_| {
+            let choisie = gardees.surcouche.discretion;
+            SliderState::new().min(25.).max(100.).step(1.).default_value(choisie)
+        });
+        cx.observe(&discretion, |v: &mut Self, curseur, cx| {
+            let valeur = curseur.read(cx).value().end();
+            v.regler_surcouche(|r| r.discretion = valeur, cx);
+        })
+        .detach();
 
         let (pseudo, description) = {
             let etat = etat.read(cx);
@@ -303,6 +321,8 @@ impl Reglages {
             volume_application,
             bloques: exemple::BLOQUES.to_vec(),
             menu_jeu: None,
+            surcouche_possible: !reel || crate::surcouche::possible(),
+            discretion,
         }
     }
 
@@ -582,6 +602,7 @@ impl Render for Reglages {
             Some(P::Notifications) => self.notifications(cx),
             Some(P::Performances) => self.performances(cx),
             Some(P::Confidentialite) => self.confidentialite(window, cx),
+            Some(P::EnJeu) => self.en_jeu(window, cx),
             None => self.soundboard(cx),
         };
         let vue = cx.entity();
@@ -697,6 +718,15 @@ pub fn scenes() -> Vec<Scene> {
             clics: &[(1107., 441.), (1100., -508.)],
         },
         Scene { nom: "62-reglages-jeux-clair", clair: true, preparer: montrer_jeux, clics: &[] },
+        scene!("66-reglages-en-jeu", false, EnJeu, &[]),
+        scene!("66-reglages-en-jeu-clair", true, EnJeu, &[]),
+        // En bas à droite, ceux qui parlent, en grand, sans les noms.
+        scene!(
+            "66-reglages-en-jeu-autre",
+            false,
+            EnJeu,
+            &[(875., 450.), (1238., 236.), (1268., 320.), (1307., 590.)]
+        ),
         Scene { nom: "63-ajouter-un-jeu", clair: false, preparer: ajouter_un_jeu, clics: &[] },
         Scene { nom: "63-ajouter-un-jeu-clair", clair: true, preparer: ajouter_un_jeu, clics: &[] },
         Scene {

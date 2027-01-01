@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{appel::MesureEnJeu, etat::Etat, preferences};
 
-pub(crate) use liste::Liste;
 use liste::MARGE;
+pub(crate) use liste::{Ligne, Liste, dessiner, unite};
 
 #[cfg(all(target_os = "linux", not(test)))]
 pub(crate) use capture_linux::surcouche as bureau;
@@ -25,6 +25,14 @@ pub(crate) use capture_linux::surcouche as bureau;
 pub(crate) use capture_macos::surcouche as bureau;
 #[cfg(all(windows, not(test)))]
 pub(crate) use capture_windows::surcouche as bureau;
+
+/// Faux si ce bureau ne laisse rien poser par-dessus un jeu : GNOME sous Wayland.
+pub(crate) fn possible() -> bool {
+    #[cfg(not(test))]
+    return bureau().possible();
+    #[cfg(test)]
+    true
+}
 
 /// Du bord de l'écran aux bonshommes, en pixels de maquette.
 const BORD: f32 = 20.;
@@ -228,7 +236,7 @@ impl Gardien {
                 liste.suivre(presents, reglages, cx);
                 liste.taille()
             })?;
-            Some((placer(&jeu, &reglages, taille, MARGE * liste::unite(&reglages)), jeu.echelle))
+            Some((placer(&jeu, &reglages, taille, MARGE * unite(&reglages)), jeu.echelle))
         });
         match zone {
             Some((zone, echelle)) => self.montrer(zone, echelle, cx),

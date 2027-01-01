@@ -12,9 +12,10 @@ use gpui_kit::{
 };
 use media_api::{OuvertureMicro, ProfilEcoute, ReductionBruit, ReglagesAudio};
 use protocole::{Ambiance, Gif};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{
+    bureau::ACTIONS,
     ecrans::InscriptionEnCours,
     jeu::JeuVu,
     theme::{self, Mode},
@@ -79,7 +80,8 @@ pub(crate) struct Preferences {
     /// Le micro s'ouvre avec une touche plutôt qu'à la voix.
     pub touche_parler: bool,
     /// Dans l'ordre de [`crate::bureau::ACTIONS`], avec l'écriture de GPUI : `alt-1`.
-    pub raccourcis: [Option<String>; 5],
+    #[serde(deserialize_with = "raccourcis_gardes")]
+    pub raccourcis: [Option<String>; ACTIONS.len()],
     pub notifier_messages: bool,
     pub notifier_mentions: bool,
     pub notifier_arrivees: bool,
@@ -98,6 +100,19 @@ pub(crate) struct Preferences {
     pub jeux: Vec<JeuVu>,
     /// Qui parle, par-dessus le jeu.
     pub surcouche: crate::surcouche::Reglages,
+}
+
+/// Une action ajoutée plus tard garde sa touche de départ dans un ancien fichier. Un tableau de taille
+/// fixe refuserait le fichier entier.
+fn raccourcis_gardes<'de, D: Deserializer<'de>>(
+    lecteur: D,
+) -> Result<[Option<String>; ACTIONS.len()], D::Error> {
+    let gardes = Vec::<Option<String>>::deserialize(lecteur)?;
+    let mut raccourcis = Preferences::default().raccourcis;
+    for (place, garde) in raccourcis.iter_mut().zip(gardes) {
+        *place = garde;
+    }
+    Ok(raccourcis)
 }
 
 impl Default for Preferences {
@@ -153,6 +168,8 @@ impl Default for Preferences {
                 Some("ctrl-shift-d"),
                 Some("f8"),
                 Some("alt-1"),
+                None,
+                // La surcouche : aucune touche, pour ne gêner aucun jeu.
                 None,
             ]
             .map(|t| t.map(str::to_owned)),
@@ -262,6 +279,30 @@ pub(crate) fn modifier(cx: &mut App, changer: impl FnOnce(&mut Preferences)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un fichier de l'Alpha 0.6.1, avec ses cinq raccourcis.
+    #[test]
+    fn cinq_raccourcis_se_relisent_sans_rien_perdre() {
+        let mut ancien = serde_json::to_value(Preferences {
+            adresse: "nas.exemple.fr".into(),
+            volumes: [40., 50., 60.],
+            touche_parler: true,
+            ..Default::default()
+        })
+        .unwrap();
+        ancien["raccourcis"] = serde_json::json!(["f1", null, "f3", "alt-4", "f5"]);
+        ancien.as_object_mut().unwrap().remove("surcouche");
+        let lues: Preferences = serde_json::from_value(ancien).unwrap();
+        let touches = lues.raccourcis.each_ref().map(Option::as_deref);
+        assert_eq!(touches, [Some("f1"), None, Some("f3"), Some("alt-4"), Some("f5"), None]);
+        assert_eq!((lues.adresse.as_str(), lues.volumes), ("nas.exemple.fr", [40., 50., 60.]));
+        assert!(lues.touche_parler && lues.surcouche.active);
+        // Et les six d'aujourd'hui.
+        let mut six = lues.clone();
+        six.raccourcis[5] = Some("f6".into());
+        let texte = serde_json::to_string(&six).unwrap();
+        assert_eq!(serde_json::from_str::<Preferences>(&texte).unwrap(), six);
+    }
 
     #[test]
     fn se_garde_et_survit_a_un_fichier_abime() {
