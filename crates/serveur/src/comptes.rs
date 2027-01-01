@@ -463,6 +463,7 @@ pub async fn annoncer_connexion(etat: &Etat, id: i64, connecte: bool) -> Resulta
     // La dernière visite d'une personne invisible la trahirait.
     sqlx::query(
         "UPDATE utilisateurs SET connecte = ?1, activite = CASE WHEN ?1 THEN activite END,
+         activite_depuis = CASE WHEN ?1 THEN activite_depuis END,
          vu_le = CASE WHEN NOT ?1 AND presence <> 'invisible' THEN ?2 ELSE vu_le END
          WHERE id = ?3 AND connecte <> ?1",
     )

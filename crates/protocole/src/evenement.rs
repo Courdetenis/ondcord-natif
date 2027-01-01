@@ -27,6 +27,9 @@ pub enum MessageClient {
     },
     Activite {
         activite: Option<String>,
+        /// Un serveur d'avant l'Alpha 0.6.1 l'ignore.
+        #[serde(default)]
+        activite_depuis: Option<Horodatage>,
     },
     /// Dans une conversation privée où quelqu'un appelle.
     RefuserAppel {

@@ -35,6 +35,9 @@ pub struct Utilisateur {
     pub photo: Option<IdFichier>,
     pub presence: Presence,
     pub activite: Option<String>,
+    /// Début de l'activité. Absent avec un serveur ou une application d'avant l'Alpha 0.6.1.
+    #[serde(default)]
+    pub activite_depuis: Option<Horodatage>,
     /// Écrit par la personne, avec un émoji. Vide : pas de statut.
     pub statut: Option<String>,
     pub vu_le: Option<Horodatage>,

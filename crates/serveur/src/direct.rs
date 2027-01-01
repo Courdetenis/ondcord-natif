@@ -5,7 +5,7 @@
 
 use crate::{
     App, Etat,
-    base::dernier_numero,
+    base::{dernier_numero, maintenant},
     comptes::{self, Moi},
     echec::{Echec, Resultat, echec, version_refusee},
     limites::Ip,
@@ -29,6 +29,9 @@ use tokio::{sync::broadcast::error::RecvError, time::timeout};
 
 const TRAME_MAX: usize = 8 * 1024;
 const ACTIVITE_MAX: usize = 128;
+
+/// Personne ne joue sept jours de suite : l'heure est fausse.
+const ACTIVITE_ANCIENNE: i64 = 7 * 24 * 3600 * 1000;
 const CONNEXIONS_PAR_PERSONNE: u32 = 10;
 const ATTENTES_MAX: usize = 200;
 const ATTENTES_PAR_ADRESSE: usize = 10;
@@ -302,15 +305,21 @@ async fn traiter(etat: &Etat, moi: Moi, message: MessageClient) -> Resultat<()> 
         MessageClient::RefuserAppel { salon } => vocal::refuser_appel(etat, moi, salon).await,
         MessageClient::JouerSon { son } => sons::jouer(etat, moi, son).await,
         MessageClient::Geste { geste } => vocal::faire_geste(etat, moi, geste).await,
-        MessageClient::Activite { activite } => {
+        MessageClient::Activite { activite, activite_depuis } => {
             let activite = activite.map(|a| a.trim().to_owned()).filter(|a| !a.is_empty());
             if activite.as_ref().is_some_and(|a| a.chars().count() > ACTIVITE_MAX) {
                 return Err(echec(CodeErreur::Invalide, "Cette activité est trop longue."));
             }
+            // L'horloge du client n'est pas sûre.
+            let maintenant = maintenant();
+            let depuis = activite_depuis
+                .map(|d| d.min(maintenant))
+                .filter(|d| activite.is_some() && *d >= maintenant - ACTIVITE_ANCIENNE);
             let mut a = etat.base.ecrire().await?;
             let avant = a.vues().await?;
-            sqlx::query("UPDATE utilisateurs SET activite = ? WHERE id = ?")
+            sqlx::query("UPDATE utilisateurs SET activite = ?, activite_depuis = ? WHERE id = ?")
                 .bind(activite)
+                .bind(depuis)
                 .bind(moi.id)
                 .execute(&mut *a)
                 .await?;

@@ -1111,6 +1111,59 @@ async fn presence_et_invisible() {
 }
 
 #[tokio::test]
+async fn jeu_en_cours_et_duree() {
+    let e = Essai::nouveau().await;
+    let adresse = e.adresse().await;
+    let (alice, bob) = (e.personne("alice").await, e.personne("bob").await);
+    e.amis(&alice, &bob, "bob").await;
+    let mut chez_alice = Direct::ouvrir(&adresse, &alice.jeton, None).await;
+    let mut chez_bob = Direct::ouvrir(&adresse, &bob.jeton, None).await;
+    chez_bob.evenements().await;
+    let vu = |recus: Vec<Evenement>| match recus.last().map(|e| &e.contenu) {
+        Some(ContenuEvenement::UtilisateurChange { utilisateur: u }) => {
+            (u.activite.clone(), u.activite_depuis)
+        }
+        autre => panic!("{autre:?}"),
+    };
+    let jeu = |depuis: Value| json!({"type": "activite", "activite": "Joue à Ferme", "activite_depuis": depuis});
+    let nom = Some("Joue à Ferme".to_owned());
+    let debut = maintenant() - 42 * 60_000;
+    chez_alice.envoyer(jeu(json!(debut))).await;
+    assert_eq!(vu(chez_bob.evenements().await), (nom.clone(), Some(debut)));
+    // Une horloge en avance : le jeu commence maintenant.
+    chez_alice.envoyer(jeu(json!(maintenant() + 3_600_000))).await;
+    let (_, depuis) = vu(chez_bob.evenements().await);
+    assert!((maintenant() - 5000..=maintenant()).contains(&depuis.unwrap()));
+    chez_alice.envoyer(jeu(json!(maintenant() - 8 * 24 * 3_600_000))).await;
+    assert_eq!(vu(chez_bob.evenements().await), (nom.clone(), None));
+    // L'Alpha 0.6 n'envoie pas de date.
+    chez_alice.envoyer(jeu(json!(debut))).await;
+    chez_bob.evenements().await;
+    chez_alice.envoyer(json!({"type": "activite", "activite": "Joue à Ferme"})).await;
+    assert_eq!(vu(chez_bob.evenements().await), (nom, None));
+    // Une date sans activité ne dit rien à personne.
+    chez_alice
+        .envoyer(json!({"type": "activite", "activite": null, "activite_depuis": debut}))
+        .await;
+    assert_eq!(vu(chez_bob.evenements().await), (None, None));
+
+    // Invisible, puis déconnectée : ni le jeu, ni sa date.
+    chez_alice.envoyer(jeu(json!(debut))).await;
+    chez_bob.evenements().await;
+    reussi(e.faire(&alice, "PATCH", "/moi", json!({"presence": "invisible"})).await);
+    assert_eq!(vu(chez_bob.evenements().await), (None, None));
+    chez_alice.envoyer(jeu(json!(debut + 1))).await;
+    assert!(chez_bob.evenements().await.is_empty());
+    reussi(e.faire(&alice, "PATCH", "/moi", json!({"presence": "en_ligne"})).await);
+    assert_eq!(vu(chez_bob.evenements().await).1, Some(debut + 1));
+    drop(chez_alice);
+    tokio::time::sleep(direct::SURSIS + Duration::from_millis(500)).await;
+    assert_eq!(vu(chez_bob.evenements().await), (None, None));
+    let _retour = Direct::ouvrir(&adresse, &alice.jeton, None).await;
+    assert_eq!(vu(chez_bob.evenements().await), (None, None));
+}
+
+#[tokio::test]
 async fn amis_blocages_et_prives() {
     let e = Essai::nouveau().await;
     let (alice, bob, carl) =

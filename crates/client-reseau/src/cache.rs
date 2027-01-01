@@ -86,6 +86,7 @@ impl Cache {
             for utilisateur in &mut etat.utilisateurs {
                 utilisateur.presence = Presence::HorsLigne;
                 utilisateur.activite = None;
+                utilisateur.activite_depuis = None;
             }
             etat
         }))

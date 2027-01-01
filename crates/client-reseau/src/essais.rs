@@ -84,6 +84,7 @@ fn utilisateur(id: i64) -> Utilisateur {
         photo: None,
         presence: Presence::EnLigne,
         activite: Some("Essaie OndCord".into()),
+        activite_depuis: None,
         statut: None,
         vu_le: None,
     }
