@@ -17,6 +17,7 @@ use protocole::IdUtilisateur;
 
 use super::*;
 use crate::{
+    etat::Present,
     exemple::{self, ALEXIS, BAPTOU, LE_CANAPE, NONO, ZELIE},
     images::Moteur,
     preferences::modifier,
@@ -332,4 +333,159 @@ fn les_reglages_manquants_gardent_leur_valeur() {
     assert!(lus.active && lus.a_droite() && lus.rangee() == 2);
     let fous = Reglages { taille: 9, place: 99, ..lus };
     assert_eq!((liste::unite(&fous), fous.rangee()), (1., 2));
+}
+
+/// Les voix de la maquette 65 : début, fin et graine de chaque prise de parole, sur huit secondes.
+const PAROLES: [(IdUtilisateur, &[(f64, f64, f64)]); 6] = [
+    (ZELIE, &[(0.5, 2.5, 0.), (6.3, 7.5, 2.)]),
+    (ALEXIS, &[(3.1, 4.4, 4.)]),
+    (NONO, &[(2.1, 3.5, 1.), (7., 7.7, 3.)]),
+    (BAPTOU, &[(4.7, 6.1, 5.)]),
+    (exemple::KIWI, &[]),
+    (exemple::MARLO, &[(5.9, 6.9, 6.)]),
+];
+
+fn voix_de_la_maquette(paroles: &[(f64, f64, f64)], t: f64) -> f32 {
+    let une = |&(a, b, g): &(f64, f64, f64)| {
+        if t < a || t > b {
+            return 0.;
+        }
+        let bords = ((t - a) / 0.08).min((b - t) / 0.16).min(1.);
+        bords * (0.28 + 0.72 * ((t * 9.1 + g).sin() * (t * 3.7 + g * 2.).cos()).abs())
+    };
+    paroles.iter().map(une).fold(0., f64::max) as f32
+}
+
+/// La liste de la maquette 65 à cet instant.
+fn lignes_de_la_maquette(t: f64) -> Vec<liste::Ligne> {
+    let etat = exemple::etat();
+    let modele = etat.presents[0].clone();
+    let lignes = PAROLES.iter().map(|(id, paroles)| {
+        let (nono, kiwi) = (*id == NONO, *id == exemple::KIWI);
+        let p = Present { id: *id, partage: nono, micro_coupe: kiwi, ..modele.clone() };
+        let mut l = liste::Ligne::de(&etat, &p).unwrap();
+        l.niveau = Some(voix_de_la_maquette(paroles, t)).filter(|v| *v > 0.05).unwrap_or(0.);
+        let entendue = paroles.iter().filter(|(a, ..)| *a < t).map(|(_, b, _)| b.min(t));
+        l.entendue = entendue.fold(f64::NEG_INFINITY, f64::max);
+        if *id == exemple::MARLO {
+            (l.arrivee, l.depart) = (5.2, (t >= 7.8).then_some(7.8));
+        }
+        l
+    });
+    lignes.filter(|l| l.arrivee <= t && !l.partie(t)).collect()
+}
+
+type Dessin = Box<dyn Fn(&mut gpui_kit::Window, &mut Context<Planche>) -> gpui_kit::Div>;
+struct Planche(Dessin);
+impl gpui_kit::Render for Planche {
+    fn render(
+        &mut self,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        (self.0)(window, cx)
+    }
+}
+
+#[cfg(windows)]
+fn banc_de_photo() -> gpui_kit::HeadlessAppContext {
+    use gpui_renderer_wgpu::{CosmicTextSystem, WgpuHeadlessRenderer};
+    gpui_kit::HeadlessAppContext::with_platform(
+        Arc::new(CosmicTextSystem::new("Figtree")),
+        Arc::new(crate::Ressources),
+        || Ok(Some(Box::new(WgpuHeadlessRenderer::new()?))),
+    )
+}
+#[cfg(not(windows))]
+fn banc_de_photo() -> gpui_kit::HeadlessAppContext {
+    gpui_kit::HeadlessAppContext::with_platform(
+        gpui_kit::platform::current_platform(true).text_system(),
+        Arc::new(crate::Ressources),
+        gpui_kit::platform::current_headless_renderer,
+    )
+}
+
+/// À comparer avec `65-surcouche-en-jeu.html?t=…` et la planche 67 :
+/// `test -p interface photo_surcouche -- --ignored`.
+#[test]
+#[ignore = "photographie la surcouche, à regarder"]
+fn photo_surcouche() {
+    use gpui_kit::{ParentElement as _, Styled as _, div, img, rgb};
+    let racine = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dossier = racine.join("target/photos-reelles");
+    std::fs::create_dir_all(&dossier).unwrap();
+    let mut cx = banc_de_photo();
+    cx.allow_parking();
+    cx.update(|cx| crate::initialiser(cx).unwrap());
+    let mut photographier = |nom: String, dessin: Dessin| {
+        let fenetre =
+            cx.open_window(size(px(1440.), px(900.)), |_, cx| cx.new(|_| Planche(dessin)));
+        let fenetre = fenetre.unwrap().into();
+        for _ in 0..8 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(30));
+            cx.update_window(fenetre, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        }
+        let photo = cx.capture_screenshot(fenetre).unwrap();
+        photo.save(dossier.join(format!("{nom}.png"))).unwrap();
+        cx.update_window(fenetre, |_, window, _| window.remove_window()).unwrap();
+    };
+    let jeu = racine.join("maquettes/html/r/rally.jpg");
+    for t in [1.2, 2.4, 3.3, 5.25, 7.3] {
+        let jeu = jeu.clone();
+        photographier(
+            format!("65-surcouche-{t}"),
+            Box::new(move |window, cx| {
+                let fond = img(jeu.clone()).absolute().left(px(-80.)).w(px(1600.)).h(px(900.));
+                let lignes = lignes_de_la_maquette(t);
+                let vue = cx.entity_id();
+                let liste = liste::dessiner(&lignes, t, &Reglages::default(), 1., vue, window, cx);
+                let liste = div().absolute().left(px(20.)).top(px(20.)).child(liste);
+                div().size_full().relative().child(fond).child(liste)
+            }),
+        );
+    }
+    // La planche 67 : les six états, à droite, sans les noms, et les trois tailles.
+    photographier(
+        "67-surcouche".into(),
+        Box::new(|window, cx| {
+            let etat = exemple::etat();
+            let modele = etat.presents[0].clone();
+            let une = |id, niveau: f32, [partage, sourdine, micro_coupe]: [bool; 3]| {
+                let p = Present { id, niveau, partage, sourdine, micro_coupe, ..modele.clone() };
+                liste::Ligne::de(&etat, &p).unwrap()
+            };
+            let rien = [false; 3];
+            let etats = vec![
+                une(ALEXIS, 0., rien),
+                une(ZELIE, 0.3, rien),
+                une(ZELIE, 1., rien),
+                une(exemple::KIWI, 0., [false, false, true]),
+                une(BAPTOU, 0., [false, true, false]),
+                une(NONO, 0.5, [true, false, false]),
+            ];
+            let vue = cx.entity_id();
+            let noms = Reglages::default();
+            let ou = |r: &Reglages, u: f32, x: f32, y: f32, cx: &mut Context<Planche>| {
+                let l = liste::dessiner(&etats, 1., r, u, vue, window, cx);
+                div().absolute().left(px(x)).top(px(y)).child(l)
+            };
+            let droite = Reglages { place: 1, ..noms };
+            let sans = Reglages { noms: false, ..noms };
+            let pale = Reglages { discretion: 30., ..noms };
+            let listes = vec![
+                ou(&noms, 1., 40., 40., cx),
+                ou(&droite, 1., 260., 40., cx),
+                ou(&noms, 0.8, 480., 40., cx),
+                ou(&noms, 1.25, 660., 40., cx),
+                ou(&pale, 1., 900., 40., cx),
+                ou(&sans, 1., 40., 420., cx),
+            ];
+            div().size_full().relative().bg(rgb(0x1b0d17)).children(listes)
+        }),
+    );
 }
