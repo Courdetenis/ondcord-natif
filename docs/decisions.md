@@ -104,3 +104,23 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 - La compatibilité est essayée avec l'image publiée du serveur 0.6, et avec le code source de l'application 0.6. Le programme 0.6 lui-même partage le coffre des mots de passe de Windows avec l'application d'Alexis.
 - Plusieurs appareils ouverts : le serveur garde l'activité de chacun et montre la dernière commencée. Un appareil absent huit secondes perd la sienne.
 - Sans nom connu, un jeu prend celui de son dossier, jamais celui du dossier d'une personne : il porte souvent son vrai nom. Dans le doute, rien n'est montré.
+
+## Surcouche en jeu (Alpha 0.7), 1er janvier 2027
+
+- Une fenêtre ordinaire du système, toujours au-dessus, que la souris et le clavier traversent. Windows nous prévient du changement de fenêtre par message, sans rien charger dans le jeu.
+- Sous Windows, la place se demande depuis le fil qui suit le jeu, sans attendre : GPUI n'entend pas un changement de taille fait pendant qu'il travaille.
+- La fenêtre est cachée entre deux passages devant le jeu, pour revenir sans attendre. Elle est détruite à la fin de l'appel ou quand le réglage est coupé. Linux et macOS la détruisent à chaque fois.
+- « Un jeu » est tout programme reconnu, même masqué à mes amis. Un programme retiré avec « Ce n'est pas un jeu » n'affiche rien.
+- Réglage « Montrer à quoi je joue » coupé : la détection tourne quand même pendant un appel, seulement pour la surcouche. Rien ne part sur le réseau.
+- Cachée avec la touche, elle revient au même appui ou à l'appel suivant. Sans surcouche active, la touche n'est pas réservée auprès du système.
+- Toujours le bonhomme, même pour qui a une photo de profil : une photo ne parle pas.
+- Son coupé : l'icône est le casque barré de l'application. La planche 67 dessine un haut-parleur barré, mais la consigne demande les icônes de l'application. À valider par Alexis.
+- L'étiquette reste jaune pendant les 300 ms de silence, puis s'éteint en 200 ms ; la maquette animée la change d'un coup.
+- Discrétion : le curseur va de 25 à 100 %, pour que 70 % tombe où la maquette le dessine et que personne ne disparaisse.
+- La page « En jeu » garde le titre, la croix et la colonne des autres pages de réglages, quelques pixels au-dessus de la maquette.
+- L'aperçu garde sa taille en pixels quand la taille du texte change.
+- Une préférence enregistrée avec cinq raccourcis se relit telle quelle ; la sixième touche reste vide.
+- Une surcouche refusée par le système n'est pas redemandée avant l'appel suivant.
+- Wayland : la fenêtre s'accroche au coin choisi et grandit sur place. Au milieu, elle se centre sur l'écran.
+- X11 sans compositeur : pas de surcouche, elle serait un rectangle plein.
+- Le banc `surcouche/banc.rs` ouvre de vraies fenêtres avec des voix fabriquées ; `outils/surcouche.ps1` y ajoute un faux jeu et prend les mesures.

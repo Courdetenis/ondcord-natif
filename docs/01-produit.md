@@ -44,6 +44,8 @@ Demande par pseudo, accepter, refuser, retirer, bloquer. Messages privés avec l
 
 Jeu en cours, reconnu tout seul (maquettes 58 à 64) : nom et durée dans la liste des membres, les vocaux, le profil et la page Amis. Réglages, Confidentialité : tout couper, masquer, renommer, retirer ou ajouter un jeu. Seuls le nom et l'heure de lancement quittent le PC. En mode invisible, personne ne voit le jeu. Sans détail de partie.
 
+Surcouche en jeu (maquettes 65 à 67) : en vocal, les bonshommes des présents s'affichent dans un coin du jeu et celui qui parle s'anime. Tout est automatique. Réglages, En jeu : la couper, sa place, sa taille, qui s'affiche, une touche pour la cacher. Elle ne touche pas au jeu et ne reçoit ni clic, ni touche.
+
 La photo de profil reste possible : le bonhomme est l'image par défaut, l'utilisateur peut envoyer une photo à la place. Dans la vue Salon, c'est toujours le bonhomme qui est assis.
 
 ## 5. Vocal (maquettes 2, 7, 9, 18, 19, 50 à 53, 55, 56)

@@ -96,8 +96,23 @@ Même menu sur l'icône casque, avec les sorties. Double-clic sur une tuile : pl
 
 Les notifications passent par celles du système. Boutons et réponse directe dépendent du système : sous Linux, vérifier ce que le bureau annonce et se replier sur une notification simple. L'aspect de l'image 41 est une cible, pas une garantie.
 
-Raccourcis globaux, même en jeu : micro, son, appuyer pour parler, soundboard, partage. Sous Linux avec Wayland, passer par le portail GlobalShortcuts et prévenir si le bureau ne le propose pas.
+Raccourcis globaux, même en jeu : micro, son, appuyer pour parler, soundboard, partage, cacher la surcouche. Sous Linux avec Wayland, passer par le portail GlobalShortcuts et prévenir si le bureau ne le propose pas.
+
+## Surcouche en jeu
+
+Images 65 à 67. Une petite fenêtre montre les bonshommes du vocal par-dessus le jeu ; celui qui parle s'anime.
+
+| Élément | Règle |
+|---|---|
+| Quand | en vocal, un jeu reconnu ouvert, sa fenêtre devant. Le système signale le changement ; macOS, qui ne signale pas les déplacements, est relu deux fois par seconde. Ne dépend ni de « Montrer à quoi je joue », ni des jeux masqués |
+| Fenêtre | à la taille de la liste. Laisse passer la souris, la molette et le clavier, ne prend jamais le focus, absente d'Alt+Tab |
+| Jamais | entrer dans le jeu, lire sa mémoire, demander des droits administrateur, se cacher des captures d'écran, couvrir l'écran |
+| Mouvement | 30 images par seconde au plus quand quelqu'un parle, aucune quand tout le monde se tait |
+| Réglages | page « En jeu » : six places, tout le vocal ou ceux qui parlent, trois tailles, discrétion, noms, touche pour la cacher |
+| Limites | invisible en plein écran exclusif. Impossible avec GNOME sous Wayland : la page le dit. Ailleurs sous Wayland, un jeu natif de Wayland n'est pas vu, ceux de XWayland le sont |
+
+Aucun anti-triche n'a donné son avis : elle n'utilise que ce que le système offre à toute application, sans garantie.
 
 ## Volontairement absents
 
-Fils, forums, annonces, scènes, boosts, boutique, quêtes, niveaux, événements, bots, rôles sur mesure, surcouche en jeu. Inutiles à 10 personnes. La surcouche en jeu pose en plus un risque avec les anti-triches.
+Fils, forums, annonces, scènes, boosts, boutique, quêtes, niveaux, événements, bots, rôles sur mesure. Inutiles à 10 personnes.
