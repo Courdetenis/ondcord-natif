@@ -24,7 +24,7 @@ Les empreintes des fichiers sont dans `SHA256SUMS.txt`.
 ## Qui parle, par-dessus le jeu
 
 - **Elle s'affiche toute seule** quand tu es en vocal et qu'un jeu reconnu est devant. Elle disparaît quand tu reviens au bureau, quand tu raccroches ou quand le jeu se ferme.
-- **Elle ne gêne pas** : les clics, la molette et le clavier vont au jeu, et elle ne prend jamais la main.
+- **Elle est faite pour ne pas gêner** : elle laisse passer les clics, la molette et le clavier, et ne prend pas la main. Si un clic se perd dans ton jeu, coupe-la et dis-le.
 - **Pour la couper** : Réglages, En jeu, « Voir qui parle par-dessus le jeu ».
 - **Au même endroit** : six emplacements, trois tailles, tout le vocal ou seulement ceux qui parlent, les noms ou non, et une touche pour la cacher sans quitter le jeu.
 
@@ -37,5 +37,5 @@ Le jeu en cours, arrivé avec l'Alpha 0.6.1, se règle dans Réglages, Confident
 - **Le plein écran exclusif la cache.** Dans les réglages du jeu, choisis « plein écran fenêtré » ou « sans bordure ».
 - **Anti-triche** : elle n'a pas encore été essayée avec un jeu protégé. Dans le doute, coupe-la pour ce jeu.
 - **Linux** : avec GNOME sous Wayland, elle est impossible. La page « En jeu » le dit. Ailleurs sous Wayland, elle voit les jeux qui passent par XWayland, soit presque tous.
-- Essayée sous Windows 11 avec un faux jeu, pas encore avec de vrais jeux. Sous Linux et macOS, rien n'est essayé sur une vraie machine.
+- Essayée sous Windows 11 sur un bureau, pas encore avec de vrais jeux, ni pour les clics, ni pour les images par seconde. Sous Linux et macOS, rien n'est essayé sur une vraie machine.
 - **Revenir à une version précédente** remet les réglages de l'application à zéro : elle ne connaît pas la sixième touche. Le compte, les messages et le bonhomme sont sur le serveur et ne bougent pas.

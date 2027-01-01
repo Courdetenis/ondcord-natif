@@ -1,6 +1,37 @@
+# Surcouche en jeu (Alpha 0.7)
+
+Consigne : [PROMPT-SURCOUCHE.md](../PROMPT-SURCOUCHE.md). Branche `surcouche`, partie de `jeux` (c93e421). Envoyée et publiée avec l'accord d'Alexis le 1er janvier 2027. Le NAS, c'est Alexis qui s'en occupe ; un serveur 0.6 suffit à la surcouche.
+
+**Testé ici, sous Windows 11 :**
+
+- Avec un faux bureau : elle apparaît et disparaît avec le jeu, le retour au bureau, le raccroché et le réglage ; elle ne dépend pas de « Montrer à quoi je joue » ; aucun dessin quand tout le monde se tait, 20 à 31 images par seconde quand quelqu'un parle ; arrivées, départs, ceux qui parlent seulement ; six places à 100, 150 et 200 % par le calcul, une et dix personnes ; un refus du système ne se répète pas.
+- Deux applications contre un vrai serveur et un vrai LiveKit (`crates/interface/essai-a-deux.sh`) : fenêtre réduite, la voix de l'autre bouge son bonhomme, et lui seul, en 0,3 s.
+- Vraie fenêtre sur le second écran : elle part 3 ms après le raccroché.
+- Écrans 65, 66 et 67 face aux maquettes : `docs/images/v8/surcouche.jpg`.
+- Préférences de la 0.6.1 avec cinq raccourcis : relues sans rien perdre.
+- Client : 140 essais de l'interface, Clippy sans avertissement. Relecture par un agent qui n'a pas écrit le code : dix points, neuf corrigés ; le dernier, le retour à la 0.6.1, est dans les notes de version.
+
+**Mesures, RTX 3060 Ti, version livrée, six personnes dont deux parlent, fenêtre principale réduite :**
+
+| | Processeur du PC | Carte graphique | Mémoire |
+|---|---|---|---|
+| Sans surcouche | 0,24 % | 0,00 % | 396 Mo |
+| Avec, deux parlent | 0,35 % | 0,07 % | 364 Mo |
+| Avec, tout le monde se tait | 0,22 % | 0,00 % | 371 Mo |
+
+Objectifs : 0,5 %, 2 % et 30 Mo de plus. La mémoire varie davantage d'un lancement à l'autre que ce que la surcouche ajoute. Pour refaire : `outils/surcouche.ps1 -Quoi seul`.
+
+**Vingt minutes affichée**, avec une arrivée ou un départ toutes les cinq secondes : mémoire stable à 203 Mo, 729 à 737 ressources ouvertes. L'heure demandée n'a pas été faite : essais arrêtés par Alexis pour sortir la version.
+
+**Pas encore essayé, faute d'un PC libre :** les clics, la molette et le clavier reçus par un jeu sous la surcouche, le focus gardé, et l'effet sur les images par seconde. Les styles de la fenêtre et sa transparence sont vérifiés, pas le passage des clics. À lancer sans toucher au PC pendant trois minutes : `outils/surcouche.ps1 -Quoi gestes`, puis `-Quoi cout`, avec les deux programmes décrits en tête du script. L'installeur 0.7 n'a pas été ouvert sur ce PC.
+
+**Linux, dans Docker, et macOS depuis Windows :** le code compile, Clippy sans avertissement pour la partie système. Rien n'y a été lancé : ni la pose, ni la transparence, ni le passage des clics.
+
+**À tester par Alexis :** un vrai jeu en plein écran fenêtré, un jeu en plein écran exclusif (elle doit disparaître), un jeu avec anti-triche, et un écran à 150 %.
+
 # Jeu en cours (Alpha 0.6.1)
 
-Consigne : [PROMPT-JEUX.md](../PROMPT-JEUX.md). Branche `jeux`, partie de `main` (9ac43f2). Terminé le 1er janvier 2027. Rien n'est envoyé sur GitHub : l'accord d'Alexis est nécessaire. Le NAS, c'est Alexis qui s'en occupe.
+Consigne : [PROMPT-JEUX.md](../PROMPT-JEUX.md). Branche `jeux`, partie de `main` (9ac43f2). Terminé le 1er janvier 2027, publié avec l'Alpha 0.7. Le NAS, c'est Alexis qui s'en occupe.
 
 **Testé ici, sous Windows 11 :**
 
@@ -15,8 +46,6 @@ Consigne : [PROMPT-JEUX.md](../PROMPT-JEUX.md). Branche `jeux`, partie de `main`
 **Linux, dans Docker :** serveur (69 essais), détecteur et relevé des programmes essayés, Clippy sans avertissement. Aucun essai sur un vrai bureau, ni avec Proton ou Flatpak. **macOS :** le détecteur et le relevé compilent depuis Windows, rien n'y a été lancé. L'application entière sous Linux et macOS attend la CI.
 
 **À tester par Alexis :** un vrai jeu Steam, un vrai jeu Epic, un jeu avec anti-triche.
-
-**À la publication :** faire passer les liens du README à l'Alpha 0.6.1.
 
 # V8 en cours : reprendre ici
 
