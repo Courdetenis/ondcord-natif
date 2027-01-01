@@ -1,4 +1,5 @@
-//! Les programmes ouverts. Sous macOS, `sysinfo` ne lit que la liste et les chemins.
+//! Les programmes ouverts. Sous macOS, `sysinfo` demande au noyau la liste, les heures et les
+//! arguments, d'où il tire le chemin. Rien d'autre n'est gardé, et la mémoire n'est jamais ouverte.
 
 use media_api::{ListeProgrammes, Programme, Resultat};
 use std::path::Path;

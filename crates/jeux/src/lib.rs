@@ -12,7 +12,7 @@ mod vdf;
 
 use std::{collections::HashMap, path::Path, sync::Arc};
 
-use connus::{AUXILIAIRES, CONNUS, LOGICIELS, VAGUES, WINE};
+use connus::{AUXILIAIRES, COMMUNS, CONNUS, LOGICIELS, VAGUES, WINE};
 use lanceurs::{Bibliotheque, Installe};
 use media_api::Programme;
 use serde::{Deserialize, Serialize};
@@ -80,6 +80,11 @@ impl Detecteur {
             examines: HashMap::new(),
             ouverts: Vec::new(),
         }
+    }
+
+    /// Plus de relevé pendant un moment : ce qui était ouvert ne l'est peut-être plus.
+    pub fn oublier(&mut self) {
+        self.ouverts.clear();
     }
 
     /// Les jeux ouverts, le dernier lancé d'abord. `ajoutes` : les programmes désignés par la
@@ -177,16 +182,16 @@ fn identifier(
     if let Some(chemin) = &chemin
         && !auxiliaire
     {
-        if let Some(trouve) = bibliotheque.dans(chemin) {
-            return trouve.jeu.then(|| installe(trouve));
-        }
-        // Proton lance le jeu avec le programme de Wine, rangé ailleurs.
+        // Proton lance le jeu avec le programme de Wine, rangé ailleurs ou parmi les outils de Steam.
         let fichier = chemin.rsplit('/').next().unwrap_or_default();
         if let Some(trouve) = p.steam.and_then(|numero| bibliotheque.steam(numero))
             && fichier.starts_with("wine")
             && !WINE.iter().any(|w| porte(&nom, w) || fichier == *w)
         {
             return Some(installe(trouve));
+        }
+        if let Some(trouve) = bibliotheque.dans(chemin) {
+            return trouve.jeu.then(|| installe(trouve));
         }
     }
     let minuscules = chemin.as_deref().unwrap_or_default().to_lowercase();
@@ -204,10 +209,16 @@ fn identifier(
     let chemin = p.chemin.as_deref().unwrap_or(Path::new(vu));
     let inscrit = produit(chemin).map(|n| nom_propre(&n)).filter(|n| !vague(n));
     Some(Identite {
-        id: format!("windows:{vu}"),
+        id: format!("windows:{}", sans_version(vu)),
         nom: inscrit.or_else(|| nom_du_dossier(chemin))?,
         origine: Origine::Windows,
     })
+}
+
+/// `editeur.jeu_1.2.3.0_x64__abc` change de nom à chaque mise à jour du Microsoft Store.
+fn sans_version(chemin: &str) -> String {
+    let version = |m: &str| m.contains('.') && m.chars().all(|c| c.is_ascii_digit() || c == '.');
+    chemin.split('_').filter(|m| !version(m)).collect::<Vec<_>>().join("_")
 }
 
 /// Un logiciel que Windows a pris pour un jeu. `chemin` est normal.
@@ -231,10 +242,21 @@ fn vague(nom: &str) -> bool {
 /// Le premier dossier qui dit quelque chose, en remontant : `Jeu/Binaries/Win64/x.exe` donne `Jeu`.
 fn nom_du_dossier(chemin: &Path) -> Option<String> {
     let noms: Vec<_> = chemin.ancestors().skip(1).filter_map(Path::file_name).collect();
-    let nom = noms.iter().map(|n| nom_propre(&n.to_string_lossy())).find(|n| !vague(n))?;
-    // Remonté trop haut : ce dossier range autre chose que le jeu.
-    let commun = ["program files", "program files (x86)", "users", "desktop", "downloads", "jeux"];
-    (!commun.contains(&nom.to_lowercase().as_str())).then_some(nom)
+    for (rang, nom) in noms.iter().enumerate() {
+        let nom = nom_propre(&nom.to_string_lossy());
+        // Le dossier d'une personne porte souvent son vrai nom.
+        let personne = noms.get(rang + 1).is_some_and(|n| {
+            ["users", "home"].contains(&n.to_string_lossy().to_lowercase().as_str())
+        });
+        // Remonté trop haut : ce dossier range autre chose que le jeu.
+        if personne || COMMUNS.contains(&nom.to_lowercase().as_str()) {
+            return None;
+        }
+        if !vague(&nom) {
+            return Some(nom);
+        }
+    }
+    None
 }
 
 /// Identifiant d'un jeu ajouté à la main.

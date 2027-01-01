@@ -109,19 +109,25 @@ impl ListeProgrammes for Programmes {
             // Par blocs de huit octets : les structures lues dedans sont alignées.
             let mut infos = vec![0u64; (taille as usize).div_ceil(8)];
             GetFileVersionInfoW(chemin, None, taille, infos.as_mut_ptr().cast()).ok()?;
-            let lire = |cle: &str| {
+            // `unite` : Windows compte les textes en caractères, le reste en octets. Un fichier
+            // abîmé peut annoncer plus que ce qu'il contient.
+            let fin = infos.as_ptr_range().end.cast::<u8>();
+            let lire = |cle: &str, unite: usize| {
                 let (mut debut, mut longueur) = (std::ptr::null_mut::<c_void>(), 0);
                 let cle = HSTRING::from(cle);
                 VerQueryValueW(infos.as_ptr().cast(), &cle, &mut debut, &mut longueur)
                     .as_bool()
                     .then_some((debut, longueur as usize))
-                    .filter(|(debut, longueur)| !debut.is_null() && *longueur > 0)
+                    .filter(|(debut, longueur)| {
+                        let place = (fin as usize).saturating_sub(debut.addr());
+                        !debut.is_null() && *longueur > 0 && longueur * unite <= place
+                    })
             };
-            let (langues, octets) = lire("\\VarFileInfo\\Translation")?;
+            let (langues, octets) = lire("\\VarFileInfo\\Translation", 1)?;
             let langues = std::slice::from_raw_parts(langues.cast::<[u16; 2]>(), octets / 4);
             langues.iter().find_map(|[langue, page]| {
                 let cle = format!("\\StringFileInfo\\{langue:04x}{page:04x}\\ProductName");
-                let (debut, longueur) = lire(&cle)?;
+                let (debut, longueur) = lire(&cle, 2)?;
                 let nom = texte(std::slice::from_raw_parts(debut.cast::<u16>(), longueur));
                 Some(nom.trim().to_owned()).filter(|nom| !nom.is_empty())
             })

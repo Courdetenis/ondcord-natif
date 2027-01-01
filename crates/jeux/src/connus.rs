@@ -210,6 +210,26 @@ pub const WINE: &[&str] = &[
     "xalia.exe",
 ];
 
+/// Des dossiers qui rangent autre chose qu'un seul jeu.
+pub const COMMUNS: &[&str] = &[
+    "appdata",
+    "desktop",
+    "documents",
+    "downloads",
+    "home",
+    "jeux",
+    "local",
+    "onedrive",
+    "program files",
+    "program files (x86)",
+    "programs",
+    "roaming",
+    "target",
+    "temp",
+    "users",
+    "windowsapps",
+];
+
 /// Noms de dossier ou de produit qui ne disent rien du jeu.
 pub const VAGUES: &[&str] = &[
     "app",

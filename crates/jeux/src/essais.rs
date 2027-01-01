@@ -135,6 +135,13 @@ fn proton_par_l_environnement() {
     assert_eq!(releve(&mut detecteur, &autour), []);
     let jeu = [wine(7, "turbo.exe", "wine64-preloader", Some(10))];
     assert_eq!(releve(&mut detecteur, &jeu), nommes(&[("Turbo Colline", 100)]));
+    // Le Proton de Valve est installé comme un jeu, et Steam le connaît comme un outil.
+    let mut detecteur = Detecteur::new(steam(&d));
+    let valve = d.0.join("un/steamapps/common/Proton 9.0/files/bin/wine64-preloader");
+    let jeu = [Programme { nom: "turbo.exe".into(), steam: Some(10), ..programme(8, valve, 100) }];
+    assert_eq!(releve(&mut detecteur, &jeu), nommes(&[("Turbo Colline", 100)]));
+    detecteur.oublier();
+    assert_eq!(releve(&mut detecteur, &[]), []);
 }
 
 #[test]
@@ -246,7 +253,19 @@ fn noms() {
     assert_eq!(nom_propre("  Tom’s\u{0}  Jeu® \n"), "Tom’s Jeu");
     assert_eq!(nom_propre(&"é".repeat(300)).chars().count(), NOM_MAX);
     assert_eq!(nom_du_programme(Path::new("/x/grue64"), &|_| None), "grue64");
-    assert_eq!(nom_du_dossier(Path::new("/Program Files/Binaries/x.exe")), None);
+    for personnel in [
+        "/Program Files/Binaries/x.exe",
+        "/Users/Prénom Nom/Games/x.exe",
+        "/Users/Prénom Nom/x.exe",
+        "/home/prenom/projet/target/release/x",
+    ] {
+        assert_eq!(nom_du_dossier(Path::new(personnel)), None, "{personnel}");
+    }
+    let range = Path::new("/Users/Prénom Nom/Games/Grand Huit/bin/x.exe");
+    assert_eq!(nom_du_dossier(range).as_deref(), Some("Grand Huit"));
+    let store = |v| sans_version(&format!("c:/windowsapps/editeur.jeu_{v}_x64__8wek/jeu_2.exe"));
+    assert_eq!(store("1.2.3.0"), store("1.3.0.0"));
+    assert!(store("1.2.3.0").ends_with("editeur.jeu_x64__8wek/jeu_2.exe"));
 }
 
 /// Ce que ce PC a d'installé, sans rien lancer. Les noms restent sur l'écran de la personne.

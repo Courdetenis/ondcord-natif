@@ -3,7 +3,10 @@
 //! Seuls le nom et l'heure de lancement partent. La liste des programmes, les chemins et les jeux
 //! masqués restent ici, et ne vont dans aucun journal.
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use ::jeux::{Detecteur, Jeu, Origine, Sources};
 use futures::{
@@ -170,6 +173,8 @@ impl Etat {
                     {
                         return;
                     }
+                } else {
+                    releve.detecteur.oublier();
                 }
                 let attente = cx.background_executor().timer(RELEVE);
                 match select(attente, reveils.next()).await {
@@ -191,8 +196,6 @@ impl Etat {
             for jeu in avant.iter().chain(&ouverts) {
                 match p.jeux.iter_mut().find(|v| v.id == jeu.id) {
                     Some(vu) => vu.vu_le = maintenant,
-                    // Ajouté puis retiré : il finit de se fermer.
-                    None if jeu.origine == Origine::Ajoute => {}
                     None => p.jeux.push(JeuVu {
                         id: jeu.id.clone(),
                         nom: jeu.nom.clone(),
@@ -296,11 +299,26 @@ pub(crate) fn candidats(ajoutes: &[String]) -> Vec<Candidat> {
     chemins.iter().map(|c| candidat(c, &*lecteur)).collect()
 }
 
-/// Le programme désigné par un fichier. Sous macOS, une application est un dossier.
+/// Le programme d'une application macOS, qui est un dossier.
+fn programme_de(application: &Path) -> Option<PathBuf> {
+    let interieur = application.join("Contents/MacOS");
+    // Illisible s'il est en binaire : le programme porte alors souvent le nom de l'application.
+    let infos = std::fs::read_to_string(application.join("Contents/Info.plist"));
+    let declare = infos.ok().and_then(|infos| {
+        let suite = infos.split_once("<key>CFBundleExecutable</key>")?.1;
+        Some(suite.split_once("<string>")?.1.split_once("</string>")?.0.trim().to_owned())
+    });
+    let meme_nom = application.file_stem().map(|n| n.to_string_lossy().into_owned());
+    let connu = [declare, meme_nom].into_iter().flatten().map(|n| interieur.join(n));
+    connu.into_iter().find(|p| p.is_file()).or_else(|| {
+        let fichiers = std::fs::read_dir(&interieur).ok()?.flatten().map(|f| f.path());
+        fichiers.into_iter().find(|f| f.extension().is_none())
+    })
+}
+
+/// Le programme désigné par un fichier.
 pub(crate) fn candidat_du_fichier(chemin: &Path) -> Candidat {
-    let interieur = chemin.join("Contents/MacOS");
-    let programme =
-        std::fs::read_dir(interieur).ok().and_then(|mut d| Some(d.next()?.ok()?.path()));
+    let programme = programme_de(chemin);
     let choisi = candidat(programme.as_deref().unwrap_or(chemin), &*programmes());
     match programme {
         Some(_) => Candidat {
@@ -328,9 +346,8 @@ pub(crate) fn ajouter(p: &mut Preferences, chemin: String, nom: String) {
     });
 }
 
+/// Un jeu ajouté garde son programme : Steam ou Windows le reconnaîtrait sinon à sa place.
 pub(crate) fn retirer(p: &mut Preferences, id: &str) {
-    // Sans son programme, un jeu ajouté n'est plus reconnu. Un autre le serait encore.
-    p.jeux.retain(|j| j.id != id || j.origine != Origine::Ajoute);
     for jeu in p.jeux.iter_mut().filter(|j| j.id == id) {
         jeu.retire = true;
     }
@@ -375,7 +392,61 @@ mod tests {
         let id = ::jeux::id_ajoute("/x/jeu");
         assert_eq!((p.jeux.len(), p.jeux[2].nom()), (3, "Renommé"));
         retirer(&mut p, &id);
-        assert_eq!(p.jeux.len(), 2);
         assert_eq!(a_montrer(&[jeu(&id, 1)], &p), None);
+        assert_eq!(p.jeux[2].programme.as_deref(), Some("/x/jeu"));
+        ajouter(&mut p, "/x/jeu".into(), "Remis".into());
+        assert_eq!(a_montrer(&[jeu(&id, 1)], &p), Some(("Remis".into(), 1)));
+    }
+
+    #[test]
+    fn programme_d_une_application_macos() {
+        let app = std::env::temp_dir().join(format!("ondcord-{}/Jeu.app", std::process::id()));
+        let interieur = app.join("Contents/MacOS");
+        std::fs::create_dir_all(&interieur).unwrap();
+        for fichier in ["a.dylib", "lanceur", "z"] {
+            std::fs::write(interieur.join(fichier), "").unwrap();
+        }
+        assert_eq!(programme_de(&app), Some(interieur.join("lanceur")));
+        let infos = "<key>CFBundleExecutable</key>\n\t<string>z</string>";
+        std::fs::write(app.join("Contents/Info.plist"), infos).unwrap();
+        assert_eq!(programme_de(&app), Some(interieur.join("z")));
+        assert_eq!(programme_de(&interieur.join("z")), None);
+        _ = std::fs::remove_dir_all(app.parent().unwrap());
+    }
+
+    /// Une heure de relevés d'affilée, sur les vrais programmes de ce PC. N'affiche que des nombres.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "mesure"]
+    fn cout() {
+        let mut releve = Releve {
+            liste: programmes(),
+            lecteur: programmes(),
+            detecteur: Detecteur::new(Sources::du_systeme()),
+        };
+        let memoire = || {
+            let demande = format!("(Get-Process -Id {}).PrivateMemorySize64", std::process::id());
+            let sortie = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", &demande])
+                .output();
+            let texte = String::from_utf8_lossy(&sortie.unwrap().stdout).trim().to_owned();
+            texte.parse::<f64>().unwrap_or(f64::NAN) / 1e6
+        };
+        let avant = memoire();
+        let debut = std::time::Instant::now();
+        releve.faire(&[]).unwrap();
+        let premier = debut.elapsed();
+        let debut = std::time::Instant::now();
+        for _ in 0..360 {
+            releve.faire(&[]).unwrap();
+        }
+        let un = debut.elapsed() / 360;
+        let coeurs = std::thread::available_parallelism().unwrap().get() as f64;
+        let part = un.as_secs_f64() / RELEVE.as_secs_f64() * 100.;
+        println!(
+            "premier {premier:?}, suivants {un:?} : {part:.4} % d'un cœur, {:.4} % du PC",
+            part / coeurs
+        );
+        println!("mémoire : {avant:.1} Mo, puis {:.1} Mo", memoire());
     }
 }

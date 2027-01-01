@@ -1,7 +1,7 @@
 //! « Jeux », dans Confidentialité : l'interrupteur, ce que voient les amis, les jeux reconnus
 //! (maquette 62), et les fenêtres pour en ajouter ou en renommer un (maquette 63).
 
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 use ::jeux::{Origine, nom_propre};
 use gpui_kit::{
@@ -357,7 +357,8 @@ impl AjouterJeu {
         cx.spawn(async move |vue, cx| {
             loop {
                 let p = cx.update(|cx| preferences(cx));
-                let ajoutes: Vec<_> = p.jeux.into_iter().filter_map(|j| j.programme).collect();
+                let presents = p.jeux.into_iter().filter(|j| !j.retire);
+                let ajoutes: Vec<_> = presents.filter_map(|j| j.programme).collect();
                 let lecture = async move { jeu::candidats(&ajoutes) };
                 let trouves = cx.background_executor().spawn(lecture).await;
                 let suite = vue.update(cx, |vue: &mut Self, cx| {
@@ -391,7 +392,7 @@ impl AjouterJeu {
         cx.spawn_in(window, async move |vue, cx| {
             let Ok(Ok(Some(chemins))) = choix.await else { return };
             let Some(chemin) = chemins.into_iter().next() else { return };
-            let lecture = async move { jeu::candidat_du_fichier(&PathBuf::from(chemin)) };
+            let lecture = async move { jeu::candidat_du_fichier(&chemin) };
             let trouve = cx.background_executor().spawn(lecture).await;
             let _ = vue.update_in(cx, |vue, window, cx| {
                 vue.fichier = Some(trouve.clone());

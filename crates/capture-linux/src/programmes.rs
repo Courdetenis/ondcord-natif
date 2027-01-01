@@ -65,7 +65,10 @@ impl ListeProgrammes for Programmes {
     /// Wayland ne dit pas qui a une fenêtre : tout ce qui ne vient pas du système.
     fn avec_fenetre(&mut self) -> Resultat<Vec<Programme>> {
         let systeme = ["/usr", "/bin", "/sbin", "/lib", "/opt/ondcord", "/nix/store"];
-        let ailleurs = |c: &Path| !systeme.iter().any(|s| c.starts_with(s));
+        // Wine ouvre tous les programmes Windows : l'ajouter donnerait le même nom à tous.
+        let wine =
+            |c: &Path| c.file_name().is_some_and(|n| n.to_string_lossy().starts_with("wine"));
+        let ailleurs = |c: &Path| !wine(c) && !systeme.iter().any(|s| c.starts_with(s));
         let moi = std::process::id();
         let ouverts = self.relever()?.iter();
         Ok(ouverts

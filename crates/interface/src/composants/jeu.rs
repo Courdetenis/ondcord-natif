@@ -52,7 +52,11 @@ pub(crate) fn chaque_minute(depuis: i64, window: &mut Window, cx: &mut App) {
         let attente = Duration::from_millis((prochaine - dates::maintenant()).max(0) as u64 + 20);
         let tache = cx.spawn(async move |minuterie, cx| {
             cx.background_executor().timer(attente).await;
-            let _ = minuterie.update(cx, |_, cx| cx.notify());
+            // Reposée au prochain dessin, même si l'horloge a reculé entre-temps.
+            let _ = minuterie.update(cx, |minuterie, cx| {
+                minuterie.0 = 0;
+                cx.notify();
+            });
         });
         *minuterie = (prochaine, Some(tache));
     });
