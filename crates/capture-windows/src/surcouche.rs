@@ -11,6 +11,7 @@ use std::{
     cell::Cell,
     sync::{Arc, Mutex, PoisonError, mpsc},
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 use windows::Win32::{
     Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
@@ -34,8 +35,11 @@ use windows::Win32::{
     },
 };
 
-/// Une fenêtre qui passe devant prend parfois sa vraie taille juste après.
-const RELECTURE: u32 = 150;
+/// Une fenêtre qui passe devant prend parfois sa vraie taille juste après : elle est relue à ce
+/// rythme pendant un moment, plus long si elle n'a encore aucune taille.
+const RELECTURE: Duration = Duration::from_millis(150);
+const ENCORE: Duration = Duration::from_millis(400);
+const VIDE: Duration = Duration::from_secs(3);
 
 /// Change le programme surveillé ; son numéro est dans `wParam`, 0 pour aucun.
 const SURVEILLER: u32 = WM_APP + 1;
@@ -225,9 +229,9 @@ fn tourner(mut recepteur: RecepteurDevant, place: &Place) {
     let mut dit = lire();
     recepteur(dit);
     let mut _bouge: Option<Ecoute> = None;
-    let mut relire = true;
+    let mut fin = Instant::now() + ENCORE;
     loop {
-        let delai = if relire { RELECTURE } else { INFINITE };
+        let delai = if Instant::now() < fin { RELECTURE.as_millis() as u32 } else { INFINITE };
         // SAFETY: attend un message de ce fil, sans descripteur.
         unsafe { MsgWaitForMultipleObjects(None, false, delai, QS_ALLINPUT) };
         let mut message = MSG::default();
@@ -257,8 +261,9 @@ fn tourner(mut recepteur: RecepteurDevant, place: &Place) {
         }
         let signal = A_RELIRE.take();
         let vu = lire();
-        // Une relecture de plus après chaque signal qui a changé quelque chose.
-        relire = signal && vu != dit;
+        if signal && (vu.is_none() || vu != dit) {
+            fin = Instant::now() + if vu.is_none() { VIDE } else { ENCORE };
+        }
         if vu != dit {
             dit = vu;
             recepteur(vu);

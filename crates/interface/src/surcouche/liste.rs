@@ -295,7 +295,7 @@ pub(crate) struct Liste {
     /// L'instant dessiné.
     t: f64,
     reglages: Reglages,
-    pub lignes: Vec<Ligne>,
+    lignes: Vec<Ligne>,
     /// La largeur de chaque ligne, à la taille normale.
     largeurs: Vec<f32>,
     /// Une image de plus après le dernier mouvement : celle du repos.
@@ -372,6 +372,11 @@ impl Liste {
             cx.notify();
         }
         (self.lignes, self.reglages, self.bougeait) = (lignes, reglages, bouge);
+    }
+
+    pub fn vider(&mut self) {
+        self.lignes.clear();
+        self.largeurs.clear();
     }
 
     /// La taille de la fenêtre en pixels de maquette, marges comprises. Rien s'il n'y a personne.

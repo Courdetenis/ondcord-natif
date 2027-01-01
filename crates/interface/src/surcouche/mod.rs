@@ -1,7 +1,8 @@
 //! Qui parle, par-dessus le jeu : une petite fenêtre qui ne prend ni la souris, ni le clavier.
 //!
 //! Elle vit quand trois choses sont vraies à la fois : je suis en vocal, un jeu reconnu est ouvert et
-//! sa fenêtre est devant. Le système signale la fenêtre de devant ; rien ne l'interroge en boucle.
+//! sa fenêtre est devant. Le système signale la fenêtre de devant. Seul macOS, qui ne signale pas les
+//! déplacements, se relit deux fois par seconde.
 
 mod liste;
 
@@ -98,6 +99,10 @@ pub(crate) struct Gardien {
     posee: bool,
     /// Où elle est ; absente : ouverte, mais cachée.
     zone: Option<Zone>,
+    /// La place des réglages à son ouverture : Wayland l'y accroche.
+    ancree: usize,
+    /// Celle que GPUI donne à ses fenêtres sous X11, parfois différente de celle du bureau.
+    echelle: Option<f32>,
 }
 
 /// Suit l'appel et la fenêtre de devant tant que l'application vit.
@@ -123,6 +128,8 @@ pub(crate) fn brancher(
             fenetre: None,
             posee: false,
             zone: None,
+            ancree: 0,
+            echelle: None,
         }
     })
 }
@@ -144,12 +151,28 @@ fn placer(jeu: &Devant, r: &Reglages, (largeur, hauteur): (f32, f32), marge: f32
     Zone { x: z.x + x, y: z.y + y, largeur: l, hauteur: h }
 }
 
+/// Les deux zones touchent le même coin : seule la taille change.
+fn meme_coin(a: &Zone, b: &Zone, r: &Reglages) -> bool {
+    let coin = |z: &Zone| {
+        let x = if r.a_droite() { z.x + z.largeur } else { z.x };
+        let y = match r.rangee() {
+            0 => z.y,
+            1 => z.y + z.hauteur / 2,
+            _ => z.y + z.hauteur,
+        };
+        (x, y)
+    };
+    let ((ax, ay), (bx, by)) = (coin(a), coin(b));
+    ax == bx && (ay - by).abs() <= 1
+}
+
 /// Wayland ne laisse pas une fenêtre se placer : sa place se choisit à l'ouverture.
 fn wayland(cx: &App) -> bool {
     cfg!(target_os = "linux") && cx.compositor_name() == "Wayland"
 }
 
-fn options(zone: Zone, echelle: f32, cx: &App) -> WindowOptions {
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables, reason = "sert sous Wayland"))]
+fn options(zone: Zone, echelle: f32, r: &Reglages, cx: &App) -> WindowOptions {
     let unite = |v: i32| px(v as f32 / echelle);
     let taille = size(unite(zone.largeur), unite(zone.hauteur));
     #[allow(unused_mut, reason = "change sous Wayland")]
@@ -158,7 +181,8 @@ fn options(zone: Zone, echelle: f32, cx: &App) -> WindowOptions {
             origin: point(unite(zone.x), unite(zone.y)),
             size: taille,
         })),
-        titlebar: Some(TitlebarOptions {
+        // macOS dessinerait ses boutons sur le premier bonhomme.
+        titlebar: (!cfg!(target_os = "macos")).then(|| TitlebarOptions {
             title: Some("OndCord en jeu".into()),
             appears_transparent: true,
             ..Default::default()
@@ -179,14 +203,33 @@ fn options(zone: Zone, echelle: f32, cx: &App) -> WindowOptions {
         use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
         let coin = point(unite(zone.x), unite(zone.y));
         let ecran = cx.displays().into_iter().find(|e| e.bounds().contains(&coin));
-        let origine = ecran.as_ref().map_or(point(px(0.), px(0.)), |e| e.bounds().origin);
+        let bords = ecran.as_ref().map_or(Bounds::new(coin, taille), |e| e.bounds());
+        // Accrochée au coin choisi, elle grandit du bon côté sans se rouvrir.
+        // shortcut: au milieu, elle se centre sur l'écran et non sur le jeu, à revoir si un jeu en
+        // fenêtre le demande.
+        let (mut ancre, mut marge) = (Anchor::empty(), [px(0.); 4]);
+        if r.a_droite() {
+            ancre |= Anchor::RIGHT;
+            marge[1] = bords.right() - coin.x - taille.width;
+        } else {
+            ancre |= Anchor::LEFT;
+            marge[3] = coin.x - bords.left();
+        }
+        match r.rangee() {
+            0 => (ancre, marge[0]) = (ancre | Anchor::TOP, coin.y - bords.top()),
+            1 => {}
+            _ => {
+                ancre |= Anchor::BOTTOM;
+                marge[2] = bords.bottom() - coin.y - taille.height;
+            }
+        }
         options.display_id = ecran.map(|e| e.id());
         options.kind = WindowKind::LayerShell(LayerShellOptions {
             namespace: "ondcord-en-jeu".into(),
             layer: Layer::Overlay,
-            anchor: Anchor::TOP | Anchor::LEFT,
+            anchor: ancre,
             exclusive_zone: Some(px(-1.)),
-            margin: Some((coin.y - origine.y, px(0.), px(0.), coin.x - origine.x)),
+            margin: Some(marge.into()),
             keyboard_interactivity: KeyboardInteractivity::None,
             ..Default::default()
         });
@@ -202,14 +245,13 @@ impl Gardien {
         let voulue = reglages.active && etat.read(cx).ligne.is_some();
         if !voulue {
             self.refuse = false;
-        }
-        if voulue && self.bureau.is_none() && !self.refuse {
+            self.lacher();
+        } else if self.bureau.is_none() && !self.refuse {
             self.suivre(cx);
-        } else if !voulue && self.bureau.is_some() {
-            (self.bureau, self.ecoute, self.devant, self.surveille) = (None, None, None, None);
         }
         let suivie = self.bureau.is_some();
-        let jeu = self.devant.filter(|d| etat.read(cx).jeux.est_un_jeu(d.pid));
+        let devant = self.devant.filter(|_| suivie);
+        let jeu = devant.filter(|d| etat.read(cx).jeux.est_un_jeu(d.pid));
         let pid = jeu.map(|d| d.pid);
         if pid != self.surveille
             && let Some(bureau) = &mut self.bureau
@@ -230,7 +272,12 @@ impl Gardien {
                 etat.accorder_lecture(cx);
             });
         }
-        let zone = jeu.and_then(|jeu| {
+        if jeu.is_none() {
+            // Au retour, la liste s'ouvre avec les présents, sans rejouer les départs manqués.
+            self.liste.update(cx, |liste, _| liste.vider());
+        }
+        let zone = jeu.and_then(|mut jeu| {
+            jeu.echelle = self.echelle.unwrap_or(jeu.echelle);
             let presents = liste::presents(etat.read(cx));
             let taille = self.liste.update(cx, |liste, cx| {
                 liste.suivre(presents, reglages, cx);
@@ -239,10 +286,22 @@ impl Gardien {
             Some((placer(&jeu, &reglages, taille, MARGE * unite(&reglages)), jeu.echelle))
         });
         match zone {
-            Some((zone, echelle)) => self.montrer(zone, echelle, cx),
+            Some((zone, echelle)) => self.montrer(zone, echelle, &reglages, cx),
             None if suivie => self.cacher(cx),
             None => self.fermer(cx),
         }
+    }
+
+    fn lacher(&mut self) {
+        (self.bureau, self.ecoute, self.devant, self.surveille) = (None, None, None, None);
+    }
+
+    /// Plus rien jusqu'au prochain appel : réessayer aussitôt échouerait de la même façon, sans fin.
+    fn renoncer(&mut self, erreur: &dyn std::fmt::Display, cx: &mut Context<Self>) {
+        eprintln!("surcouche impossible : {erreur}");
+        self.refuse = true;
+        self.lacher();
+        self.accorder(cx);
     }
 
     fn suivre(&mut self, cx: &mut Context<Self>) {
@@ -281,12 +340,23 @@ impl Gardien {
         self.accorder(cx);
     }
 
-    fn montrer(&mut self, zone: Zone, echelle: f32, cx: &mut Context<Self>) {
-        if self.fenetre.is_some() && self.zone.is_some_and(|z| z != zone) && wayland(cx) {
+    fn montrer(&mut self, zone: Zone, echelle: f32, r: &Reglages, cx: &mut Context<Self>) {
+        if let (Some(fenetre), Some(avant)) = (self.fenetre, self.zone)
+            && avant != zone
+            && wayland(cx)
+        {
+            let taille = size(px(zone.largeur as f32 / echelle), px(zone.hauteur as f32 / echelle));
+            if self.ancree == r.place
+                && meme_coin(&avant, &zone, r)
+                && fenetre.update(cx, |_, window, _| window.resize(taille)).is_ok()
+            {
+                self.zone = Some(zone);
+                return;
+            }
             self.fermer(cx);
         }
         let (Some(fenetre), Some(bureau)) = (self.fenetre, &self.bureau) else {
-            return self.ouvrir(zone, echelle, cx);
+            return self.ouvrir(zone, echelle, r, cx);
         };
         if self.zone == Some(zone) {
             return;
@@ -299,20 +369,17 @@ impl Gardien {
             Ok(Ok(())) => (self.posee, self.zone) = (true, Some(zone)),
             // Fermée par le système : la prochaine nouvelle la rouvrira.
             Err(_) => self.oublier(cx),
-            Ok(Err(erreur)) => {
-                eprintln!("surcouche impossible : {erreur}");
-                (self.bureau, self.ecoute, self.refuse) = (None, None, true);
-                self.accorder(cx);
-            }
+            Ok(Err(erreur)) => self.renoncer(&erreur, cx),
         }
     }
 
-    fn ouvrir(&mut self, zone: Zone, echelle: f32, cx: &mut Context<Self>) {
+    fn ouvrir(&mut self, zone: Zone, echelle: f32, r: &Reglages, cx: &mut Context<Self>) {
         if self.ouverture.is_some() {
             return;
         }
+        self.ancree = r.place;
         let liste = self.liste.clone();
-        let options = options(zone, echelle, cx);
+        let options = options(zone, echelle, r, cx);
         let fenetre = cx.open_window(options, move |window, cx| {
             if wayland(cx) {
                 window.set_input_region(Some(&[]));
@@ -329,12 +396,13 @@ impl Gardien {
                         gardien.fenetre = Some(fenetre);
                         // Sous Wayland, elle est déjà à sa place.
                         gardien.zone = wayland(cx).then_some(zone);
+                        if cfg!(target_os = "linux") && !wayland(cx) {
+                            let echelle = fenetre.update(cx, |_, window, _| window.scale_factor());
+                            gardien.echelle = echelle.ok();
+                        }
                         gardien.dire_la_fenetre(cx);
                     }
-                    Err(erreur) => {
-                        eprintln!("surcouche impossible : {erreur:#}");
-                        (gardien.bureau, gardien.ecoute, gardien.refuse) = (None, None, true);
-                    }
+                    Err(erreur) => return gardien.renoncer(&erreur, cx),
                 }
                 gardien.accorder(cx);
             });
@@ -343,9 +411,14 @@ impl Gardien {
 
     /// Cachée plutôt que fermée : elle revient sans attendre.
     fn cacher(&mut self, cx: &mut Context<Self>) {
-        let (Some(fenetre), Some(bureau), Some(_)) = (self.fenetre, &self.bureau, self.zone) else {
+        let (Some(fenetre), Some(bureau)) = (self.fenetre, &self.bureau) else { return };
+        if self.zone.is_none() {
+            // Jamais posée, le jeu a quitté le devant pendant son ouverture : X11 la montre déjà.
+            if !self.posee {
+                self.fermer(cx);
+            }
             return;
-        };
+        }
         let cachee = fenetre.update(cx, |_, window, _| bureau.cacher(window));
         match cachee {
             Ok(Ok(true)) => self.zone = None,

@@ -155,7 +155,8 @@ fn tourner(mut recepteur: RecepteurDevant, signaux: &mpsc::Receiver<Signal>) {
     let (mut pid, mut surveille) = (0, None);
     let mut dit: Option<Option<Devant>> = None;
     loop {
-        let attend = pid != 0 && surveille == Some(pid as u32);
+        // Une application passe devant avant d'avoir sa première fenêtre, et rien ne signale celle-ci.
+        let attend = pid != 0 && (surveille == Some(pid as u32) || dit == Some(None));
         let signal = match attend {
             true => signaux.recv_timeout(RELECTURE),
             false => signaux.recv().map_err(|_| RecvTimeoutError::Disconnected),

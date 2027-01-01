@@ -40,6 +40,26 @@ enum Demande {
 }
 
 struct Faux;
+/// Un bureau qui refuse de poser la fenêtre.
+struct Refus;
+
+impl Surcouche for Refus {
+    fn suivre(&mut self, recepteur: RecepteurDevant) -> Resultat<()> {
+        RECEPTEUR.set(Some(recepteur));
+        Ok(())
+    }
+    fn surveiller(&mut self, _: Option<u32>) {}
+    fn poser(&self, _: &dyn Fenetre, zone: Zone) -> Resultat<()> {
+        note(Demande::Poser(zone));
+        Err(media_api::ErreurMedia::Introuvable)
+    }
+    fn placer(&self, _: &dyn Fenetre, _: Zone) -> Resultat<()> {
+        Ok(())
+    }
+    fn cacher(&self, _: &dyn Fenetre) -> Resultat<bool> {
+        Ok(true)
+    }
+}
 
 fn note(demande: Demande) {
     DEMANDES.with_borrow_mut(|d| d.push(demande));
@@ -134,10 +154,50 @@ pub(crate) fn jouer(etat: &Entity<Etat>, cx: &mut App) -> Entity<Gardien> {
 /// Le niveau que la surcouche montre pour cette personne.
 pub(crate) fn niveau_montre(gardien: &Gardien, qui: IdUtilisateur, cx: &App) -> Option<f32> {
     gardien.fenetre?;
-    gardien.liste.read(cx).lignes.iter().find(|l| l.id == qui).map(|l| l.niveau)
+    gardien.liste.read(cx).lignes().iter().find(|l| l.id == qui).map(|l| l.niveau)
+}
+
+#[gpui_kit::test]
+fn un_refus_ne_recommence_qu_a_l_appel_suivant(cx: &mut TestAppContext) {
+    let (etat, gardien, voix) = banc_avec(|| Box::new(Refus), cx);
+    devant(Some(PLEIN), cx);
+    passer(500, cx);
+    assert!(matches!(demandes()[..], [Demande::Poser(_)]), "un seul essai");
+    assert!(cx.windows().is_empty());
+    assert!(etat.read_with(cx, |e, _| !e.surcouche.suivie && !e.surcouche.affichee));
+    // Il raccroche, puis rappelle.
+    for dedans in [false, true] {
+        etat.update(cx, |e, cx| {
+            e.ligne = None;
+            if dedans {
+                e.ligne_d_essai(voix.clone(), cx);
+            }
+        });
+        gardien.update(cx, |g, cx| g.accorder(cx));
+    }
+    devant(Some(PLEIN), cx);
+    assert!(matches!(demandes()[..], [Demande::Poser(_)]), "un nouvel essai");
+}
+
+#[test]
+fn elle_grandit_depuis_son_coin() {
+    let z = |x, y, largeur, hauteur| Zone { x, y, largeur, hauteur };
+    for place in 0..6 {
+        let r = Reglages { place, ..Reglages::default() };
+        let [a, b] = [(150., 284.), (180., 240.)].map(|t| placer(&PLEIN, &r, t, MARGE));
+        assert!(meme_coin(&a, &b, &r), "{place} : {a:?} {b:?}");
+        assert!(!meme_coin(&a, &z(a.x + 30, a.y + 30, a.largeur, a.hauteur), &r));
+    }
 }
 
 fn banc(cx: &mut TestAppContext) -> (Entity<Etat>, Entity<Gardien>, Voix) {
+    banc_avec(|| Box::new(Faux), cx)
+}
+
+fn banc_avec(
+    fabrique: fn() -> Box<dyn Surcouche>,
+    cx: &mut TestAppContext,
+) -> (Entity<Etat>, Entity<Gardien>, Voix) {
     cx.update(|cx| crate::initialiser(cx).unwrap());
     demandes();
     let voix = Voix::default();
@@ -150,7 +210,7 @@ fn banc(cx: &mut TestAppContext) -> (Entity<Etat>, Entity<Gardien>, Voix) {
         etat.programmes_des_jeux(HashSet::from([JEU]), cx);
         etat
     });
-    let gardien = cx.update(|cx| brancher(&etat, || Box::new(Faux), cx));
+    let gardien = cx.update(|cx| brancher(&etat, fabrique, cx));
     gardien.update(cx, |g, cx| g.accorder(cx));
     cx.run_until_parked();
     (etat, gardien, voix)

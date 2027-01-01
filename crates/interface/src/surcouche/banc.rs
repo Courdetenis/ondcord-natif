@@ -5,6 +5,7 @@
 //! - `BANC_COUPEE` : le réglage coupé, pour comparer ;
 //! - `BANC_PRESENTS`, `BANC_PARLENT` : combien de personnes, et combien parlent ;
 //! - `BANC_PLACE`, `BANC_TAILLE` : comme dans les réglages ;
+//! - `BANC_SALON` : secondes où le salon s'affiche avant d'être réduit, comme avant une partie ;
 //! - `BANC_ALLEES` : une arrivée ou un départ toutes les tant de secondes ;
 //! - `BANC_RACCROCHE` : secondes avant la fin de l'appel ;
 //! - `BANC_ECRAN` : `x,y,l,h` d'un jeu imaginaire toujours devant, quand aucune fenêtre ne doit prendre
@@ -34,7 +35,7 @@ use capture_windows::surcouche as bureau;
 
 use crate::{
     application::Application,
-    etat::Present,
+    etat::{Ecran, Present},
     exemple::{ALEXIS, LE_CANAPE},
     images::Moteur,
     preferences::modifier,
@@ -127,19 +128,20 @@ fn banc() {
             p.surcouche.place = lu("BANC_PLACE").unwrap_or(p.surcouche.place);
             p.surcouche.taille = lu("BANC_TAILLE").unwrap_or(p.surcouche.taille);
         });
+        let salon = lu("BANC_SALON").unwrap_or(0);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1440.), px(900.)), cx)),
             focus: false,
-            show: false,
+            show: salon > 0,
             inactive_frame_interval: None,
             ..Default::default()
         };
         // La fenêtre principale existe, réduite : comme pendant une partie.
-        let fenetre = gpui_kit::open_window(options, cx, move |_, cx| {
+        let fenetre = gpui_kit::open_window(options, cx, move |window, cx| {
             let vue = cx.new(Application::exemple);
             let etat = vue.read(cx).etat.clone();
             etat.update(cx, |etat, cx| {
-                (etat.fenetre_visible, etat.fenetre_active) = (false, false);
+                (etat.fenetre_visible, etat.fenetre_active) = (salon > 0, false);
                 let modele = etat.presents[0];
                 while etat.utilisateurs.len() < nombre {
                     let mut ami = etat.utilisateurs[etat.utilisateurs.len() % 5].clone();
@@ -164,16 +166,29 @@ fn banc() {
                 etat.presents = presents.collect();
                 println!("présents : {}", etat.presents.len());
                 etat.vocal = Some(LE_CANAPE);
+                etat.aller(Ecran::Vocal(LE_CANAPE), cx);
                 etat.ligne_d_essai(voix, cx);
                 match ecran() {
                     Some(_) => etat.programmes_des_jeux([IMAGINAIRE].into(), cx),
                     None => etat.suivre_les_jeux(::jeux::Sources::default(), cx),
                 }
             });
-            let gardien = brancher(&etat, fabrique, cx);
-            gardien.update(cx, |g, cx| g.accorder(cx));
             let suivi = etat.clone();
+            let bureau = window.to_async(cx);
             cx.spawn(async move |cx| {
+                if salon > 0 {
+                    cx.background_executor().timer(Duration::from_secs(salon)).await;
+                    let mut bureau = bureau;
+                    let _ = bureau.update(|window, cx| {
+                        window.minimize_window();
+                        suivi.update(cx, |e, cx| {
+                            e.fenetre_visible = false;
+                            cx.notify();
+                        });
+                    });
+                }
+                let gardien = cx.update(|cx| brancher(&suivi, fabrique, cx));
+                gardien.update(cx, |g, cx| g.accorder(cx));
                 let mut avant = false;
                 // Lire deux booléens ne se voit pas dans les mesures.
                 loop {

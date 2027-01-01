@@ -13,7 +13,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use media_api::{Devant, ErreurMedia, Fenetre, RecepteurDevant, Resultat, Surcouche, Zone};
 use raw_window_handle::RawWindowHandle;
 use x11rb::{
@@ -47,7 +47,8 @@ struct Suivi {
     surveille: Arc<AtomicU32>,
     /// Écrire dedans réveille le fil ; le fermer l'arrête.
     reveil: Option<std::io::PipeWriter>,
-    poses: Mutex<Option<RustConnection>>,
+    /// Avec le numéro de l'écran X11.
+    poses: Mutex<Option<(RustConnection, usize)>>,
 }
 
 impl Drop for Suivi {
@@ -111,10 +112,16 @@ impl SurcoucheLinux {
         let suivi = self.0.as_ref().context("surcouche arrêtée")?;
         let mut poses = suivi.poses.lock().unwrap_or_else(PoisonError::into_inner);
         if poses.is_none() {
-            *poses = Some(x11rb::connect(None).context("X11")?.0);
+            *poses = Some(x11rb::connect(None).context("X11")?);
         }
-        let Some(c) = poses.as_ref() else { return Ok(()) };
+        let Some((c, ecran)) = poses.as_ref() else { return Ok(()) };
         if neuve {
+            // Sans compositeur, pas de transparence : ce serait un rectangle plein sur le jeu.
+            let nom = format!("_NET_WM_CM_S{ecran}");
+            let atome = c.intern_atom(false, nom.as_bytes())?.reply()?.atom;
+            if c.get_selection_owner(atome)?.reply()?.owner == x11rb::NONE {
+                bail!("bureau sans transparence");
+            }
             // Une forme vide : la souris va à la fenêtre du dessous. GPUI ouvre déjà celle-ci hors du
             // gestionnaire de fenêtres, donc sans focus.
             let (ordre, vide) = (ClipOrdering::UNSORTED, shape::SK::INPUT);
