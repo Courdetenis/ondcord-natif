@@ -1,5 +1,7 @@
 //! La chaîne et le mixage, essayés sur des signaux de synthèse déterministes.
 
+mod banc_bruit;
+
 use crate::apm::{Apm, Gain, ReglagesApm};
 use crate::chaine::*;
 use crate::mixage::{self, Mixage};
@@ -157,7 +159,11 @@ enum Distante {
     Partage,
 }
 
+#[derive(Clone, Copy)]
 struct Scene {
+    /// Une vraie voix au micro, avec le réseau de neurones ou non. Vide : une voix de synthèse.
+    vraie: &'static [f32],
+    reseau: bool,
     profil: ProfilEcoute,
     distante: Distante,
     /// Niveau de l'écho par rapport à ce qui est joué. `None` : casque parfait.
@@ -190,6 +196,8 @@ struct Bilan {
     traite: Vec<f32>,
     /// Ce que les autres reçoivent, après la porte.
     envoye: Vec<f32>,
+    /// Ce que le réseau de neurones ajoute de retard, en échantillons.
+    retard: usize,
 }
 
 /// Une voix distante sort des enceintes, revient 50 ms plus tard avec une pièce de 200 ms, et se
@@ -219,7 +227,11 @@ fn jouer(scene: &Scene) -> Bilan {
     }
     let debut = (scene.locale * CADENCE as f32) as usize;
     let mut locale = vec![0.0; debut];
-    locale.extend(voix(523, 205.0, scene.duree - scene.locale, -12.0));
+    if scene.vraie.is_empty() {
+        locale.extend(voix(523, 205.0, scene.duree - scene.locale, -12.0));
+    } else {
+        locale.extend(scene.vraie.iter().cycle().take(n - debut));
+    }
     let (noyau, pas) = (Noyau::new(), 1.0 / (1.0 + scene.derive * 1e-6));
     let (mut fond, mut grave) = (Alea::new(31), 0.0);
     let micro: Vec<f32> = (0..n)
@@ -240,6 +252,7 @@ fn jouer(scene: &Scene) -> Bilan {
     let mut gain_auto = scene.gain.then(Gain::new).flatten();
     let mut envoye = Vec::with_capacity(n);
     let apm = Apm::new(ReglagesApm::from(&reglages)).expect("réglages acceptés par WebRTC");
+    let apm = if scene.reseau { apm } else { apm.sans_reseau() };
     let mut chaine = Chaine::new(apm, sortie_micro, References { systeme, ondcord });
     let mut traite = Vec::with_capacity(n);
     let mut livrees = 0;
@@ -273,8 +286,8 @@ fn jouer(scene: &Scene) -> Bilan {
             match chaine.bloc((fin * 1e9) as i64, forcer) {
                 Etat::Fait => {
                     traite.extend(chaine.bloc_traite.iter().map(|x| *x as f32 / 32768.0));
-                    let echo = chaine.echo_seul();
-                    porte.passer(&mut chaine.bloc_traite, echo, &commun);
+                    let (parole, echo) = (chaine.parole(), chaine.echo_seul());
+                    porte.passer(&mut chaine.bloc_traite, parole, echo, &commun);
                     if let Some(g) = &mut gain_auto {
                         g.passer(&mut chaine.bloc_traite);
                     }
@@ -289,7 +302,8 @@ fn jouer(scene: &Scene) -> Bilan {
     }
     traite.resize(n, 0.0);
     envoye.resize(n, 0.0);
-    Bilan { micro, locale, traite, envoye }
+    let retard = if scene.reseau { BLOC } else { 0 };
+    Bilan { micro, locale, traite, envoye, retard }
 }
 
 impl Bilan {
@@ -322,7 +336,7 @@ impl Bilan {
             if avant > -45.0 {
                 parlees += 1;
                 // Le traitement ajoute quelques ms : la fenêtre suivante compte aussi.
-                let recu = &recu[n..];
+                let recu = &recu[n + self.retard..];
                 let apres = dbfs(&recu[..1024]).max(dbfs(&recu[480..][..1024]));
                 perdues += usize::from(apres < avant - 10.0);
             }
@@ -332,6 +346,8 @@ impl Bilan {
 }
 
 const PIECE: Scene = Scene {
+    vraie: &[],
+    reseau: false,
     profil: ProfilEcoute::Enceintes,
     distante: Distante::Voix,
     couplage: Some(-16.0),
@@ -420,7 +436,7 @@ fn un_souffle_qui_varie_ne_passe_pas_pour_de_la_voix() {
                 });
                 let mut traite = [0; BLOC];
                 apm.micro(&brut, &mut traite);
-                porte.passer(&mut traite, false, &commun);
+                porte.passer(&mut traite, apm.parole(), false, &commun);
                 if bloc > 300 && traite.iter().any(|x| *x != 0) {
                     passes += 1;
                     fort = fort.max(dbfs(&traite.map(|x| x as f32 / 32768.0)));
@@ -518,7 +534,7 @@ fn passer_porte(porte: &mut Porte, commun: &Commun, signal: &[f32]) -> (Vec<f32>
         .iter()
         .flat_map(|bloc| {
             let mut bloc = bloc.map(vers_i16);
-            parles += usize::from(porte.passer(&mut bloc, false, commun));
+            parles += usize::from(porte.passer(&mut bloc, None, false, commun));
             bloc.map(|x| x as f32 / 32768.0)
         })
         .collect();
@@ -576,7 +592,7 @@ fn par_touche(signal: &[f32], appuyee: impl Fn(usize) -> bool) -> Vec<f32> {
         commun.touche_appuyee.store(appuyee(rang), Relaxed);
         let mut bloc = bloc.map(vers_i16);
         let avant = MEMOIRE.get();
-        porte.passer(&mut bloc, false, &commun);
+        porte.passer(&mut bloc, None, false, &commun);
         assert_eq!(MEMOIRE.get(), avant, "la porte a alloué ou libéré");
         sortie.extend(bloc.map(|x| x as f32 / 32768.0));
     }

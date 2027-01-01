@@ -11,7 +11,7 @@
 | Serveur | Axum, SQLx, SQLite en mode WAL | PostgreSQL inutile pour 10 personnes |
 | Serveur média | `livekit/livekit-server` v1.14.1 | image Docker épinglée |
 | Audio | WASAPI et PipeWire natifs, APM de WebRTC | voir `04-media.md` |
-| Réduction de bruit | celle de WebRTC, puis RNNoise (`nnnoiseless`) | « douce », puis « forte » |
+| Réduction de bruit | celle de WebRTC, puis RNNoise (`nnnoiseless`) | les deux à la suite, en « douce » et en « forte » |
 | Capture Windows | Windows Graphics Capture, Media Foundation | crate `windows` |
 | Capture macOS | ScreenCaptureKit, VideoToolbox, AVFoundation, Core Audio | crates `objc2-*` |
 | Capture Linux | portail ScreenCast, PipeWire | crates `ashpd` et `pipewire` |

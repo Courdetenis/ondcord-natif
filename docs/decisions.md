@@ -124,3 +124,9 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 - Wayland : la fenêtre s'accroche au coin choisi et grandit sur place. Au milieu, elle se centre sur l'écran.
 - X11 sans compositeur : pas de surcouche, elle serait un rectangle plein.
 - Le banc `surcouche/banc.rs` ouvre de vraies fenêtres avec des voix fabriquées ; `outils/surcouche.ps1` y ajoute un faux jeu et prend les mesures.
+
+## Bruit du micro, 1er janvier 2027
+
+- RNNoise par `nnnoiseless` 0.5.2, tout en Rust, licence BSD-3-Clause, modèle compris. Il était prévu dans `docs/03-architecture.md`.
+- Il sert en « Douce » comme en « Forte » : « Douce » est le réglage de départ, et c'est là que le souffle gênait. Le texte du réglage dit encore que seule « Forte » retire le clavier. À valider par Alexis.
+- « Aucune » ne change pas : ni réseau, ni retard.

@@ -1,3 +1,23 @@
+# Micro qui souffle et bonshommes qui disparaissent
+
+Signalés par Alexis le 1er janvier 2027. Corrigés ici, pas encore publiés.
+
+**Bonshommes.** Certaines textures sont partagées entre plusieurs bonshommes. Un portrait dessiné ou un départ les retirait de la carte graphique alors que la scène n'en avait plus de copie : elle passait à l'image fixe jusqu'au raccroché. Essai sur la carte graphique, cinq pièces : 30 échecs avant, aucun après. Une panne isolée ne suffit plus à passer à l'image fixe, il en faut trois de suite. Pas essayé dans un vrai appel.
+
+**Souffle au moindre bruit.** Un choc ou un clavier ouvrait la porte 400 ms, et le souffle du micro passait avec. RNNoise juge maintenant si c'est une voix. Un choc pris un instant pour de la parole se referme aussi plus vite. Deux voix de synthèse de Windows, souffle fabriqué à -50 dBFS, un choc toutes les deux secondes, réduction « Douce » :
+
+| | Avant | Après |
+|---|---|---|
+| Temps envoyé pendant les chocs, sans parole | 25 % | 2 % |
+| Ce qui passe derrière un choc | -63 dBFS | -77 dBFS |
+| Souffle entre les mots | -68 dBFS | -83 dBFS |
+| Voix hachée, seul au casque | 0,4 % | 0,6 % |
+| Voix perdue après la porte, seul au casque | 0,4 % | 2,4 % |
+| Calcul, en part d'un cœur | 0,26 % | 0,62 % |
+| Retard ajouté | | 10 ms |
+
+Les 2 % de voix perdue sont des débuts et des fins de mots faibles. **À tester par Alexis :** un vrai casque, avec la personne qui avait le problème. Aucun micro n'a été enregistré.
+
 # Surcouche en jeu (Alpha 0.7)
 
 Consigne : [PROMPT-SURCOUCHE.md](../PROMPT-SURCOUCHE.md). Branche `surcouche`, partie de `jeux` (c93e421). Envoyée et publiée avec l'accord d'Alexis le 1er janvier 2027. Le NAS, c'est Alexis qui s'en occupe ; un serveur 0.6 suffit à la surcouche.

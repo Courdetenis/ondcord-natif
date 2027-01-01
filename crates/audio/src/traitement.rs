@@ -22,8 +22,13 @@ const FOND_MIN: f32 = 1e-8;
 /// La voix dépasse le bruit de fond d'au moins 9 dB. Le détecteur de WebRTC prend un souffle pour de
 /// la voix quand la réduction de bruit le fait varier.
 const RELIEF: f32 = 8.0;
+/// Chance de parole à partir de laquelle le réseau de neurones ouvre le micro. Un clavier, un choc ou
+/// le frottement d'un casque restent loin dessous.
+const CERTITUDE: f32 = 0.5;
 /// Blocs de 10 ms pendant lesquels le micro reste ouvert après la voix.
 const MAINTIEN: u32 = 40;
+/// Ce que chaque bloc de parole y ajoute : un choc pris un instant pour de la voix se referme vite.
+const ELAN: u32 = 8;
 
 /// Blocs d'avant l'appui sur la touche que l'on peut encore envoyer : on parle souvent avant d'avoir
 /// fini d'appuyer.
@@ -87,13 +92,25 @@ impl Porte {
     }
 
     /// Fermée, elle ne laisse que des zéros, qu'Opus n'envoie pas. Rend vrai si la personne parle et
-    /// qu'on l'entend. `echo` : le micro n'entend que les enceintes.
-    pub fn passer(&mut self, bloc: &mut [i16; BLOC], echo: bool, commun: &Commun) -> bool {
+    /// qu'on l'entend. `parole` : l'avis du réseau de neurones, sinon le détecteur de WebRTC décide.
+    /// `echo` : le micro n'entend que les enceintes.
+    pub fn passer(
+        &mut self,
+        bloc: &mut [i16; BLOC],
+        parole: Option<f32>,
+        echo: bool,
+        commun: &Commun,
+    ) -> bool {
         let puissance =
             bloc.iter().map(|x| (*x as f32 / 32768.0).powi(2)).sum::<f32>() / BLOC as f32;
-        let parole =
-            self.vad.parole(bloc) && puissance > PLANCHER.max(RELIEF * self.souffle) && !echo;
-        self.maintien = if parole { MAINTIEN } else { self.maintien.saturating_sub(1) };
+        let parole = parole.map_or_else(|| self.vad.parole(bloc), |p| p > CERTITUDE)
+            && puissance > PLANCHER.max(RELIEF * self.souffle)
+            && !echo;
+        self.maintien = if parole {
+            (self.maintien + ELAN).min(MAINTIEN)
+        } else {
+            self.maintien.saturating_sub(1)
+        };
         let parle = self.maintien > 0;
         self.fond = puissance.min(self.fond * 1.02).max(FOND_MIN);
         self.lissee += 0.1 * (puissance - self.lissee);
@@ -260,8 +277,8 @@ fn tourner(
             Etat::Fait => {
                 attente = None;
                 commun.capte.monter(crete(chaine.bloc_micro.iter().copied()));
-                let echo = chaine.echo_seul();
-                let parle = porte.passer(&mut chaine.bloc_traite, echo, commun);
+                let (parole, echo) = (chaine.parole(), chaine.echo_seul());
+                let parle = porte.passer(&mut chaine.bloc_traite, parole, echo, commun);
                 if let Some(gain) = &mut gain {
                     gain.passer(&mut chaine.bloc_traite);
                 }

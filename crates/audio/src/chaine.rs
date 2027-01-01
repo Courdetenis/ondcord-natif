@@ -439,6 +439,11 @@ impl Chaine {
         self.apm.reglages()
     }
 
+    /// Voir [`Apm::parole`].
+    pub fn parole(&self) -> Option<f32> {
+        self.apm.parole()
+    }
+
     /// Vrai si le micro n'entend que les enceintes : du son vient d'être joué, et l'anti-écho a
     /// retiré presque tout ce qui a été capté.
     pub fn echo_seul(&self) -> bool {

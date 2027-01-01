@@ -2,6 +2,7 @@
 
 use crate::chaine::{BLOC, CADENCE, vers_i16};
 use media_api::{ProfilEcoute, ReductionBruit, ReglagesAudio};
+use nnnoiseless::DenoiseState;
 use std::ptr::NonNull;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -28,7 +29,8 @@ impl ReglagesApm {
         self.gain
     }
 
-    /// « Douce » est le niveau des mesures de la phase 1.
+    /// Le filtre de WebRTC, avant le réseau de neurones : il enlève le souffle constant, et le
+    /// réseau les bruits qui bougent. « Douce » est le niveau des mesures de la phase 1.
     fn niveau_bruit(&self) -> i32 {
         match self.bruit {
             ReductionBruit::Aucune => -1,
@@ -56,6 +58,9 @@ pub struct Apm {
     brut: NonNull<Brut>,
     reglages: ReglagesApm,
     tampon: Vec<i16>,
+    /// RNNoise, sauf sans réduction de bruit. Rend la voix un bloc plus tard.
+    reseau: Option<Box<DenoiseState<'static>>>,
+    parole: Option<f32>,
 }
 
 // SAFETY: un seul fil s'en sert à la fois (`&mut self`), et WebRTC protège l'APM par ses verrous.
@@ -75,7 +80,30 @@ impl Apm {
         let enceintes = reglages.profil == ProfilEcoute::Enceintes;
         // SAFETY: arguments simples ; rend un objet à nous, ou nul.
         let brut = unsafe { ondcord_apm_creer(enceintes, reglages.niveau_bruit()) };
-        Some(Self { brut: NonNull::new(brut)?, reglages, tampon: vec![0; 2 * BLOC] })
+        Some(Self {
+            brut: NonNull::new(brut)?,
+            reglages,
+            tampon: vec![0; 2 * BLOC],
+            reseau: Self::reseau(&reglages),
+            parole: None,
+        })
+    }
+
+    fn reseau(reglages: &ReglagesApm) -> Option<Box<DenoiseState<'static>>> {
+        (reglages.bruit != ReductionBruit::Aucune).then(DenoiseState::new)
+    }
+
+    /// Le filtre de WebRTC seul. Les consonnes des voix de synthèse des essais sont du bruit pur, que
+    /// le réseau enlève : `banc_bruit` le juge sur de vraies voix.
+    #[cfg(test)]
+    pub fn sans_reseau(mut self) -> Self {
+        self.reseau = None;
+        self
+    }
+
+    /// Chance que le dernier bloc soit de la parole, de 0 à 1. `None` sans réduction de bruit.
+    pub fn parole(&self) -> Option<f32> {
+        self.parole
     }
 
     pub fn reglages(&self) -> &ReglagesApm {
@@ -92,6 +120,9 @@ impl Apm {
             // SAFETY: pointeur valide tant que self vit.
             unsafe { ondcord_apm_regler(self.brut.as_ptr(), reglages.niveau_bruit()) }
             self.reglages = reglages;
+            if self.reseau.is_some() != (reglages.bruit != ReductionBruit::Aucune) {
+                self.reseau = Self::reseau(&reglages);
+            }
         }
     }
 
@@ -119,6 +150,12 @@ impl Apm {
         }
         // SAFETY: `traite` contient 10 ms de mono à 48 kHz.
         unsafe { ondcord_apm_micro(self.brut.as_ptr(), traite.as_mut_ptr(), CADENCE as i32) };
+        self.parole = self.reseau.as_mut().map(|reseau| {
+            let mut propre = [0.0; BLOC];
+            let parole = reseau.process_frame(&mut propre, &traite.map(f32::from));
+            *traite = propre.map(|x| vers_i16(x / 32768.0));
+            parole
+        });
     }
 }
 

@@ -6,7 +6,11 @@ C'est la partie risquée du projet. Elle se prouve en phase 1, avant l'interface
 
 ### Chaîne d'entrée
 
-Micro → 48 kHz mono, blocs de 10 ms → anti-écho → réduction de bruit → gain → détection de voix → Opus → LiveKit.
+Micro → 48 kHz mono, blocs de 10 ms → anti-écho → filtre de WebRTC → RNNoise → porte → gain → Opus → LiveKit.
+
+RNNoise (`nnnoiseless`) est un réseau de neurones : il enlève les bruits qui bougent, et sa chance de parole ouvre la porte à la place du détecteur de WebRTC. « Douce » et « Forte » le gardent toutes les deux et règlent le filtre de WebRTC. « Aucune » s'en passe. Il ajoute 10 ms de retard.
+
+Banc : `crates/audio/src/essais/banc_bruit.rs`. Il lit deux voix, `voix0.wav` et `voix1.wav` (mono, 48 kHz, 16 bits), dans le dossier `ONDCORD_VOIX`. Les voix fabriquées des autres essais ne conviennent pas au réseau : leurs consonnes sont du bruit pur, qu'il enlève.
 
 ### Deux façons de faire
 
