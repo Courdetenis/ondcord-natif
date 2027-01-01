@@ -37,6 +37,17 @@ pub struct Application {
     petit: Option<Entity<PetitLecteur>>,
 }
 
+/// Fait `quoi` quand cette fenêtre se ferme. La surcouche s'ouvre et se ferme sans cesse.
+fn a_la_fermeture(window: &Window, cx: &mut App, quoi: impl Fn(&mut App) + 'static) {
+    let principale = window.window_handle().window_id();
+    cx.on_window_closed(move |cx, fermee| {
+        if fermee == principale {
+            quoi(cx);
+        }
+    })
+    .detach();
+}
+
 /// Ouvre l'application sur la session gardée, ou sur l'écran de connexion.
 pub fn lancer() {
     gpui_kit::application().with_assets(Ressources).run(|cx| {
@@ -93,7 +104,7 @@ pub fn lancer() {
                     Some(scene) => montrer_scene(&etat, &scene, window, cx),
                     None => eprintln!("scène d'aperçu inconnue"),
                 }
-                cx.on_window_closed(|cx, _| cx.quit()).detach();
+                a_la_fermeture(window, cx, |cx| cx.quit());
                 vue
             }
         });
@@ -178,6 +189,8 @@ impl Application {
         etat.update(cx, |etat, cx| etat.suivre_les_jeux(::jeux::Sources::du_systeme(), cx));
         crate::sons::brancher(etat.downgrade(), cx);
         ecrans::brancher_inscription(&etat, cx);
+        #[cfg(not(test))]
+        let surcouche = crate::surcouche::brancher(&etat, crate::surcouche::bureau, cx);
         let suivi = etat.clone();
         cx.spawn(async move |_, cx| {
             while let Some(nouvelle) = nouvelles.next().await {
@@ -186,9 +199,12 @@ impl Application {
         })
         .detach();
         let suivi = etat.clone();
-        cx.on_window_closed(move |cx, _| {
+        a_la_fermeture(window, cx, move |cx| {
             // Plus rien ne se dessine ; le micro, la caméra et le partage s'arrêtent tout de suite.
             let fin = appel::raccrocher_et_attendre(&suivi, cx);
+            // Plus d'appel : la surcouche se ferme aussi.
+            #[cfg(not(test))]
+            surcouche.update(cx, |gardien, cx| gardien.accorder(cx));
             let affichage = images::laisser_finir(cx);
             cx.spawn(async move |cx| {
                 fin.await;
@@ -196,8 +212,7 @@ impl Application {
                 cx.update(|cx| cx.quit());
             })
             .detach();
-        })
-        .detach();
+        });
         let devant = |vue: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             let (active, visible) = (window.is_window_active(), window.is_visible());
             vue.etat.update(cx, |etat, cx| {

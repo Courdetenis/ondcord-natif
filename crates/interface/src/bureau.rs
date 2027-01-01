@@ -475,7 +475,11 @@ impl Etat {
         let etat = cx.weak_entity();
         // Chaque fenêtre a besoin de l'état, occupé ici.
         cx.defer(move |cx| {
+            let surcouche = etat.upgrade().and_then(|e| e.read(cx).surcouche.fenetre);
             for fenetre in cx.windows() {
+                if Some(fenetre.window_id()) == surcouche {
+                    continue;
+                }
                 let _ = fenetre.update(cx, |_, window, cx| {
                     let etat = etat.upgrade();
                     let bureau = etat.as_ref().and_then(|e| e.read(cx).bulles.bureau.as_ref());

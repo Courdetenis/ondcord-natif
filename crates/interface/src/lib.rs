@@ -27,6 +27,7 @@ mod photos;
 mod preferences;
 mod ressources;
 mod sons;
+mod surcouche;
 pub mod theme;
 
 pub use ressources::{Ressources, charger_polices};

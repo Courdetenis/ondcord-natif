@@ -96,6 +96,8 @@ pub(crate) struct Preferences {
     pub montrer_jeux: bool,
     /// Les jeux déjà vus sur ce PC. Rien de cette liste n'est envoyé, sauf le nom du jeu en cours.
     pub jeux: Vec<JeuVu>,
+    /// Qui parle, par-dessus le jeu.
+    pub surcouche: crate::surcouche::Reglages,
 }
 
 impl Default for Preferences {
@@ -143,6 +145,7 @@ impl Default for Preferences {
             volume_application: 70.,
             montrer_jeux: true,
             jeux: Vec::new(),
+            surcouche: Default::default(),
             // Verr. maj, comme sur la maquette, n'existe pas dans les raccourcis de Windows et
             // changerait la casse à chaque phrase.
             raccourcis: [
@@ -238,6 +241,11 @@ pub(crate) fn preferences(cx: &App) -> Preferences {
     cx.try_global::<Gardees>().map(|g| g.0.clone()).unwrap_or_default()
 }
 
+/// Lus trente fois par seconde : sans copier le reste.
+pub(crate) fn surcouche(cx: &App) -> crate::surcouche::Reglages {
+    cx.try_global::<Gardees>().map(|g| g.0.surcouche).unwrap_or_default()
+}
+
 pub(crate) fn modifier(cx: &mut App, changer: impl FnOnce(&mut Preferences)) {
     let gardees = cx.default_global::<Gardees>();
     let avant = gardees.0.clone();
@@ -270,6 +278,7 @@ mod tests {
         assert_eq!(lire(&chemin).adresse, "ancien.fr");
         // Une mise à jour montre les jeux sans rien demander.
         assert!(lire(&chemin).montrer_jeux);
+        assert!(lire(&chemin).surcouche.active);
         fs::write(&chemin, "{").unwrap();
         assert_eq!(lire(&chemin), Preferences::default());
         fs::remove_dir_all(dossier).unwrap();

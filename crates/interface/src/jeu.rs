@@ -4,6 +4,7 @@
 //! masqués restent ici, et ne vont dans aucun journal.
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -97,6 +98,8 @@ pub(crate) struct Jeux {
     pub ouverts: Option<Vec<Jeu>>,
     /// Ce que le serveur sait, une fois dit.
     annonce: Option<Option<(String, Horodatage)>>,
+    /// Ceux de ces programmes qui sont des jeux, masqués compris. Pour la surcouche, jamais envoyé.
+    programmes: HashSet<u32>,
     reveil: Option<UnboundedSender<()>>,
     _releve: Option<Task<()>>,
 }
@@ -104,6 +107,17 @@ pub(crate) struct Jeux {
 impl Jeux {
     pub fn est_ouvert(&self, id: &str) -> bool {
         self.ouverts.iter().flatten().any(|j| j.id == id)
+    }
+
+    pub fn est_un_jeu(&self, pid: u32) -> bool {
+        self.programmes.contains(&pid)
+    }
+
+    /// Relève tout de suite, sans attendre le prochain tour.
+    pub fn reveiller(&self) {
+        if let Some(reveil) = &self.reveil {
+            let _ = reveil.unbounded_send(());
+        }
     }
 
     /// Une autre session commence : le serveur ne sait plus rien.
@@ -129,11 +143,15 @@ struct Releve {
 }
 
 impl Releve {
-    /// Rien si le système refuse sa liste.
-    fn faire(&mut self, ajoutes: &[String]) -> Option<Vec<Jeu>> {
+    /// Les jeux ouverts, et leurs programmes. Rien si le système refuse sa liste.
+    fn faire(&mut self, connus: &[JeuVu]) -> Option<(Vec<Jeu>, HashSet<u32>)> {
         let programmes = self.liste.relever().ok()?;
+        let ajoutes: Vec<_> = connus.iter().filter_map(|j| j.programme.clone()).collect();
         let produit = |chemin: &Path| self.lecteur.produit(chemin);
-        Some(self.detecteur.relever(programmes, ajoutes, &produit, dates::maintenant()))
+        let ouverts = self.detecteur.relever(programmes, &ajoutes, &produit, dates::maintenant());
+        let retire = |id: &str| connus.iter().any(|j| j.retire && j.id == id);
+        let jeux = self.detecteur.programmes().filter(|(_, id)| !retire(id));
+        Some((ouverts, jeux.map(|(pid, _)| pid).collect()))
     }
 }
 
@@ -160,17 +178,24 @@ impl Etat {
             let mut releve = Releve { liste, lecteur, detecteur: Detecteur::new(sources) };
             loop {
                 let p = cx.update(|cx| preferences(cx));
-                if p.montrer_jeux {
-                    let ajoutes: Vec<_> = p.jeux.into_iter().filter_map(|j| j.programme).collect();
+                let Ok(surcouche) = etat.read_with(cx, |etat, _| etat.surcouche.suivie) else {
+                    return;
+                };
+                // La surcouche en a besoin même quand je ne montre rien à mes amis.
+                if p.montrer_jeux || surcouche {
                     let travail = async move {
-                        let ouverts = releve.faire(&ajoutes);
-                        (releve, ouverts)
+                        let trouves = releve.faire(&p.jeux);
+                        (releve, trouves)
                     };
-                    let (rendu, ouverts) = cx.background_executor().spawn(travail).await;
+                    let (rendu, trouves) = cx.background_executor().spawn(travail).await;
                     releve = rendu;
-                    if let Some(ouverts) = ouverts
-                        && etat.update(cx, |etat, cx| etat.jeux_ouverts(ouverts, cx)).is_err()
-                    {
+                    let recevoir = |etat: &mut Etat, cx: &mut Context<Etat>| {
+                        if let Some((ouverts, programmes)) = trouves {
+                            etat.programmes_des_jeux(programmes, cx);
+                            etat.jeux_ouverts(ouverts, cx);
+                        }
+                    };
+                    if etat.update(cx, recevoir).is_err() {
                         return;
                     }
                 } else {
@@ -183,6 +208,13 @@ impl Etat {
                 }
             }
         }));
+    }
+
+    pub(crate) fn programmes_des_jeux(&mut self, programmes: HashSet<u32>, cx: &mut Context<Self>) {
+        if self.jeux.programmes != programmes {
+            self.jeux.programmes = programmes;
+            cx.notify();
+        }
     }
 
     fn jeux_ouverts(&mut self, ouverts: Vec<Jeu>, cx: &mut Context<Self>) {
@@ -252,9 +284,7 @@ impl Etat {
             self.jeux.ouverts = Some(Vec::new());
         }
         self.annoncer_jeu(cx);
-        if let Some(reveil) = &self.jeux.reveil {
-            let _ = reveil.unbounded_send(());
-        }
+        self.jeux.reveiller();
         cx.notify();
     }
 }

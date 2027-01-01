@@ -209,6 +209,8 @@ pub struct Etat {
     pub(crate) bulles: Bulles,
     /// Les jeux ouverts sur ce PC.
     pub(crate) jeux: Jeux,
+    /// Ce que fait la surcouche en jeu.
+    pub(crate) surcouche: crate::surcouche::Suivi,
 }
 
 impl Etat {
@@ -256,6 +258,7 @@ impl Etat {
             touches: Touches::default(),
             bulles: Bulles::default(),
             jeux: Jeux::default(),
+            surcouche: Default::default(),
         }
     }
 

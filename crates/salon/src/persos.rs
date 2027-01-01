@@ -74,6 +74,8 @@ enum Quoi {
     Portrait(Portrait),
     /// Les images d'un avatar qui parle.
     Parle(Recette),
+    /// La même pose, la bouche plus ou moins ouverte : voir [`tete`].
+    Bouches(Recette),
     /// Le fond peint d'une famille, seul.
     Fond(Famille),
     /// Rang du décor dans `Decor::TOUS`, et la nuit.
@@ -165,6 +167,24 @@ fn parole(recette: Recette, taille: [u32; 2]) -> Result<Vec<Frame>, String> {
     images.collect()
 }
 
+/// Bouche fermée, puis de plus en plus ouverte.
+const OUVERTURES: [f64; 4] = [0., 0.3, 0.6, 0.9];
+
+fn bouches(recette: Recette, taille: [u32; 2]) -> Result<Vec<Frame>, String> {
+    let mut d = Jetable(Dessin::new(recette));
+    let [t, rot] = POSE;
+    let images = OUVERTURES.iter().map(|talk| {
+        let pixels = moteur::avec(|r| d.0.image(r, [t, *talk, rot], Cadrage::Tete, taille, true))?;
+        trame(pixels, taille)
+    });
+    images.collect()
+}
+
+/// L'image de [`OUVERTURES`] pour une voix de 0 à 1.
+fn ouverture(niveau: f32) -> usize {
+    (niveau.clamp(0., 1.) * 3.).ceil() as usize
+}
+
 /// Une pièce avec ses habitués, posée comme dans `piece()` de `reference/images.js`.
 fn piece(decor: Decor, nuit: bool, taille: [u32; 2]) -> Result<Vec<Frame>, String> {
     let mut scene = Scene::new(Piece::from(decor), nuit);
@@ -203,6 +223,7 @@ fn prepare((quoi, taille): Cle) -> Result<Arc<RenderImage>, String> {
     let images = match quoi {
         Quoi::Portrait(p) => portrait(&p, taille)?,
         Quoi::Parle(recette) => parole(recette, taille)?,
+        Quoi::Bouches(recette) => bouches(recette, taille)?,
         Quoi::Fond(famille) => {
             let mut pixels = peint(famille, taille);
             for p in pixels.as_chunks_mut::<4>().0 {
@@ -263,6 +284,18 @@ pub fn image(
     cx: &mut App,
 ) -> Option<Arc<RenderImage>> {
     demande((Quoi::Portrait(*p), taille), vue, cx)
+}
+
+/// La tête de la surcouche en jeu, et le numéro de l'image à montrer pour cette voix. Les quatre
+/// images se préparent une fois ; ensuite, aucune scène 3D ne tourne. `cote` en pixels réels.
+pub fn tete(
+    recette: Recette,
+    niveau: f32,
+    cote: u32,
+    vue: EntityId,
+    cx: &mut App,
+) -> Option<(Arc<RenderImage>, usize)> {
+    Some((demande((Quoi::Bouches(recette), [cote; 2]), vue, cx)?, ouverture(niveau)))
 }
 
 #[derive(IntoElement)]
@@ -365,7 +398,12 @@ pub fn vignette_piece(decor: Decor, nuit: bool, taille: Size<Pixels>) -> impl In
 #[cfg(test)]
 mod tests {
     // Pas de `super::*` : `gpui_kit::test` masquerait `#[test]`.
-    use super::aller_retour;
+    use super::{aller_retour, ouverture};
+
+    #[test]
+    fn la_bouche_suit_la_voix() {
+        assert_eq!([0., 0.06, 0.34, 0.9, 2.].map(ouverture), [0, 1, 2, 3, 3]);
+    }
 
     #[test]
     fn la_bouche_va_et_vient_sans_saut() {

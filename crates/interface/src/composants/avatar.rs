@@ -19,9 +19,9 @@ const AMPLITUDE_MAX: f32 = 7.;
 /// Au plus 30 images par seconde.
 const PERIODE: Duration = Duration::from_millis(34);
 
-/// Rayon à l'angle `t` : `R + a · sin(12t) · (0,65 + 0,35 · sin(3t + 1))`.
-fn rayon(amplitude: f32, t: f32) -> f32 {
-    RAYON + amplitude * (12. * t).sin() * (0.65 + 0.35 * (3. * t + 1.).sin())
+/// Rayon à l'angle `t` : `R + a · sin(12t) · (0,65 + 0,35 · sin(3t + phase))`.
+fn rayon(amplitude: f32, phase: f32, t: f32) -> f32 {
+    RAYON + amplitude * (12. * t).sin() * (0.65 + 0.35 * (3. * t + phase).sin())
 }
 
 /// L'onde d'une voix, `niveau` de 0 à 1, dans la couleur de l'ambiance.
@@ -43,8 +43,6 @@ impl RenderOnce for Voix {
 
 /// L'onde autour d'un avatar de côté `taille`, à placer dans un parent `relative` de ce côté.
 pub fn anneau(taille: Pixels, amplitude: f32, couleur: Hsla) -> impl IntoElement {
-    let unite = taille / 100.;
-    let debord = taille * ((BOITE - 1.) / 2.);
     let trait_ = if amplitude >= 5. {
         5.
     } else if taille < px(40.) {
@@ -52,17 +50,27 @@ pub fn anneau(taille: Pixels, amplitude: f32, couleur: Hsla) -> impl IntoElement
     } else {
         3.5
     };
-    canvas(
+    onde(taille, amplitude, 1., trait_, couleur).when(amplitude <= 0., |d| d.invisible())
+}
+
+/// Le contour seul, même plat. `phase` le fait tourner ; `trait_` est en centièmes de `taille`.
+pub(crate) fn onde(
+    taille: Pixels,
+    amplitude: f32,
+    phase: f32,
+    trait_: f32,
+    couleur: Hsla,
+) -> gpui_kit::Div {
+    let unite = taille / 100.;
+    let debord = taille * ((BOITE - 1.) / 2.);
+    let trace = canvas(
         |_, _, _| (),
         move |boite, _, window, _| {
-            if amplitude <= 0. {
-                return;
-            }
             let centre = boite.center();
             let mut chemin = PathBuilder::stroke(unite * trait_);
             for i in 0..=240 {
                 let t = i as f32 / 240. * TAU;
-                let r = unite * rayon(amplitude, t);
+                let r = unite * rayon(amplitude, phase, t);
                 let p = point(centre.x + r * t.cos(), centre.y + r * t.sin());
                 if i == 0 { chemin.move_to(p) } else { chemin.line_to(p) }
             }
@@ -71,10 +79,8 @@ pub fn anneau(taille: Pixels, amplitude: f32, couleur: Hsla) -> impl IntoElement
             }
         },
     )
-    .absolute()
-    .left(-debord)
-    .top(-debord)
-    .size(taille * BOITE)
+    .size_full();
+    div().absolute().left(-debord).top(-debord).size(taille * BOITE).child(trace)
 }
 
 /// Anneau vivant d'une personne en vocal. Une entité par personne, gardée par l'écran, qui lui
@@ -260,9 +266,9 @@ mod tests {
     #[test]
     fn la_formule_suit_le_trace_de_la_maquette() {
         let t = 7.5f32.to_radians();
-        let r = rayon(1.4, t);
+        let r = rayon(1.4, 1., t);
         assert!((68. + r * t.cos() - 128.57).abs() < 0.5);
         assert!((68. + r * t.sin() - 76.01).abs() < 1.7);
-        assert_eq!(rayon(0., 1.), RAYON);
+        assert_eq!(rayon(0., 1., 1.), RAYON);
     }
 }

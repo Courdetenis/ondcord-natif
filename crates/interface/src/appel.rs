@@ -70,6 +70,11 @@ pub(crate) struct Mesure;
 
 impl EventEmitter<Mesure> for Etat {}
 
+/// La même lecture, pour la surcouche seule : elle arrive aussi fenêtre réduite.
+pub(crate) struct MesureEnJeu;
+
+impl EventEmitter<MesureEnJeu> for Etat {}
+
 /// Quelqu'un vient de jouer un son dans mon salon.
 pub(crate) struct SonJoue {
     pub son: IdSon,
@@ -574,9 +579,9 @@ impl Etat {
         }
     }
 
-    /// Les niveaux ne se lisent que pendant un appel et fenêtre visible.
+    /// Les niveaux ne se lisent que pendant un appel, fenêtre visible ou surcouche affichée.
     pub(crate) fn accorder_lecture(&mut self, cx: &mut Context<Self>) {
-        let visible = self.fenetre_visible;
+        let visible = self.fenetre_visible || self.surcouche.affichee;
         let Some(ligne) = &mut self.ligne else { return };
         let voulue = visible && ligne.moteur.is_some();
         if voulue == ligne.lecture.is_some() {
@@ -615,9 +620,15 @@ impl Etat {
             change |= p.niveau != niveau;
             p.niveau = niveau;
         }
-        cx.emit(Mesure);
-        if change {
-            cx.notify();
+        if self.surcouche.affichee {
+            cx.emit(MesureEnJeu);
+        }
+        // Fenêtre réduite, la surcouche ne réveille rien d'autre.
+        if self.fenetre_visible {
+            cx.emit(Mesure);
+            if change {
+                cx.notify();
+            }
         }
     }
 

@@ -51,7 +51,9 @@ mod vue;
 
 pub use bouche::Voix;
 pub use createur::VuePerso;
-pub use persos::{Cadrage, Fond, Portrait, avatar, fond, geste, image, perso, vignette_piece};
+pub use persos::{
+    Cadrage, Fond, Portrait, avatar, fond, geste, image, perso, tete, vignette_piece,
+};
 pub use scene3d::{
     vie::{Etat, Geste as GesteAnime},
     vivante::Reglages,

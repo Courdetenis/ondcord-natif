@@ -82,6 +82,11 @@ impl Detecteur {
         }
     }
 
+    /// Les programmes du dernier relevé qui sont des jeux, avec l'identifiant du jeu.
+    pub fn programmes(&self) -> impl Iterator<Item = (u32, &str)> {
+        self.examines.iter().filter_map(|(pid, (.., i))| Some((*pid, i.as_ref()?.id.as_str())))
+    }
+
     /// Plus de relevé pendant un moment : ce qui était ouvert ne l'est peut-être plus.
     pub fn oublier(&mut self) {
         self.ouverts.clear();
