@@ -9,7 +9,7 @@
 Voix, partage d'écran, discussions et soundboard, pour dix personnes au maximum.<br>
 Application native en Rust, pour Windows, Linux et macOS.
 
-[![Alpha 0.6](https://img.shields.io/badge/Télécharger-Alpha_0.6-FF9ECF?style=for-the-badge&labelColor=17141C)](https://github.com/Courdetenis/ondcord-natif/releases/tag/alpha-0.6)
+[![Alpha 0.7](https://img.shields.io/badge/Télécharger-Alpha_0.7-FF9ECF?style=for-the-badge&labelColor=17141C)](https://github.com/Courdetenis/ondcord-natif/releases/tag/alpha-0.7)
 [![Installer un serveur](https://img.shields.io/badge/Installer-un_serveur-FFE066?style=for-the-badge&labelColor=17141C)](deploiement/LISEZ-MOI.md)
 
 <img src="docs/images/salon.jpg" alt="Cinq bonshommes assis sur un canapé pendant un appel, avec la soundboard en dessous">
@@ -41,15 +41,15 @@ Application native en Rust, pour Windows, Linux et macOS.
 
 | Système | Fichier |
 |---|---|
-| Windows 11, avec installation | [**Installeur**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.6/OndCord-Alpha-0.6-Windows-Installeur.exe) |
-| Windows 11, sans installation | [**Portable**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.6/OndCord-Alpha-0.6-Windows-Portable.exe) |
-| Linux x86-64 | [**AppImage**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.6/OndCord-Alpha-0.6-Linux.AppImage) |
-| macOS 14 ou plus récent, Apple et Intel | [**DMG**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.6/OndCord-Alpha-0.6-macOS.dmg) |
+| Windows 11, avec installation | [**Installeur**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.7/OndCord-Alpha-0.7-Windows-Installeur.exe) |
+| Windows 11, sans installation | [**Portable**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.7/OndCord-Alpha-0.7-Windows-Portable.exe) |
+| Linux x86-64 | [**AppImage**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.7/OndCord-Alpha-0.7-Linux.AppImage) |
+| macOS 14 ou plus récent, Apple et Intel | [**DMG**](https://github.com/Courdetenis/ondcord-natif/releases/download/alpha-0.7/OndCord-Alpha-0.7-macOS.dmg) |
 
 ### Première ouverture
 
 - **Windows** : les fichiers ne sont pas signés. Si SmartScreen s'affiche, choisis « Informations complémentaires », puis « Exécuter quand même ».
-- **Linux** : rends le fichier exécutable avec `chmod +x OndCord-Alpha-0.6-Linux.AppImage`, puis lance-le.
+- **Linux** : rends le fichier exécutable avec `chmod +x OndCord-Alpha-0.7-Linux.AppImage`, puis lance-le.
 - **macOS** : glisse OndCord dans Applications. La première ouverture s'autorise dans Réglages Système, Confidentialité et sécurité. Autorise aussi le micro, et l'enregistrement de l'écran pour le partage et le profil « Enceintes ». macOS peut redemander ces autorisations après une mise à jour.
 
 OndCord demande ensuite l'adresse de ton serveur. Il n'existe pas de serveur public.
@@ -68,7 +68,7 @@ C'est une **alpha**. Elle sert à essayer, pas encore à remplacer ton logiciel 
 | Appel entre de vraies machines | oui | oui | commencé |
 | Anti-écho sur de vraies enceintes | à confirmer | à confirmer | à confirmer |
 
-Les nouveautés sont dans les [notes de l'Alpha 0.6](https://github.com/Courdetenis/ondcord-natif/releases/tag/alpha-0.6). Le détail est dans [l'état du projet](docs/etat.md).
+Les nouveautés sont dans les [notes de l'Alpha 0.7](https://github.com/Courdetenis/ondcord-natif/releases/tag/alpha-0.7). Le détail est dans [l'état du projet](docs/etat.md).
 
 ## Construire depuis les sources
 
