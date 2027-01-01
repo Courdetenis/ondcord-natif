@@ -179,13 +179,17 @@ fn presence(p: &mut Poste, presence: Presence) {
     p.demander(reponse);
 }
 
-/// Les deux applications vivent pendant `duree`.
+/// Les deux applications vivent pendant `duree`. Leur horloge suit la vraie : les relevés aussi.
 fn laisser(a: &mut Poste, b: &mut Poste, duree: Duration) {
+    let pas = Duration::from_millis(5);
     let debut = Instant::now();
     while debut.elapsed() < duree {
-        for p in [&mut *a, &mut *b] {
-            p.tourner(Duration::from_millis(5));
-        }
+        let tour = Instant::now();
+        a.tourner(pas);
+        b.tourner(pas);
+        let retard = tour.elapsed().saturating_sub(pas);
+        a.cx.advance_clock(retard);
+        b.cx.advance_clock(retard);
     }
 }
 
