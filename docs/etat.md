@@ -1,6 +1,6 @@
 # Micro qui souffle et bonshommes qui disparaissent
 
-Signalés par Alexis le 1er janvier 2027. Corrigés ici, pas encore publiés.
+Signalés par Alexis le 1er janvier 2027. Corrigés dans l'Alpha 0.7.2.
 
 **Bonshommes.** Certaines textures sont partagées entre plusieurs bonshommes. Un portrait dessiné ou un départ les retirait de la carte graphique alors que la scène n'en avait plus de copie : elle passait à l'image fixe jusqu'au raccroché. Essai sur la carte graphique, cinq pièces : 30 échecs avant, aucun après. Une panne isolée ne suffit plus à passer à l'image fixe, il en faut trois de suite. Pas essayé dans un vrai appel.
 

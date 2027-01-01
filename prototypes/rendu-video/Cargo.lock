@@ -679,7 +679,7 @@ dependencies = [
 
 [[package]]
 name = "audio"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "capture-macos",
@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "capture-linux"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "ashpd 0.14.3",
@@ -1069,7 +1069,7 @@ dependencies = [
 
 [[package]]
 name = "capture-macos"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
@@ -1092,7 +1092,7 @@ dependencies = [
 
 [[package]]
 name = "capture-windows"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "media-api",
@@ -1304,7 +1304,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "client-reseau"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "futures",
  "keyring-core",
@@ -4349,7 +4349,7 @@ dependencies = [
 
 [[package]]
 name = "interface"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "audio",
  "capture-linux",
@@ -4457,7 +4457,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jeux"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "media-api",
  "serde",
@@ -5195,7 +5195,7 @@ dependencies = [
 
 [[package]]
 name = "media-api"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "raw-window-handle",
  "thiserror 2.0.24",
@@ -6929,7 +6929,7 @@ dependencies = [
 
 [[package]]
 name = "protocole"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "serde",
  "thiserror 2.0.24",
@@ -7367,7 +7367,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rendu-video"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "gpui-kit",
  "image",
@@ -7699,7 +7699,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "salon"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "gpui-kit",
  "image",
@@ -7718,7 +7718,7 @@ dependencies = [
 
 [[package]]
 name = "scene3d"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "bytemuck",
  "earcut",
@@ -9369,7 +9369,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "video"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "capture-linux",
  "capture-macos",
