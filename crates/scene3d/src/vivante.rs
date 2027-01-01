@@ -1,5 +1,5 @@
 //! Une scène vivante : `scene()` de `reference/ondpieces.js`.
-use std::f64::consts::PI;
+use std::{f64::consts::PI, sync::Arc};
 
 use glam::DVec3;
 use protocole::{Famille, Recette};
@@ -164,11 +164,14 @@ impl Scene {
         self.gens.iter().filter(|a| a.sortie.is_none()).map(|a| a.id).collect()
     }
     /// Jette les pixels que la carte graphique vient de recevoir. Une texture repeinte en apporte
-    /// de nouveaux, entiers.
+    /// de nouveaux, entiers. Une texture partagée garde les siens : un autre modèle peut la retirer
+    /// de la carte en partant, et les jeter ici ne libérerait rien.
     pub fn allege(&mut self) {
         let gens = self.gens.iter_mut().map(|a| &mut a.v.m);
         for t in gens.chain([&mut self.decor]).flat_map(|m| &mut m.textures) {
-            t.pixels = Default::default();
+            if Arc::strong_count(&t.pixels) == 1 {
+                t.pixels = Default::default();
+            }
         }
     }
     /// Tous les modèles, pour libérer la carte graphique quand la scène disparaît.
@@ -496,6 +499,21 @@ mod tests {
             .filter(|(a, b)| !a.abs_diff_eq(**b, 1e-3))
             .count();
         assert!(bouges > avant.len() / 2, "tout le corps suit la voix");
+    }
+    #[test]
+    fn alleger_garde_les_textures_partagees() {
+        for famille in Famille::TOUS {
+            let mut s = Scene::new(Piece::Campement, true);
+            for id in 1..=2 {
+                s.entre(id, Recette::de(*famille), false);
+            }
+            s.allege();
+            let [a, b] = [0, 1].map(|i| &s.gens[i].v.m.textures);
+            for t in a.iter().filter(|t| b.iter().any(|u| u.id == t.id)) {
+                assert!(!t.pixels.is_empty(), "{famille:?}");
+            }
+            assert!(s.decor.textures.iter().all(|t| t.pixels.is_empty()), "le décor est seul");
+        }
     }
     #[test]
     fn changer_de_piece() {

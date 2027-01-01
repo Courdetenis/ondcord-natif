@@ -33,6 +33,9 @@ const REPOS: Duration = Duration::from_millis(1500);
 /// Au-delà, l'écran agrandit : la copie vers l'affichage coûterait plus que le rendu.
 const LARGEUR_MAX: f32 = 2560.;
 
+/// Rendus ratés de suite avant de se contenter de l'image fixe.
+const ESSAIS: u8 = 3;
+
 /// Scène vivante, passée d'une tâche à l'autre.
 struct Vivante {
     scene: Scene,
@@ -95,8 +98,9 @@ pub(super) struct Etat3d {
     affichee: Option<(u64, [u32; 2])>,
     /// Taille de la zone, mesurée pendant la mise en page.
     zone: Rc<Cell<Size<Pixels>>>,
-    /// Aucune carte graphique compatible.
+    /// Aucune carte graphique compatible, ou trop de rendus ratés de suite.
     refusee: bool,
+    rates: u8,
 }
 
 impl Etat3d {
@@ -243,6 +247,7 @@ impl VueSalon {
                 vue.scene.travail = None;
                 match resultat {
                     Ok((vivante, image, noms)) => {
+                        vue.scene.rates = 0;
                         vue.scene.liberer(cx);
                         vue.scene.vivante = Some(vivante);
                         vue.scene.images += u64::from(image.is_some());
@@ -252,8 +257,13 @@ impl VueSalon {
                     }
                     Err(erreur) => {
                         eprintln!("Salon 3D indisponible : {erreur}");
-                        vue.scene.refusee = true;
-                        vue.scene.liberer(cx);
+                        // La scène se rebâtit à l'image suivante : une erreur isolée ne vide pas le
+                        // salon jusqu'à la fin de l'appel.
+                        vue.scene.rates += 1;
+                        if vue.scene.rates == ESSAIS {
+                            vue.scene.refusee = true;
+                            vue.scene.liberer(cx);
+                        }
                     }
                 }
                 cx.notify();
