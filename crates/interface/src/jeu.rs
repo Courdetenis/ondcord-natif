@@ -342,7 +342,8 @@ fn programme_de(application: &Path) -> Option<PathBuf> {
     let connu = [declare, meme_nom].into_iter().flatten().map(|n| interieur.join(n));
     connu.into_iter().find(|p| p.is_file()).or_else(|| {
         let fichiers = std::fs::read_dir(&interieur).ok()?.flatten().map(|f| f.path());
-        fichiers.into_iter().find(|f| f.extension().is_none())
+        // Le premier par ordre alphabétique : le système les donne dans n'importe quel ordre.
+        fichiers.filter(|f| f.extension().is_none()).min()
     })
 }
 

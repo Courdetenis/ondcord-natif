@@ -396,7 +396,8 @@ impl Gardien {
                         gardien.fenetre = Some(fenetre);
                         // Sous Wayland, elle est déjà à sa place.
                         gardien.zone = wayland(cx).then_some(zone);
-                        if cfg!(target_os = "linux") && !wayland(cx) {
+                        // La fenêtre des tests a toujours une échelle de 2.
+                        if cfg!(all(target_os = "linux", not(test))) && !wayland(cx) {
                             let echelle = fenetre.update(cx, |_, window, _| window.scale_factor());
                             gardien.echelle = echelle.ok();
                         }
