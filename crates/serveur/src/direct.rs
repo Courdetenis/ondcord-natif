@@ -22,7 +22,10 @@ use protocole::{
     CodeErreur, Ephemere, IdSalon, IdUtilisateur, MessageClient, MessageServeur, VERSION,
 };
 use std::{
-    sync::{Arc, PoisonError},
+    sync::{
+        Arc, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tokio::{sync::broadcast::error::RecvError, time::timeout};
@@ -45,6 +48,14 @@ const PAR_LECTURE: i64 = 200;
 
 /// Diffusé en mémoire : à qui, et le message prêt à envoyer.
 pub type Diffusion = Arc<(Vec<i64>, String)>;
+
+/// Ce qu'un appareil a dit de son activité.
+pub struct Annonce {
+    /// La connexion qui l'a dit.
+    connexion: u64,
+    activite: String,
+    depuis: Option<i64>,
+}
 
 /// Une connexion qui n'a pas encore dit bonjour : n'importe qui peut en ouvrir.
 struct Attente {
@@ -149,11 +160,14 @@ async fn accueillir(etat: &Etat, prise: &mut WebSocket) -> Resultat<Option<(Moi,
 /// Compte les connexions d'une personne. La dernière à partir annonce son absence.
 struct Connexion {
     etat: Arc<Etat>,
-    id: i64,
+    moi: Moi,
+    numero: u64,
 }
 
 impl Connexion {
-    async fn ouvrir(etat: &Arc<Etat>, id: i64) -> Resultat<Self> {
+    async fn ouvrir(etat: &Arc<Etat>, moi: Moi) -> Resultat<Self> {
+        static SUIVANT: AtomicU64 = AtomicU64::new(0);
+        let id = moi.id;
         {
             let mut connectes = etat.connectes.lock().unwrap_or_else(PoisonError::into_inner);
             let nombre = connectes.entry(id).or_default();
@@ -162,7 +176,8 @@ impl Connexion {
             }
             *nombre += 1;
         }
-        let connexion = Self { etat: etat.clone(), id };
+        let numero = SUIVANT.fetch_add(1, Ordering::Relaxed);
+        let connexion = Self { etat: etat.clone(), moi, numero };
         comptes::annoncer_connexion(etat, id, true).await?;
         Ok(connexion)
     }
@@ -170,15 +185,48 @@ impl Connexion {
 
 impl Drop for Connexion {
     fn drop(&mut self) {
+        tokio::spawn(oublier_activite(self.etat.clone(), self.moi, self.numero));
         let mut connectes = self.etat.connectes.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(nombre) = connectes.get_mut(&self.id) {
+        if let Some(nombre) = connectes.get_mut(&self.moi.id) {
             *nombre -= 1;
             if *nombre == 0 {
-                connectes.remove(&self.id);
-                tokio::spawn(annoncer_absence(self.etat.clone(), self.id, SURSIS));
+                connectes.remove(&self.moi.id);
+                tokio::spawn(annoncer_absence(self.etat.clone(), self.moi.id, SURSIS));
             }
         }
     }
+}
+
+/// L'appareil parti n'a plus d'activité, sauf s'il est revenu la dire.
+async fn oublier_activite(etat: Arc<Etat>, moi: Moi, numero: u64) {
+    tokio::time::sleep(SURSIS).await;
+    let partie = {
+        let mut activites = etat.activites.lock().unwrap_or_else(PoisonError::into_inner);
+        let sienne = activites.get(&moi).is_some_and(|a| a.connexion == numero);
+        sienne && activites.remove(&moi).is_some()
+    };
+    if partie {
+        let _ = publier_activite(&etat, moi.id).await;
+    }
+}
+
+/// Plusieurs appareils : l'activité commencée en dernier.
+async fn publier_activite(etat: &Etat, id: i64) -> Resultat<()> {
+    let mut a = etat.base.ecrire().await?;
+    let (activite, depuis) = {
+        let activites = etat.activites.lock().unwrap_or_else(PoisonError::into_inner);
+        let siennes = activites.iter().filter(|(m, _)| m.id == id).map(|(_, a)| a);
+        siennes.max_by_key(|a| a.depuis).map(|a| (a.activite.clone(), a.depuis)).unzip()
+    };
+    let avant = a.vues().await?;
+    sqlx::query("UPDATE utilisateurs SET activite = ?, activite_depuis = ? WHERE id = ?")
+        .bind(activite)
+        .bind(depuis.flatten())
+        .bind(id)
+        .execute(&mut *a)
+        .await?;
+    a.publier_vues(&avant).await?;
+    Ok(a.valider().await?)
 }
 
 pub async fn annoncer_absence(etat: Arc<Etat>, id: i64, sursis: Duration) {
@@ -202,7 +250,7 @@ async fn suivre(
     // Abonné avant la première lecture : rien ne tombe entre les deux.
     let mut reveil = etat.base.suivre();
     let mut ephemeres = etat.ephemeres.subscribe();
-    let _connexion = Connexion::ouvrir(etat, moi.id).await?;
+    let connexion = Connexion::ouvrir(etat, moi).await?;
     let mut battement = tokio::time::interval(BATTEMENT);
     let mut silence = 0;
     let mut a_livrer = true;
@@ -232,7 +280,7 @@ async fn suivre(
                         let cle = format!("direct {}", moi.session);
                         etat.limites_membres.compter(cle, 100, Duration::from_secs(10))?;
                         let message = serde_json::from_str(&trame).map_err(|_| illisible())?;
-                        if let Err(Echec(erreur)) = traiter(etat, moi, message).await
+                        if let Err(Echec(erreur)) = traiter(&connexion, message).await
                             && !envoyer(prise, &MessageServeur::Erreur { erreur }).await
                         {
                             return Ok(());
@@ -295,7 +343,8 @@ async fn livrer(etat: &Etat, prise: &mut WebSocket, moi: Moi, dernier: &mut i64)
     }
 }
 
-async fn traiter(etat: &Etat, moi: Moi, message: MessageClient) -> Resultat<()> {
+async fn traiter(connexion: &Connexion, message: MessageClient) -> Resultat<()> {
+    let (etat, moi) = (&*connexion.etat, connexion.moi);
     match message {
         MessageClient::Bonjour { .. } => Err(illisible()),
         MessageClient::EntrainDEcrire { salon } => ecrit(etat, moi, salon).await,
@@ -307,24 +356,28 @@ async fn traiter(etat: &Etat, moi: Moi, message: MessageClient) -> Resultat<()> 
         MessageClient::Geste { geste } => vocal::faire_geste(etat, moi, geste).await,
         MessageClient::Activite { activite, activite_depuis } => {
             let activite = activite.map(|a| a.trim().to_owned()).filter(|a| !a.is_empty());
-            if activite.as_ref().is_some_and(|a| a.chars().count() > ACTIVITE_MAX) {
-                return Err(echec(CodeErreur::Invalide, "Cette activité est trop longue."));
+            if activite
+                .as_ref()
+                .is_some_and(|a| a.chars().count() > ACTIVITE_MAX || a.contains(char::is_control))
+            {
+                return Err(echec(CodeErreur::Invalide, "Cette activité n'est pas valable."));
             }
             // L'horloge du client n'est pas sûre.
             let maintenant = maintenant();
             let depuis = activite_depuis
                 .map(|d| d.min(maintenant))
-                .filter(|d| activite.is_some() && *d >= maintenant - ACTIVITE_ANCIENNE);
-            let mut a = etat.base.ecrire().await?;
-            let avant = a.vues().await?;
-            sqlx::query("UPDATE utilisateurs SET activite = ?, activite_depuis = ? WHERE id = ?")
-                .bind(activite)
-                .bind(depuis)
-                .bind(moi.id)
-                .execute(&mut *a)
-                .await?;
-            a.publier_vues(&avant).await?;
-            Ok(a.valider().await?)
+                .filter(|d| *d >= maintenant - ACTIVITE_ANCIENNE);
+            {
+                let mut activites = etat.activites.lock().unwrap_or_else(PoisonError::into_inner);
+                match activite {
+                    Some(activite) => {
+                        let annonce = Annonce { connexion: connexion.numero, activite, depuis };
+                        activites.insert(moi, annonce);
+                    }
+                    None => _ = activites.remove(&moi),
+                }
+            }
+            publier_activite(etat, moi.id).await
         }
     }
 }

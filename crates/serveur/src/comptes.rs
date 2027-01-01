@@ -36,7 +36,7 @@ const CINQ_MINUTES: Duration = Duration::from_secs(300);
 const QUART_D_HEURE: Duration = Duration::from_secs(900);
 
 /// La personne connectée. Une route qui la demande refuse les autres.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Moi {
     pub id: i64,
     pub session: i64,

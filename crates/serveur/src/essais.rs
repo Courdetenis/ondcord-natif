@@ -1159,8 +1159,57 @@ async fn jeu_en_cours_et_duree() {
     drop(chez_alice);
     tokio::time::sleep(direct::SURSIS + Duration::from_millis(500)).await;
     assert_eq!(vu(chez_bob.evenements().await), (None, None));
-    let _retour = Direct::ouvrir(&adresse, &alice.jeton, None).await;
+    let mut chez_alice = Direct::ouvrir(&adresse, &alice.jeton, None).await;
     assert_eq!(vu(chez_bob.evenements().await), (None, None));
+    chez_alice.evenements().await;
+    chez_alice.envoyer(json!({"type": "activite", "activite": "Joue\nà"})).await;
+    assert!(matches!(
+        chez_alice.recevoir().await,
+        Some(MessageServeur::Erreur { erreur }) if erreur.code == CodeErreur::Invalide
+    ));
+}
+
+/// Un portable ouvert à côté ne touche pas au jeu du PC, et le jeu part avec le PC.
+#[tokio::test]
+async fn jeu_sur_deux_appareils() {
+    let e = Essai::nouveau().await;
+    let adresse = e.adresse().await;
+    let alice = e.personne("alice").await;
+    let portable = {
+        let mut a = e.etat.base.ecrire().await.unwrap();
+        let session = comptes::ouvrir_session(&mut a, alice.id).await.unwrap();
+        a.valider().await.unwrap();
+        session.jeton.0
+    };
+    let mut chez_pc = Direct::ouvrir(&adresse, &alice.jeton, None).await;
+    let mut chez_portable = Direct::ouvrir(&adresse, &portable, None).await;
+    let debut = maintenant() - 60_000;
+    let jeu = |nom: Value, depuis: i64| json!({"type": "activite", "activite": nom, "activite_depuis": depuis});
+    chez_pc.envoyer(jeu(json!("Joue à Ferme"), debut)).await;
+    chez_pc.evenements().await;
+    chez_portable.envoyer(jeu(Value::Null, 0)).await;
+    chez_portable.evenements().await;
+    let activite = async || {
+        let moi = e.etat_de(&alice).await.utilisateurs.into_iter().find(|u| u.id.0 == alice.id);
+        moi.unwrap().activite
+    };
+    assert_eq!(activite().await.as_deref(), Some("Joue à Ferme"));
+    // Le dernier commencé passe devant, puis rend la place.
+    chez_portable.envoyer(jeu(json!("Joue à Mots"), debut + 1)).await;
+    chez_portable.evenements().await;
+    assert_eq!(activite().await.as_deref(), Some("Joue à Mots"));
+    chez_portable.envoyer(jeu(Value::Null, 0)).await;
+    chez_portable.evenements().await;
+    assert_eq!(activite().await.as_deref(), Some("Joue à Ferme"));
+    // Une coupure courte ne l'efface pas.
+    drop(chez_pc);
+    let mut chez_pc = Direct::ouvrir(&adresse, &alice.jeton, None).await;
+    chez_pc.envoyer(jeu(json!("Joue à Ferme"), debut)).await;
+    tokio::time::sleep(direct::SURSIS + Duration::from_millis(500)).await;
+    assert_eq!(activite().await.as_deref(), Some("Joue à Ferme"));
+    drop(chez_pc);
+    tokio::time::sleep(direct::SURSIS + Duration::from_millis(500)).await;
+    assert_eq!(activite().await, None);
 }
 
 #[tokio::test]

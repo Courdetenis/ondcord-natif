@@ -277,3 +277,27 @@ async fn base_de_l_alpha_0_5() {
     assert_eq!(apres.dernier_evenement, avant.dernier_evenement);
     assert!(!e.etat_de(&bob).await.bonhomme_converti);
 }
+
+/// Une sauvegarde faite par l'Alpha 0.6 se restaure avec le serveur d'aujourd'hui.
+#[tokio::test]
+async fn sauvegarde_de_l_alpha_0_6() {
+    let (donnees, mut cx) = ancienne(8).await;
+    sqlx::query(
+        "INSERT INTO utilisateurs (id, pseudo, cle, mot_de_passe, bonhomme, etat_vocal, cree_le,
+            activite) VALUES (1, 'a', 'a', 'x', ?, ?, 1000, 'Un jeu')",
+    )
+    .bind(texte(&Recette::default()).unwrap())
+    .bind(texte(&EtatVocal::default()).unwrap())
+    .execute(&mut cx)
+    .await
+    .unwrap();
+    cx.close().await.unwrap();
+    let nom = admin::sauvegarder(&donnees).await.unwrap();
+    admin::restaurer(&donnees, &nom).await.unwrap();
+    let e = rouvrir(donnees).await;
+    let activites: Vec<Option<String>> = sqlx::query_scalar("SELECT activite FROM utilisateurs")
+        .fetch_all(&mut *e.etat.base.lire().await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(activites, [None]);
+}

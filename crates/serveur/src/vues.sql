@@ -36,7 +36,7 @@ SELECT moi, id, json_object(
     'photo', photo,
     'presence', CASE WHEN moi = id OR visible THEN presence ELSE 'hors_ligne' END,
     'activite', CASE WHEN moi = id OR visible THEN activite END,
-    'activite_depuis', CASE WHEN moi = id OR visible THEN activite_depuis END,
+    'activite_depuis', CASE WHEN activite IS NOT NULL AND (moi = id OR visible) THEN activite_depuis END,
     -- Hors ligne aussi, il trahirait une personne invisible qui le change.
     'statut', CASE WHEN moi = id OR visible THEN statut END,
     'vu_le', CASE WHEN moi = id OR proche THEN vu_le END

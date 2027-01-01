@@ -239,7 +239,8 @@ pub async fn restaurer(donnees: &Path, nom: &str) -> anyhow::Result<()> {
         "DELETE FROM evenements",
         "DELETE FROM vocaux",
         "DELETE FROM sessions",
-        "UPDATE utilisateurs SET connecte = 0, activite = NULL, activite_depuis = NULL",
+        // Sans `activite_depuis` : une sauvegarde d'avant l'Alpha 0.6.1 n'a pas cette colonne.
+        "UPDATE utilisateurs SET connecte = 0, activite = NULL",
         "UPDATE sqlite_sequence SET seq = seq + 1000000",
     ] {
         sqlx::query(sql).execute(&mut *transaction).await?;

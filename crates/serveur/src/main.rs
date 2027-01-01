@@ -80,6 +80,7 @@ pub struct Etat {
     /// Adresses des WebSockets qui n'ont pas encore dit bonjour.
     attentes: Mutex<Vec<String>>,
     connectes: Mutex<HashMap<i64, u32>>,
+    activites: Mutex<HashMap<comptes::Moi, direct::Annonce>>,
     ephemeres: broadcast::Sender<direct::Diffusion>,
     livekit: RoomClient,
     webhooks: WebhookReceiver,
@@ -101,6 +102,7 @@ impl Etat {
             images: Arc::new(Semaphore::new(1)),
             attentes: Mutex::default(),
             connectes: Mutex::default(),
+            activites: Mutex::default(),
             ephemeres: broadcast::channel(256).0,
             livekit: RoomClient::with_api_key(
                 &reglages.url_interne,
