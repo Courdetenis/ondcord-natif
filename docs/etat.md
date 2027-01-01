@@ -25,11 +25,13 @@ Objectifs : 0,5 %, 2 % et 30 Mo de plus. La mémoire varie davantage d'un lancem
 
 **Pas encore essayé, faute d'un PC libre :** les clics, la molette et le clavier reçus par un jeu sous la surcouche, le focus gardé, et l'effet sur les images par seconde. Les styles de la fenêtre et sa transparence sont vérifiés, pas le passage des clics. À lancer sans toucher au PC pendant trois minutes : `outils/surcouche.ps1 -Quoi gestes`, puis `-Quoi cout`, avec les deux programmes décrits en tête du script. L'installeur a été installé, ouvert et désinstallé par la CI, pas sur ce PC.
 
-**Corrigé après la publication, pour la prochaine version :** deux avis RustSec du 31 décembre 2026, sous Linux seulement. `zbus` passe en 5.19.3 et 6.12.0 (RUSTSEC-2026-0752), `zgvariant` en 2.1.0 (RUSTSEC-2026-0751). Les fichiers publiés de l'Alpha 0.7 ont encore les anciennes versions, comme l'Alpha 0.6.
+**Corrigé dans l'Alpha 0.7.1 :** deux avis RustSec du 31 décembre 2026, sous Linux seulement. `zbus` passe en 5.19.3 et 6.12.0 (RUSTSEC-2026-0752), `zgvariant` en 2.1.0 (RUSTSEC-2026-0751). Les fichiers publiés de l'Alpha 0.7 ont encore les anciennes versions, comme l'Alpha 0.6.
 
 **Linux, dans Docker, et macOS depuis Windows :** le code compile, Clippy sans avertissement pour la partie système. Rien n'y a été lancé : ni la pose, ni la transparence, ni le passage des clics.
 
-**À tester par Alexis :** un vrai jeu en plein écran fenêtré, un jeu en plein écran exclusif (elle doit disparaître), un jeu avec anti-triche, et un écran à 150 %.
+**Vu par Alexis :** la surcouche s'affiche sur Rocket League, en fenêtre (1er janvier 2027).
+
+**À tester par Alexis :** les clics et les images par seconde dans un vrai jeu, un jeu en plein écran exclusif (elle doit disparaître), un jeu avec anti-triche, et un écran à 150 %.
 
 # Jeu en cours (Alpha 0.6.1)
 
