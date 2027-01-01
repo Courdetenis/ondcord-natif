@@ -196,7 +196,7 @@ impl AllerA {
             .amis
             .iter()
             .filter(|qui| prives.iter().all(|(p, _)| p != *qui))
-            .map(|qui| personne(*qui, activite(etat, *qui), "Ami"));
+            .map(|qui| personne(*qui, activite(etat, *qui).en_texte(), "Ami"));
         let mut lignes: Vec<(u8, Ligne)> = salons
             .chain(serveurs)
             .chain(conversations)

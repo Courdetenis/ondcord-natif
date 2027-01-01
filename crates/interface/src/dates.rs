@@ -79,6 +79,25 @@ pub(crate) fn duree(depuis: Horodatage) -> String {
     }
 }
 
+/// [`duree`] d'un jeu, à côté de son nom : « à l'instant », « 42 min ».
+pub(crate) fn ecoule(depuis: Horodatage) -> String {
+    match maintenant() - depuis < 60_000 {
+        true => "à l'instant".into(),
+        false => duree(depuis),
+    }
+}
+
+/// « aujourd'hui », « hier », « lundi » cette semaine, puis « 3 décembre ».
+pub(crate) fn recemment(quand: Horodatage) -> String {
+    let (d, ici) = (locale(quand), ZonedDateTime::now());
+    match ici.date().since(d.date()).map(|ecart| ecart.get_days()) {
+        Ok(0) => "aujourd'hui".into(),
+        Ok(1) => "hier".into(),
+        Ok(2..7) => JOURS[d.weekday().to_monday_zero_offset() as usize].into(),
+        _ => date(quand),
+    }
+}
+
 /// Temps restant : « expire dans 3 jours ».
 pub(crate) fn expiration(quand: Option<Horodatage>) -> String {
     let Some(quand) = quand else { return "n'expire pas".into() };
@@ -110,6 +129,11 @@ mod tests {
         let il_y_a = |minutes: i64| duree(maintenant() - minutes * 60_000);
         assert_eq!(il_y_a(48), "48 min");
         assert_eq!(il_y_a(72), "1 h 12");
+        assert_eq!(ecoule(maintenant() + 5000), "à l'instant");
+        assert_eq!(ecoule(maintenant() - 185 * 60_000), "3 h 05");
+        assert_eq!(recemment(maintenant()), "aujourd'hui");
+        assert!(JOURS.contains(&recemment(maintenant() - 3 * 86_400_000).as_str()));
+        assert!(!JOURS.contains(&recemment(maintenant() - 9 * 86_400_000).as_str()));
         assert_eq!(expiration(None), "n'expire pas");
         assert_eq!(expiration(Some(maintenant() + 3 * 86_400_000 + 60_000)), "expire dans 3 jours");
     }

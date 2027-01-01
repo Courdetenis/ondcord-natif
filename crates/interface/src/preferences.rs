@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ecrans::InscriptionEnCours,
+    jeu::JeuVu,
     theme::{self, Mode},
 };
 
@@ -91,6 +92,10 @@ pub(crate) struct Preferences {
     pub sons_familles: [bool; 6],
     /// En pourcentage.
     pub volume_application: f32,
+    /// Mes amis voient le jeu en cours.
+    pub montrer_jeux: bool,
+    /// Les jeux déjà vus sur ce PC. Rien de cette liste n'est envoyé, sauf le nom du jeu en cours.
+    pub jeux: Vec<JeuVu>,
 }
 
 impl Default for Preferences {
@@ -136,6 +141,8 @@ impl Default for Preferences {
             sons: true,
             sons_familles: [true; 6],
             volume_application: 70.,
+            montrer_jeux: true,
+            jeux: Vec::new(),
             // Verr. maj, comme sur la maquette, n'existe pas dans les raccourcis de Windows et
             // changerait la casse à chaque phrase.
             raccourcis: [
@@ -261,6 +268,8 @@ mod tests {
         assert_eq!((p.volume_de(3), p.volume_de(4), p.volume_de(5)), (0.4, 0., 1.));
         fs::write(&chemin, r#"{"adresse":"ancien.fr"}"#).unwrap();
         assert_eq!(lire(&chemin).adresse, "ancien.fr");
+        // Une mise à jour montre les jeux sans rien demander.
+        assert!(lire(&chemin).montrer_jeux);
         fs::write(&chemin, "{").unwrap();
         assert_eq!(lire(&chemin), Preferences::default());
         fs::remove_dir_all(dossier).unwrap();

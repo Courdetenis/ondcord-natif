@@ -124,6 +124,7 @@ pub(crate) fn recevoir(etat: &Entity<Etat>, nouvelle: Nouvelle, cx: &mut App) {
             if liaison == Liaison::EnLigne {
                 let moi = etat.read(cx).moi;
                 Depot::de(etat, cx).update(cx, |d, cx| d.reprendre(moi, cx));
+                etat.update(cx, |etat, cx| etat.annoncer_jeu(cx));
             }
         }
         Nouvelle::ProchainEssai { essai, delai } => etat.update(cx, |etat, cx| {
@@ -298,11 +299,13 @@ impl Etat {
         self.retirer_bulles();
         let (client, fenetre_active) = (self.client.take(), self.fenetre_active);
         let fenetre_visible = self.fenetre_visible;
+        let jeux = std::mem::take(&mut self.jeux).nouvelle_session();
         *self = Self {
             client,
             avis,
             fenetre_active,
             fenetre_visible,
+            jeux,
             ..Self::new(IdUtilisateur(0), IdServeur(0))
         };
         Depot::oublier(cx);
@@ -616,6 +619,7 @@ mod tests {
             photo: None,
             presence: Presence::EnLigne,
             activite: None,
+            activite_depuis: None,
             statut: None,
             vu_le: None,
         }

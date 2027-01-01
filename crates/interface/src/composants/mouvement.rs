@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, Div, ElementId, Hsla, ParentElement, Pixels,
-    SharedString, SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled, Window, div,
-    ease_out_quint, prelude::*, px,
+    Rems, SharedString, SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled, Window,
+    div, ease_out_quint, prelude::*, px,
 };
 
 /// Ouverture d'une fenêtre ou d'un panneau (`docs/02-design.md`).
@@ -16,7 +16,7 @@ pub(crate) const FERMETURE: Duration = Duration::from_millis(120);
 /// Menus et petites bulles.
 const MENU: Duration = Duration::from_millis(150);
 /// Un message qui se pose depuis le champ (`docs/09-animation.md`).
-const ARRIVEE: Duration = Duration::from_millis(180);
+pub(crate) const ARRIVEE: Duration = Duration::from_millis(180);
 
 /// Vif, avec à peine de rebond : interrupteurs, repères.
 const VIF: SpringConfig = SpringConfig::new(700., 42., 1.);
@@ -67,6 +67,33 @@ pub(crate) fn message(element: AnyElement, id: i64) -> impl IntoElement {
 /// Une carte posée en `absolute` : en fondu, sans toucher à sa place.
 pub(crate) fn fondu<T: Styled + IntoElement + 'static>(element: T) -> impl IntoElement {
     element.with_animation("fondu", Animation::new(MENU), |d, t| d.opacity(t))
+}
+
+/// Une ligne qui en remplace une autre. `poser` donne l'opacité et l'écart, de 0 à 1.
+pub(crate) fn passage(
+    ligne: Div,
+    id: impl Into<ElementId>,
+    duree: Duration,
+    poser: impl Fn(f32) -> (f32, f32) + 'static,
+) -> impl IntoElement {
+    let animation = Animation::new(duree).with_easing(ease_out_quint());
+    ligne.with_animation(id, animation, move |d, t| {
+        let (opacite, ecart) = poser(t);
+        d.opacity(opacite).top(px(ecart))
+    })
+}
+
+/// Prend ou rend sa hauteur en douceur.
+pub(crate) fn hauteur(
+    element: Div,
+    id: impl Into<ElementId>,
+    duree: Duration,
+    hauteur: Rems,
+    apparait: bool,
+) -> impl IntoElement {
+    let animation = Animation::new(duree).with_easing(ease_out_quint());
+    element
+        .with_animation(id, animation, move |d, t| d.h(hauteur * if apparait { t } else { 1. - t }))
 }
 
 /// Compte les changements de `valeur` après la première vue : 0, il n'y a rien à jouer.

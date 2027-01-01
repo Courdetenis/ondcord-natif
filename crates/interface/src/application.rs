@@ -173,6 +173,9 @@ impl Application {
             etat.fenetre_active = window.is_window_active();
             etat.fenetre_visible = window.is_visible();
         });
+        // Les essais donnent de faux lanceurs.
+        #[cfg(not(test))]
+        etat.update(cx, |etat, cx| etat.suivre_les_jeux(::jeux::Sources::du_systeme(), cx));
         crate::sons::brancher(etat.downgrade(), cx);
         ecrans::brancher_inscription(&etat, cx);
         let suivi = etat.clone();

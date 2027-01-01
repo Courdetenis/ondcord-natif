@@ -21,6 +21,7 @@ mod exemple;
 mod faux_serveur;
 mod images;
 pub mod jetons;
+mod jeu;
 pub mod markdown;
 mod photos;
 mod preferences;

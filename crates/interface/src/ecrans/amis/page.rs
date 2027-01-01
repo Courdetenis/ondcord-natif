@@ -345,13 +345,7 @@ impl Amis {
                                     .truncate()
                                     .child(nom.clone()),
                             )
-                            .child(
-                                div()
-                                    .taille(jetons::TEXTE_SECONDAIRE)
-                                    .text_color(c.secondaire)
-                                    .truncate()
-                                    .child(detail),
-                            ),
+                            .child(LigneActivite::new("sous-le-nom", Some(detail))),
                     )
                     .on_click(cx.listener(move |v, _, window, cx| {
                         v.menu.update(cx, |m, cx| {

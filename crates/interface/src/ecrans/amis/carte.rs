@@ -28,6 +28,7 @@ use crate::{
     ecrans::discussion,
     etat::{Ecran, Etat, PageReglages, image_serveur, statut},
     jetons::{self, e},
+    jeu::EnCours,
     theme::couleurs,
 };
 
@@ -259,6 +260,10 @@ impl Render for CarteProfil {
         let qui = self.qui;
         let image = portrait(&self.etat, qui, e(21.), window, cx);
         let vocal = self.en_vocal(cx);
+        let jeu = self.etat.read(cx).utilisateur(qui).and_then(EnCours::de);
+        let jeu = jeu.map(|jeu| bloc_jeu(jeu, window, cx).mt(e(3.5)));
+        // Les deux blocs vont ensemble.
+        let vocal = vocal.map(|d| if jeu.is_some() { d.mt(e(2.)) } else { d });
         let lu = self.etat.read(cx);
         let decor = lu.decor_de(qui);
         let (nom, moi, ami) = (lu.nom(qui), lu.moi == qui, lu.amis.contains(&qui));
@@ -411,6 +416,7 @@ impl Render for CarteProfil {
                     .child(div().mt(e(3.)).titre(TITRE_24).truncate().child(nom.clone()))
                     .child(div().text_color(c.secondaire).child(format!("@{}", cle_pseudo(&nom))))
                     .children(ecrit.map(|s| div().mt(e(2.5)).child(s)))
+                    .children(jeu)
                     .children(vocal)
                     .when(!bio.is_empty(), |d| {
                         d.child(div().mt(e(3.)).text_color(c.secondaire).child(bio))

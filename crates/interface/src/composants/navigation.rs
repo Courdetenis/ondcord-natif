@@ -12,6 +12,7 @@ use gpui_kit::{
 use super::{Avatar, Typo, anneau, bouton::Action, icone, icone_pleine, infobulle, pastille};
 use crate::{
     jetons::{self, e},
+    jeu::EnCours,
     theme::{contour, couleurs, melanger},
 };
 
@@ -397,6 +398,7 @@ pub struct LigneMembreVocal {
     nom: SharedString,
     image: Option<ImageSource>,
     niveau: f32,
+    jeu: Option<EnCours>,
     icones: Vec<&'static str>,
     action: Option<Action>,
 }
@@ -407,12 +409,26 @@ impl LigneMembreVocal {
         nom: impl Into<SharedString>,
         image: Option<ImageSource>,
     ) -> Self {
-        Self { id: id.into(), nom: nom.into(), image, niveau: 0., icones: Vec::new(), action: None }
+        Self {
+            id: id.into(),
+            nom: nom.into(),
+            image,
+            niveau: 0.,
+            jeu: None,
+            icones: Vec::new(),
+            action: None,
+        }
     }
 
     /// Niveau de voix de 0 à 1 ; 0 : silence.
     pub fn parle(mut self, niveau: f32) -> Self {
         self.niveau = niveau;
+        self
+    }
+
+    /// Une manette avant les autres icônes, le nom du jeu dans son infobulle.
+    pub(crate) fn jeu(mut self, jeu: Option<EnCours>) -> Self {
+        self.jeu = jeu;
         self
     }
 
@@ -436,8 +452,22 @@ impl RenderOnce for LigneMembreVocal {
         let avatar = Avatar::new(e(6.), self.image)
             .when(parle, |a| a.anneau(anneau(e(6.), self.niveau * 7., c.anneau)));
         let id = self.id.clone();
+        let lu = match &self.jeu {
+            Some(jeu) => format!("{}, joue à {}", self.nom, jeu.en_texte()).into(),
+            None => self.nom.clone(),
+        };
+        let manette = self.jeu.map(|jeu| {
+            div()
+                .id("jeu")
+                .flex_none()
+                // La durée est celle du moment où l'infobulle s'ouvre.
+                .tooltip(move |window, cx| {
+                    infobulle(format!("Joue à {}", jeu.en_texte()))(window, cx)
+                })
+                .child(icone("game-controller", c.discret))
+        });
         Button::new(self.id)
-            .accessibility_label(self.nom.clone())
+            .accessibility_label(lu)
             .flex_none()
             .justify_start()
             .gap(e(2.5))
@@ -453,6 +483,7 @@ impl RenderOnce for LigneMembreVocal {
             .focus_visible(|s| s.shadow(halo))
             .child(avatar)
             .child(div().flex_1().min_w_0().truncate().child(self.nom))
+            .children(manette)
             .children(self.icones.into_iter().map(|nom| icone(nom, c.discret)))
             .when_some(self.action, |b, f| b.on_click(move |ev, w, cx| f(ev, w, cx)))
     }

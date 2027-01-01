@@ -12,6 +12,7 @@ use crate::{
     ecrans::vocal::menu_personne,
     etat::{Ecran, Etat, Superposition, icone_salon, image_serveur},
     jetons::{self, e},
+    jeu::EnCours,
     preferences::preferences,
     theme::{contour, couleurs},
 };
@@ -285,12 +286,14 @@ fn salon(etat: &Entity<Etat>, salon: &Salon, window: &Window, cx: &mut App) -> V
     ];
     let vide = presents.is_empty();
     for p in presents {
-        let (nom, image) = etat.update(cx, |etat, cx| {
-            (etat.nom(p.id), etat.avatar(p.id, e(6.), p.niveau > 0., window, cx))
+        let (nom, image, jeu) = etat.update(cx, |etat, cx| {
+            let image = etat.avatar(p.id, e(6.), p.niveau > 0., window, cx);
+            (etat.nom(p.id), image, etat.utilisateur(p.id).and_then(EnCours::de))
         });
         let (profil, souris, clavier) = (etat.clone(), etat.clone(), etat.clone());
         let ligne = LigneMembreVocal::new(("present", p.id.0 as usize), nom, image)
             .parle(p.niveau)
+            .jeu(jeu)
             .when(p.partage, |l| l.etat("screencast"))
             .when(p.camera, |l| l.etat("video-camera"))
             .when(p.enceintes, |l| l.etat("speaker-hifi"))

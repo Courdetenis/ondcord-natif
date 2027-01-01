@@ -108,6 +108,7 @@ pub(crate) fn etat() -> Etat {
         photo: None,
         presence,
         activite: Some(activite.into()),
+        activite_depuis: None,
         statut: None,
         vu_le: None,
     };
@@ -210,5 +211,22 @@ pub(crate) fn etat() -> Etat {
         ],
         vocal: Some(LE_CANAPE),
         ..Etat::new(ALEXIS, CANAPES)
+    }
+}
+
+/// Les maquettes 58 à 64 : trois personnes jouent.
+pub(crate) fn en_jeu(etat: &mut Etat) {
+    for (qui, jeu, minutes) in [
+        (ZELIE, "Turbo Colline", 42),
+        (ALEXIS, "Turbo Colline", 38),
+        (NONO, "Donjon et Fromage, le retour", 72),
+    ] {
+        for u in etat.utilisateurs.iter_mut().filter(|u| u.id == qui) {
+            u.activite = Some(format!("Joue à {jeu}"));
+            u.activite_depuis = Some(crate::dates::maintenant() - minutes * 60_000);
+        }
+    }
+    for u in etat.utilisateurs.iter_mut().filter(|u| u.id == BAPTOU) {
+        u.activite = Some("En vocal, sur enceintes".into());
     }
 }

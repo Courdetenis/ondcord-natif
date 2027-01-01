@@ -26,6 +26,7 @@ use crate::{
     bureau::{Bulles, Touches},
     composants::{EtatAppel, Statut},
     images::{Cle, VueVideo},
+    jeu::Jeux,
     photos::Photo,
 };
 
@@ -203,6 +204,8 @@ pub struct Etat {
     pub(crate) encodeur: Option<InfosEncodeur>,
     pub(crate) touches: Touches,
     pub(crate) bulles: Bulles,
+    /// Les jeux ouverts sur ce PC.
+    pub(crate) jeux: Jeux,
 }
 
 impl Etat {
@@ -249,6 +252,7 @@ impl Etat {
             encodeur: None,
             touches: Touches::default(),
             bulles: Bulles::default(),
+            jeux: Jeux::default(),
         }
     }
 

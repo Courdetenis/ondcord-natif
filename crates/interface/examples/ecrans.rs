@@ -1,4 +1,4 @@
-//! Photographie les écrans hors écran, sans ouvrir de fenêtre. Linux seulement.
+//! Photographie les écrans hors écran, sans ouvrir de fenêtre.
 //!
 //! ```bash
 //! ./outils/compiler.sh run -p interface --example ecrans -- <dossier> [début du nom]…
@@ -13,17 +13,29 @@ use gpui_kit::{
 use interface::{Ressources, application::Application, ecrans, theme};
 use protocole::Ambiance;
 
+/// GPUI n'a pas de rendu hors écran sous Windows : celui de wgpu le remplace.
+#[cfg(windows)]
+fn rendu() -> gpui_kit::Result<Option<Box<dyn gpui_kit::PlatformHeadlessRenderer>>> {
+    Ok(Some(Box::new(gpui_renderer_wgpu::WgpuHeadlessRenderer::new()?)))
+}
+#[cfg(windows)]
+fn textes() -> std::sync::Arc<dyn gpui_kit::PlatformTextSystem> {
+    std::sync::Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("Figtree"))
+}
+#[cfg(not(windows))]
+use gpui_kit::platform::current_headless_renderer as rendu;
+#[cfg(not(windows))]
+fn textes() -> std::sync::Arc<dyn gpui_kit::PlatformTextSystem> {
+    gpui_kit::platform::current_platform(true).text_system()
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut mots = std::env::args().skip(1);
     let dossier = PathBuf::from(mots.next().ok_or("usage : ecrans <dossier> [début du nom]…")?);
     let filtres: Vec<String> = mots.collect();
     std::fs::create_dir_all(&dossier)?;
-    let texte = gpui_kit::platform::current_platform(true).text_system();
-    let mut cx = HeadlessAppContext::with_platform(
-        texte,
-        std::sync::Arc::new(Ressources),
-        gpui_kit::platform::current_headless_renderer,
-    );
+    let mut cx =
+        HeadlessAppContext::with_platform(textes(), std::sync::Arc::new(Ressources), rendu);
     cx.update(|cx| {
         if let Err(erreur) = interface::initialiser(cx) {
             eprintln!("initialisation : {erreur}");

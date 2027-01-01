@@ -4,15 +4,16 @@ use gpui_kit::{
     App, BoxShadow, ElementId, Entity, FontWeight, Hsla, ImageSource, Pixels, SharedString, Window,
     base::Button, prelude::*, px,
 };
-use protocole::{IdServeur, IdUtilisateur, Presence};
+use protocole::{IdServeur, IdUtilisateur, Presence, Utilisateur};
 
 use super::exemple;
 use crate::{
     branchement::agir,
     composants::*,
     dates,
-    etat::{Ecran, Etat, statut},
+    etat::{Ecran, Etat, icone_salon, statut},
     jetons::{self, e},
+    jeu::EnCours,
     theme::{Couleurs, filet_interieur, tranche},
 };
 
@@ -52,9 +53,22 @@ pub(super) fn portrait(
         .map(ImageSource::Render)
 }
 
-/// Ce que la personne fait, en une ligne.
-pub(super) fn activite(etat: &Etat, qui: IdUtilisateur) -> SharedString {
-    let Some(u) = etat.utilisateur(qui) else { return "".into() };
+/// Ce que la personne fait, en une ligne : le jeu et le vocal, sinon son statut.
+pub(super) fn activite(etat: &Etat, qui: IdUtilisateur) -> Activite {
+    let Some(u) = etat.utilisateur(qui) else { return Activite::Texte("".into()) };
+    let present = etat.presents.iter().find(|p| p.id == qui);
+    if let Some(jeu) = EnCours::de(u) {
+        let vocal = present.and_then(|p| match etat.salon(p.salon) {
+            _ if p.partage => Some(("screencast", "Partage son écran".into())),
+            salon => salon.map(|s| (icone_salon(s), s.nom.clone().into())),
+        });
+        return Activite::Jeu(jeu, vocal);
+    }
+    Activite::Texte(sans_jeu(etat, u))
+}
+
+fn sans_jeu(etat: &Etat, u: &Utilisateur) -> SharedString {
+    let qui = u.id;
     let present = etat.presents.iter().find(|p| p.id == qui);
     if let Some(p) = present.filter(|_| u.presence == Presence::EnLigne) {
         let exemple = etat.client.is_none();
@@ -68,9 +82,9 @@ pub(super) fn activite(etat: &Etat, qui: IdUtilisateur) -> SharedString {
             return format!("En vocal dans {}", salon.nom).into();
         }
     }
-    u.statut
+    u.activite
         .clone()
-        .or_else(|| u.activite.clone())
+        .or_else(|| u.statut.clone())
         .unwrap_or_else(|| nom_presence(u.presence).into())
         .into()
 }

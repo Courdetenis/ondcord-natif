@@ -27,7 +27,7 @@ use protocole::Presence;
 use crate::{
     ecrans::Scene,
     etat::{Ecran, Etat, Superposition},
-    exemple::{ALEXIS, GENERAL, LE_CANAPE, ZELIE},
+    exemple::{ALEXIS, GENERAL, LE_CANAPE, ZELIE, en_jeu as exemple_en_jeu},
 };
 
 fn ouvrir_amis(etat: &mut Etat, cx: &mut Context<Etat>) {
@@ -66,6 +66,16 @@ fn absents(etat: &mut Etat, cx: &mut Context<Etat>) {
     etat.aller(Ecran::Amis, cx);
 }
 
+fn en_jeu(etat: &mut Etat, cx: &mut Context<Etat>) {
+    exemple_en_jeu(etat);
+    ouvrir_general(etat, cx);
+}
+
+fn amis_en_jeu(etat: &mut Etat, cx: &mut Context<Etat>) {
+    exemple_en_jeu(etat);
+    ouvrir_amis(etat, cx);
+}
+
 pub fn scenes() -> Vec<Scene> {
     let scene = |nom, clair, preparer, clics| Scene { nom, clair, preparer, clics };
     vec![
@@ -81,6 +91,10 @@ pub fn scenes() -> Vec<Scene> {
         scene("06-amis-carte", false, ouvrir_carte, &[]),
         scene("27-carte", false, ouvrir_general, &[(1290., 300.)]),
         scene("27-carte-clair", true, ouvrir_general, &[(1290., 300.)]),
+        scene("59-profil-en-jeu", false, en_jeu, &[(1290., 300.)]),
+        scene("59-profil-en-jeu-clair", true, en_jeu, &[(1290., 300.)]),
+        scene("60-amis-en-jeu", false, amis_en_jeu, &[]),
+        scene("60-amis-en-jeu-clair", true, amis_en_jeu, &[]),
         scene("28-mon-statut", false, ouvrir_general, &[(130., 872.), (230., 632.), (460., 640.)]),
         scene("28-mon-statut-clair", true, ouvrir_general, &[(130., 872.)]),
     ]

@@ -4579,6 +4579,7 @@ dependencies = [
  "gpui-kit",
  "gpui_renderer_wgpu",
  "image",
+ "jeux",
  "jiff 1.1.1",
  "livekit",
  "media-api",

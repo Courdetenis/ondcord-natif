@@ -1253,6 +1253,25 @@ pub fn scenes() -> Vec<Scene> {
     vec![
         demonstration!("01-panneau-vocal", false, true, ""),
         demonstration!("01-panneau-vocal-clair", true, true, ""),
+        Scene {
+            nom: "58-jeux-en-cours",
+            clair: false,
+            preparer: |etat, cx| {
+                crate::exemple::en_jeu(etat);
+                etat.aller(Ecran::Texte(GENERAL), cx);
+            },
+            // Deux fois : le temps que l'infobulle vienne.
+            clics: &[(270., -478.), (270., -478.)],
+        },
+        Scene {
+            nom: "58-jeux-en-cours-clair",
+            clair: true,
+            preparer: |etat, cx| {
+                crate::exemple::en_jeu(etat);
+                etat.aller(Ecran::Texte(GENERAL), cx);
+            },
+            clics: &[],
+        },
         demonstration!("25-mention", false, false, "mets ce setup la prochaine fois, demande à @z"),
         demonstration!("25-mention-clair", true, false, "@"),
         Scene {

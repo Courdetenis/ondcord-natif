@@ -167,7 +167,7 @@ fn vignette(
 }
 
 /// Une ligne de la liste des membres : qui, son nom, son activité, son statut, sa voix.
-type Membre = (protocole::IdUtilisateur, String, Option<String>, Statut, (Recette, f32));
+type Membre = (protocole::IdUtilisateur, String, Option<Activite>, Statut, (Recette, f32));
 
 impl Discussion {
     pub(super) fn ouvrir_fenetre(
@@ -813,7 +813,7 @@ impl Discussion {
                     let voix = etat.presents.iter().find(|p| p.id == u.id && u.photo.is_none());
                     let voix = voix.map_or(0., |p| p.niveau);
                     let parle = (u.bonhomme, voix);
-                    (u.id, u.pseudo.clone(), u.activite.clone(), statut(u.presence), parle)
+                    (u.id, u.pseudo.clone(), etat.activite(u), statut(u.presence), parle)
                 })
                 .collect()
         };
@@ -863,13 +863,7 @@ impl Discussion {
                                         .truncate()
                                         .child(nom),
                                 )
-                                .children(activite.map(|a| {
-                                    div()
-                                        .taille(jetons::TEXTE_SECONDAIRE)
-                                        .text_color(c.secondaire)
-                                        .truncate()
-                                        .child(a)
-                                })),
+                                .child(LigneActivite::new("sous-le-nom", activite)),
                         )
                         .on_click(move |_, _, cx| {
                             etat.update(cx, |e, cx| e.ouvrir(Superposition::Profil(id), cx));

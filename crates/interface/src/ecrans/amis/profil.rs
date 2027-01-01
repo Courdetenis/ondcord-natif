@@ -12,8 +12,10 @@ use super::{
 };
 use crate::{
     composants::*,
+    dates,
     etat::{Ecran, Etat, image_serveur},
     jetons::{self, e},
+    jeu::EnCours,
     theme::{contour, couleurs},
 };
 
@@ -140,7 +142,7 @@ pub(super) fn panneau(
     menu: &Entity<Menu>,
     // « Écrire » : ouvrir la conversation, ou y placer le curseur si on y est déjà.
     ecrire: Ecrire,
-    window: &Window,
+    window: &mut Window,
     cx: &mut gpui_kit::App,
 ) -> impl IntoElement + use<> {
     let c = couleurs(cx);
@@ -159,6 +161,7 @@ pub(super) fn panneau(
         .find(|p| p.id == qui)
         .and_then(|p| lu.salon(p.salon))
         .map(|s| format!("{}, {}", s.nom, duree_vocal(lu, qui)));
+    let jeu = lu.utilisateur(qui).and_then(EnCours::de);
     let communs: Vec<_> = en_commun(lu, qui)
         .iter()
         .filter_map(|id| lu.serveur(*id))
@@ -167,6 +170,9 @@ pub(super) fn panneau(
             (s.id, s.nom.clone(), image_serveur(&s.image, cx), premier)
         })
         .collect();
+    if let Some(depuis) = jeu.as_ref().and_then(|jeu| jeu.depuis) {
+        chaque_minute(depuis, window, cx);
+    }
     let fond = c.b1;
     let halo = c.halo(fond, c.accent);
 
@@ -222,6 +228,15 @@ pub(super) fn panneau(
                         .child(menu.clone()),
                 )
                 .child(div().h(px(1.)).w_full().mt(e(6.)).mb(e(4.)).bg(c.filet))
+                .children(jeu.map(|jeu| {
+                    let duree = jeu.depuis.map(|d| format!(", {}", dates::ecoule(d)));
+                    let valeur = div()
+                        .flex()
+                        .min_w_0()
+                        .child(div().min_w_0().truncate().child(jeu.nom))
+                        .children(duree.map(|duree| div().flex_none().child(duree)));
+                    fiche("Joue à", 9.).gap(e(4.)).child(valeur)
+                }))
                 .children(vocal.map(|vocal| fiche("En vocal", 9.).child(vocal)))
                 .children(ami.map(|depuis| fiche("Amis depuis", 9.).child(depuis)))
                 .when(!communs.is_empty(), |d| {
