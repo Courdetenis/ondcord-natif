@@ -108,6 +108,17 @@ fn sources() -> Result<Vec<(Cible, SourceEcran)>> {
     Ok(ecrans.chain(fenetres.into_iter().filter_map(decrire_fenetre)).collect())
 }
 
+/// Les processus qui montrent une fenêtre.
+pub fn processus_des_fenetres() -> Result<Vec<u32>> {
+    let sources = sources()?.into_iter();
+    Ok(sources
+        .filter_map(|(_, s)| match s.genre {
+            GenreSource::Fenetre { processus } => processus,
+            GenreSource::Ecran => None,
+        })
+        .collect())
+}
+
 fn trouver(id: &str) -> Result<(Cible, SourceEcran)> {
     Ok(sources()?.into_iter().find(|(_, s)| s.id == id).ok_or(ErreurMedia::Introuvable)?)
 }

@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::Resultat;
@@ -64,5 +66,32 @@ pub trait Notifications: Send {
     /// pu : demander alors à la fenêtre de s'activer elle-même. À appeler du fil de la fenêtre.
     fn mettre_devant(&self, _fenetre: &dyn Fenetre, _jeton: &str) -> bool {
         false
+    }
+}
+
+/// Un programme ouvert sur cet ordinateur. Ne quitte jamais le PC, et ne va dans aucun journal.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Programme {
+    pub pid: u32,
+    /// Nom du fichier : `jeu.exe`.
+    pub nom: String,
+    /// Absent : le système l'a refusé.
+    pub chemin: Option<PathBuf>,
+    /// En millisecondes depuis 1970. Absent : refusé.
+    pub lance_le: Option<i64>,
+    /// Sous Linux, le numéro du jeu Steam qui l'a lancé.
+    pub steam: Option<u32>,
+}
+
+/// Les programmes ouverts. Lit leur liste et leur chemin, jamais leur mémoire : un anti-triche
+/// surveille qui la demande.
+pub trait ListeProgrammes: Send {
+    /// Ne redemande au système que ce qui concerne les programmes nouveaux.
+    fn relever(&mut self) -> Resultat<&[Programme]>;
+    /// Ceux qu'une personne reconnaîtrait : avec une fenêtre, si le système le dit.
+    fn avec_fenetre(&mut self) -> Resultat<Vec<Programme>>;
+    /// Nom du produit inscrit dans le fichier.
+    fn produit(&self, _chemin: &Path) -> Option<String> {
+        None
     }
 }

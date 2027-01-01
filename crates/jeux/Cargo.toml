@@ -1,0 +1,18 @@
+[package]
+name = "jeux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+media-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+# Lecture du registre sans `unsafe`. La version de GPUI.
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6.1"

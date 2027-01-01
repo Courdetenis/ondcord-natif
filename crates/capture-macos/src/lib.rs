@@ -9,14 +9,15 @@
 mod ecran;
 mod encodeur;
 mod notifications;
+mod programmes;
 mod son;
 mod systeme;
 mod touches;
 mod webcam;
 
 use media_api::{
-    CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, Notifications, RaccourcisGlobaux,
-    Resultat,
+    CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, ListeProgrammes, Notifications,
+    RaccourcisGlobaux, Resultat,
 };
 
 pub use son::Reference;
@@ -52,4 +53,8 @@ pub fn raccourcis() -> Box<dyn RaccourcisGlobaux> {
 /// Notifications de macOS. Demande l'application complète : le programme seul n'y a pas droit.
 pub fn notifications() -> Box<dyn Notifications> {
     Box::<notifications::Notifications>::default()
+}
+
+pub fn programmes() -> Box<dyn ListeProgrammes> {
+    Box::<programmes::Programmes>::default()
 }

@@ -12,14 +12,15 @@ mod encodeur;
 mod gpu;
 mod h264;
 mod notifications;
+mod programmes;
 mod son;
 mod systeme;
 mod touches;
 mod webcam;
 
 use media_api::{
-    CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, Notifications, RaccourcisGlobaux,
-    Resultat,
+    CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, ListeProgrammes, Notifications,
+    RaccourcisGlobaux, Resultat,
 };
 
 /// Écrans et fenêtres, par Windows Graphics Capture.
@@ -54,4 +55,9 @@ pub fn raccourcis() -> Box<dyn RaccourcisGlobaux> {
 /// menu Démarrer s'il manque.
 pub fn notifications() -> Box<dyn Notifications> {
     Box::<notifications::Notifications>::default()
+}
+
+/// Programmes ouverts, sans jamais demander le droit de lire leur mémoire.
+pub fn programmes() -> Box<dyn ListeProgrammes> {
+    Box::<programmes::Programmes>::default()
 }

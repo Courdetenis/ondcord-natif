@@ -15,6 +15,7 @@ mod notifications;
 mod nvenc;
 mod nvenc_sys;
 mod portail;
+mod programmes;
 mod pw;
 mod raccourcis;
 mod son;
@@ -23,8 +24,8 @@ mod vaapi;
 mod webcam;
 
 use media_api::{
-    CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, ErreurMedia, Notifications,
-    RaccourcisGlobaux, Resultat,
+    CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, ErreurMedia, ListeProgrammes,
+    Notifications, RaccourcisGlobaux, Resultat,
 };
 
 /// À appeler au démarrage, avant tout autre fil. Chaque fil garde sinon sa propre réserve de mémoire :
@@ -65,6 +66,10 @@ pub fn raccourcis() -> Box<dyn RaccourcisGlobaux> {
 
 pub fn notifications() -> Box<dyn Notifications> {
     Box::new(notifications::Bulles::default())
+}
+
+pub fn programmes() -> Box<dyn ListeProgrammes> {
+    Box::new(programmes::Programmes::default())
 }
 
 /// Une [`ErreurMedia`] glissée dans la chaîne d'erreurs garde son sens.

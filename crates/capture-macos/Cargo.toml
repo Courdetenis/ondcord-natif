@@ -23,3 +23,5 @@ objc2-foundation = "0.3.2"
 objc2-screen-capture-kit = "0.3.2"
 objc2-user-notifications = "0.3.2"
 objc2-video-toolbox = "0.3.2"
+# La version de GPUI.
+sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }

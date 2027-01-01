@@ -20,6 +20,7 @@ video = { path = "crates/video" }
 rendu-video = { path = "crates/rendu-video" }
 salon = { path = "crates/salon" }
 interface = { path = "crates/interface" }
+jeux = { path = "crates/jeux" }
 client-reseau = { path = "crates/client-reseau" }
 
 # Une mise à jour de ces deux-là fait l'objet d'un commit séparé.
