@@ -92,6 +92,9 @@ pub enum Superposition {
     /// La boîte de réception, Ctrl+I.
     Reception,
     AjoutSon,
+    AjouterJeu,
+    /// Sa place dans la liste des jeux vus.
+    RenommerJeu(usize),
     LancerPartage,
     CreerServeur,
     /// La même fenêtre, sur « J'ai un code ».

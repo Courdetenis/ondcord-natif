@@ -33,7 +33,8 @@ pub struct Bouton {
     texte: SharedString,
     variante: Variante,
     grand: bool,
-    icone: Option<&'static str>,
+    /// Et vrai si elle est pleine.
+    icone: Option<(&'static str, bool)>,
     desactive: bool,
     attente: bool,
     en_fenetre: bool,
@@ -78,7 +79,13 @@ impl Bouton {
 
     /// Icône pleine avant le texte.
     pub fn icone(mut self, nom: &'static str) -> Self {
-        self.icone = Some(nom);
+        self.icone = Some((nom, true));
+        self
+    }
+
+    /// La même, au trait.
+    pub(crate) fn icone_fine(mut self, nom: &'static str) -> Self {
+        self.icone = Some((nom, false));
         self
     }
 
@@ -157,8 +164,8 @@ impl RenderOnce for Bouton {
             .when(self.desactive, |b| b.opacity(0.4))
             .focus_visible(|s| s.shadow(halo))
             .when(self.attente, |b| b.child(onde_d_attente(texte)))
-            .when_some(self.icone.filter(|_| !self.attente), |b, nom| {
-                b.child(icone_pleine(nom, texte))
+            .when_some(self.icone.filter(|_| !self.attente), |b, (nom, pleine)| {
+                b.child(if pleine { icone_pleine(nom, texte) } else { icone(nom, texte) })
             })
             .child(self.texte)
             .when_some(self.action, |b, action| b.on_click(move |ev, w, cx| action(ev, w, cx)))

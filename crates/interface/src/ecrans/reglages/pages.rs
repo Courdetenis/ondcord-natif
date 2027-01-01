@@ -617,10 +617,11 @@ impl Reglages {
 
     pub(super) fn confidentialite(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = couleurs(cx);
+        let jeux = self.jeux(window, cx);
         let lu = self.etat.read(cx);
         let bloques: Vec<_> = match self.reel {
             true => {
@@ -668,7 +669,10 @@ impl Reglages {
                 ))
         });
         let lignes: Vec<_> = lignes.collect();
+        // La largeur de la maquette 62.
         page("Confidentialité")
+            .max_w(e(190.))
+            .child(jeux)
             .child(
                 div()
                     .flex()

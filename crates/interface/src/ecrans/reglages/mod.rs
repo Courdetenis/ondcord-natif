@@ -5,10 +5,13 @@
 mod apparence;
 mod communs;
 mod exemple;
+mod jeux;
 mod pages;
 mod performances;
 mod photo;
 mod voix;
+
+pub(crate) use jeux::{AjouterJeu, RenommerJeu};
 
 use std::collections::VecDeque;
 
@@ -51,13 +54,13 @@ const PAGES: [&[Entree]; 2] = {
             (Some(P::Webcam), "video-camera", "Webcam", Lavande),
             (Some(P::Partage), "screencast", "Partage d'écran", Menthe),
             (None, "music-notes", "Soundboard", Rose),
+            (Some(P::Confidentialite), "lock", "Confidentialité", Menthe),
         ],
         &[
             (Some(P::Apparence), "palette", "Apparence", Saumon),
             (Some(P::Raccourcis), "keyboard", "Raccourcis", Lavande),
             (Some(P::Performances), "gauge", "Performances", Ciel),
             (Some(P::Notifications), "bell", "Notifications", Soleil),
-            (Some(P::Confidentialite), "lock", "Confidentialité", Menthe),
         ],
     ]
 };
@@ -155,6 +158,8 @@ pub struct Reglages {
     volume_application: Entity<SliderState>,
 
     bloques: Vec<protocole::IdUtilisateur>,
+    /// La ligne du jeu dont le menu est ouvert.
+    menu_jeu: Option<usize>,
 }
 
 impl Reglages {
@@ -297,6 +302,7 @@ impl Reglages {
             sons_familles: gardees.sons_familles,
             volume_application,
             bloques: exemple::BLOQUES.to_vec(),
+            menu_jeu: None,
         }
     }
 
@@ -642,6 +648,25 @@ macro_rules! scene {
     };
 }
 
+fn montrer_jeux(etat: &mut Etat, cx: &mut Context<Etat>) {
+    crate::exemple::en_jeu(etat);
+    etat.vocal = None;
+    etat.non_lus.retain(|(salon, _)| salon.0 == 8);
+    modifier(cx, |p| p.jeux = exemple::jeux());
+    etat.jeux.ouverts = Some(vec![::jeux::Jeu {
+        id: "1".into(),
+        nom: "Turbo Colline".into(),
+        origine: ::jeux::Origine::Steam,
+        lance_le: crate::dates::maintenant() - 42 * 60_000,
+    }]);
+    etat.aller(Ecran::Reglages(PageReglages::Confidentialite), cx);
+}
+
+fn ajouter_un_jeu(etat: &mut Etat, cx: &mut Context<Etat>) {
+    montrer_jeux(etat, cx);
+    etat.ouvrir(Superposition::AjouterJeu, cx);
+}
+
 pub fn scenes() -> Vec<Scene> {
     vec![
         scene!("07-voix", false, VoixEtSon, &[]),
@@ -665,6 +690,24 @@ pub fn scenes() -> Vec<Scene> {
         scene!("reglages-notifications", false, Notifications, &[]),
         scene!("reglages-performances", false, Performances, &[]),
         scene!("reglages-confidentialite", false, Confidentialite, &[]),
+        Scene {
+            nom: "62-reglages-jeux",
+            clair: false,
+            preparer: montrer_jeux,
+            clics: &[(1107., 441.), (1100., -508.)],
+        },
+        Scene { nom: "62-reglages-jeux-clair", clair: true, preparer: montrer_jeux, clics: &[] },
+        Scene { nom: "63-ajouter-un-jeu", clair: false, preparer: ajouter_un_jeu, clics: &[] },
+        Scene { nom: "63-ajouter-un-jeu-clair", clair: true, preparer: ajouter_un_jeu, clics: &[] },
+        Scene {
+            nom: "63-renommer-un-jeu",
+            clair: false,
+            preparer: |etat, cx| {
+                montrer_jeux(etat, cx);
+                etat.ouvrir(Superposition::RenommerJeu(1), cx);
+            },
+            clics: &[],
+        },
     ]
 }
 

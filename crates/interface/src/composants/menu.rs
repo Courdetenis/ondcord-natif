@@ -230,6 +230,10 @@ pub fn fermer(window: &mut Window, cx: &mut App) {
     Menu::de(window, cx).update(cx, |menu, cx| menu.fermer(window, cx));
 }
 
+pub(crate) fn est_ouvert(window: &mut Window, cx: &mut App) -> bool {
+    Menu::de(window, cx).read(cx).est_ouvert()
+}
+
 /// Ouvre le menu à `position`, en général celle du clic. Remplace celui qui était ouvert.
 pub fn ouvrir(position: Point<Pixels>, entrees: Vec<Entree>, window: &mut Window, cx: &mut App) {
     ouvrir_large(position, LARGEUR, entrees, window, cx);

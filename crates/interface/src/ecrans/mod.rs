@@ -122,6 +122,12 @@ pub(crate) fn superposition(
         Superposition::AllerA => cx.new(|cx| amis::AllerA::new(etat, window, cx)).into(),
         Superposition::Reception => cx.new(|cx| amis::Reception::new(etat, window, cx)).into(),
         Superposition::AjoutSon => cx.new(|cx| soundboard::AjoutSon::new(etat, window, cx)).into(),
+        Superposition::AjouterJeu => {
+            cx.new(|cx| reglages::AjouterJeu::new(etat, window, cx)).into()
+        }
+        Superposition::RenommerJeu(rang) => {
+            cx.new(|cx| reglages::RenommerJeu::new(etat, rang, window, cx)).into()
+        }
         Superposition::LancerPartage => {
             cx.new(|cx| partage::LancerPartage::new(etat, window, cx)).into()
         }

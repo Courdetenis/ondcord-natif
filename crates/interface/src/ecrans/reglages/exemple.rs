@@ -1,6 +1,12 @@
 //! Données d'exemple des réglages, pour les photos et les essais.
 
+use ::jeux::Origine;
 use protocole::IdUtilisateur;
+
+use crate::{
+    dates,
+    jeu::{Candidat, JeuVu},
+};
 
 pub(super) const MICROS: [&str; 3] =
     ["Interface USB, entrée 1", "Micro du casque", "Micro intégré"];
@@ -43,3 +49,39 @@ pub(super) fn amis(i: usize) -> (f32, bool) {
 
 /// Prise à la place du choix de fichier.
 pub(super) const PHOTO: &[u8] = include_bytes!("../../../../../assets/exemples/course.png");
+
+/// Les jeux de la maquette 62.
+pub(super) fn jeux() -> Vec<JeuVu> {
+    let jour = 86_400_000;
+    [
+        ("Turbo Colline", Origine::Steam, 0, false),
+        ("Donjon et Fromage, le retour", Origine::Epic, 1, false),
+        ("Petite Ferme", Origine::Gog, 4, false),
+        ("Mots fléchés du dimanche", Origine::Steam, 9, true),
+    ]
+    .into_iter()
+    .zip(1..)
+    .map(|((nom, origine, jours, masque), id)| JeuVu {
+        id: id.to_string(),
+        nom: nom.into(),
+        surnom: None,
+        origine,
+        vu_le: dates::maintenant() - jours * jour,
+        masque,
+        retire: false,
+        programme: None,
+    })
+    .collect()
+}
+
+/// Les programmes ouverts de la maquette 63.
+pub(super) fn programmes() -> Vec<Candidat> {
+    [
+        ("Vieux Château", "VieuxChateau.exe, D:\\Jeux"),
+        ("Lecteur de musique", "musique.exe"),
+        ("Éditeur de photos", "photos.exe"),
+        ("Simulateur de grue", "grue64.exe, D:\\Jeux"),
+    ]
+    .map(|(nom, detail)| Candidat { nom: nom.into(), detail: detail.into(), chemin: detail.into() })
+    .to_vec()
+}
