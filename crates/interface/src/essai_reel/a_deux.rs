@@ -3,6 +3,8 @@
 //!
 //! Se lance par `crates/interface/essai-a-deux.sh`.
 
+mod jeux;
+
 use std::{
     cell::RefCell,
     collections::HashMap,

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deux applications contre un vrai serveur et un vrai LiveKit, dans Docker. Sous Windows, Linux et
 # macOS ; aucun micro, aucun haut-parleur, aucune fenêtre. Les images vont dans <dossier>.
-# usage : ./crates/interface/essai-a-deux.sh <image du serveur> <dossier des images>
+# usage : ./crates/interface/essai-a-deux.sh <image du serveur> <dossier des images> [a_deux | jeux::jeux]
 set -euo pipefail
 image=${1:?image du serveur, par exemple ondcord-serveur:essai}
 mkdir -p "${2:?dossier des images}"
@@ -35,5 +35,8 @@ docker run --detach --init --name "$nom-serveur" --network "$nom" --network-alia
   "$image" >/dev/null
 curl --silent --fail --max-time 2 --retry 30 --retry-all-errors --retry-delay 1 "$ONDCORD_ESSAI/sante" >/dev/null
 echo "$ONDCORD_ESSAI_SECRET" | docker exec --interactive "$nom-serveur" /ondcord-serveur admin creer Premier
-./outils/compiler.sh test -p interface --lib a_deux -- --ignored --exact essai_reel::a_deux::a_deux --nocapture ||
+# Un seul essai : troisième mot.
+for essai in ${3:-a_deux jeux::jeux}; do
+  ./outils/compiler.sh test -p interface --lib a_deux -- --ignored --exact "essai_reel::a_deux::$essai" --nocapture ||
   { docker logs --tail 20 "$nom-serveur"; docker logs --tail 20 "$nom-livekit"; exit 1; }
+done

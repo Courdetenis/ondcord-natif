@@ -1,3 +1,25 @@
+# Jeux en cours (0.6.1) : reprendre ici
+
+Consigne : [PROMPT-JEUX.md](../PROMPT-JEUX.md). Branche `jeux`, partie de `main` (9ac43f2). Rien n'est envoyé sur GitHub : l'accord d'Alexis est nécessaire. Le NAS, c'est Alexis qui s'en occupe. Arrêté le 1er janvier 2027, à sa demande.
+
+**Fait :** reconnaissance des jeux, envoi, durée, affichage dans les quatre écrans, réglages, ajout et renommage à la main. Écrans 58, 59, 60, 62 et 63 comparés aux maquettes en 1440 × 900, regardés en 960 × 600, et en clair en 1440 × 900.
+
+**Testé ici :** serveur dans Docker, 67 essais ; interface sous Windows, 130 essais, avant les dernières retouches de la page des jeux.
+
+**Écrit, jamais lancé jusqu'au bout :** l'essai à deux des jeux, `crates/interface/src/essai_reel/a_deux/jeux.rs`. Il compile. Il couvre le jeu vu et fermé, la coupure réseau, invisible, masqué, réglage coupé, et ce qui part vraiment sur le réseau.
+
+**Reste à faire, dans l'ordre :**
+
+1. Construire l'image du serveur, puis lancer `bash crates/interface/essai-a-deux.sh ondcord-serveur:essai-061 <dossier> jeux::jeux`, puis `a_deux`.
+2. Compatibilité : nouvelle application avec l'image `ondcord-serveur:alpha-0.6` et `ONDCORD_ESSAI_ANCIEN=1` ; Alpha 0.6 avec le nouveau serveur, par l'essai `temoin` de `docs/temoin-alpha-0.6.patch`, à appliquer sur l'étiquette `alpha-0.6` (copie dans `.claude/worktrees/alpha-06`). Le vrai programme 0.6 n'est pas employé : il partage le coffre des mots de passe de Windows avec l'application d'Alexis.
+3. Mesurer le coût avant et après : moins de 0,1 % de CPU et de 5 Mo.
+4. Regarder la maquette 64, faire la planche `docs/images/v8/jeux.jpg`.
+5. Rejouer les essais et Clippy. Compiler la partie Linux dans Docker. macOS n'a jamais été compilé.
+6. Relecture par l'agent `relecteur`.
+7. Version 0.6.1, notes, `01-produit.md`, `decisions.md`, installeur Windows. Retirer `docs/temoin-alpha-0.6.patch`.
+
+**Décisions à recopier dans `decisions.md` :** liste des programmes faite par nous sous Windows, car `sysinfo` demande à lire la mémoire (anti-triche) ; un jeu retiré de la liste ne revient plus, même relancé ; un jeu masqué laisse la place à un autre jeu ouvert ; aucun relevé quand le réglage est coupé ; dans la liste des membres, l'activité passe avant le statut. Quelques noms de programmes de `crates/jeux/src/connus.rs` viennent de mémoire et ne sont pas vérifiés.
+
 # V8 en cours : reprendre ici
 
 Consigne : [PROMPT-CLAUDE-V8.md](../PROMPT-CLAUDE-V8.md). Branche `v8`, partie de `macos` (924f21e). Rien n'est envoyé sur GitHub : l'accord d'Alexis est nécessaire.
@@ -8,7 +30,7 @@ Consigne : [PROMPT-CLAUDE-V8.md](../PROMPT-CLAUDE-V8.md). Branche `v8`, partie d
 | 1. Le vrai salon dans le vrai client | faite, image dans `docs/images/v8/etape-1.jpg` |
 | 2. Tout le monde, partout | faite |
 | 3. La vie du reste de l'application | faite |
-| 4. Prêt pour mes amis (Alpha 0.6) | faite sous Windows, rien de publié |
+| 4. Prêt pour mes amis (Alpha 0.6) | faite, Alpha 0.6 publiée |
 
 **31 décembre 2026.** Version 0.6.0. Reste à faire, avec l'accord d'Alexis : envoyer la branche sur GitHub, laisser la CI construire Linux et macOS, puis publier avec l'étiquette `alpha-0.6` et mettre le NAS à jour.
 

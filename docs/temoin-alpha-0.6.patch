@@ -1,0 +1,36 @@
+diff --git a/crates/interface/src/essai_reel/a_deux.rs b/crates/interface/src/essai_reel/a_deux.rs
+index 5dc604e..5be3edc 100644
+--- a/crates/interface/src/essai_reel/a_deux.rs
++++ b/crates/interface/src/essai_reel/a_deux.rs
+@@ -491,3 +491,31 @@ fn a_deux() {
+     drop(a);
+     _ = fs::remove_dir_all(dossier);
+ }
++
++/// Le code de l'Alpha 0.6 regarde un ami qui joue avec l'Alpha 0.6.1.
++#[test]
++#[ignore = "demande un serveur"]
++fn temoin() {
++    let adresse = env::var("ONDCORD_ESSAI").unwrap();
++    let secret = env::var("ONDCORD_ESSAI_SECRET").unwrap();
++    let images = PathBuf::from(env::var("ONDCORD_IMAGES").unwrap());
++    let dossier = env::temp_dir().join(format!("ondcord-temoin-{}", std::process::id()));
++    let mut a = Poste::ouvrir(&dossier, &Arc::default(), &images);
++    let demande = Connexion { pseudo: "Premier".into(), mot_de_passe: Secret(secret) };
++    let reponse = a.client.connexion(&adresse, demande);
++    a.demander(reponse);
++    let joue = |a: &Poste| {
++        a.lire(|e| e.utilisateurs.iter().find_map(|u| u.activite.clone()))
++    };
++    let debut = Instant::now();
++    while joue(&a).is_none() {
++        assert!(debut.elapsed() < Duration::from_secs(90), "rien vu");
++        a.tourner(Duration::from_millis(10));
++    }
++    println!("ALPHA 0.6 VOIT : {:?}", joue(&a));
++    let general = a.lire(|e| e.salons.iter().find(|s| s.genre == protocole::GenreSalon::Texte).unwrap().id);
++    a.aller(Ecran::Texte(general));
++    a.photo("temoin-alpha-06", Duration::from_secs(1));
++    drop(a);
++    _ = fs::remove_dir_all(dossier);
++}
