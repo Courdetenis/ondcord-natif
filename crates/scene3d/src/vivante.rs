@@ -512,8 +512,13 @@ mod tests {
         }
         passe(&mut s, 2.);
         let haut = |s: &Scene| s.gens[0].v.m.noeuds[s.gens[0].v.racine].monde.w_axis.y;
-        let (a, _) = (haut(&s), passe(&mut s, 1.));
-        assert!((a - haut(&s)).abs() > 0.005, "la station flotte");
+        // Sur toute la seconde : deux instants seuls tombent parfois à la même hauteur.
+        let depart = haut(&s);
+        let flotte = (0..30).any(|_| {
+            passe(&mut s, 1. / 30.);
+            (depart - haut(&s)).abs() > 0.005
+        });
+        assert!(flotte, "la station flotte");
     }
     #[test]
     fn reglages() {
