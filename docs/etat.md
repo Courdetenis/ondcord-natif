@@ -1,24 +1,22 @@
-# Jeux en cours (0.6.1) : reprendre ici
+# Jeu en cours (Alpha 0.6.1)
 
-Consigne : [PROMPT-JEUX.md](../PROMPT-JEUX.md). Branche `jeux`, partie de `main` (9ac43f2). Rien n'est envoyé sur GitHub : l'accord d'Alexis est nécessaire. Le NAS, c'est Alexis qui s'en occupe. Arrêté le 1er janvier 2027, à sa demande.
+Consigne : [PROMPT-JEUX.md](../PROMPT-JEUX.md). Branche `jeux`, partie de `main` (9ac43f2). Terminé le 1er janvier 2027. Rien n'est envoyé sur GitHub : l'accord d'Alexis est nécessaire. Le NAS, c'est Alexis qui s'en occupe.
 
-**Fait :** reconnaissance des jeux, envoi, durée, affichage dans les quatre écrans, réglages, ajout et renommage à la main. Écrans 58, 59, 60, 62 et 63 comparés aux maquettes en 1440 × 900, regardés en 960 × 600, et en clair en 1440 × 900.
+**Testé ici, sous Windows 11 :**
 
-**Testé ici :** serveur dans Docker, 67 essais ; interface sous Windows, 130 essais, avant les dernières retouches de la page des jeux.
+- Deux applications neuves contre un vrai serveur (`crates/interface/essai-a-deux.sh`, essai `jeux::jeux`), avec un faux jeu dans une fausse bibliothèque Steam : vu avec sa durée en 9 s, parti 20 s après la fermeture. Après une coupure réseau, il revient avec la même heure ; fermé pendant la coupure, il ne revient pas. Invisible, masqué ou réglage coupé : effacé chez l'autre en moins de 50 ms. Ce que le client envoie est relu en clair : des noms et des heures, aucun chemin ni autre programme.
+- Compatibilité : application 0.6.1 avec l'image publiée du serveur 0.6, jeu sans durée ; code de l'application 0.6 avec le serveur 0.6.1, « Joue à Turbo Colline ». Le programme 0.6 publié n'a pas été lancé : il partage le coffre des mots de passe de Windows avec l'application d'Alexis.
+- Écrans 58, 59, 60, 62 et 63 face aux maquettes, en sombre et en clair : `docs/images/v8/jeux.jpg`. La 64 est une planche de règles, face à l'écran en clair.
+- Fichiers Steam et Epic d'exemple, entiers, coupés, absents, sur deux disques.
+- Interface : 131 essais. Clippy sans avertissement. Relecture par un agent qui n'a pas écrit le code : douze défauts trouvés et corrigés, dont la restauration d'une sauvegarde 0.6, les jeux lancés par le Proton de Valve et le nom d'une personne pris pour un jeu.
 
-**Écrit, jamais lancé jusqu'au bout :** l'essai à deux des jeux, `crates/interface/src/essai_reel/a_deux/jeux.rs`. Il compile. Il couvre le jeu vu et fermé, la coupure réseau, invisible, masqué, réglage coupé, et ce qui part vraiment sur le réseau.
+**Mesures, sur ce PC, version non optimisée :** un relevé prend 3 ms toutes les 10 s, soit 0,03 % d'un cœur et 0,002 % du processeur. Le premier prend 29 ms. La mémoire passe de 6,1 à 6,3 Mo. Objectifs : 0,1 % et 5 Mo. Pour refaire : `./outils/compiler.sh test -p interface --lib jeu::tests::cout -- --ignored --nocapture`.
 
-**Reste à faire, dans l'ordre :**
+**Linux, dans Docker :** serveur (69 essais), détecteur et relevé des programmes essayés, Clippy sans avertissement. Aucun essai sur un vrai bureau, ni avec Proton ou Flatpak. **macOS :** le détecteur et le relevé compilent depuis Windows, rien n'y a été lancé. L'application entière sous Linux et macOS attend la CI.
 
-1. Construire l'image du serveur, puis lancer `bash crates/interface/essai-a-deux.sh ondcord-serveur:essai-061 <dossier> jeux::jeux`, puis `a_deux`.
-2. Compatibilité : nouvelle application avec l'image `ondcord-serveur:alpha-0.6` et `ONDCORD_ESSAI_ANCIEN=1` ; Alpha 0.6 avec le nouveau serveur, par l'essai `temoin` de `docs/temoin-alpha-0.6.patch`, à appliquer sur l'étiquette `alpha-0.6` (copie dans `.claude/worktrees/alpha-06`). Le vrai programme 0.6 n'est pas employé : il partage le coffre des mots de passe de Windows avec l'application d'Alexis.
-3. Mesurer le coût avant et après : moins de 0,1 % de CPU et de 5 Mo.
-4. Regarder la maquette 64, faire la planche `docs/images/v8/jeux.jpg`.
-5. Rejouer les essais et Clippy. Compiler la partie Linux dans Docker. macOS n'a jamais été compilé.
-6. Relecture par l'agent `relecteur`.
-7. Version 0.6.1, notes, `01-produit.md`, `decisions.md`, installeur Windows. Retirer `docs/temoin-alpha-0.6.patch`.
+**À tester par Alexis :** un vrai jeu Steam, un vrai jeu Epic, un jeu avec anti-triche.
 
-**Décisions à recopier dans `decisions.md` :** liste des programmes faite par nous sous Windows, car `sysinfo` demande à lire la mémoire (anti-triche) ; un jeu retiré de la liste ne revient plus, même relancé ; un jeu masqué laisse la place à un autre jeu ouvert ; aucun relevé quand le réglage est coupé ; dans la liste des membres, l'activité passe avant le statut. Quelques noms de programmes de `crates/jeux/src/connus.rs` viennent de mémoire et ne sont pas vérifiés.
+**À la publication :** faire passer les liens du README à l'Alpha 0.6.1.
 
 # V8 en cours : reprendre ici
 

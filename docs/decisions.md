@@ -85,3 +85,22 @@ Détails réversibles tranchés par le chef de projet. Une ligne par décision, 
 - L'essai à deux clients sans fenêtre prête à Windows le rendu wgpu de GPUI, pour les essais seulement. La voix y est un son fabriqué : aucun micro ne s'ouvre.
 - En mode clair, les liens « Se connecter » et « Créer un compte » prennent la couleur du texte : le rose ne s'y lisait pas.
 - La copie locale de `zbus` disparaît : la version 5.19.2 officielle accepte elle-même les champs inconnus et corrige RUSTSEC-2026-0740. Notre essai de compatibilité y passe. `zbus` 6.10.0 et `zvariant` 5.15.2 corrigent les mêmes failles.
+
+## Jeu en cours (Alpha 0.6.1), 1er janvier 2027
+
+- `VERSION` reste à 3. L'heure de lancement est un champ facultatif : avec une application ou un serveur en 0.6, le jeu s'affiche sans durée.
+- Sous Windows, la liste des programmes est faite par nous : `sysinfo` ouvre chaque processus avec le droit de lire sa mémoire, ce qu'un anti-triche peut prendre pour une attaque.
+- Un jeu est fermé après deux relevés sans lui, à dix secondes d'écart. Une relance rapide ne clignote donc pas.
+- Plusieurs jeux ouverts : le dernier lancé s'affiche. S'il est masqué, un autre jeu ouvert prend sa place.
+- Un jeu retiré de la liste ne revient jamais seul, même relancé. « Ajouter un jeu » le remet.
+- Réglage coupé : plus aucun relevé des programmes.
+- Le registre de Windows n'est relu qu'un relevé sur six, et les fichiers des lanceurs seulement quand leur date change.
+- Liste des membres : le jeu passe avant le statut personnel, lui-même avant le vocal (maquette 64).
+- « Ajouter un jeu » propose les programmes qui ont une fenêtre, le dernier lancé d'abord, sans le dossier de ceux rangés dans « Program Files ».
+- La page Confidentialité remonte à la fin du premier groupe des réglages, comme sur la maquette 62.
+- Les icônes des vocaux restent à 18 px, taille des écrans déjà validés ; la maquette 58 en montre 16.
+- La maquette 62 dit « Seul le nom du jeu est envoyé ». L'heure de lancement part aussi, pour la durée : les notes de version le précisent.
+- Quelques noms de programmes de `crates/jeux/src/connus.rs` viennent de mémoire et n'ont pas été vérifiés : League of Legends et World of Warcraft sous macOS, Diablo IV, Call of Duty, Minecraft pour Windows.
+- La compatibilité est essayée avec l'image publiée du serveur 0.6, et avec le code source de l'application 0.6. Le programme 0.6 lui-même partage le coffre des mots de passe de Windows avec l'application d'Alexis.
+- Plusieurs appareils ouverts : le serveur garde l'activité de chacun et montre la dernière commencée. Un appareil absent huit secondes perd la sienne.
+- Sans nom connu, un jeu prend celui de son dossier, jamais celui du dossier d'une personne : il porte souvent son vrai nom. Dans le doute, rien n'est montré.

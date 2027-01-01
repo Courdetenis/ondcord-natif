@@ -7,6 +7,7 @@ Les 57 images de `maquettes/` comparées à l’application (`ondcord --apercu <
 - `bienvenue.jpg` : 11, 15 à 17 ; `createur.jpg` : 12 à 14, 49, 54, 57 ; `clair.jpg` : les mêmes en mode clair, face aux maquettes sombres
 - `vocal.jpg` : 02, 09, 18, 19, 50 à 52 ; `vocal-menus.jpg` : 03, 29 à 32, 53, 55
 - `serveurs.jpg` : 08, 21, 36 à 40, 43 ; `partage-et-reglages.jpg` : 04, 05, 07, 20 ; `composants.jpg` : 10, 44
+- `jeux.jpg` : 58 à 60, 62 à 64, faites le 1er janvier 2027 (la 61 n'existe pas)
 - `familles.jpg`, `gestes.jpg`, `pieces-jour.jpg`, `pieces-nuit.jpg` et `portraits-*.jpg` : face à `reference/images/`
 
 Sans planche : 41, 42 et 47, absentes de l’application, et 56, planche de contrôle couverte par `gestes.jpg` et `familles.jpg`. Le vert qui reste vient des maquettes : « en ligne », « Libre », « Niveau parfait », l’onde « Dans OndCord » et l’icône de connexion.
@@ -70,5 +71,11 @@ Sans planche : 41, 42 et 47, absentes de l’application, et 56, planche de cont
 | 55-gestes | conforme |
 | 56-planche-de-la-vie | contrôle : planche des bonshommes, rien à changer dans ces écrans |
 | 57-bonhomme-tenue | écart : douze pastilles sans pipette (protocole) ; « Signature » en plus |
+| 58-jeux-en-cours | conforme ; icônes des vocaux à 18 px, comme sur les autres écrans, au lieu de 16 |
+| 59-profil-en-jeu | conforme ; en plus : la description ; absents : le pronom et le « + » des rôles (pas au protocole) |
+| 60-amis-en-jeu | conforme ; en plus : la carte du vocal en cours, comme sur la 06 |
+| 62-reglages-jeux | conforme ; en plus : la croix, l'avertissement sur les messages privés et les personnes bloquées |
+| 63-ajouter-un-jeu | conforme |
+| 64-planche-jeux | règles suivies : ligne commune, durées, priorités, couleurs, mouvements |
 
 Sombre et clair, et clavier : vérifiés par les tests ; scènes `-clair` des serveurs, du partage, des réglages et de l’accueil regardées sous Windows, pas sous Linux ni macOS.

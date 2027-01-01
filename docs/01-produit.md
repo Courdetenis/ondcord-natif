@@ -42,6 +42,8 @@ Critères :
 
 Demande par pseudo, accepter, refuser, retirer, bloquer. Messages privés avec les mêmes fonctions que les salons texte. Présence : en ligne, absent, ne pas déranger, invisible. Profil : pseudo, description de 190 caractères, bonhomme ou photo de profil, serveurs en commun, activité en cours.
 
+Jeu en cours, reconnu tout seul (maquettes 58 à 64) : nom et durée dans la liste des membres, les vocaux, le profil et la page Amis. Réglages, Confidentialité : tout couper, masquer, renommer, retirer ou ajouter un jeu. Seuls le nom et l'heure de lancement quittent le PC. En mode invisible, personne ne voit le jeu. Sans détail de partie.
+
 La photo de profil reste possible : le bonhomme est l'image par défaut, l'utilisateur peut envoyer une photo à la place. Dans la vue Salon, c'est toujours le bonhomme qui est assis.
 
 ## 5. Vocal (maquettes 2, 7, 9, 18, 19, 50 à 53, 55, 56)
