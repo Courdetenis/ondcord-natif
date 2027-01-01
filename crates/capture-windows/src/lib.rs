@@ -14,13 +14,14 @@ mod h264;
 mod notifications;
 mod programmes;
 mod son;
+mod surcouche;
 mod systeme;
 mod touches;
 mod webcam;
 
 use media_api::{
     CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, ListeProgrammes, Notifications,
-    RaccourcisGlobaux, Resultat,
+    RaccourcisGlobaux, Resultat, Surcouche,
 };
 
 /// Écrans et fenêtres, par Windows Graphics Capture.
@@ -60,4 +61,9 @@ pub fn notifications() -> Box<dyn Notifications> {
 /// Programmes ouverts, sans jamais demander le droit de lire leur mémoire.
 pub fn programmes() -> Box<dyn ListeProgrammes> {
     Box::<programmes::Programmes>::default()
+}
+
+/// Suit la fenêtre de devant et pose la surcouche par-dessus, sans rien charger dans le jeu.
+pub fn surcouche() -> Box<dyn Surcouche> {
+    Box::<surcouche::SurcoucheWindows>::default()
 }

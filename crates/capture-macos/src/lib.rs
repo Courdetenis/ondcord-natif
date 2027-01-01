@@ -11,13 +11,14 @@ mod encodeur;
 mod notifications;
 mod programmes;
 mod son;
+mod surcouche;
 mod systeme;
 mod touches;
 mod webcam;
 
 use media_api::{
     CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, ListeProgrammes, Notifications,
-    RaccourcisGlobaux, Resultat,
+    RaccourcisGlobaux, Resultat, Surcouche,
 };
 
 pub use son::Reference;
@@ -57,4 +58,9 @@ pub fn notifications() -> Box<dyn Notifications> {
 
 pub fn programmes() -> Box<dyn ListeProgrammes> {
     Box::<programmes::Programmes>::default()
+}
+
+/// Suit l'application de devant et pose la surcouche par-dessus. À appeler du fil principal.
+pub fn surcouche() -> Box<dyn Surcouche> {
+    Box::<surcouche::SurcoucheMac>::default()
 }

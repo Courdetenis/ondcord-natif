@@ -29,6 +29,8 @@ tracing.workspace = true
 wayland-backend = { version = "0.3.17", features = ["client_system", "dlopen"] }
 wayland-client = "0.31.15"
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+# La version de GPUI, pour la surcouche.
+x11rb = { version = "0.13.2", features = ["resource_manager", "shape"] }
 # La même que GPUI : les noms de touches des portails sont ceux de libxkbcommon.
 xkbcommon = { version = "0.9", default-features = false }
 zune-jpeg = "0.5"

@@ -7,11 +7,13 @@ mod audio;
 mod bureau;
 pub mod factice;
 mod image;
+mod surcouche;
 mod video;
 
 pub use audio::*;
 pub use bureau::*;
 pub use image::*;
+pub use surcouche::*;
 pub use video::*;
 
 pub type Resultat<T> = Result<T, ErreurMedia>;

@@ -1185,6 +1185,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
+ "x11rb",
  "xkbcommon 0.9.0",
  "zune-jpeg",
 ]
@@ -1197,6 +1198,7 @@ dependencies = [
  "dispatch2",
  "media-api",
  "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "objc2-av-foundation",
  "objc2-core-audio-types",
  "objc2-core-foundation",
@@ -1207,6 +1209,7 @@ dependencies = [
  "objc2-screen-capture-kit",
  "objc2-user-notifications",
  "objc2-video-toolbox",
+ "raw-window-handle",
  "sysinfo",
 ]
 
@@ -1216,6 +1219,7 @@ version = "0.6.1"
 dependencies = [
  "anyhow",
  "media-api",
+ "raw-window-handle",
  "tracing",
  "windows 0.62.2",
  "windows-core 0.62.2",

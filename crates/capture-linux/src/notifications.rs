@@ -107,6 +107,13 @@ fn activer(fenetre: &dyn Fenetre, jeton: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// Le bureau Wayland propose-t-il ce protocole ?
+pub(crate) fn protocole_wayland(nom: &str) -> Result<bool> {
+    let connexion = Wayland::connect_to_env().context("Wayland")?;
+    let (globaux, _file) = registry_queue_init::<Rien>(&connexion).context("registre")?;
+    Ok(globaux.contents().with_list(|liste| liste.iter().any(|g| g.interface == nom)))
+}
+
 /// Aucun événement à traiter : la liste des protocoles suffit.
 struct Rien;
 

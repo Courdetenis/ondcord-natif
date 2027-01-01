@@ -13,6 +13,7 @@ block2 = "0.6.2"
 dispatch2 = "0.3.1"
 media-api.workspace = true
 objc2 = "0.6.5"
+objc2-app-kit = "0.3.2"
 objc2-av-foundation = "0.3.2"
 objc2-core-audio-types = "0.3.2"
 objc2-core-foundation = "0.3.2"
@@ -23,5 +24,6 @@ objc2-foundation = "0.3.2"
 objc2-screen-capture-kit = "0.3.2"
 objc2-user-notifications = "0.3.2"
 objc2-video-toolbox = "0.3.2"
+raw-window-handle = "0.6.2"
 # La version de GPUI.
 sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }

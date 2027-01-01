@@ -19,13 +19,14 @@ mod programmes;
 mod pw;
 mod raccourcis;
 mod son;
+mod surcouche;
 mod va_sys;
 mod vaapi;
 mod webcam;
 
 use media_api::{
     CaptureEcran, CaptureSonSysteme, CaptureWebcam, Encodeur, ErreurMedia, ListeProgrammes,
-    Notifications, RaccourcisGlobaux, Resultat,
+    Notifications, RaccourcisGlobaux, Resultat, Surcouche,
 };
 
 /// À appeler au démarrage, avant tout autre fil. Chaque fil garde sinon sa propre réserve de mémoire :
@@ -70,6 +71,11 @@ pub fn notifications() -> Box<dyn Notifications> {
 
 pub fn programmes() -> Box<dyn ListeProgrammes> {
     Box::new(programmes::Programmes::default())
+}
+
+/// Suit la fenêtre de devant et pose la surcouche par-dessus, sans rien charger dans le jeu.
+pub fn surcouche() -> Box<dyn Surcouche> {
+    Box::new(surcouche::SurcoucheLinux::default())
 }
 
 /// Une [`ErreurMedia`] glissée dans la chaîne d'erreurs garde son sens.
