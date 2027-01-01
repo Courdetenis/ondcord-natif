@@ -119,6 +119,24 @@ fn passer(ms: u64, cx: &mut TestAppContext) {
     }
 }
 
+/// Pour `essai-a-deux.sh` : un jeu imaginaire passe devant la fenêtre réduite de cette application.
+pub(crate) fn jouer(etat: &Entity<Etat>, cx: &mut App) -> Entity<Gardien> {
+    etat.update(cx, |etat, cx| {
+        etat.fenetre_visible = false;
+        etat.programmes_des_jeux(HashSet::from([JEU]), cx);
+    });
+    let gardien = brancher(etat, || Box::new(Faux), cx);
+    gardien.update(cx, |g, cx| g.accorder(cx));
+    RECEPTEUR.with_borrow_mut(|r| r.as_mut().unwrap()(Some(PLEIN)));
+    gardien
+}
+
+/// Le niveau que la surcouche montre pour cette personne.
+pub(crate) fn niveau_montre(gardien: &Gardien, qui: IdUtilisateur, cx: &App) -> Option<f32> {
+    gardien.fenetre?;
+    gardien.liste.read(cx).lignes.iter().find(|l| l.id == qui).map(|l| l.niveau)
+}
+
 fn banc(cx: &mut TestAppContext) -> (Entity<Etat>, Entity<Gardien>, Voix) {
     cx.update(|cx| crate::initialiser(cx).unwrap());
     demandes();

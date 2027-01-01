@@ -101,6 +101,19 @@ mod jeu {
         Ok(infos.rcMonitor)
     }
 
+    /// La même heure que `surcouche/banc.rs`, en millisecondes.
+    fn heure() -> u128 {
+        let depuis = std::time::UNIX_EPOCH.elapsed();
+        depuis.map_or(0, |d| d.as_millis())
+    }
+
+    /// La sorte de fenêtre qui recevrait les clics à la place du jeu.
+    fn sorte(f: HWND) -> String {
+        let mut nom = [0u16; 64];
+        let long = unsafe { GetClassNameW(f, &mut nom) } as usize;
+        String::from_utf16_lossy(&nom[..long])
+    }
+
     fn option(nom: &str) -> Option<f64> {
         let mut mots = std::env::args().skip_while(|m| m != nom).skip(1);
         mots.next()?.parse().ok()
@@ -151,6 +164,7 @@ mod jeu {
             envoyer(&[touche(VK_MENU, false), touche(VK_MENU, true)]);
             _ = SetForegroundWindow(fenetre);
         }
+        println!("{} devant", heure());
         let fini = Arc::new(AtomicBool::new(false));
         let robot = demande("--robot").then(|| {
             let (fini, poignee) = (fini.clone(), fenetre.0 as usize);
@@ -182,6 +196,7 @@ mod jeu {
                 break;
             }
         }
+        println!("{} fermé", heure());
         for (nom, recus) in NOMS.iter().zip(&RECUS) {
             println!("{nom} : {}", recus.load(SeqCst));
         }
@@ -338,6 +353,8 @@ mod jeu {
             };
             couverts += u32::from(sous_la_surcouche(jeu, p));
             if !libre {
+                let (dessous, devant) = unsafe { (WindowFromPoint(p), GetForegroundWindow()) };
+                println!("gêné par {} ; devant : {}", sorte(dessous), sorte(devant));
                 refuses += 1;
                 continue;
             }

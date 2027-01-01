@@ -49,6 +49,7 @@ use crate::{
     faux_serveur::EnMemoire,
     images::Moteur,
     ressources::Ressources,
+    surcouche::essais::{jouer, niveau_montre},
 };
 
 /// Le salon LiveKit tenu par un faux micro. Mêmes pistes que la vraie voix.
@@ -403,6 +404,19 @@ fn a_deux() {
     a.photo("4-second-parle-vu-par-a", Duration::from_millis(1500));
     bouche_b.store(false, Relaxed);
     a.attendre("silence", |a| niveau(a) == Some(0.));
+
+    // Il joue, fenêtre réduite : sa surcouche montre le bon bonhomme, et lui seul.
+    let gardien = a.cx.update(|cx| jouer(&a.etat, cx));
+    let montre = |p: &Poste, qui| p.cx.read_entity(&gardien, |g, cx| niveau_montre(g, qui, cx));
+    a.attendre("surcouche", |a| montre(a, moi_b) == Some(0.) && montre(a, moi_a) == Some(0.));
+    bouche_b.store(true, Relaxed);
+    let voix = a.attendre("voix en jeu", |a| montre(a, moi_b) > Some(0.1));
+    assert_eq!(montre(&a, moi_a), Some(0.));
+    println!("voix vue par-dessus le jeu en {voix:?}");
+    bouche_b.store(false, Relaxed);
+    a.attendre("silence en jeu", |a| montre(a, moi_b) == Some(0.));
+    drop(gardien);
+    a.cx.update_entity(&a.etat, |e, _| e.fenetre_visible = true);
 
     // Cinq coucous, un par seconde au plus.
     let mut delais = Vec::new();

@@ -372,4 +372,7 @@ impl Gardien {
 }
 
 #[cfg(test)]
-mod essais;
+pub(crate) mod essais;
+
+#[cfg(test)]
+mod banc;

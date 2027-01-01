@@ -295,7 +295,7 @@ pub(crate) struct Liste {
     /// L'instant dessiné.
     t: f64,
     reglages: Reglages,
-    lignes: Vec<Ligne>,
+    pub lignes: Vec<Ligne>,
     /// La largeur de chaque ligne, à la taille normale.
     largeurs: Vec<f32>,
     /// Une image de plus après le dernier mouvement : celle du repos.
